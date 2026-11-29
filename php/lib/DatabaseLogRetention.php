@@ -3,7 +3,7 @@
 final class DatabaseLogRetention {
     private const POLICIES = [
         'location_pings' => ['captured_at',30,'1=1'],
-        'user_activity' => ['at',7,"kind='heartbeat'"],
+        'user_activity' => ['at',30,'1=1'],
         'mobile_device_health' => ['captured_at',7,"NOT EXISTS (SELECT 1 FROM mobile_device_health_latest l WHERE l.user_id=mobile_device_health.user_id AND l.device_key=mobile_device_health.device_key AND l.health_id=mobile_device_health.id)"],
         'activity_logs' => ['created_at',30,"event='api_action' AND CASE WHEN JSON_VALID(meta) THEN JSON_UNQUOTE(JSON_EXTRACT(meta,'$.route')) END IN ('/api/activity/telemetry','/api/activity/device-health','/api/locations')"],
     ];
@@ -40,6 +40,9 @@ final class DatabaseLogRetention {
         try{
             $db->exec('SET SESSION innodb_lock_wait_timeout=3');
             $db->exec('SET SESSION lock_wait_timeout=3');
+            $version=(string)self::scalar($db,'SELECT VERSION()');
+            if(stripos($version,'MariaDB')!==false)$db->exec('SET SESSION max_statement_time=5');
+            else $db->exec('SET SESSION max_execution_time=5000');
             $engine=self::scalar($db,"SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='app_settings'");
             if(strtolower((string)$engine)!=='innodb')throw new RuntimeException('transactional_cursor_store_required');
             $deadline=microtime(true)+18;
@@ -55,6 +58,7 @@ final class DatabaseLogRetention {
                     if(!is_int($cursor)||$cursor<0)throw new RuntimeException('invalid_cursor');
                     $cutoff=(string)self::scalar($db,"SELECT DATE_SUB(NOW(),INTERVAL $days DAY)");
                     $predicate="($date < ? AND ($extra))";
+                    if($table==='user_activity')$predicate="($predicate OR (kind='heartbeat' AND at < DATE_SUB(NOW(),INTERVAL 7 DAY)))";
                     for($i=0;$i<$rounds && microtime(true)<$deadline;$i++){
                         if($apply)$db->beginTransaction();
                         $page=self::rows($db,"SELECT id, $predicate AS eligible FROM $table FORCE INDEX (PRIMARY) WHERE id>? ORDER BY id LIMIT $batch",[$cutoff,$cursor]);
