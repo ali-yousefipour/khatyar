@@ -1,0 +1,67 @@
+name: Verified MySQL backup and restore integration
+on:
+  pull_request:
+    paths:
+      - 'php/tools/verified_mysql_backup.py'
+      - 'php/app/migrate_images.php'
+      - '.github/workflows/mysql-backup-restore-test.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      source:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: fixture-source
+          MYSQL_DATABASE: khatyar_fixture
+        ports: [3306:3306]
+        options: --health-cmd="mysqladmin ping -h localhost" --health-interval=5s --health-timeout=5s --health-retries=20
+      restore:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: fixture-restore
+          MYSQL_DATABASE: khatyar_restore_fixture
+        ports: [3307:3306]
+        options: --health-cmd="mysqladmin ping -h localhost" --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_mysql
+          coverage: none
+      - name: Install MySQL client if unavailable
+        run: command -v mysql && command -v mysqldump || (sudo apt-get update -qq && sudo apt-get install -y -qq default-mysql-client)
+      - name: Verify isolated restoration of real synthetic data
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          d="$(mktemp -d)"
+          trap 'rm -rf "$d"' EXIT
+          printf '[client]\nhost=127.0.0.1\nport=3306\nuser=root\npassword=fixture-source\n' > "$d/source.cnf"
+          printf '[client]\nhost=127.0.0.1\nport=3307\nuser=root\npassword=fixture-restore\n' > "$d/restore.cnf"
+          mysql --defaults-file="$d/restore.cnf" -e 'SET GLOBAL event_scheduler=OFF'
+          mysql --defaults-file="$d/source.cnf" khatyar_fixture <<'SQL'
+          CREATE TABLE media_fixture (id INT PRIMARY KEY, payload LONGTEXT, bin LONGBLOB) ENGINE=InnoDB;
+          INSERT INTO media_fixture VALUES (1,'{"nested":{"image":"data:image/jpeg;base64,fixture"}}',UNHEX('FF00AA')), (2,NULL,UNHEX('000102'));
+          CREATE VIEW fixture_view AS SELECT id FROM media_fixture;
+          SQL
+          python3 php/tools/verified_mysql_backup.py --source-cnf "$d/source.cnf" --source-db khatyar_fixture --restore-cnf "$d/restore.cnf" --restore-db khatyar_restore_fixture --output-dir "$d/backup" --attest-isolated-restore > "$d/result.json"
+          cat "$d/result.json"
+          python3 -c 'import json,sys; x=json.load(open(sys.argv[1])); assert x["ok"] and x["restore_verified"] and x["rows_verified"]==2' "$d/result.json"
+          test "$(mysql --defaults-file="$d/restore.cnf" -N khatyar_restore_fixture -e 'SELECT HEX(bin) FROM media_fixture WHERE id=1')" = FF00AA
+          test "$(mysql --defaults-file="$d/restore.cnf" -N khatyar_restore_fixture -e 'SELECT COUNT(*) FROM fixture_view')" = 2
+          if python3 php/tools/verified_mysql_backup.py --source-cnf "$d/source.cnf" --source-db khatyar_fixture --restore-cnf "$d/restore.cnf" --restore-db khatyar_restore_fixture --output-dir "$d/backup" --attest-isolated-restore; then
+            echo 'Unsafe nonempty restore accepted'; exit 1
+          fi
+          php -l php/app/migrate_images.php
+          php php/app/migrate_images.php --help
+          if php php/app/migrate_images.php --apply --backup-verified --section=reports; then
+            echo 'Migration accepted without restore manifest'; exit 1
+          fi
+          echo 'PASS full backup, isolated restore, binary/JSON preservation and migration gate'

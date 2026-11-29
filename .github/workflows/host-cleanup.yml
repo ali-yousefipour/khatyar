@@ -133,6 +133,12 @@ jobs:
                 $result['pending_queue']=(int)$q['n'];$result['due_queue']=(int)$q['due'];
               }
               if(in_array('media_retention_cursor',$tables,true))$result['cursors']=$db->query("SELECT section_name,last_id FROM media_retention_cursor ORDER BY section_name")->fetchAll(PDO::FETCH_ASSOC);
+              // Metadata allocation is approximate; never call this physical
+              // space reclaimed or claim a migration has happened.
+              try{
+                $size=$db->query("SELECT COALESCE(SUM(DATA_LENGTH+INDEX_LENGTH),0) allocated_bytes,COALESCE(SUM(DATA_FREE),0) reported_free_bytes FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE'")->fetch(PDO::FETCH_ASSOC);
+                $result['database_size']=['allocated_bytes'=>(int)$size['allocated_bytes'],'reported_free_bytes'=>(int)$size['reported_free_bytes'],'physical_space_reclaimed'=>null,'approximate'=>true];
+              }catch(Throwable $e){$result['database_size']=['available'=>false,'driver_code'=>$e instanceof PDOException?(int)($e->errorInfo[1]??0):null];}
               echo json_encode($result,JSON_UNESCAPED_SLASHES);exit;
             }
             if($mode==='indexes'){
