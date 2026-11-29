@@ -317,7 +317,7 @@ $routes[] = [
     return $record;
   }
 ];
-$body = Http::body();
+$body = Http::body(false);
 // Extend existing authenticated user routes without altering their authorization checks.
 foreach ($routes as &$employmentRoute) {
   $routePath = (string)($employmentRoute['p'] ?? '');
@@ -572,6 +572,9 @@ foreach ($routes as $r) {
        && !in_array('workcontracts',is_array($permConfig[$rid])?$permConfig[$rid]:[],true))
       Http::error('دسترسی ایجاد و پرینت قرارداد برای سمت شما فعال نیست',403);
   }
+  // Reserve the request only after the matched route's authorization succeeds.
+  // Older Http.php versions reserve inside body(), so keep rolling FTP compatibility.
+  if (method_exists('Http','reserveClientRequest')) Http::reserveClientRequest($body);
   // Audit authenticated mutations across both web and Android. Never store request
   // bodies, query strings, tokens or user-agent strings in the audit trail.
   if ($user && empty($user['sc_only']) && in_array($method, ['POST','PUT','PATCH','DELETE'], true)
