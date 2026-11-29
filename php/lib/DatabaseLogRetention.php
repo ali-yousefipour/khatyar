@@ -7,7 +7,7 @@ final class DatabaseLogRetention {
         'station_exits' => ['exited_at',30,'1=1'],
         'user_activity' => ['at',30,'1=1'],
         'mobile_device_health' => ['captured_at',7,"NOT EXISTS (SELECT 1 FROM mobile_device_health_latest l WHERE l.user_id=mobile_device_health.user_id AND l.device_key=mobile_device_health.device_key AND l.health_id=mobile_device_health.id)"],
-        'activity_logs' => ['created_at',30,"event='api_action' AND CASE WHEN JSON_VALID(meta) THEN JSON_UNQUOTE(JSON_EXTRACT(meta,'$.route')) END IN ('/api/activity/telemetry','/api/activity/device-health','/api/locations')"],
+        'activity_logs' => ['created_at',30,"(event='api_action' AND CASE WHEN JSON_VALID(meta) THEN JSON_UNQUOTE(JSON_EXTRACT(meta,'$.route')) END IN ('/api/activity/telemetry','/api/activity/device-health','/api/locations','/api/activity/vpn-status')) OR (event IN ('online','offline','gps_on','gps_off','internet_off','internet_on','heartbeat','session_start','session_end','app_foreground','app_background','bill_pay_click') AND CASE WHEN JSON_VALID(meta) THEN JSON_UNQUOTE(JSON_EXTRACT(meta,'$.offline')) END='true')"],
         // Only generated, time-bearing routine identities can be expired.
         // Older/unknown UUID formats and business operations remain protected.
         'api_client_requests_v2' => ['created_at',31,"BINARY method=BINARY 'POST' AND BINARY path IN ('/api/locations','/api/activity/telemetry','/api/activity/device-health','/api/activity/vpn-status') AND client_uuid REGEXP '^q_[0-9a-z]{7,11}_[0-9a-z]{1,16}
