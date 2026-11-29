@@ -1,0 +1,124 @@
+name: Database raw log retention
+on:
+  pull_request:
+    paths:
+      - php/lib/DatabaseLogRetention.php
+      - php/tools/database_log_retention.php
+      - php/tests/database_log_retention_mysql_test.php
+      - .github/workflows/database-log-retention.yml
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Apply log expiry after independent backup and restore verification
+        type: boolean
+        default: false
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+permissions:
+  contents: read
+concurrency:
+  group: khatyar-database-log-retention
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: log-retention-test
+          MYSQL_DATABASE: log_retention_test
+        ports:
+          - 3306:3306
+        options: --health-cmd="mysqladmin ping -h localhost" --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_mysql
+          coverage: none
+      - name: Test real MySQL retention and protected records
+        env:
+          LOG_RETENTION_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=log_retention_test;charset=utf8mb4
+          LOG_RETENTION_TEST_USER: root
+          LOG_RETENTION_TEST_PASS: log-retention-test
+        run: |
+          php -l php/lib/DatabaseLogRetention.php
+          php -l php/tools/database_log_retention.php
+          php php/tools/database_log_retention.php --help
+          php php/tests/database_log_retention_mysql_test.php
+  production:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+      - name: Bounded production preview and approved expiry
+        shell: bash
+        env:
+          FTP_HOST: 2870352177.cloudylink.com
+          FTP_USER: ${{ secrets.FTP_USERNAME }}
+          FTP_PASS: ${{ secrets.FTP_PASSWORD }}
+          APPLY: ${{ vars.KHATYAR_LOG_RETENTION_ENABLED == 'true' && (github.event_name == 'schedule' || inputs.apply == true) }}
+        run: |
+          set -euo pipefail
+          command -v lftp >/dev/null || sudo apt-get install -y -qq lftp
+          cert="$RUNNER_TEMP/log-retention-ftp-cert.pem"
+          for attempt in 1 2 3; do
+            if timeout 25s openssl s_client -starttls ftp -connect "$FTP_HOST:21" -servername "$FTP_HOST" -showcerts </dev/null 2>/dev/null | openssl x509 -out "$cert" && test "$(openssl x509 -in "$cert" -noout -fingerprint -sha1 | cut -d= -f2)" = "89:D1:FA:62:43:86:94:55:EC:ED:41:A3:7C:82:D1:6C:DF:40:07:34"; then break; fi
+            rm -f "$cert"; sleep 2
+          done
+          test -s "$cert"
+          ftp_secure() { lftp --user "$FTP_USER" --password "$FTP_PASS" "ftp://$FTP_HOST:21" -e "set cmd:fail-exit yes; set ftp:ssl-force true; set ftp:ssl-protect-data true; set ssl:ca-file $cert; set ssl:check-hostname no; set ssl:verify-certificate yes; set ftp:prefer-epsv false; set net:timeout 25; set net:max-retries 2; $1; bye"; }
+          DEST=''
+          cleanup() { if [ -n "$DEST" ]; then ftp_secure "rm -f $DEST" >/dev/null 2>&1 || true; fi; }
+          trap cleanup EXIT
+          run_one() {
+            local mode="$1" section="$2" token name sha response
+            token="$(openssl rand -hex 32)"
+            name=".db-retention-$(openssl rand -hex 16).php"
+            sha="$(printf '%s' "$token" | sha256sum | cut -d' ' -f1)"
+            echo "::add-mask::$token"
+            echo "::add-mask::$name"
+            DEST="/khat-yar.ir/assets/$name"
+            cat > "$RUNNER_TEMP/log-retention.php" <<'PHP'
+          <?php
+          ini_set('display_errors','0');
+          header('Content-Type: application/json; charset=utf-8');
+          header('Cache-Control: no-store');
+          header('X-Robots-Tag: noindex, nofollow');
+          if(($_SERVER['REQUEST_METHOD']??'')!=='POST'||!hash_equals('__TOKEN_HASH__',hash('sha256',(string)($_SERVER['HTTP_X_KHATYAR_CLEANUP']??'')))){http_response_code(404);exit;}
+          if(time()>__EXPIRY__){@unlink(__FILE__);http_response_code(410);exit;}
+          if(!@unlink(__FILE__)){http_response_code(500);echo '{"ok":false,"error":"one_use_removal_failed"}';exit;}
+          PHP
+            tail -n +2 php/lib/DatabaseLogRetention.php >> "$RUNNER_TEMP/log-retention.php"
+            cat >> "$RUNNER_TEMP/log-retention.php" <<'PHP'
+          try{
+            require_once dirname(__DIR__,2).'/lib/Db.php';
+            $db=Db::pdo(false);
+            $apply='__MODE__'==='apply';
+            $result=DatabaseLogRetention::run($db,$apply,$apply?2000:200,$apply?20:1,'__SECTION__');
+            $size=$db->query("SELECT TABLE_NAME,COALESCE(TABLE_ROWS,0) estimated_rows,COALESCE(DATA_LENGTH,0) data_bytes,COALESCE(INDEX_LENGTH,0) index_bytes,COALESCE(DATA_FREE,0) reported_free_bytes FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('location_pings','user_activity','station_exits','vpn_events','mobile_device_health','activity_logs','api_client_requests_v2','offline_sync_logs')")->fetchAll(PDO::FETCH_ASSOC);
+            $result['allocation_estimates']=$size;
+          }catch(Throwable $e){$result=['ok'=>false,'type'=>get_class($e),'driver_code'=>$e instanceof PDOException?(int)($e->errorInfo[1]??0):null];}
+          echo json_encode($result,JSON_UNESCAPED_SLASHES);
+          PHP
+            sed -i "s/__TOKEN_HASH__/$sha/g;s/__EXPIRY__/$(($(date +%s)+300))/g;s/__MODE__/$mode/g;s/__SECTION__/$section/g" "$RUNNER_TEMP/log-retention.php"
+            php -l "$RUNNER_TEMP/log-retention.php"
+            ftp_secure "put $RUNNER_TEMP/log-retention.php -o $DEST" >/dev/null
+            response="$(curl --fail --silent --show-error --max-time 40 -X POST -H "X-Khatyar-Cleanup: $token" "https://khat-yar.ir/assets/$name")"
+            cleanup; DEST=''
+            echo "$mode $section"
+            printf '%s\n' "$response" | python3 -m json.tool
+            printf '%s\n' "$response" | python3 -c 'import json,sys; assert json.load(sys.stdin).get("ok") is True'
+          }
+          for section in location_pings user_activity station_exits vpn_events mobile_device_health activity_logs; do
+            run_one preview "$section"
+            if [ "$APPLY" = true ]; then run_one apply "$section"; fi
+          done
+          if [ "$APPLY" != true ]; then echo 'Preview only: verified backup and KHATYAR_LOG_RETENTION_ENABLED are required for deletion.'; fi
