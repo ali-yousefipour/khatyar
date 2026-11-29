@@ -1,0 +1,3 @@
+const labels={advanced:'شیفت پیشرفته',auto:'شیفت خودکار',fixed:'شیفت ثابت',rotating:'شیفت چرخشی',replacement:'شیفت جایگزینی',substitute:'شیفت جایگزینی',manual:'شیفت دستی',split:'شیفت دو نوبته',off:'روز استراحت'};
+export function shiftDisplayTitle(title,type,fallback){for(const v of [title,fallback]){const t=String(v??'').trim();if(/[\u0600-\u06ff]/.test(t))return t;}for(const v of [title,type,fallback]){const t=String(v??'').trim().toLowerCase();if(labels[t])return labels[t];}return 'شیفت کاری';}
+export function shiftSnapshotMatchesMonth(data,month,normalize){return !!month&&Array.isArray(data?.days)&&data.days.length>0&&data.days.every(d=>String(normalize(d.date)||'').slice(0,7)===month);}

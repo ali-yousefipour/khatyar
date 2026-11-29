@@ -13,7 +13,8 @@ import * as IntentLauncher from 'expo-intent-launcher';
 import { getAccuratePosition, getGsmPosition } from '../location';
 import { isSecurityExempt } from '../device';
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import { request, postOrQueue, cachedValue, flushQueuedRequests, hasPendingAttendanceCheckout, hasPendingCheckoutForSession, hasPendingAttendanceCheckin, invalidateCachedValue } from '../api';
+import {shiftDisplayTitle,shiftSnapshotMatchesMonth} from '../shiftPresentation';
+import { request, postOrQueue, cachedShiftSnapshot, cachedValue, flushQueuedRequests, hasPendingAttendanceCheckout, hasPendingCheckoutForSession, hasPendingAttendanceCheckin, invalidateCachedValue } from '../api';
 import { getAppConfig } from '../appconfig';
 import { useAuth } from '../auth';
 import { refreshAccessCache } from '../accessCache';
@@ -1550,9 +1551,13 @@ function CheckInShiftTab(){
     setBusy(true);setErr('');setCoverageError('');setCoverage({});
     try{
       const cacheKey='/my/shift-schedule?scope=current-month';
-      const cached=await cachedValue(cacheKey);
-      if(seq===requestSeq.current&&cached&&Array.isArray(cached.days)){setData(cached);setScheduleFromCache(true);}
-      const fresh=await request(cacheKey,{timeoutMs:12000,noStore:true});
+      const month=shiftCurrentJalaliMonthDates()[0]?.slice(0,7);
+      const cached=await cachedShiftSnapshot(cacheKey);
+      if(seq!==requestSeq.current)return;
+      if(cached&&shiftSnapshotMatchesMonth(cached.data,month,shiftCoverageJdate)){setData(cached.data);setScheduleFromCache(true);setLastScheduleRefresh(new Date(cached.t).toISOString());}
+      else {setData(null);setLastScheduleRefresh(null);}
+      const fresh=await request(cacheKey,{timeoutMs:12000,noStore:true,forceNetwork:true});
+      if(!fresh||!Array.isArray(fresh.days))throw new Error('پاسخ برنامه شیفت نامعتبر است.');
       if(seq===requestSeq.current){setData(fresh||{shift:null,days:[],message:'پاسخ برنامه شیفت خالی است.'});setScheduleFromCache(false);setLastScheduleRefresh(new Date().toISOString());}
       const scheduleDates=[...new Set((fresh?.days||[]).map(d=>shiftCoverageJdate(d.date)).filter(Boolean))];
       const dates=scheduleDates.length?scheduleDates:shiftCurrentJalaliMonthDates();
@@ -1584,7 +1589,7 @@ function CheckInShiftTab(){
   const unknownDuty=summaries.some(d=>d.unknown);
   const shiftType=data?.shift?.type??data?.shift_type;
   return <ScrollView persistentScrollbar contentContainerStyle={{padding:14,paddingBottom:45}}>
-    {scheduleFromCache?<Text style={s.warnText}>نمایش اطلاعات ذخیره‌شده؛ اعتبار فعلی تخصیص‌ها تأیید نشده است. زمان آخرین همگام‌سازی این کش مشخص نیست.</Text>:lastScheduleRefresh?<Text style={s.shiftHeroSub}>آخرین دریافت موفق برنامه: {new Intl.DateTimeFormat('fa-IR',{dateStyle:'short',timeStyle:'short',timeZone:'Asia/Tehran'}).format(new Date(lastScheduleRefresh))}</Text>:null}
+    {scheduleFromCache?<Text style={s.warnText}>نمایش اطلاعات ذخیره‌شده؛ اعتبار فعلی تخصیص‌ها تأیید نشده است. {lastScheduleRefresh?'آخرین دریافت: '+new Intl.DateTimeFormat('fa-IR',{dateStyle:'short',timeStyle:'short',timeZone:'Asia/Tehran'}).format(new Date(lastScheduleRefresh)):'زمان دریافت نامشخص است.'}</Text>:lastScheduleRefresh?<Text style={s.shiftHeroSub}>آخرین دریافت موفق برنامه: {new Intl.DateTimeFormat('fa-IR',{dateStyle:'short',timeStyle:'short',timeZone:'Asia/Tehran'}).format(new Date(lastScheduleRefresh))}</Text>:null}
     {err?<Text style={s.warnText}>{err}</Text>:null}
     {coverageError?<Text style={s.warnText}>{coverageError}</Text>:null}
     <View style={s.shiftHero}><Text style={s.shiftHeroTitle}>تقویم شیفت کاری</Text><Text style={s.shiftHeroSub}>برنامه ماه جاری • تاریخ شمسی</Text></View>
@@ -1592,11 +1597,11 @@ function CheckInShiftTab(){
       <View style={s.shiftSummaryItem}><Text style={s.shiftSummaryValue}>{faNum(working)}</Text><Text style={s.shiftSummaryLabel}>روز کاری</Text></View>
       <View style={s.shiftSummaryItem}><Text style={s.shiftSummaryValue}>{unknownDuty?(total?fmtMinFa(total)+' + نامشخص':'نامشخص'):fmtMinFa(total)}</Text><Text style={s.shiftSummaryLabel}>مجموع موظفی</Text></View>
     </View>
-    {shiftType?<Text style={s.shiftTypeHint}>نوع شیفت: {String(data?.shift?.title??data?.shift_title??shiftType)}</Text>:null}
+    {shiftType?<Text style={s.shiftTypeHint}>نوع شیفت: {shiftDisplayTitle(data?.shift?.title??data?.shift_title,shiftType)}</Text>:null}
     {shiftMissing?<View style={[s.perfCardWide,{marginTop:12,alignItems:'center'}]}><Text style={s.perfTitleEmpty}>برنامه شیفت نمایش داده نمی‌شود</Text><Text style={s.perfHint}>{data?.message||err||'برای این کاربر شیفت فعالی پیدا نشد.'}</Text></View>:days.map((d,index)=>{
       const coverageDay=coverage[shiftCoverageJdate(d.date)]||{};
       const hasConfirmedCoverage=!!coverageDay.cover?.length;
-      const ownIntervals=shiftIntervals(hasConfirmedCoverage?{segments:d.primary_segments||[]}:d).map(interval=>({...interval,label:hasConfirmedCoverage?(d.primary_shift_title||'شیفت اصلی'):'ساعت تردد'}));
+      const ownIntervals=shiftIntervals(hasConfirmedCoverage?{segments:d.primary_segments||[]}:d).map(interval=>({...interval,label:hasConfirmedCoverage?(shiftDisplayTitle(d.primary_shift_title,null,'شیفت اصلی')):'ساعت تردد'}));
       const leaveCaption=shiftCoverageCaption(coverageDay);
       const fullDayLeave=!!coverageDay.leave?.some(v=>v.unit!=='hourly');
       const coverNames=[...new Set((coverageDay.cover||[]).map(v=>v.absent_name).filter(Boolean))];
@@ -1607,8 +1612,8 @@ function CheckInShiftTab(){
       const summary=summaries[index];
       const active=expanded[d.date]??!!d.is_today;
       const overtimeCap=d.overtime_cap_min??d.max_overtime_min??d.day_config?.overtime_cap_min??data?.shift?.overtime_cap_min;
-      const ownKind=d.shift_type??d.shift_title??(d.is_off?'روز استراحت':data?.shift?.title??'شیفت کاری');
-      const kind=coverCaption?([d.primary_segments?.length?d.primary_shift_title:null,...confirmedCovers.map(v=>v.shift?.title)].filter(Boolean).join('، ')||'شیفت جایگزینی؛ جزئیات نامشخص'):ownKind;
+      const ownKind=d.is_off?'روز استراحت':shiftDisplayTitle(d.shift_title,d.shift_type,data?.shift?.title);
+      const kind=coverCaption?([d.primary_segments?.length?d.primary_shift_title:null,...confirmedCovers.map(v=>shiftDisplayTitle(v.shift?.title,v.shift?.type))].filter(Boolean).join('، ')||'شیفت جایگزینی؛ جزئیات نامشخص'):ownKind;
       return <View key={String(d.date??index)} style={[s.shiftModernCard,d.is_today&&s.shiftTodayCard,leaveCaption&&s.shiftLeaveCard,coverCaption&&s.shiftCoverCard]}>
         <TouchableOpacity accessibilityRole="button" accessibilityLabel={`${d.weekday}، ${shiftJalaliFa(d.date)}، ${leaveCaption||coverCaption||kind}`} accessibilityState={{expanded:active}} activeOpacity={0.8} onPress={()=>setExpanded(prev=>({...prev,[d.date]:!active}))} style={s.shiftModernHead}>
           <View style={{flex:1,alignItems:'flex-end'}}><Text style={s.shiftModernDate}>{d.weekday} • {shiftJalaliFa(d.date)} {d.is_today?'  ● امروز':''}</Text><Text style={s.shiftModernMeta}>{leaveCaption||coverCaption||(d.is_holiday?'تعطیل: '+(d.holiday_title||'رسمی'):kind)}</Text></View>
@@ -1619,7 +1624,7 @@ function CheckInShiftTab(){
           {leaveCaption?<View style={s.shiftLeaveNotice}><Text style={s.shiftLeaveNoticeTitle}>{leaveCaption}</Text><Text style={s.shiftLeaveNoticeText}>درخواست مرخصی برای این تاریخ تأیید شده است.</Text>{(coverageDay.leave||[]).filter(v=>v.unit==='hourly').map((v,i)=><Text key={'hourly-'+i} style={s.shiftLeaveNoticeText}>بازه مرخصی: {shiftTimeFa(v.from_time)} تا {shiftTimeFa(v.to_time)}</Text>)}</View>:null}
           {(coverageDay.cover||[]).map(cover=><View key={'cover-'+cover.request_id} style={s.shiftCoverNotice}>
             <Text style={s.shiftCoverNoticeTitle}>حضور به‌جای: {cover.absent_name||'نام نیروی اصلی نامشخص'}</Text>
-            <Text style={s.shiftCoverNoticeText}>{cover.shift?.title||'عنوان شیفت ثبت نشده'}</Text>
+            <Text style={s.shiftCoverNoticeText}>{shiftDisplayTitle(cover.shift?.title,cover.shift?.type)}</Text>
             {shiftIntervals(cover.shift).length?shiftIntervals(cover.shift).map((interval,i)=><View key={i}>
               <Text style={s.shiftCoverNoticeText}>ورود {shiftTimeFa(interval.start)} تا خروج {shiftTimeFa(interval.end)}</Text>
               {cover.shift?.segments?.[i]?.allowed_entry_from&&cover.shift?.segments?.[i]?.allowed_entry_until
