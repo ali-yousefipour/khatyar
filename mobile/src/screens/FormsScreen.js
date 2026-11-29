@@ -74,17 +74,19 @@ export default function FormsScreen({ route }) {
       if (res.canceled || !res.assets?.[0]) return;
       const asset = res.assets[0];
       const maxKb = Number(field.maxSizeKB || 2048);
-      if (asset.size && asset.size > maxKb * 1024) { Alert.alert('حجم فایل زیاد است', `حداکثر حجم مجاز ${maxKb} کیلوبایت است.`); return; }
+      // Image size is checked AFTER JPEG compression; large camera originals
+      // must not be rejected when the configured JPG fits the form limit.
       if (!fileExtOk(asset.name, field.allowedTypes)) { Alert.alert('نوع فایل مجاز نیست', 'نوع فایل انتخاب‌شده برای این فیلد مجاز نیست.'); return; }
       const mime = asset.mimeType || 'application/octet-stream';
-      const isImage = /^image\\//i.test(mime) || /\\.(?:jpe?g|png|webp|gif|heic)$/i.test(asset.name || '');
+      const isImage = /^image\//i.test(mime) || /\.(?:jpe?g|png|webp|gif|heic)$/i.test(asset.name || '');
+      if (!isImage && asset.size && asset.size > maxKb * 1024) { Alert.alert('حجم فایل زیاد است', `حداکثر حجم مجاز ${maxKb} کیلوبایت است.`); return; }
       let dataUri, storedName = asset.name || 'فایل';
       if (isImage) {
         await getAppConfig().catch(()=>{});
         dataUri = await compressToDataUri(asset.uri);
         if (!dataUri?.startsWith('data:image/jpeg;base64,'))
           throw new Error('تبدیل تصویر به JPG ناموفق بود.');
-        storedName = String(asset.name || 'photo').replace(/\\.[^.]+$/, '') + '.jpg';
+        storedName = String(asset.name || 'photo').replace(/\.[^.]+$/, '') + '.jpg';
       } else {
         const base64 = await FileSystem.readAsStringAsync(asset.uri, { encoding: FileSystem.EncodingType.Base64 });
         dataUri = `data:${mime};base64,${base64}`;
