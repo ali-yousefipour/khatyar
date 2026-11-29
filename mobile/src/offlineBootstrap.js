@@ -20,7 +20,7 @@ export function startOfflineQueueSync(){
     if(now<retryAfter||now-lastAttemptAt<QUIET_MS)return;
     let network;
     try{network=await NetInfo.fetch();}catch{return;}
-    if(network?.isConnected!==true||network?.isInternetReachable!==true)return;
+    if(network?.isConnected!==true||network?.isInternetReachable===false)return;
     running=true;
     lastAttemptAt=Date.now();
     try{
@@ -37,7 +37,7 @@ export function startOfflineQueueSync(){
   // first attendance screen requests. Reconnection still syncs promptly.
   setTimeout(()=>{flush().catch(()=>{});},8000);
   NetInfo.addEventListener(state=>{
-    if(state?.isConnected===true&&state?.isInternetReachable===true)
+    if(state?.isConnected===true&&state?.isInternetReachable!==false)
       flush().catch(()=>{});
   });
   AppState.addEventListener('change',state=>{
