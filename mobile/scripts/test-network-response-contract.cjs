@@ -3,7 +3,7 @@ const vm=require('node:vm');
 const assert=require('node:assert/strict');
 const path=require('node:path');
 const src=fs.readFileSync(path.join(__dirname,'../src/api.js'),'utf8');
-const start=src.indexOf('async function fetchTimeout(');
+const start=src.indexOf('let capacityPauseUntil=');
 const end=src.indexOf('// Multiple polling requests',start);
 assert.ok(start>=0&&end>start);
 const upStart=src.indexOf('export async function uploadFile(');
@@ -26,7 +26,7 @@ const ctx=vm.createContext({AbortController,Promise,Date,Math,JSON,Object,Error,
       text:async()=>state.mode==='body'?new Promise(()=>{}):state.mode==='empty'?'':state.mode==='null'?'null':state.mode==='object'?'{}':state.mode==='logical'?'{"ok":false,"error":"failed"}':JSON.stringify({ok:true,id:42})};
   }
 });
-vm.runInContext(src.slice(start,end)+src.slice(upStart,upEnd).replace('export async function','async function')+'\nthis.api={fetchTimeout,uploadFile,retryAfterMilliseconds,decodeApiResponse};',ctx);
+vm.runInContext(src.slice(start,end)+src.slice(upStart,upEnd).replace('export async function','async function')+'\nthis.api={fetchTimeout,uploadFile,retryAfterMilliseconds,decodeApiResponse,resetCapacity:()=>{capacityPauseUntil=0}};',ctx);
 (async()=>{
   const response=await ctx.api.fetchTimeout('https://example.invalid',{},1000);
   assert.equal((await response.json()).id,42);
@@ -36,13 +36,13 @@ vm.runInContext(src.slice(start,end)+src.slice(upStart,upEnd).replace('export as
     assert.equal(state.aborted,true,mode+' deadline aborts transport');
   }
   for(const [mode,status] of [['forbidden',403],['busy',503],['empty',502],['null',502],['object',502],['logical',422],['html',502],['rate',429]]){
-    state.mode=mode;const before=state.sent;
-    await assert.rejects(ctx.api.uploadFile('/upload',{},'file','file:///test.jpg','test.jpg','image/jpeg'),e=>e.status===status&&(mode!=='rate'||e.retryAfterMs===8000));
+    ctx.api.resetCapacity();state.mode=mode;const before=state.sent;
+    await assert.rejects(ctx.api.uploadFile('/upload',{},'file','file:///test.jpg','test.jpg','image/jpeg'),e=>e.status===status&&(mode!=='rate'||e.retryAfterMs>=8000));
     assert.equal(state.sent,before+1,'never duplicate multipart write on error');
   }
   assert.equal(ctx.api.retryAfterMilliseconds({headers:{get:()=> 'Sun, 29 Nov 2026 12:00:10 GMT'}},Date.parse('Sun, 29 Nov 2026 12:00:00 GMT')),10000);
   // Three ordinary requests may run together; the fourth slot is reserved for critical operations.
-  state.mode='held';state.held=[];const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
+  ctx.api.resetCapacity();state.mode='held';state.held=[];const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
   const normal=Array.from({length:5},(_,i)=>ctx.api.fetchTimeout('https://example.invalid/api/report/'+i,{},1000));
   await tick();assert.equal(state.held.length,3);
   const urgent=ctx.api.fetchTimeout('https://example.invalid/api/my/checkin',{},1000);
