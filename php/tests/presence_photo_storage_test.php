@@ -48,6 +48,13 @@ $start += strlen("route('POST', '/api/my/presence-check', ");
 $end = strpos($source, "\n});", $start);
 if ($end === false) throw new RuntimeException('Presence route end not found');
 $handler = eval('return '.substr($source, $start, $end - $start)."\n};");
+$presenceHandlerSource=substr($source,$start,$end-$start);
+if(strpos($presenceHandlerSource,'INTERVAL 14 HOUR')!==false)
+  throw new LogicException('Presence session must not be limited by a hard-coded 14-hour lookback');
+if(strpos($presenceHandlerSource,"(int)(\$b['attendance_id']??0)")===false ||
+   strpos($presenceHandlerSource,"(int)\$session['user_id']")===false)
+  throw new LogicException('Explicit presence attendance ownership verification missing');
+
 $capturedTs=time()-40;
 $day=(new DateTimeImmutable('@'.$capturedTs))->setTimezone(new DateTimeZone('Asia/Tehran'))->format('Y-m-d');
 $GLOBALS['testSlot']=(new DateTimeImmutable('@'.$capturedTs))->setTimezone(new DateTimeZone('Asia/Tehran'))->format('H:i');
