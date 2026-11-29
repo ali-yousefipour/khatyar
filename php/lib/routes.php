@@ -1058,8 +1058,22 @@ route('POST', '/api/my/presence-check', function($p,$b,$u){
   // A fixed or random verification is evidence of an actual work session;
   // posting an arbitrary photo without an attendance session is not valid.
   if(empty($b['immediate'])){
-    $session=Db::one("SELECT id FROM staff_attendance WHERE user_id=? AND check_in<=? AND check_in>=DATE_SUB(?,INTERVAL 14 HOUR) AND (check_out IS NULL OR check_out>=?) ORDER BY id DESC LIMIT 1",
-      [(int)$u['id'],$capturedAt,$capturedAt,$capturedAt]);
+    // The recorded session interval, not a hard-coded fourteen-hour lookback,
+    // proves presence at capture time. The organization's configurable
+    // auto-close limit may differ, and older night shifts can span midnight.
+    $sessionId=(int)($b['attendance_id']??0);
+    if($sessionId<0)Http::error('شناسه جلسه صحت‌سنجی نامعتبر است.',422);
+    if($sessionId>0){
+      $session=Db::one("SELECT id,user_id,check_in,check_out FROM staff_attendance WHERE id=?",[$sessionId]);
+      if(!$session || (int)$session['user_id']!==(int)$u['id'])
+        Http::error('جلسه حضور متعلق به این کاربر نیست.',403);
+      if($session['check_in']>$capturedAt ||
+         (!empty($session['check_out']) && $session['check_out']<$capturedAt))
+        Http::error('زمان صحت‌سنجی خارج از بازه جلسه حضور است.',422);
+    }else{
+      $session=Db::one("SELECT id FROM staff_attendance WHERE user_id=? AND check_in<=? AND (check_out IS NULL OR check_out>=?) ORDER BY id DESC LIMIT 1",
+        [(int)$u['id'],$capturedAt,$capturedAt]);
+    }
     if(!$session)Http::error('در زمان صحت‌سنجی جلسه حضور معتبر یافت نشد.',422);
   }
   $selfiePath=null;$vehiclePath=null;
