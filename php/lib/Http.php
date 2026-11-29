@@ -65,6 +65,40 @@ class Http {
     if (strpos($contentType, 'multipart/form-data') !== false) {
       $body = is_array($_POST) ? $_POST : [];
       $path = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
+      // Transparent binary-JPEG envelope for existing JSON handlers. Rebuild
+      // the original nested object only after validating every uploaded image.
+      if (array_key_exists('payload_json',$body)) {
+        $decoded=json_decode((string)$body['payload_json'],true);
+        if (!is_array($decoded) || json_last_error() !== JSON_ERROR_NONE)
+          self::error('ساختار اطلاعات همراه تصاویر نامعتبر است.',400);
+        $used=[];
+        $restore=function($value) use (&$restore,&$used) {
+          if (is_array($value) && count($value)===1 && isset($value['__khatyar_upload_ref'])) {
+            $field=(string)$value['__khatyar_upload_ref'];
+            if (!preg_match('/^kh_jpeg_(?:[0-9]|1[01])$/D',$field))
+              self::error('شناسه فایل تصویر نامعتبر است.',422);
+            if (isset($used[$field])) self::error('شناسه تکراری تصویر معتبر نیست.',422);
+            $used[$field]=true;
+            $file=$_FILES[$field]??null;
+            if (!is_array($file) || is_array($file['error']??null)
+                || (int)($file['error']??UPLOAD_ERR_NO_FILE)!==UPLOAD_ERR_OK)
+              self::error('فایل JPG ارسال نشده است.',422);
+            $tmp=(string)($file['tmp_name']??'');
+            $size=(int)($file['size']??0);
+            if (!$tmp || !is_uploaded_file($tmp) || $size<1 || $size>3*1024*1024
+                || (new finfo(FILEINFO_MIME_TYPE))->file($tmp)!=='image/jpeg')
+              self::error('تصویر ارسالی باید JPG معتبر و کم‌حجم باشد.',422);
+            $raw=file_get_contents($tmp);
+            if ($raw===false)self::error('خواندن فایل ارسالی ناموفق بود.',503);
+            return 'data:image/jpeg;base64,'.base64_encode($raw);
+          }
+          if (is_array($value)) foreach ($value as $k=>$part) $value[$k]=$restore($part);
+          return $value;
+        };
+        $body=$restore($decoded);
+        self::beginClientRequest($body);
+        return $body;
+      }
       if ($path === '/api/my/presence-check') {
         foreach (['selfie','vehicles_photo'] as $field) {
           $upload = $_FILES[$field] ?? null;
