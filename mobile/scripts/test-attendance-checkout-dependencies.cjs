@@ -66,5 +66,23 @@ vm.runInContext(source+'\nthis.queue={enqueue,pending,flush,retryOne};',ctx);
   const conflicting=await queue.pending();
   assert.equal(conflicting.length,2);
   assert.equal(conflicting[0].delivery_status,'needs_reconciliation');
+  // In production, a disputed attendance stream must not block independent
+  // reports/checklists. Recovery probes are read-only and preserve the old UUID.
+  await queue.enqueue({path:'/checklist/durable',client_uuid:'checklist-independent',body:{client_uuid:'checklist-independent'}});
+  const attempts=[];
+  await queue.flush(async(item,mode)=>{
+    attempts.push([item.client_uuid,!!mode?.reconcileOnly]);
+    if(mode?.reconcileOnly)return {queued:true,reconciliationPending:true};
+    return {ok:true,id:99};
+  },{force:true,reconcileConflicts:true});
+  assert.deepEqual(attempts,[['disputed-exit',true],['checklist-independent',false]]);
+  assert.equal((await queue.pending()).length,2,'unproven exit and dependent attendance are retained');
+  const recovered=[];
+  await queue.flush(async(item,mode)=>{
+    recovered.push([item.client_uuid,!!mode?.reconcileOnly]);
+    return item.client_uuid==='disputed-exit'?{ok:true,attendance_id:222,check_out:'2026-11-29 11:00:00'}:{ok:true,id:345};
+  },{force:true,reconcileConflicts:true});
+  assert.deepEqual(recovered,[['disputed-exit',true],['next-after-dispute',false]]);
+  assert.equal((await queue.pending()).length,0,'proven old exit unblocks attendance without replay');
   console.log('PASS offline check-in/checkout: dependent ACK, chronological sessions, blocked 409 cascade and manual retry');
 })().catch(err=>{console.error(err);process.exitCode=1;});
