@@ -213,7 +213,7 @@ export async function ensureLocalRandomSchedule(userId,open,windowMinutes=DEFAUL
       offset-=width;
     }
     const ts=Math.floor(at/1000);
-    items.push({ts,slot:new Date(at).toLocaleTimeString('en-GB',{timeZone:'Asia/Tehran',hour:'2-digit',minute:'2-digit'}),request_id:'local_'+Number(userId)+'_'+id+'_'+i+'_'+ts,window_minutes:window});
+    items.push({ts,slot:new Date(at).toLocaleTimeString('en-GB',{timeZone:'Asia/Tehran',hour:'2-digit',minute:'2-digit'}),request_id:'local_'+Number(userId)+'_'+id+'_'+ts,window_minutes:window});
   }
   const schedule={user_id:Number(userId),attendance_id:id,start:open.start,shift_end_ms:Math.max(...intervals.map(x=>x.end)),items,created_at:Date.now(),notification_channel_version:3};
   await installLocalAlerts(schedule);
