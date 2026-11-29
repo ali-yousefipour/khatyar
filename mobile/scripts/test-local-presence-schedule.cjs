@@ -5,6 +5,9 @@ const vm=require('node:vm');
 
 const source=fs.readFileSync(path.join(__dirname,'../src/presenceLocalSchedule.js'),'utf8')
   .replace(/^import .*;\s*$/gm,'').replace(/^export /gm,'');
+const jdateSource=fs.readFileSync(path.join(__dirname,'../src/jdate.js'),'utf8');
+const g2j=vm.runInNewContext(jdateSource.slice(jdateSource.indexOf('export function g2j('),jdateSource.indexOf('const FA'))
+  .replace('export function g2j','function g2j')+';g2j');
 const fixedNow=Date.parse('2026-11-29T04:30:00Z'); // 08:00 Tehran
 class TestDate extends Date {
   constructor(...args){super(...(args.length?args:[fixedNow]));}
@@ -32,7 +35,7 @@ function harness(segments){
   if(segments)store.set('cache:/my/shift-schedule?scope=current-month',
     JSON.stringify({data:{days:[{is_today:true,segments}]}}));
   const ctx={AsyncStorage,Notifications,ensurePresenceChannel:async()=>{},
-    PRESENCE_ALARM_CHANNEL:'presence',tehranGregorianParts,Date:TestDate,
+    PRESENCE_ALARM_CHANNEL:'presence',tehranGregorianParts,g2j,Date:TestDate,
     Math,Number,String,JSON,Array,Object,Promise,Intl};
   vm.createContext(ctx);
   vm.runInContext(source+'\nthis.presence={ensureLocalRandomSchedule,clearLocalRandomSchedule};',ctx);
