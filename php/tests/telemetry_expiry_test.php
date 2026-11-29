@@ -25,4 +25,13 @@ $p=Http::telemetryExpiry('/api/locations',['pings'=>[['captured_at'=>($now+10000
 must($p['invalid'],'future time rejected');
 $p=Http::telemetryExpiry('/api/locations',['pings'=>[['captured_at'=>date('c',$now-30*86400)]]],$now);
 must(!$p['invalid']&&$p['response']===null,'exact boundary retained');
+$freshUuid='q_'.base_convert((string)($recent*1000),10,36).'_abc';
+$body=['client_uuid'=>$freshUuid,'kind'=>'heartbeat'];
+must(Http::compactTelemetryExpiryAt('POST','/api/activity/telemetry',$body,$now)===$recent+31*86400,'shared kind namespace retains receipt 31 days');
+must(Http::compactTelemetryExpiryAt('POST','/api/activity/device-health',$body,$now)===$recent+8*86400,'health receipt eight days');
+must(Http::compactTelemetryExpiryAt('POST','/api/my/checkin',$body,$now)===null,'business not compacted');
+must(Http::compactTelemetryExpiryAt('PUT','/api/locations',$body,$now)===null,'method isolation');
+must(Http::compactTelemetryExpiryAt('POST','/api/locations',['client_uuid'=>'legacy-format'],$now)===null,'unknown UUID stays generic');
+$futureUuid='q_'.base_convert((string)(($now+3600)*1000),10,36).'_abc';
+must(Http::telemetryExpiry('/api/locations',['client_uuid'=>$futureUuid],$now)['invalid'],'future q identity rejected');
 echo "PASS routine expiry, replay identity, mixed batches, business isolation and timestamp validation\n";
