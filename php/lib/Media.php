@@ -582,7 +582,7 @@ final class LegacyImageMigration {
         $days=$policy===null?0:($settings[$policy]??($policy==='official_visit_retention_days'?($settings['form_attachment_retention_days']??0):0));
         $after=max(0,(int)($cursors[$section]??0));$batch=min(5,$limit);
         // Read only metadata first, never fetch a batch of large base64 blobs.
-        $where="$d IS NOT NULL AND $d<>'' AND ($p IS NULL OR $p='')";
+        $where="$d IS NOT NULL AND $d<>'' ";
         if($days>0)$where.=" AND $dt>=DATE_SUB(NOW(), INTERVAL ".(int)$days." DAY)";
         $rows=self::query($db,"SELECT id,OCTET_LENGTH($d) n FROM $tb WHERE id>? AND $where ORDER BY id LIMIT ".($batch+1),[$after])->fetchAll(PDO::FETCH_ASSOC);
         $stat['more']=count($rows)>$batch;
@@ -590,19 +590,25 @@ final class LegacyImageMigration {
           if(microtime(true)>$deadline||$limit<=0){$stat['more']=true;break;}
           $id=(int)$row['id'];$out['cursors'][$section]=$id;$limit--;
           if((int)$row['n']>18*1024*1024){$stat['skipped']++;continue;}
-          $value=self::query($db,"SELECT $d FROM $tb WHERE id=? AND $where",[$id])->fetchColumn();
+          $value=self::query($db,"SELECT $d AS source_data,$p AS source_path FROM $tb WHERE id=? AND $where",[$id])->fetch(PDO::FETCH_ASSOC);
+          $oldPath=$value['source_path']??null;$value=$value['source_data']??null;
           if(!is_string($value)||$value===''){$stat['skipped']++;continue;}
           $jpg=self::jpeg($value,$w,$h,$q,$bytes);
           if($jpg===null){$stat['failed']++;continue;}
+          if($oldPath!==null&&$oldPath!==''){
+            $base=realpath($root);$relative=(string)$oldPath;
+            $existing=$base&&str_starts_with($relative,'uploads/')?realpath($base.'/'.substr($relative,8)):false;
+            if(!$existing||!str_starts_with($existing,$base.DIRECTORY_SEPARATOR)||!is_file($existing)||filesize($existing)!==strlen($jpg)||!hash_equals(hash('sha256',$jpg),(string)hash_file('sha256',$existing))){$stat['skipped']++;continue;}
+          }
           $stat['eligible']++;$stat['source_bytes']+=strlen($value);$stat['jpeg_bytes']+=strlen($jpg);
           if(!$apply)continue;
           $hash=hash('sha256',$value);
-          $rel=self::persist($root,$folder,$jpg,$table.':'.$id.':'.$data.':'.$hash);
+          $rel=$oldPath!==null&&$oldPath!==''?$oldPath:self::persist($root,$folder,$jpg,$table.':'.$id.':'.$data.':'.$hash);
           if(!$rel){$stat['failed']++;continue;}
           // Exact source identity, current retention condition and empty path must still match.
-          $changed=self::query($db,"UPDATE $tb SET $p=?, $d=NULL WHERE id=? AND $where AND SHA2(BINARY $d,256)=?",[$rel,$id,$hash])->rowCount();
+          $changed=self::query($db,"UPDATE $tb SET $p=?, $d=NULL WHERE id=? AND $where AND SHA2(BINARY $d,256)=? AND $p <=> ?",[$rel,$id,$hash,$oldPath])->rowCount();
           if($changed!==1){$stat['skipped']++;continue;} // preserve file on ambiguous DB outcomes
-          $stat['migrated']++;$out['migrated']++;$out['source_bytes_cleared']+=strlen($value);$out['jpeg_bytes_written']+=strlen($jpg);
+          $stat['migrated']++;$out['migrated']++;$out['source_bytes_cleared']+=strlen($value);$out['jpeg_bytes_written']+=($oldPath===null||$oldPath==='')?strlen($jpg):0;
         }
         if(!$stat['more'])$out['cursors'][$section]='done';
         else $out['more']=true;
