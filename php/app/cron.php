@@ -84,6 +84,7 @@ if (!$isCli) {
 }
 
 $task = isset($GLOBALS['CRON_TASK']) ? $GLOBALS['CRON_TASK'] : ($isCli ? ($argv[1] ?? 'all') : ($_GET['task'] ?? 'all'));
+if(!$isCli&&$task==='database-log-retention'){http_response_code(404);exit;}
 $log = [];
 // توابع _cronlog_table()/_cronlog_record() اکنون در lib/routes.php تعریف شده‌اند
 // (چون پنل مدیریت هم برای نمایش وضعیت کرون‌ها به آن‌ها نیاز دارد و routes.php بالاتر require شده است)
