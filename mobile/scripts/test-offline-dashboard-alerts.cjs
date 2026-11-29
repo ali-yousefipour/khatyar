@@ -18,7 +18,7 @@ assert.doesNotMatch(startup,/await clearServerDataCache\(\)/);
 assert.doesNotMatch(startup,/getAppConfig\(true\)\.catch/);
 assert.match(auth,/await loadMobileBootstrap\(owner\.id\)/);
 assert.match(auth,/applyBootstrapConfig\(boot\.app_config\)/);
-assert.match(router,/\/api\/my\/mobile-bootstrap/);
+assert.match(read('php/app/index.php'),/\/api\/my\/mobile-bootstrap/);
 assert.match(startup,/const remain = Math\.max\(0, 1500/);
 assert.match(auth,/readVerifiedUser\(\)/);
 assert.match(auth,/saveVerifiedUser\(normalized\)/);
