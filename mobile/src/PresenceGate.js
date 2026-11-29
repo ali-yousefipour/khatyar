@@ -132,6 +132,7 @@ export default function PresenceGate({navigationRef}){
         const key=scopedKey('presence_random_done:'+requestId);
         const expiredKey=scopedKey('presence_random_expired:'+requestId);
         if(await AsyncStorage.getItem(key)||await AsyncStorage.getItem(expiredKey)||completedForUser(await localPresenceCompletions(userId),requestId))continue;
+        if(!alive||dueRef.current)return;
         const notifKey=scopedKey('presence_random_notified:'+requestId);
         if(!await AsyncStorage.getItem(notifKey)){
           await AsyncStorage.setItem(notifKey,'1');
@@ -149,6 +150,7 @@ export default function PresenceGate({navigationRef}){
      if(sm<0||now.minutes<sm||now.minutes>=sm+win)continue;
      const key=scopedKey(`presence_done:${now.day}:${sl}`),expiredKey=scopedKey(`presence_expired:${now.day}:${sl}`);
      if(await AsyncStorage.getItem(key)||await AsyncStorage.getItem(expiredKey))continue;
+     if(!alive||dueRef.current)return;
      const notifKey=scopedKey(`presence_notified:${now.day}:${sl}`);
      if(!await AsyncStorage.getItem(notifKey)){
       await AsyncStorage.setItem(notifKey,'1');
