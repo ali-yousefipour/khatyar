@@ -271,3 +271,179 @@ class Media {
     exit;
   }
 }
+
+
+// Retention v2: bounded selection, durable delete queue, and conservative path validation.
+// No retention DDL is executed during ordinary API requests.
+final class MediaRetention {
+  private const QUEUE='media_retention_delete_queue';
+  public static function inspect(string $root, string $path, ?int $cut=null): array {
+    // Only generated names in managed folders, not arbitrary uploads, avatars or application files.
+    if (!preg_match('~^uploads/(reports|report_thumbs|thumbs|notices|messages|checklists|forms|form_attachments|visits|presence|covert|selfies|salary_slips|company_requests)/[0-9]{4}/(?:0[1-9]|1[0-2])/(?:[a-f0-9]{24}(?:_thumb)?|req_[0-9]+_[a-zA-Z0-9_-]+_[a-f0-9]{12}_(?:original|processed|thumb))\.(?:jpg|jpeg|png|webp|gif|pdf|bin)$~D',$path)) return ['state'=>'unsafe'];
+    $base=realpath($root);
+    if ($base===false||!is_dir($base)) return ['state'=>'unsafe'];
+    $f=$base;
+    foreach(explode('/',substr($path,8)) as $part){
+      $f.='/'.$part;
+      if(is_link($f))return ['state'=>'unsafe'];
+    }
+    clearstatcache(true,$f);
+    if(!file_exists($f))return ['state'=>'missing','full'=>$f];
+    $real=realpath($f);
+    if($real===false||!str_starts_with($real,$base.'/')||!is_file($real))return ['state'=>'unsafe'];
+    $mtime=@filemtime($real);$bytes=@filesize($real);
+    if($mtime===false||$bytes===false)return ['state'=>'unsafe'];
+    if($cut!==null&&$mtime>=$cut)return ['state'=>'recent'];
+    return ['state'=>'file','full'=>$real,'mtime'=>$mtime,'bytes'=>$bytes];
+  }
+
+  private static function rows(PDO $db,string $sql,array $args=[]): array {
+    $s=$db->prepare($sql);$s->execute($args);return $s->fetchAll(PDO::FETCH_ASSOC);
+  }
+  private static function exec(PDO $db,string $sql,array $args=[]): int {
+    $s=$db->prepare($sql);$s->execute($args);return $s->rowCount();
+  }
+  private static function qi(string $s): string {
+    if(!preg_match('/^[a-zA-Z0-9_]+$/D',$s))throw new RuntimeException('invalid_identifier');
+    return chr(96).$s.chr(96);
+  }
+  private static function schema(PDO $db): array {
+    $out=[];
+    foreach(self::rows($db,"SELECT TABLE_NAME,COLUMN_NAME,DATA_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()") as $r){
+      if(preg_match('/^[a-zA-Z0-9_]+$/D',$r['TABLE_NAME'])&&preg_match('/^[a-zA-Z0-9_]+$/D',$r['COLUMN_NAME']))$out[$r['TABLE_NAME']][$r['COLUMN_NAME']]=$r['DATA_TYPE'];
+    }
+    return $out;
+  }
+
+  // One read per table for the bounded candidate set. No file content or base64 is fetched.
+  // Exact paths in any conventional path/URL column protect a shared file.
+  private static function referenced(PDO $db,array $schema,array $paths,float $deadline): array {
+    $refs=[];$lookup=[];
+    foreach($paths as $p){$lookup[$p]=true;$lookup['/'.$p]=true;}
+    if(!$lookup)return [];
+    foreach($schema as $table=>$cols){
+      if(in_array($table,[self::QUEUE,'media_retention_cursor'],true))continue;
+      if(microtime(true)>$deadline)throw new RuntimeException('reference_scan_budget');
+      $fields=[];
+      foreach($cols as $c=>$type)if(in_array($type,['varchar','char','text','mediumtext','longtext','tinytext'],true)&&preg_match('/(?:^path$|_path$|^file_url$|^image_url$|^photo_url$|^attachment_url$)/iD',$c))$fields[]=$c;
+      if(!$fields)continue;
+      $quoted=array_map([self::class,'qi'],$fields);
+      foreach(array_chunk(array_keys($lookup),250) as $chunk){
+        $in=implode(',',array_fill(0,count($chunk),'?'));
+        $where=[];$args=[];
+        foreach($quoted as $col){$where[]="$col IN ($in)";array_push($args,...$chunk);}
+        foreach(self::rows($db,'SELECT '.implode(',',$quoted).' FROM '.self::qi($table).' WHERE '.implode(' OR ',$where),$args) as $r)
+          foreach($r as $v)if(is_string($v)&&isset($lookup[$v]))$refs[ltrim($v,'/')]=true;
+      }
+    }
+    return $refs;
+  }
+
+  public static function run(PDO $db,string $root,bool $dryRun=false,int $limit=100,?string $only=null): array {
+    $limit=max(1,min(250,$limit));$deadline=microtime(true)+16;
+    $out=['ok'=>false,'dry_run'=>$dryRun,'deleted_files'=>0,'deleted_bytes'=>0,'cleared_rows'=>0,'errors'=>[],'sections'=>[],'pending_queue'=>null,'deferred_shared'=>0,'deferred_files'=>0,'bounded'=>true];
+    $lock=false;
+    try{
+      if(realpath($root)===false||!is_dir($root))throw new RuntimeException('media_root_missing');
+      $lock=(int)(self::rows($db,"SELECT GET_LOCK('khatyar.retention.v2',0) AS acquired")[0]['acquired']??0)===1;
+      if(!$lock){$out['errors'][]='cleanup_already_running';return $out;}
+      $schema=self::schema($db);
+      $settings=[];
+      foreach(self::rows($db,"SELECT `key`,value FROM app_settings WHERE `key` IN ('attachment_retention_days','form_attachment_retention_days','official_visit_retention_days','presence_retention_days','covert_selfie_retention_days','salary_slip_retention_days','company_request_retention_days')") as $r){
+        $v=json_decode($r['value'],true);if(is_numeric($v))$settings[$r['key']]=max(0,(int)$v);
+      }
+      $att=$settings['attachment_retention_days']??0;$form=$settings['form_attachment_retention_days']??0;$pres=$settings['presence_retention_days']??0;
+      $cfg=[
+        'reports'=>[$att,'created_at',['attachment_path'],['attachment_data'],'clear'],
+        'report_attachments'=>[$att,'created_at',['file_path','thumbnail_path'],[],'delete'],
+        'notices'=>[$att,'created_at',['attachment_path'],['attachment_data'],'clear'],
+        'messages'=>[$att,'created_at',['attachment_path'],['attachment_data'],'clear'],
+        'checklist_submissions'=>[$form,'created_at',['photo_path'],['photo_data'],'clear'],
+        'official_visits'=>[$settings['official_visit_retention_days']??$form,'created_at',['photo_path'],['photo_data'],'tombstone'],
+        'form_submissions'=>[$form,'created_at',['attachment_path'],['attachment_data'],'clear'],
+        'presence_checks'=>[$pres,'captured_at',['selfie_path','vehicles_photo_path'],['selfie','vehicles_photo'],'clear'],
+        'covert_selfies'=>[($settings['covert_selfie_retention_days']??0)>0?$settings['covert_selfie_retention_days']:$pres,'created_at',['photo_path'],['photo_data'],'delete'],
+        'user_salary_slips'=>[$settings['salary_slip_retention_days']??0,'created_at',['file_path'],[],'delete'],
+        'company_request_files'=>[$settings['company_request_retention_days']??0,'created_at',['file_path','original_path','processed_path','thumbnail_path'],[],'delete'],
+      ];
+      if(!$dryRun){
+        $db->exec("CREATE TABLE IF NOT EXISTS media_retention_delete_queue (path_hash CHAR(64) NOT NULL PRIMARY KEY, relative_path VARCHAR(512) NOT NULL, expected_mtime BIGINT NULL, expected_bytes BIGINT NULL, next_attempt_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX idx_retention_due(next_attempt_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $db->exec("CREATE TABLE IF NOT EXISTS media_retention_cursor (section_name VARCHAR(64) NOT NULL PRIMARY KEY, last_id BIGINT NOT NULL DEFAULT 0) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+      }
+      foreach($cfg as $table=>[$days,$date,$paths,$data,$mode]){
+        if($only!==null&&$only!==$table)continue;
+        $section=['days'=>$days,'candidates'=>0,'rows'=>0,'files'=>0,'candidate_bytes'=>0,'deferred'=>0];
+        $out['sections'][$table]=$section;
+        if($days<=0){$out['sections'][$table]['disabled']=true;continue;}
+        if(microtime(true)>$deadline-4){$out['sections'][$table]['time_budget']=true;continue;}
+        $company=$table==='company_request_files';
+        if(!isset($schema[$table]['id'])||(!$company&&!isset($schema[$table][$date]))||($company&&(!isset($schema['company_requests']['created_at'])||!isset($schema[$table]['request_id'])))){
+          $out['sections'][$table]['schema_unavailable']=true;continue;
+        }
+        $paths=array_values(array_filter($paths,fn($c)=>isset($schema[$table][$c])));
+        $data=array_values(array_filter($data,fn($c)=>isset($schema[$table][$c])));
+        if(!$paths&&!$data){$out['sections'][$table]['no_media_columns']=true;continue;}
+        $terms=[];foreach(array_merge($paths,$data) as $c){$q=self::qi($c);$terms[]="(f.$q IS NOT NULL AND f.$q<>''".($mode==='tombstone'&&$c==='photo_path'?" AND f.$q<>'expired:retention'":'').")";}
+        $fields=['f.id'];foreach($paths as $p)$fields[]='f.'.self::qi($p);
+        $from=self::qi($table).' f'.($company?' JOIN company_requests r ON r.id=f.request_id':'');
+        $dateExpr=$company?'r.created_at':'f.'.self::qi($date);
+        $cursor=$dryRun?0:(int)(self::rows($db,"SELECT last_id FROM media_retention_cursor WHERE section_name=?",[$table])[0]['last_id']??0);
+        $sql='SELECT '.implode(',',$fields). " FROM $from WHERE f.id > ".$cursor." AND $dateExpr < DATE_SUB(NOW(),INTERVAL ".(int)$days." DAY) AND (".implode(' OR ',$terms).') ORDER BY f.id LIMIT '.$limit;
+        if(!$dryRun)$db->beginTransaction();
+        try{
+          $rows=self::rows($db,$sql.($dryRun?'':' FOR UPDATE'));
+          $section['candidates']=count($rows);$cut=time()-$days*86400;$last=$cursor;
+          foreach($rows as $r){
+            if(microtime(true)>$deadline-3){$section['time_budget']=true;break;}
+            $last=(int)$r['id'];$found=[];$valid=true;
+            foreach($paths as $col){
+              $v=(string)($r[$col]??'');if($v===''||$v==='expired:retention')continue;
+              $path=ltrim($v,'/');$info=self::inspect($root,$path,$cut);
+              if(!in_array($info['state'],['file','missing'],true)){$valid=false;break;}
+              $found[$path]=$info;
+            }
+            if(!$valid){$section['deferred']++;continue;}
+            foreach($found as $path=>$info){
+              if($info['state']==='file'){$section['files']++;$section['candidate_bytes']+=$info['bytes'];}
+              if(!$dryRun)self::exec($db,"INSERT IGNORE INTO media_retention_delete_queue(path_hash,relative_path,expected_mtime,expected_bytes) VALUES(?,?,?,?)",[hash('sha256',$path),$path,$info['mtime']??null,$info['bytes']??null]);
+            }
+            if($dryRun){$section['rows']++;continue;}
+            if($mode==='delete')$changed=self::exec($db,'DELETE FROM '.self::qi($table).' WHERE id=?',[$r['id']]);
+            else{
+              $sets=[];foreach(array_merge($paths,$data) as $c)$sets[]=self::qi($c).($mode==='tombstone'&&$c==='photo_path'?"='expired:retention'":'=NULL');
+              $changed=self::exec($db,'UPDATE '.self::qi($table).' SET '.implode(',',$sets).' WHERE id=?',[$r['id']]);
+            }
+            $section['rows']+=$changed;
+          }
+          if(!$dryRun){
+            self::exec($db,"INSERT INTO media_retention_cursor(section_name,last_id) VALUES(?,?) ON DUPLICATE KEY UPDATE last_id=VALUES(last_id)",[$table,$rows?$last:0]);
+            $db->commit();$out['cleared_rows']+=$section['rows'];
+          }
+        }catch(Throwable $e){if(!$dryRun&&$db->inTransaction())$db->rollBack();$section['rows']=0;$out['errors'][]=$table.':'.get_class($e);}
+        $out['sections'][$table]=$section;
+      }
+      if(!$dryRun&&microtime(true)<$deadline-2){
+        $queue=self::rows($db,"SELECT path_hash,relative_path,expected_mtime,expected_bytes FROM media_retention_delete_queue WHERE next_attempt_at<=NOW() ORDER BY next_attempt_at,path_hash LIMIT ".min(250,$limit*2));
+        $refs=self::referenced($db,$schema,array_column($queue,'relative_path'),$deadline-1);
+        foreach($queue as $row){
+          if(microtime(true)>$deadline)break;
+          $p=$row['relative_path'];$h=$row['path_hash'];
+          if(isset($refs[$p])){$out['deferred_shared']++;self::exec($db,"UPDATE media_retention_delete_queue SET next_attempt_at=DATE_ADD(NOW(),INTERVAL 1 DAY) WHERE path_hash=?",[$h]);continue;}
+          $info=self::inspect($root,$p);
+          if($info['state']==='missing'){self::exec($db,"DELETE FROM media_retention_delete_queue WHERE path_hash=?",[$h]);continue;}
+          if($info['state']!=='file'||$row['expected_mtime']===null||(int)$row['expected_mtime']!==$info['mtime']||(int)$row['expected_bytes']!==$info['bytes']||!@unlink($info['full'])){
+            $out['deferred_files']++;self::exec($db,"UPDATE media_retention_delete_queue SET next_attempt_at=DATE_ADD(NOW(),INTERVAL 1 DAY) WHERE path_hash=?",[$h]);continue;
+          }
+          clearstatcache(true,$info['full']);
+          if(file_exists($info['full'])){$out['deferred_files']++;continue;}
+          $out['deleted_files']++;$out['deleted_bytes']+=$info['bytes'];
+          self::exec($db,"DELETE FROM media_retention_delete_queue WHERE path_hash=?",[$h]);
+        }
+      }
+      if(!$dryRun)$out['pending_queue']=(int)(self::rows($db,"SELECT COUNT(*) n FROM media_retention_delete_queue")[0]['n']??0);
+      $out['ok']=!$out['errors'];
+    }catch(Throwable $e){if($db->inTransaction())$db->rollBack();$out['errors'][]=in_array($e->getMessage(),['media_root_missing','reference_scan_budget','invalid_identifier'],true)?$e->getMessage():get_class($e);}
+    finally{if($lock){try{self::rows($db,"SELECT RELEASE_LOCK('khatyar.retention.v2')");}catch(Throwable $ignored){}}}
+    return $out;
+  }
+}
