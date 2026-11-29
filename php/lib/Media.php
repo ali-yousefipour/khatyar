@@ -594,7 +594,7 @@ final class LegacyImageMigration {
       if(strncasecmp($node,'data:',5)===0){
         if(!preg_match('~^data:image/[a-z0-9.+-]+;base64,~i',$node,$m))return;
         $uri=true;$body=substr($node,strlen($m[0]));
-      }elseif(!in_array(Media::extFromBytes($node),['jpg','png','webp','gif'],true)&&preg_match('~^[A-Za-z0-9+/=\\r\\n]+$~D',$node)){
+      }elseif(preg_match('~^[A-Za-z0-9+/=\\r\\n]+$~D',$node)){
         $body=$node;
       }
       if($body!==null){$raw=base64_decode($body,true);if($raw===false){if($uri)$stats['unverified']++;return;}}
