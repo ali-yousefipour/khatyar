@@ -136,9 +136,12 @@ function isTemporaryDeliveryFailure(error){
 function orderedReplayItems(queue){
   const priority=item=>{
     const path=String(item?.path||'');
-    if(path==='/my/checkin'||path==='/my/checkout')return 0;
-    if(path==='/my/presence-check')return 1;
-    return 2;
+    // Check-in receipts must be acknowledged before any dependent checkout,
+    // even after a legacy queue was reordered or migrated.
+    if(path==='/my/checkin')return 0;
+    if(path==='/my/checkout')return 1;
+    if(path==='/my/presence-check')return 2;
+    return 3;
   };
   return queue.map((item,index)=>({item,index}))
     .sort((a,b)=>priority(a.item)-priority(b.item)||a.index-b.index)
