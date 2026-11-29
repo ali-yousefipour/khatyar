@@ -167,6 +167,70 @@ class Http {
     }
   }
 
+
+  // Only these exact, non-business telemetry endpoints have a finite replay
+  // horizon. The mobile q_<base36 millisecond timestamp>_<suffix> identity
+  // survives offline retry; expiration must be checked BEFORE reserving it.
+  public static function telemetryTimestamp($value): ?int {
+    if(is_int($value)||is_float($value)||(is_string($value)&&preg_match('/^[0-9]{9,16}$/D',$value))){
+      $n=(float)$value;
+      if(!is_finite($n)||$n<=0)return null;
+      return (int)($n>=100000000000?$n/1000:$n);
+    }
+    if(!is_string($value)||!preg_match('/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:?\d{2})?$/D',$value))return null;
+    $parsed=date_parse($value);
+    if($parsed['error_count']||$parsed['warning_count'])return null;
+    $ts=strtotime($value);
+    return $ts===false?null:$ts;
+  }
+  public static function telemetryExpiry(string $path,$body,?int $now=null): array {
+    $out=['body'=>$body,'response'=>null,'invalid'=>false];
+    $paths=['/api/locations','/api/activity/telemetry','/api/activity/vpn-status','/api/activity/device-health'];
+    if(!in_array($path,$paths,true)||!is_array($body))return $out;
+    $now=$now??time();
+    $days=($path==='/api/activity/device-health'||($path==='/api/activity/telemetry'&&($body['kind']??null)==='heartbeat'))?7:30;
+    $cutoff=$now-$days*86400;
+    $ack=['ok'=>true,'expired'=>true];
+    if($path==='/api/locations')$ack['saved']=0;
+    // Expired request IDs never re-enter the generic reservation table.
+    // Do not infer an age from other UUID formats or business paths.
+    $uuid=$body['client_uuid']??null;
+    if(is_string($uuid)&&preg_match('/^q_([0-9a-z]{7,11})_[0-9a-z]{1,16}$/D',$uuid,$m)){
+      $ms=(float)base_convert($m[1],36,10);
+      if($ms>0&&$ms<$cutoff*1000){$out['response']=$ack;return $out;}
+    }
+    foreach(['client_time','client_timestamp_ms'] as $field){
+      if(!array_key_exists($field,$body)||$body[$field]===null||$body[$field]==='')continue;
+      $ts=self::telemetryTimestamp($body[$field]);
+      if($ts===null||$ts>$now+600){$out['invalid']=true;return $out;}
+      if($ts<$cutoff){$out['response']=$ack;return $out;}
+    }
+    if($path==='/api/locations'){
+      if(!isset($body['pings'])||!is_array($body['pings']))return $out;
+      $fresh=[];
+      foreach($body['pings'] as $point){
+        if(!is_array($point)||!array_key_exists('captured_at',$point)){
+          $out['invalid']=true;return $out;
+        }
+        $ts=self::telemetryTimestamp($point['captured_at']);
+        if($ts===null||$ts>$now+600){$out['invalid']=true;return $out;}
+        if($ts>=$cutoff)$fresh[]=$point;
+      }
+      if($body['pings']&&!$fresh){$out['response']=$ack;return $out;}
+      // The router fingerprints the ORIGINAL request, then gives the
+      // handler only the retained points. A retry has the same fingerprint.
+      $out['body']['pings']=$fresh;
+      return $out;
+    }
+    $field=['/api/activity/telemetry'=>'at','/api/activity/vpn-status'=>'checked_at','/api/activity/device-health'=>'captured_at'][$path];
+    if(isset($body[$field])&&$body[$field]!==''){
+      $ts=self::telemetryTimestamp($body[$field]);
+      if($ts===null||$ts>$now+600){$out['invalid']=true;return $out;}
+      if($ts<$cutoff)$out['response']=$ack;
+    }
+    return $out;
+  }
+
   public static function reserveClientRequest($body, ?array $actor=null) { self::beginClientRequest($body,$actor); }
 
   public static function body(bool $reserve = true) {
