@@ -23,6 +23,6 @@ export async function prepareJpegUpload(uri,mime,name,options={}){
   const dimensions=await new Promise(resolve=>Image.getSize(uri,(w,h)=>resolve({w,h}),()=>resolve(null)));
   const resize=dimensions?.w>width?[{resize:{width}}]:[];
   const prepared=await ImageManipulator.manipulateAsync(uri,resize,{compress:quality,format:ImageManipulator.SaveFormat.JPEG});
-  const base=String(name||'image').replace(/\\.[^.]+$/,'').replace(/[^a-zA-Z0-9_-]/g,'_');
+  const base=String(name||'image').replace(/\.[^.]+$/,'').replace(/[^a-zA-Z0-9_-]/g,'_');
   return {uri:prepared.uri,mime:'image/jpeg',name:base+'.jpg'};
 }
