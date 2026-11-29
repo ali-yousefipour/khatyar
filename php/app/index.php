@@ -568,7 +568,7 @@ foreach ($routes as $r) {
   // Audit authenticated mutations across both web and Android. Never store request
   // bodies, query strings, tokens or user-agent strings in the audit trail.
   if ($user && empty($user['sc_only']) && in_array($method, ['POST','PUT','PATCH','DELETE'], true)
-      && !preg_match('~^/api/(?:admin/logs|session/renew|location|gps|heartbeat|radio|push|notifications/(?:poll|heartbeat))~', $path)) {
+      && !preg_match('~^/api/(?:admin/logs|session/renew|location|gps|heartbeat|radio|push|notifications/(?:poll|heartbeat)|activity/(?:device-health|telemetry))~', $path)) {
     $auditUserId=(int)$user['id'];
     $auditRoute=(string)$r['p'];
     $auditMethod=$method;
