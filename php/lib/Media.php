@@ -505,8 +505,22 @@ final class LegacyImageMigration {
     if(!is_string($raw)||strlen($raw)>Media::MAX_IMAGE_BYTES)return null;
     $dim=@getimagesizefromstring($raw);
     if(!$dim||!in_array($dim[2],[IMAGETYPE_JPEG,IMAGETYPE_PNG,IMAGETYPE_WEBP,IMAGETYPE_GIF],true)||$dim[0]<1||$dim[1]<1||$dim[0]*$dim[1]>16000000)return null;
-    // Animated formats are not a safe lossy migration target.
+    // Preserve animated or transparency-bearing formats for explicit policy review.
     if($dim[2]===IMAGETYPE_GIF)return null;
+    if($dim[2]===IMAGETYPE_WEBP&&substr($raw,12,4)==='VP8X'&&isset($raw[20])&&(ord($raw[20])&0x12))return null;
+    if($dim[2]===IMAGETYPE_PNG){
+      $color=isset($raw[25])?ord($raw[25]):-1;
+      if(in_array($color,[4,6],true))return null;
+      // Inspect PNG chunks, not arbitrary compressed bytes.
+      for($pos=8,$len=strlen($raw);$pos+12<=$len;){
+        $n=unpack('N',substr($raw,$pos,4))[1];
+        if($n>$len-$pos-12)return null;
+        $kind=substr($raw,$pos+4,4);
+        if($kind==='tRNS'||$kind==='acTL')return null;
+        if($kind==='IEND')break;
+        $pos+=12+$n;
+      }
+    }
     $src=@imagecreatefromstring($raw);
     if(!$src)return null;
     try{
@@ -554,6 +568,20 @@ final class LegacyImageMigration {
       @chmod($full,0644);
       return $verify($full)?'uploads/'.implode('/',$parts).'/'.$name:null;
     }finally{if(is_file($tmp))@unlink($tmp);}
+  }
+  // Reject symlinks (including parent directories), traversal and non-managed extensions.
+  public static function existingFile(string $root,string $relative): ?string {
+    if(!preg_match('~^uploads/(?:reports|notices|messages|checklists|visits|covert|users|presence)/[a-zA-Z0-9_/-]+\\.(?:jpg|jpeg)$~D',$relative))return null;
+    $base=realpath($root);
+    if(!$base||!is_dir($base)||is_link($root))return null;
+    $file=$base;
+    foreach(explode('/',substr($relative,8)) as $part){
+      if($part===''||$part==='.'||$part==='..')return null;
+      $file.='/'.$part;
+      if(is_link($file))return null;
+    }
+    clearstatcache(true,$file);
+    return is_file($file)&&realpath($file)===$file?$file:null;
   }
   /** Read-only bounded inventory; never returns image payloads. */
   public static function inventory(PDO $db,int $offset=0,int $limit=5): array {
@@ -609,15 +637,15 @@ final class LegacyImageMigration {
           if(microtime(true)>$deadline||$limit<=0){$stat['more']=true;break;}
           $id=(int)$row['id'];$out['cursors'][$section]=$id;$limit--;
           if((int)$row['n']>18*1024*1024){$stat['skipped']++;continue;}
-          $value=self::query($db,"SELECT $d AS source_data,$p AS source_path FROM $tb WHERE id=? AND $where",[$id])->fetch(PDO::FETCH_ASSOC);
+          // Recheck the size in SQL: a concurrent writer may have enlarged this row.
+          $value=self::query($db,"SELECT $d AS source_data,$p AS source_path FROM $tb WHERE id=? AND $where AND OCTET_LENGTH($d)<=18874368",[$id])->fetch(PDO::FETCH_ASSOC);
           $oldPath=$value['source_path']??null;$value=$value['source_data']??null;
           if(!is_string($value)||$value===''){$stat['skipped']++;continue;}
           $jpg=self::jpeg($value,$w,$h,$q,$bytes);
           if($jpg===null){$stat['failed']++;continue;}
           if($oldPath!==null&&$oldPath!==''){
-            $base=realpath($root);$relative=(string)$oldPath;
-            $existing=$base&&str_starts_with($relative,'uploads/')?realpath($base.'/'.substr($relative,8)):false;
-            if(!$existing||!str_starts_with($existing,$base.DIRECTORY_SEPARATOR)||!is_file($existing)||filesize($existing)!==strlen($jpg)||!hash_equals(hash('sha256',$jpg),(string)hash_file('sha256',$existing))){$stat['skipped']++;continue;}
+            $existing=self::existingFile($root,(string)$oldPath);
+            if(!$existing||filesize($existing)!==strlen($jpg)||!hash_equals(hash('sha256',$jpg),(string)hash_file('sha256',$existing))){$stat['skipped']++;continue;}
           }
           $stat['eligible']++;$stat['source_bytes']+=strlen($value);$stat['jpeg_bytes']+=strlen($jpg);
           if(!$apply)continue;
