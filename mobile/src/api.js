@@ -50,6 +50,21 @@ export async function setTokens(access,refresh,expectedEpoch=userCacheEpoch){
 }
 export async function loadTokens(){accessToken=await SecureStore.getItemAsync('access');return accessToken}
 export async function clearTokens(){revocationReported=false;accessToken=null;const clearingCache=clearUserScopedApiCache();const task=tokenWrites.catch(()=>{}).then(async()=>{await SecureStore.deleteItemAsync('access');await SecureStore.deleteItemAsync('refresh');});tokenWrites=task;await Promise.all([task,clearingCache]);}
+// Server-wide capacity backpressure for this API origin. Do not let independent
+// monitors, queue workers and screen reads immediately retry an overloaded host.
+let capacityPauseUntil=0,capacityPauseStatus=503;
+function observeCapacity(response,now=Date.now()){
+  if(response.status!==429&&response.status!==503)return;
+  const advertised=retryAfterMilliseconds(response,now);
+  // 503 from the shared host may lack Retry-After (proxy HTML).
+  const pause=Math.max(advertised,response.status===503?3000:1000);
+  const until=now+pause+Math.floor(Math.random()*1000);
+  if(until>capacityPauseUntil){capacityPauseUntil=until;capacityPauseStatus=response.status;}
+}
+function capacityError(now=Date.now()){
+  const remaining=capacityPauseUntil-now;
+  return remaining>0?Object.assign(new Error('سرور موقتاً در دسترس نیست؛ درخواست با فاصله مجدداً ارسال می‌شود.'),{status:capacityPauseStatus,retryAfterMs:remaining,capacityPaused:true}):null;
+}
 async function fetchTimeout(url,opts={},ms=25000){
   const ctrl=new AbortController(),epoch=userCacheEpoch;
   const gate=fetchTimeout._gate||(fetchTimeout._gate={active:0,normal:0,queue:[]});
@@ -93,12 +108,17 @@ async function fetchTimeout(url,opts={},ms=25000){
     return await Promise.race([(async()=>{
       release=await admit();
       if(ctrl.signal.aborted||epoch!==userCacheEpoch){release();throw new Error('نشست تغییر کرده است');}
+      const paused=capacityError();
+      if(paused)throw paused;
       const response=await fetch(url,{...opts,signal:ctrl.signal});
+      // Observe capacity even if the error body is malformed or stalls.
+      observeCapacity(response);
       const body=await response.text();
       return {ok:response.ok,status:response.status,headers:response.headers,
         text:async()=>body,json:async()=>JSON.parse(body)};
     })(),deadline]);
   }catch(e){
+    if(e?.capacityPaused)throw e;
     if(ctrl.signal.aborted||e?.name==='AbortError')throw new Error('ارتباط با سرور برقرار نشد (زمان انتظار به پایان رسید).');
     throw new Error('اتصال به سرور ممکن نشد.');
   }finally{clearTimeout(id);if(release)release();}
@@ -429,7 +449,7 @@ async function requestImpl(path,{method='GET',body,auth=true,retry=true,noStore=
     if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
     if(readEpoch===userCacheEpoch&&(!responseReceived||responseStatus>=200&&responseStatus<300))latestApiObservation={ok:false,latency_ms:Date.now()-startedMs,status:Number(e?.status)||responseStatus||0,observed_at:Date.now()};
     if(responseReceived&&responseStatus>=200&&responseStatus<300&&Number(e?.status)===502)responseStatus=502;
-    if(queueable&&!forceNetwork&&['/locations','/activity/telemetry','/activity/vpn-status','/activity/device-health'].includes(path)&&(!responseReceived||responseStatus===408||responseStatus===429||responseStatus>=500))return await queueWrite(path,sendBody,upper,e);
+    if(queueable&&!forceNetwork&&['/locations','/activity/telemetry','/activity/vpn-status','/activity/device-health'].includes(path)&&(!responseReceived||responseStatus===408||responseStatus===429||responseStatus===409&&Number(e?.retryAfterMs||0)>0||responseStatus>=500))return await queueWrite(path,sendBody,upper,e);
     if(isTransientPresenceDeliveryFailure(path,upper,queueable,forceNetwork,responseStatus,responseReceived,e)){
       // enqueue() writes image data URIs as app-owned files. Only acknowledge
       // queued=true after that durable write succeeds.
@@ -575,6 +595,9 @@ async function sendPersistedQueueItem(item,forceNetwork=true) {
     delete body.photo_mime;
   }
   const result=await request(item.path,{method:item.method||'POST',body,queueIfOffline:false,noStore:true,forceNetwork});
+  // A malformed or unrelated 2xx response must not discard telemetry either.
+  if(['/locations','/activity/telemetry','/activity/vpn-status','/activity/device-health'].includes(item.path)&&result?.ok!==true)
+    throw Object.assign(new Error('رسید معتبر پایش از سرور دریافت نشد؛ درخواست در صف حفظ شد.'),{status:502});
   // A completed HTTP request is not by itself a durable attendance ACK.
   // Never discard a queued operation without the corresponding server result.
   if(item.path==='/my/checkin' && !(result?.ok===true && Number(result?.id)>0))
