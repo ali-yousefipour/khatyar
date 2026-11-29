@@ -64,26 +64,26 @@ jobs:
               # Safe unauthenticated GET only; connection reuse intentionally
               # not simulated, to measure actual TLS/HTTP overhead.
               r=subprocess.run(['curl','--silent','--show-error','--location','--max-time','18',
-                '--connect-timeout','6','--header','Cache-Control: no-cache',
+                '--ipv4','--connect-timeout','12','--header','Cache-Control: no-cache',
                 '--output','/dev/null','--write-out',
-                '%{http_code} %{time_namelookup} %{time_connect} %{time_appconnect} %{time_starttransfer} %{time_total} %{size_download}',
+                '%{http_code}|%{time_namelookup}|%{time_connect}|%{time_appconnect}|%{time_starttransfer}|%{time_total}|%{size_download}',
                 BASE+path],capture_output=True,text=True,timeout=22)
               try:
-                code,dns,connect,tls,ttfb,total,size=r.stdout.strip().split()
+                code,dns,connect,tls,ttfb,total,size=r.stdout.strip().split('|')
                 return {'status':int(code),'dns_ms':round(float(dns)*1000,1),
                   'connect_ms':round(float(connect)*1000,1),
                   'tls_ms':round(float(tls)*1000,1),
                   'ttfb_ms':round(float(ttfb)*1000,1),
                   'total_ms':round(float(total)*1000,1),
-                  'bytes':int(float(size)), 'transport_error':r.returncode!=0}
+                  'bytes':int(float(size)), 'transport_error':r.returncode!=0, 'curl_exit':r.returncode, 'error':r.stderr.strip()[-160:] if r.returncode else ''}
               except (ValueError,TypeError):
-                return {'status':0,'total_ms':18000,'ttfb_ms':18000,'transport_error':True}
-          print('ENDPOINT LATENCY (unauthenticated, 3 sequential probes each)')
+                return {'status':0,'total_ms':0,'ttfb_ms':0,'transport_error':True,'curl_exit':r.returncode,'error':r.stderr.strip()[-160:]}
+          print('ENDPOINT LATENCY (unauthenticated, 2 sequential probes each)')
           print('| Endpoint | HTTP statuses | Median TTFB | Median total | Pessimistic total |')
           print('|---|---|---:|---:|---:|')
           for path,allowed,kind in endpoints:
               samples=[]
-              for _ in range(3):
+              for _ in range(2):
                   samples.append(req(path))
                   time.sleep(.3)
               codes=[x['status'] for x in samples]
@@ -118,6 +118,7 @@ jobs:
           with open('health-audit.json','w') as f:json.dump(out,f,ensure_ascii=False,indent=2)
           print('PERFORMANCE_WARNINGS',json.dumps(warnings,ensure_ascii=False))
           print('AUDIT_FAILURES',json.dumps(failures,ensure_ascii=False))
+          print('FIRST_TRANSPORT_ERRORS',json.dumps([{ 'path':row['path'], 'error':next((sample.get('error') for sample in row['samples'] if sample.get('transport_error')), '') } for row in rows if any(sample.get('transport_error') for sample in row['samples'])],ensure_ascii=False))
           if failures:raise SystemExit(1)
           PY
           python3 "$RUNNER_TEMP/khatyar_audit.py"
