@@ -95,7 +95,7 @@ export async function enqueue(item={}) {
       throw error;
     }
     const record={...stored,client_uuid:clientUuid,owner_user_id:owner?.id||null,
-      type:item.type||item.path||'unknown',queued_at:Number(item.queued_at||Date.now()),attempts:Number(item.attempts||0)};
+      type:item.type||item.path||'unknown',queued_at:Number(item.queued_at||Date.now()),attempts:Number(item.attempts||0),delivery_status:'pending'};
     try{await AsyncStorage.setItem(KEY,JSON.stringify([...queue,record]));}
     catch(error){await deleteQueuedPhoto(stored);throw new Error('فضای ذخیره‌سازی صف آفلاین کافی نیست. ثبت انجام نشد.');}
     return clientUuid;
@@ -116,6 +116,13 @@ async function updateItem(item,patch){return withStorageLock(async()=>{const que
 export async function hasPendingPath(path){const queue=await pending();return queue.some(item=>String(item?.path||'')===String(path||''));}
 // Stop a batch after a transport/server outage: otherwise every queued item
 // immediately repeats the same failing request and amplifies the incident.
+function deliveryStatus(error) {
+  const status=Number(error?.status||0);
+  if(status===409)return 'needs_reconciliation';
+  if(status===401||status===403)return 'needs_authorization';
+  if(status===400||status===404||status===422)return 'rejected';
+  return 'retryable';
+}
 function isTemporaryDeliveryFailure(error){
   const status=Number(error?.status||0);
   if(status===408||status===429||status>=500&&status<=599||status===401)return true;
@@ -127,7 +134,16 @@ export async function flush(send,{force=false}={}){if(flushPromise)return flushP
       const owner=await readVerifiedUser().catch(()=>null);
       if(!owner?.id || !item.owner_user_id || String(item.owner_user_id)!==String(owner.id))continue;
       if(retryLocks.has(String(item.client_uuid)))continue;
-      const attempts=Number(item.attempts||0),last=Number(item.last_attempt_at||0);if(!force&&last&&Date.now()-last<Math.min(15*60*1000,Math.max(30*1000,attempts*30*1000)))continue;try{const res=await send(item);if(res?.queued)continue;await removeSynced([item.client_uuid]);synced++}catch(e){await updateItem(item,{attempts:attempts+1,last_attempt_at:Date.now(),last_error:String(e?.message||e).slice(0,500)});if(isTemporaryDeliveryFailure(e))break;continue}}return synced})();try{return await flushPromise}finally{flushPromise=null}}
+      const attempts=Number(item.attempts||0),last=Number(item.last_attempt_at||0);if(!force&&last&&Date.now()-last<Math.min(15*60*1000,Math.max(30*1000,attempts*30*1000)))continue;try{
+        await updateItem(item,{delivery_status:'sending'});
+        const res=await send(item);
+        if(res?.queued){await updateItem(item,{delivery_status:'pending'});continue;}
+        await removeSynced([item.client_uuid]);synced++;
+      }catch(e){
+        await updateItem(item,{delivery_status:deliveryStatus(e),attempts:attempts+1,last_attempt_at:Date.now(),last_error:String(e?.message||e).slice(0,500)});
+        if(isTemporaryDeliveryFailure(e))break;
+        continue;
+      }}return synced})();try{return await flushPromise}finally{flushPromise=null}}
 
 export async function retryOne(clientUuid,send){
   const key=String(clientUuid||'');
@@ -142,8 +158,15 @@ export async function retryOne(clientUuid,send){
     const owner=await readVerifiedUser().catch(()=>null);
     if(!owner?.id || !item.owner_user_id || String(item.owner_user_id)!==String(owner.id))
       throw new Error('این مورد مربوط به حساب دیگری است یا ورود شما تأیید نشده است.');
-    try{const res=await send(item);if(res?.queued)throw new Error('هنوز ارتباط با سرور برقرار نیست.');await removeSynced([item.client_uuid]);return res}
-    catch(e){await updateItem(item,{attempts:Number(item.attempts||0)+1,last_attempt_at:Date.now(),last_error:String(e?.message||e).slice(0,500)});throw e}
+    try{
+      await updateItem(item,{delivery_status:'sending'});
+      const res=await send(item);
+      if(res?.queued)throw new Error('هنوز ارتباط با سرور برقرار نیست.');
+      await removeSynced([item.client_uuid]);return res;
+    }catch(e){
+      await updateItem(item,{delivery_status:deliveryStatus(e),attempts:Number(item.attempts||0)+1,last_attempt_at:Date.now(),last_error:String(e?.message||e).slice(0,500)});
+      throw e;
+    }
   })();
   retryLocks.set(key,task);
   try{return await task}finally{if(retryLocks.get(key)===task)retryLocks.delete(key)}
