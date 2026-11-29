@@ -299,6 +299,12 @@ async function sendPersistedQueueItem(item,forceNetwork=true) {
     delete body.photo_mime;
   }
   const result=await request(item.path,{method:item.method||'POST',body,queueIfOffline:false,noStore:true,forceNetwork});
+  // A completed HTTP request is not by itself a durable attendance ACK.
+  // Never discard a queued operation without the corresponding server result.
+  if(item.path==='/my/checkin' && !(result?.ok===true && Number(result?.id)>0))
+    throw new Error('رسید معتبر ثبت ورود از سرور دریافت نشد؛ درخواست در صف حفظ شد.');
+  if(item.path==='/my/checkout' && !(result?.ok===true && typeof result?.check_out==='string' && result.check_out.length>=10))
+    throw new Error('رسید معتبر ثبت خروج از سرور دریافت نشد؛ درخواست در صف حفظ شد.');
   if((item.path==='/my/checkin'||item.path==='/my/checkout')&&result?.ok&&!result?.queued){
     const acknowledgementEpoch=++attendanceMutationEpoch.current;
     await invalidateCachedValue('/my/checkin-config');
