@@ -13,7 +13,7 @@ import * as IntentLauncher from 'expo-intent-launcher';
 import { getAccuratePosition, getGsmPosition } from '../location';
 import { isSecurityExempt } from '../device';
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import { request, postOrQueue, cachedValue, flushQueuedRequests, hasPendingAttendanceCheckout, hasPendingCheckoutForSession, hasPendingAttendanceCheckin, invalidateCachedValue } from '../api';
+import { request, postOrQueue, cachedValue, cachedSnapshot, requestFreshCached, flushQueuedRequests, hasPendingAttendanceCheckout, hasPendingCheckoutForSession, hasPendingAttendanceCheckin, invalidateCachedValue } from '../api';
 import { getAppConfig } from '../appconfig';
 import { useAuth } from '../auth';
 import { refreshAccessCache } from '../accessCache';
@@ -1408,7 +1408,7 @@ function CheckInPerformanceTab(){
       <Text style={s.perfDate}>{data?.weekday||''} {'('}{faNum(data?.date||'')}{')'}</Text>
       <TouchableOpacity style={s.perfNavBtn} onPress={()=>shiftDate(-1)} disabled={busy}><Text style={[s.perfNavTxt,busy&&{opacity:.5}]}>‹ روز قبل</Text></TouchableOpacity>
     </View>
-    <View style={s.perfHero}><Text style={s.perfTitle}>عملکرد روزانه</Text><Text style={s.perfShift}>{data?.shift_title||'شیفت کاری'}</Text></View>
+    <View style={s.perfHero}><Text style={s.perfTitle}>عملکرد روزانه</Text><Text style={s.perfShift}>{shiftDisplayTitle(data?.shift_title,data?.shift_type)}</Text></View>
     <View style={s.perfGrid}>{cards.map(([l,v])=><View key={l} style={[s.perfCard,(l==='کسری کار'||l.startsWith('کسر کار'))&&s.perfDangerCard]}><Text style={[s.perfValue,(l==='کسری کار'||l.startsWith('کسر کار'))&&{color:C.danger}]}>{v===null?'—':fmtMinFa(v)}</Text><Text style={s.perfLabel}>{l}</Text></View>)}</View>
     <View style={s.dailySessionsPanel}>
       <View style={s.dailySessionsHeader}><MaterialCommunityIcons name="clock-check-outline" size={23} color={C.brand}/><Text style={s.dailySessionsTitle}>ریز ترددهای روز</Text><Text style={s.dailySessionsCount}>{faNum(sessions.length)} نوبت</Text></View>
@@ -1535,6 +1535,12 @@ function shiftCalendarDaySummary(day,coverageDay){
   return {working:minutes>0||(!day?.is_off&&!!day)||unique.some(v=>!!v.shift?.segments?.length),minutes,
     unknown:unknown||(day?.primary_segments?.length>0&&!known(day?.primary_minutes))};
 }
+function shiftDisplayTitle(...values){
+  const labels={advanced:'شیفت پیشرفته',simple:'شیفت ثابت',fixed:'شیفت ثابت',floating:'شیفت شناور',automatic:'شیفت خودکار',auto:'شیفت خودکار',rotating:'شیفت چرخشی',rotation:'شیفت چرخشی',substitute:'شیفت جایگزین',smart_substitute:'شیفت هوشمند نیروی جایگزین',off:'روز استراحت'};
+  const items=values.filter(v=>typeof v==='string').map(v=>v.trim()).filter(Boolean);
+  // Prefer actual Persian configured titles over internal enum codes.
+  return items.find(v=>/[\u0600-\u06ff]/.test(v))||items.map(v=>labels[v.toLowerCase()]).find(Boolean)||'شیفت کاری';
+}
 function CheckInShiftTab(){
   const [data,setData]=useState(null);
   const [coverage,setCoverage]=useState({});
@@ -1543,33 +1549,69 @@ function CheckInShiftTab(){
   const [err,setErr]=useState('');
   const [scheduleFromCache,setScheduleFromCache]=useState(false);
   const [lastScheduleRefresh,setLastScheduleRefresh]=useState(null);
+  const [coverageFromCache,setCoverageFromCache]=useState(false);
   const [expanded,setExpanded]=useState({});
   const requestSeq=useRef(0);
-  const loadSchedule=async()=>{
-    const seq=++requestSeq.current;
-    setBusy(true);setErr('');setCoverageError('');setCoverage({});
+  const loadSchedule=async({force=false}={})=>{
+    const seq=++requestSeq.current,cacheKey='/my/shift-schedule?scope=current-month';
+    const month=shiftCurrentJalaliMonthDates()[0].slice(0,7);
+    const validSchedule=value=>Array.isArray(value?.days)&&value.days.length>0&&value.days.every(d=>shiftCoverageJdate(d.date)?.slice(0,7)===month);
+    const validCoverage=value=>value?.days&&typeof value.days==='object'&&(!Array.isArray(value.days)||value.days.length===0);
+    const maxAgeMs=7*24*60*60*1000,refreshMs=60*1000;
+    const current=()=>seq===requestSeq.current;
+    const isDenied=e=>[401,403].includes(Number(e?.status));
+    setBusy(true);setErr('');setCoverageError('');setCoverageFromCache(false);setCoverage({});
+    let schedule=null;
     try{
-      const cacheKey='/my/shift-schedule?scope=current-month';
-      const cached=await cachedValue(cacheKey);
-      if(seq===requestSeq.current&&cached&&Array.isArray(cached.days)){setData(cached);setScheduleFromCache(true);}
-      const fresh=await request(cacheKey,{timeoutMs:12000,noStore:true});
-      if(seq===requestSeq.current){setData(fresh||{shift:null,days:[],message:'پاسخ برنامه شیفت خالی است.'});setScheduleFromCache(false);setLastScheduleRefresh(new Date().toISOString());}
-      const scheduleDates=[...new Set((fresh?.days||[]).map(d=>shiftCoverageJdate(d.date)).filter(Boolean))];
-      const dates=scheduleDates.length?scheduleDates:shiftCurrentJalaliMonthDates();
-      if(dates.length){
-        try {
-          const related=await request('/my/shift-cover-status?dates='+encodeURIComponent(dates.join(',')),{
-            noStore:true,forceNetwork:true,queueIfOffline:false,timeoutMs:10000
-          });
-          if(seq===requestSeq.current){setCoverage(related?.days||{});setCoverageError('');}
-        } catch(cause){
-          if(seq===requestSeq.current){setCoverage({});setCoverageError('وضعیت مرخصی و جایگزینی بارگذاری نشد؛ دوباره به‌روزرسانی کنید.');}
+      const saved=await cachedSnapshot(cacheKey,{maxAgeMs});
+      if(!current())return;
+      if(saved&&validSchedule(saved.data)){schedule=saved;setData(saved.data);setScheduleFromCache(true);setLastScheduleRefresh(saved.t);}
+      else {setData(null);setLastScheduleRefresh(null);setScheduleFromCache(false);setCoverage({});}
+      const net=await NetInfo.fetch().catch(()=>null);
+      if(!current())return;
+      const offline=net?.isConnected===false||net?.isInternetReachable===false;
+      if(!offline&&(force||!schedule||Date.now()-schedule.t>=refreshMs)){
+        try{
+          const fresh=await requestFreshCached(cacheKey,{timeoutMs:12000,validate:validSchedule});
+          if(!current())return;
+          schedule=fresh;setData(fresh.data);setScheduleFromCache(false);setLastScheduleRefresh(fresh.t);
+        }catch(e){
+          if(!current())return;
+          if(isDenied(e)){schedule=null;setData(null);setCoverage({});setLastScheduleRefresh(null);setScheduleFromCache(false);await invalidateCachedValue(cacheKey);throw e;}
+          setErr(e.message||'دریافت برنامه شیفت ناموفق بود.');
         }
-      } else if(seq===requestSeq.current){setCoverage({});setCoverageError('');}
-    }catch(e){if(seq===requestSeq.current){setErr(e.message||'دریافت برنامه شیفت ناموفق بود.');setScheduleFromCache(true);}}
-    finally{if(seq===requestSeq.current)setBusy(false);}
+      }else if(offline&&!schedule){setErr('برنامه معتبر ماه جاری در حافظه گوشی موجود نیست.');}
+      if(!current())return;
+      if(!schedule){setCoverage({});return;}
+      const scheduleDates=[...new Set(schedule.data.days.map(d=>shiftCoverageJdate(d.date)).filter(Boolean))].sort();
+      const dates=scheduleDates.length?scheduleDates:shiftCurrentJalaliMonthDates();
+      if(!dates.length){setCoverage({});return;}
+      const coverageKey='/my/shift-cover-status?dates='+encodeURIComponent(dates.join(','));
+      const savedCoverage=await cachedSnapshot(coverageKey,{maxAgeMs});
+      if(!current())return;
+      if(savedCoverage&&validCoverage(savedCoverage.data)){setCoverage(savedCoverage.data.days);setCoverageFromCache(true);}
+      else {setCoverage({});if(offline)setCoverageError('اطلاعات ذخیره‌شده مرخصی و جایگزینی در دسترس نیست.');}
+      if(!offline&&(force||!savedCoverage||!validCoverage(savedCoverage.data)||Date.now()-savedCoverage.t>=refreshMs)){
+        try{
+          const snapshot=await requestFreshCached(coverageKey,{queueIfOffline:false,timeoutMs:10000,validate:validCoverage});
+          const related=snapshot.data;
+          if(current()){setCoverage(related?.days||{});setCoverageFromCache(false);setCoverageError('');}
+        }catch(cause){
+          if(current()){if(isDenied(cause)){setCoverage({});setCoverageFromCache(false);await invalidateCachedValue(coverageKey);}setCoverageError('وضعیت مرخصی و جایگزینی به‌روز نشد؛ اطلاعات ذخیره‌شده قطعی نیست.');}
+        }
+      }
+    }catch(e){if(current())setErr(e.message||'دریافت برنامه شیفت ناموفق بود.');}
+    finally{if(current())setBusy(false);}
   };
-  useEffect(()=>{loadSchedule();return()=>{requestSeq.current++}},[]);
+  useEffect(()=>{
+    loadSchedule();let disconnected=false;
+    const unsubscribe=NetInfo.addEventListener(state=>{
+      const offline=state?.isConnected===false||state?.isInternetReachable===false;
+      if(disconnected&&!offline&&state?.isConnected===true)loadSchedule({force:true});
+      disconnected=offline;
+    });
+    return()=>{requestSeq.current++;unsubscribe?.();};
+  },[]);
   if(busy&&!data)return <View style={s.center}><ActivityIndicator size={80} message="در حال دریافت شیفت کاری…"/></View>;
   const scheduled=Array.isArray(data?.days)?data.days:[];
   // Show confirmed leave/cover events even for staff without a permanent shift.
@@ -1584,19 +1626,21 @@ function CheckInShiftTab(){
   const unknownDuty=summaries.some(d=>d.unknown);
   const shiftType=data?.shift?.type??data?.shift_type;
   return <ScrollView persistentScrollbar contentContainerStyle={{padding:14,paddingBottom:45}}>
-    {scheduleFromCache?<Text style={s.warnText}>نمایش اطلاعات ذخیره‌شده؛ اعتبار فعلی تخصیص‌ها تأیید نشده است. زمان آخرین همگام‌سازی این کش مشخص نیست.</Text>:lastScheduleRefresh?<Text style={s.shiftHeroSub}>آخرین دریافت موفق برنامه: {new Intl.DateTimeFormat('fa-IR',{dateStyle:'short',timeStyle:'short',timeZone:'Asia/Tehran'}).format(new Date(lastScheduleRefresh))}</Text>:null}
+    {scheduleFromCache?<Text style={s.warnText}>نمایش برنامه ذخیره‌شده؛ اعتبار فعلی تخصیص‌ها تأیید نشده است.</Text>:null}
+    {lastScheduleRefresh?<Text style={s.shiftHeroSub}>آخرین دریافت موفق برنامه: {new Intl.DateTimeFormat('fa-IR',{dateStyle:'short',timeStyle:'short',timeZone:'Asia/Tehran'}).format(new Date(lastScheduleRefresh))}</Text>:null}
+    {coverageFromCache?<Text style={s.warnText}>اطلاعات مرخصی و جایگزینی از حافظه گوشی نمایش داده می‌شود و ممکن است تغییر کرده باشد.</Text>:null}
     {err?<Text style={s.warnText}>{err}</Text>:null}
     {coverageError?<Text style={s.warnText}>{coverageError}</Text>:null}
-    <View style={s.shiftHero}><Text style={s.shiftHeroTitle}>تقویم شیفت کاری</Text><Text style={s.shiftHeroSub}>برنامه ماه جاری • تاریخ شمسی</Text></View>
+    <View style={s.shiftHero}><Text style={s.shiftHeroTitle}>تقویم شیفت کاری</Text><Text style={s.shiftHeroSub}>برنامه ماه جاری</Text></View>
     <View style={s.shiftSummaryRow}>
       <View style={s.shiftSummaryItem}><Text style={s.shiftSummaryValue}>{faNum(working)}</Text><Text style={s.shiftSummaryLabel}>روز کاری</Text></View>
       <View style={s.shiftSummaryItem}><Text style={s.shiftSummaryValue}>{unknownDuty?(total?fmtMinFa(total)+' + نامشخص':'نامشخص'):fmtMinFa(total)}</Text><Text style={s.shiftSummaryLabel}>مجموع موظفی</Text></View>
     </View>
-    {shiftType?<Text style={s.shiftTypeHint}>نوع شیفت: {String(data?.shift?.title??data?.shift_title??shiftType)}</Text>:null}
+    {shiftType?<Text style={s.shiftTypeHint}>نوع شیفت: {shiftDisplayTitle(data?.shift?.title,data?.shift_title,shiftType)}</Text>:null}
     {shiftMissing?<View style={[s.perfCardWide,{marginTop:12,alignItems:'center'}]}><Text style={s.perfTitleEmpty}>برنامه شیفت نمایش داده نمی‌شود</Text><Text style={s.perfHint}>{data?.message||err||'برای این کاربر شیفت فعالی پیدا نشد.'}</Text></View>:days.map((d,index)=>{
       const coverageDay=coverage[shiftCoverageJdate(d.date)]||{};
       const hasConfirmedCoverage=!!coverageDay.cover?.length;
-      const ownIntervals=shiftIntervals(hasConfirmedCoverage?{segments:d.primary_segments||[]}:d).map(interval=>({...interval,label:hasConfirmedCoverage?(d.primary_shift_title||'شیفت اصلی'):'ساعت تردد'}));
+      const ownIntervals=shiftIntervals(hasConfirmedCoverage?{segments:d.primary_segments||[]}:d).map(interval=>({...interval,label:hasConfirmedCoverage?shiftDisplayTitle(d.primary_shift_title,'شیفت اصلی'):'ساعت تردد'}));
       const leaveCaption=shiftCoverageCaption(coverageDay);
       const fullDayLeave=!!coverageDay.leave?.some(v=>v.unit!=='hourly');
       const coverNames=[...new Set((coverageDay.cover||[]).map(v=>v.absent_name).filter(Boolean))];
@@ -1607,8 +1651,8 @@ function CheckInShiftTab(){
       const summary=summaries[index];
       const active=expanded[d.date]??!!d.is_today;
       const overtimeCap=d.overtime_cap_min??d.max_overtime_min??d.day_config?.overtime_cap_min??data?.shift?.overtime_cap_min;
-      const ownKind=d.shift_type??d.shift_title??(d.is_off?'روز استراحت':data?.shift?.title??'شیفت کاری');
-      const kind=coverCaption?([d.primary_segments?.length?d.primary_shift_title:null,...confirmedCovers.map(v=>v.shift?.title)].filter(Boolean).join('، ')||'شیفت جایگزینی؛ جزئیات نامشخص'):ownKind;
+      const ownKind=d.is_no_shift?'بدون شیفت':d.is_off?'روز استراحت':shiftDisplayTitle(d.shift_title,d.shift_type===shiftType?data?.shift?.title:null,d.shift_type);
+      const kind=coverCaption?([d.primary_segments?.length?shiftDisplayTitle(d.primary_shift_title,'شیفت اصلی'):null,...confirmedCovers.map(v=>shiftDisplayTitle(v.shift?.title,v.shift?.type,'شیفت جایگزین'))].filter(Boolean).join('، ')||'شیفت جایگزینی؛ جزئیات نامشخص'):ownKind;
       return <View key={String(d.date??index)} style={[s.shiftModernCard,d.is_today&&s.shiftTodayCard,leaveCaption&&s.shiftLeaveCard,coverCaption&&s.shiftCoverCard]}>
         <TouchableOpacity accessibilityRole="button" accessibilityLabel={`${d.weekday}، ${shiftJalaliFa(d.date)}، ${leaveCaption||coverCaption||kind}`} accessibilityState={{expanded:active}} activeOpacity={0.8} onPress={()=>setExpanded(prev=>({...prev,[d.date]:!active}))} style={s.shiftModernHead}>
           <View style={{flex:1,alignItems:'flex-end'}}><Text style={s.shiftModernDate}>{d.weekday} • {shiftJalaliFa(d.date)} {d.is_today?'  ● امروز':''}</Text><Text style={s.shiftModernMeta}>{leaveCaption||coverCaption||(d.is_holiday?'تعطیل: '+(d.holiday_title||'رسمی'):kind)}</Text></View>
@@ -1619,7 +1663,7 @@ function CheckInShiftTab(){
           {leaveCaption?<View style={s.shiftLeaveNotice}><Text style={s.shiftLeaveNoticeTitle}>{leaveCaption}</Text><Text style={s.shiftLeaveNoticeText}>درخواست مرخصی برای این تاریخ تأیید شده است.</Text>{(coverageDay.leave||[]).filter(v=>v.unit==='hourly').map((v,i)=><Text key={'hourly-'+i} style={s.shiftLeaveNoticeText}>بازه مرخصی: {shiftTimeFa(v.from_time)} تا {shiftTimeFa(v.to_time)}</Text>)}</View>:null}
           {(coverageDay.cover||[]).map(cover=><View key={'cover-'+cover.request_id} style={s.shiftCoverNotice}>
             <Text style={s.shiftCoverNoticeTitle}>حضور به‌جای: {cover.absent_name||'نام نیروی اصلی نامشخص'}</Text>
-            <Text style={s.shiftCoverNoticeText}>{cover.shift?.title||'عنوان شیفت ثبت نشده'}</Text>
+            <Text style={s.shiftCoverNoticeText}>{shiftDisplayTitle(cover.shift?.title,cover.shift?.type,'شیفت جایگزین')}</Text>
             {shiftIntervals(cover.shift).length?shiftIntervals(cover.shift).map((interval,i)=><View key={i}>
               <Text style={s.shiftCoverNoticeText}>ورود {shiftTimeFa(interval.start)} تا خروج {shiftTimeFa(interval.end)}</Text>
               {cover.shift?.segments?.[i]?.allowed_entry_from&&cover.shift?.segments?.[i]?.allowed_entry_until
@@ -1648,7 +1692,7 @@ function CheckInShiftTab(){
       </View>;
     })}
     {busy&&data?<ActivityIndicator size={42} message="در حال بروزرسانی…"/>:null}
-    <TouchableOpacity style={[s.readBtn,{marginTop:12}]} onPress={loadSchedule} disabled={busy}><Text style={s.readBtnTxt}>{busy?'در حال بروزرسانی…':'بروزرسانی شیفت کاری'}</Text></TouchableOpacity>
+    <TouchableOpacity style={[s.readBtn,{marginTop:12}]} onPress={()=>loadSchedule({force:true})} disabled={busy}><Text style={s.readBtnTxt}>{busy?'در حال بروزرسانی…':'بروزرسانی شیفت کاری'}</Text></TouchableOpacity>
   </ScrollView>;
 }
 function SlideButton({ mode, onComplete, disabled }) {
@@ -2081,9 +2125,10 @@ function CheckInPresenceTab(){
 }
 
 function CheckInScreen(){
+  const {user}=useAuth();
   const [tab,setTab]=useState('checkin');
   const [viewportHeight,setViewportHeight]=useState(0);
-  return <View style={{flex:1,backgroundColor:C.paper}}><View style={s.checkTabs}>{[['checkin','ثبت حضور'],['performance','کارکرد روزانه'],['shift','شیفت کاری'],['presence','صحت‌سنجی']].map(([k,l])=><TouchableOpacity key={k} accessibilityRole="tab" accessibilityLabel={l} accessibilityState={{ selected: tab===k }} style={[s.checkTab,tab===k&&s.checkTabOn]} onPress={()=>setTab(k)}><Text style={[s.checkTabTxt,{textAlign:'center'},tab===k&&s.checkTabTxtOn]}>{l}</Text></TouchableOpacity>)}</View><View style={{flex:1,minHeight:0}} onLayout={e=>{const height=Math.round(e.nativeEvent.layout.height);setViewportHeight(current=>current===height?current:height);}}>{tab==='checkin'?<CheckInCore viewportHeight={viewportHeight}/>:tab==='performance'?<CheckInPerformanceTab/>:tab==='shift'?<CheckInShiftTab/>:<CheckInPresenceTab/>}</View></View>;
+  return <View style={{flex:1,backgroundColor:C.paper}}><View style={s.checkTabs}>{[['checkin','ثبت حضور'],['performance','کارکرد روزانه'],['shift','شیفت کاری'],['presence','صحت‌سنجی']].map(([k,l])=><TouchableOpacity key={k} accessibilityRole="tab" accessibilityLabel={l} accessibilityState={{ selected: tab===k }} style={[s.checkTab,tab===k&&s.checkTabOn]} onPress={()=>setTab(k)}><Text style={[s.checkTabTxt,{textAlign:'center'},tab===k&&s.checkTabTxtOn]}>{l}</Text></TouchableOpacity>)}</View><View style={{flex:1,minHeight:0}} onLayout={e=>{const height=Math.round(e.nativeEvent.layout.height);setViewportHeight(current=>current===height?current:height);}}>{tab==='checkin'?<CheckInCore viewportHeight={viewportHeight}/>:tab==='performance'?<CheckInPerformanceTab/>:tab==='shift'?<CheckInShiftTab key={String(user?.id||0)}/>:<CheckInPresenceTab/>}</View></View>;
 }
 
 export default CheckInScreen;
