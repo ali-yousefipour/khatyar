@@ -7,12 +7,15 @@ function checkAccessPolicy($condition, $message) {
 
 $secret = 'synthetic-unit-test-secret';
 $base = ['sub' => 7, 'dt' => 'web', 'device_id' => 'synthetic-device'];
+$oldAccess=Jwt::sign($base+['t'=>'a'],$secret,300);
+checkAccessPolicy(Jwt::verify($oldAccess,$secret)===null,'Pre-idle browser tokens must reauthenticate');
+$base['web_idle']=Jwt::webIdleStart(7,'synthetic-device',$secret);
 $access = Jwt::sign($base + ['t' => 'a'], $secret, 300);
 $refresh = Jwt::sign($base + ['t' => 'r'], $secret, 300);
 $legacy = Jwt::sign($base, $secret, 300);
 checkAccessPolicy(Jwt::isAccessPayload(Jwt::verify($access, $secret)), 'Access token must be accepted');
 checkAccessPolicy(!Jwt::isAccessPayload(Jwt::verify($refresh, $secret)), 'Refresh token must not authorize API requests');
-checkAccessPolicy(Jwt::isAccessPayload(Jwt::verify($legacy, $secret)), 'Previously issued access tokens remain valid during rollout');
+checkAccessPolicy(Jwt::isAccessPayload(Jwt::verify($legacy, $secret)), 'Access tokens without type remain valid only with an active idle lease');
 checkAccessPolicy(!Jwt::isAccessPayload(Jwt::verify('invalid', $secret)), 'Invalid token must be rejected');
 
 $router = file_get_contents(__DIR__ . '/../app/index.php');

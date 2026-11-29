@@ -43,6 +43,16 @@ register_shutdown_function(static function() use (&$apiRequestStart) {
   error_log('slow_api method='.$method.' route='.$path.' status='.$status.' elapsed_ms='.$ms);
 });
 
+// Explicit browser interaction only. This path performs no SQL and cannot
+// revive an expired lease. Ordinary reads, polling and renewals never touch it.
+if ($path === '/api/session/web-activity' && $method==='POST') {
+  $token=Http::bearer();
+  $payload=$token?Jwt::verify($token,$CONFIG['jwt_secret']):null;
+  $activity=json_decode((string)file_get_contents('php://input',false,null,0,256),true);
+  $age=is_array($activity)&&is_int($activity['age_seconds']??null)?$activity['age_seconds']:0;
+  if(!is_array($payload)||!Jwt::webIdleTouch($payload,$CONFIG['jwt_secret'],$age))Http::error('نشست مرورگر منقضی شده است؛ دوباره وارد شوید.',401);
+  Http::json(['ok'=>true,'idle_timeout_seconds'=>Jwt::WEB_IDLE_SECONDS]);
+}
 // Liveness is PHP-only; readiness remains a real database check at /api/health.
 if ($path === '/api/live' && in_array($method,['GET','HEAD'],true)) {
   header('Cache-Control: no-store, max-age=0');
@@ -595,7 +605,7 @@ foreach ($routes as $r) {
     }
     $unlimitedRole = $dt === 'web' && in_array($user['role_title']??'', ['مدیر کل', 'رییس اداره بازرسی', 'نیروی اداری ارشد'], true);
     if (!$sess || $sess['revoked_at'] || (!$unlimitedRole && $sess['device_id'] !== ($payload['device_id'] ?? ''))) Http::error('نشست این دستگاه توسط مدیر باطل شده یا دستگاه دیگری جایگزین شده است', 401);
-    $user['device_id'] = $payload['device_id'] ?? null; $user['device_type'] = $dt;
+    $user['device_id'] = $payload['device_id'] ?? null; $user['device_type'] = $dt; $user['web_idle']=$payload['web_idle']??null;
     // A compulsory password reset is an API policy, not merely a client-side screen.
     if (!empty($user['must_change_pw']) && !in_array($path, [
       '/api/auth/me', '/api/my/initial-setup', '/api/my/first-login-password', '/api/admin/change-password', '/api/auth/logout',

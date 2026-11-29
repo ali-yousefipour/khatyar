@@ -120,6 +120,8 @@ async function _renewBrowserSession(){
   if(_browserRenewalInFlight)return _browserRenewalInFlight;
   _browserRenewalInFlight=(async()=>{
   const legacyRefresh=localStorage.getItem('refresh_token')||'';
+  const beforeToken=localStorage.token||'';
+  if(localStorage.getItem('kh_web_idle_expired')==='1'&&!beforeToken)throw Object.assign(new Error('نشست منقضی شده است'),{status:401});
   const rawFetch=window.__KHATYAR_NATIVE_FETCH__||fetch;
   const controller=new AbortController();const renewalTimer=setTimeout(()=>controller.abort(),8000);
   try{
@@ -130,8 +132,9 @@ async function _renewBrowserSession(){
   });
   const d=await _readJsonResponse(rr);
   if(!rr.ok||!d.access) throw Object.assign(new Error(d.error||'تمدید نشست ناموفق بود'),{status:rr.status});
+  if((localStorage.token||'')!==beforeToken||localStorage.getItem('kh_web_idle_expired')==='1')throw Object.assign(new Error('نشست تغییر کرده است'),{status:401});
   localStorage.token=d.access;
-  localStorage.removeItem('refresh_token');
+  localStorage.removeItem('refresh_token');window.KhatyarWebIdle?.sync();
   return d;
   }finally{clearTimeout(renewalTimer);}
   })();
@@ -252,7 +255,7 @@ const db = {
     const r=await (window.__KHATYAR_NATIVE_FETCH__||fetch)(API_BASE+'/session/start',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json','accept':'application/json','cache-control':'no-store','X-Khatyar-Cookie-Session':'1'},body:JSON.stringify({username:u,password:p,device_id:deviceId,device_type:'web'}),cache:'no-store'});
     const d=await _readJsonResponse(r); if(!r.ok) throw new Error(d.error||d.message||('ورود ناموفق بود (HTTP '+r.status+')'));
     if(!d.access) throw new Error('پاسخ ورود ناقص است: توکن دریافت نشد.');
-    localStorage.token=d.access; localStorage.removeItem('refresh_token'); _invalidateCache(); return d;
+    localStorage.token=d.access; localStorage.removeItem('refresh_token'); localStorage.removeItem('kh_web_idle_expired'); window.KhatyarWebIdle?.sync(); _invalidateCache(); return d;
   },
   webLoginOtpRequest: async(username)=>{
     const u=String(username||'').trim(); if(!u) throw new Error('نام کاربری را وارد کنید');
@@ -269,10 +272,11 @@ const db = {
     const r=await (window.__KHATYAR_NATIVE_FETCH__||fetch)(API_BASE+'/session/otp-verify',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json','accept':'application/json','cache-control':'no-store','X-Khatyar-Cookie-Session':'1'},body:JSON.stringify({username:u,code:latin,device_id:deviceId}),cache:'no-store'});
     const d=await _readJsonResponse(r); if(!r.ok) throw new Error(d.error||d.message||('تأیید کد ناموفق بود (HTTP '+r.status+')'));
     if(!d.access) throw new Error('پاسخ ورود ناقص است: توکن دریافت نشد.');
-    localStorage.token=d.access; localStorage.removeItem('refresh_token'); _invalidateCache(); return d;
+    localStorage.token=d.access; localStorage.removeItem('refresh_token'); localStorage.removeItem('kh_web_idle_expired'); window.KhatyarWebIdle?.sync(); _invalidateCache(); return d;
   },
   restoreSession: async()=>{
     const access=localStorage.token||'';
+    if(!access&&localStorage.getItem('kh_web_idle_expired')==='1')return null;
     const me=async()=>{
       const r=await (window.__KHATYAR_NATIVE_FETCH__||fetch)(API_BASE+'/auth/me',{headers:tok(),cache:'no-store',credentials:'same-origin'});
       const d=await _readJsonResponse(r);
@@ -694,25 +698,18 @@ function LiveStaffDashboard(){
   const [refreshing,setRefreshing]=useState(false);
   const [selectedStatus,setSelectedStatus]=useState(null);
   const [modalSearch,setModalSearch]=useState("");
-  const [refreshCountdown,setRefreshCountdown]=useState(60);
-  const countdownRef=useRef(60);
+  const [lastUpdated,setLastUpdated]=useState(null);
+  const requestRef=useRef(false);
   const load=()=>{
-    setRefreshing(true);
+    if(requestRef.current)return;
+    requestRef.current=true;setRefreshing(true);
     return db.liveStaffDashboard().then(x=>{
       if(!x||!x.live)throw new Error("اطلاعات حضور در پاسخ سرور موجود نیست.");
-      setLive(x.live);setLoadError("");
-    }).catch(e=>setLoadError(e?.message||"دریافت وضعیت حضور ناموفق بود")).finally(()=>setRefreshing(false));
+      setLive(x.live);setLoadError("");setLastUpdated(new Date());
+    }).catch(e=>setLoadError(e?.message||"دریافت وضعیت حضور ناموفق بود")).finally(()=>{requestRef.current=false;setRefreshing(false);});
   };
-  const refreshNow=()=>{countdownRef.current=60;setRefreshCountdown(60);load();};
-  useEffect(()=>{
-    load();
-    const iv=setInterval(()=>{
-      countdownRef.current-=1;
-      if(countdownRef.current<=0){countdownRef.current=60;load();}
-      setRefreshCountdown(countdownRef.current);
-    },1000);
-    return()=>clearInterval(iv);
-  },[]);
+  const refreshNow=()=>load();
+  useEffect(()=>{load();},[]);
   const methodFa={gps:"GPS",wifi:"Wi‑Fi",manual:"دستی",gsm:"GSM"};
   const [sortConfig,setSortConfig]=useState({key:"check_in",direction:"asc"});
   if(!live)return <div className="panel dashboard-live dashboard-live-placeholder" role="status"><h3>وضعیت لحظه‌ای حضور پرسنل</h3><p className="muted">{loadError||"در حال دریافت وضعیت حضور پرسنل…"}</p>{loadError&&<button type="button" className="btn p" onClick={refreshNow}>تلاش مجدد</button>}</div>;
@@ -752,7 +749,7 @@ function LiveStaffDashboard(){
   const sortButton=(key,label)=><button type="button" className="btn g" onClick={()=>setSortConfig(prev=>({key,direction:prev.key===key&&prev.direction==="asc"?"desc":"asc"}))} aria-label={"مرتب‌سازی "+label} title={"مرتب‌سازی "+label} style={{padding:"2px 6px",marginInlineStart:5,fontSize:11,lineHeight:1.4,whiteSpace:"nowrap"}}>{sortConfig.key===key?(sortConfig.direction==="asc"?"↑":"↓"):"↕"}</button>;
   return <section className="panel dashboard-live" aria-label="وضعیت لحظه‌ای حضور پرسنل">
     <div className="dashboard-live-head">
-      <div><span className="dashboard-section-kicker">پایش برخط نیروها</span><h3>وضعیت لحظه‌ای حضور پرسنل</h3><div className="dashboard-live-meta"><span>امروز {faPlain(live.jdate||"")}</span><span aria-hidden="true">·</span><span>بروزرسانی بعدی: {fa(refreshCountdown)} ثانیه</span></div></div>
+      <div><span className="dashboard-section-kicker">پایش برخط نیروها</span><h3>وضعیت لحظه‌ای حضور پرسنل</h3><div className="dashboard-live-meta"><span>امروز {faPlain(live.jdate||"")}</span><span aria-hidden="true">·</span><span>به‌روزرسانی دستی{lastUpdated?' · آخرین دریافت: '+lastUpdated.toLocaleTimeString('fa-IR',{hour:'2-digit',minute:'2-digit',second:'2-digit'}):''}</span></div></div>
       <button type="button" className="btn g dashboard-live-refresh" disabled={refreshing} onClick={refreshNow}>{refreshing?"در حال دریافت…":"↻ بروزرسانی"}</button>
     </div>
     {loadError&&<div className="dashboard-live-warning" role="status">اطلاعات قبلی نمایش داده می‌شود؛ بروزرسانی ناموفق بود: {loadError}</div>}
@@ -1298,7 +1295,7 @@ function LiveMap(){
     if(liveRequestRef.current){refreshPendingRef.current=true;return;}
     liveRequestRef.current=true; setLiveLoading(true);
     const requestedShift=shiftFilterRef.current;
-    db.live(requestedShift).then(list=>{ if(!liveMountedRef.current||requestedShift!==shiftFilterRef.current)return; setLiveError(''); setLiveUpdated(new Date()); (list||[]).forEach(u=>{ if(!u.lat||!u.lng)return; const id=u.user_id;
+    return db.live(requestedShift).then(list=>{ if(!liveMountedRef.current||requestedShift!==shiftFilterRef.current)return; setLiveError(''); setLiveUpdated(new Date()); (list||[]).forEach(u=>{ if(!u.lat||!u.lng)return; const id=u.user_id;
       if(focusRef.current && String(id)!==String(focusRef.current)) return; // فقط کاربر منتخب
       // فیلتر سمت: اگر فهرست سمت‌ها تعیین شده باشد، فقط همان سمت‌ها نمایش داده شوند
       const rf=roleFilterRef.current;
@@ -1335,10 +1332,9 @@ function LiveMap(){
       if(g.type==="circle"&&g.center_lat)L.circle([g.center_lat,g.center_lng],{radius:g.radius_m||200,color:g.color,fillColor:g.color,fillOpacity:.18}).addTo(map).bindPopup(`ایستگاه: ${g.name}${g.line_code?" — خط "+g.line_code:""}`);
       else if(g.type==="polygon"&&g.polygon)L.polygon(g.polygon,{color:g.color,fillColor:g.color,fillOpacity:.18}).addTo(map).bindPopup(`محدوده: ${g.name}${g.line_code?" — خط "+g.line_code:""}`);
     });}).catch(()=>{});
-    drawUsers();
     setTimeout(()=>map.invalidateSize(),200);
-    const iv=setInterval(drawUsers,15000);
-    return()=>{liveMountedRef.current=false;clearInterval(iv);if(trkIv.current){clearInterval(trkIv.current);trkIv.current=null;}if(pbIvRef.current){clearInterval(pbIvRef.current);pbIvRef.current=null;}map.remove();mapRef.current=null;};
+    const stopLivePoll=startVisiblePolling(drawUsers,15000);
+    return()=>{liveMountedRef.current=false;stopLivePoll();if(trkIv.current){trkIv.current();trkIv.current=null;}if(pbIvRef.current){clearInterval(pbIvRef.current);pbIvRef.current=null;}map.remove();mapRef.current=null;};
   },[]);
 
   // با انتخاب یک نفر از کشوی رهگیری، در حالت زنده فقط همان نفر روی نقشه نمایش داده شود
@@ -1377,15 +1373,15 @@ function LiveMap(){
   };
   // رهگیری زنده: مسیر امروزِ کاربر انتخابی هر ۱۵ ثانیه به‌روز می‌شود
   const startLive=()=>{ if(!trkUser){alert("یک کاربر را انتخاب کنید");return;} setMode("track");
-    if(trkIv.current)clearInterval(trkIv.current);
+    if(trkIv.current)trkIv.current();
     const today=localIsoDate(new Date());
     const run=()=>db.track(trkUser,today+" 00:00:00",today+" 23:59:59").then(r=>{drawTrack(r.points);setTrkInfo({name:r.name,count:r.count});}).catch(()=>{});
-    run(); trkIv.current=setInterval(run,15000);
+    trkIv.current=startVisiblePolling(run,15000);
   };
   // گزارش رهگیری: مسیر کاربر در بازهٔ تاریخی انتخاب‌شده
   const showReport=()=>{ if(!trkUser){alert("یک کاربر را انتخاب کنید");return;}
     if(!fromD||!toD){alert("بازهٔ تاریخ را انتخاب کنید");return;}
-    if(trkIv.current){clearInterval(trkIv.current);trkIv.current=null;} setMode("report");
+    if(trkIv.current){trkIv.current();trkIv.current=null;} setMode("report");
     const from=fromD+" "+(fromT||"00:00")+":00", to=toD+" "+(toT||"23:59")+":59";
     db.track(trkUser,from,to).then(r=>{drawTrack(r.points);setTrkInfo({name:r.name,count:r.count});setTrkPts(r.points||[]);}).catch(e=>alert(e.message||"خطا"));
     db.stationExits(from).then(ex=>setTrkExits((ex||[]).filter(e=>String(e.user_id)===String(trkUser)))).catch(()=>setTrkExits([]));
@@ -1521,7 +1517,7 @@ function LiveMap(){
       alert("ذخیرهٔ تصویر ناموفق بود: "+(e.message||e)+"\nمی‌توانید از کلید Print Screen ویندوز استفاده کنید.");
     }finally{ setSavingImg(false); }
   };
-  const stopTrack=()=>{ if(trkIv.current){clearInterval(trkIv.current);trkIv.current=null;} const map=mapRef.current; if(lineRef.current&&map)map.removeLayer(lineRef.current); setTrkInfo(null); setTrkPts(null); setMode("live"); drawUsers(); };
+  const stopTrack=()=>{ if(trkIv.current){trkIv.current();trkIv.current=null;} const map=mapRef.current; if(lineRef.current&&map)map.removeLayer(lineRef.current); setTrkInfo(null); setTrkPts(null); setMode("live"); drawUsers(); };
   return(<div className="panel admin-workspace-page live-map-page"><div className="live-map-heading"><div><span className="dashboard-section-kicker">پایش میدانی</span><h3>نقشهٔ زندهٔ نیروها و رهگیری</h3><p>موقعیت نیروها، رهگیری مسیر و گزارش‌های تردد</p></div>
     <div className="live-map-toolbar">
       <select className="input" aria-label="انتخاب سرویس نقشه" value={mapProvider} onChange={e=>changeProvider(e.target.value)}>
@@ -4060,7 +4056,7 @@ function RadioCenter(){
   const api=async(op,opts)=>{const r=await fetch(`/api/radio-admin-api.php?op=${op}`,{headers:{Authorization:`Bearer ${localStorage.token||''}`},cache:'no-store',...(opts||{})});const d=await r.json().catch(()=>null);if(!r.ok||!d||d.ok===false)throw Error((d&&d.error)||'خطای سرور');return d;};
 
   const loadChannels=async()=>{try{const d=await api('channel-list');const chs=d.channels||[];setChannels(chs);setCid(x=>x||(chs[0]?.id||0));setErr('');}catch(e){setErr(e.message);}};
-  useEffect(()=>{loadChannels();const t=setInterval(loadChannels,15000);return()=>clearInterval(t);},[]);
+  useEffect(()=>startVisiblePolling(loadChannels,15000),[]);
 
   return <div className="admin-workspace-page">
     <div className="tabbar">
@@ -4076,7 +4072,7 @@ function RadioCenter(){
 
 function RadioLiveTab({api,channels,cid,setCid}){
   const [items,setItems]=useState([]),[playingId,setPlayingId]=useState(0),[listening,setListening]=useState(false),[error,setError]=useState(''),[blocked,setBlocked]=useState(false);
-  const afterRef=useRef(0),channelRef=useRef(cid),queueRef=useRef([]),playingRef=useRef(false),audioElRef=useRef(null),pollingRef=useRef(null),sessionRef=useRef(0),readyRef=useRef(false),blockedRef=useRef(false);
+  const afterRef=useRef(0),channelRef=useRef(cid),queueRef=useRef([]),playingRef=useRef(false),audioElRef=useRef(null),pollingRef=useRef(null),sessionRef=useRef(0),readyRef=useRef(false),blockedRef=useRef(false),pollFailRef=useRef(0),pollRetryRef=useRef(0);
   const stopAudio=()=>{const audio=audioElRef.current;audioElRef.current=null;playingRef.current=false;if(audio){audio.onended=null;audio.onerror=null;try{audio.pause();audio.removeAttribute?.('src');audio.load?.();}catch(failure){}}};
   const reset=()=>{sessionRef.current++;readyRef.current=false;queueRef.current=[];blockedRef.current=false;stopAudio();setItems([]);setPlayingId(0);setListening(false);setBlocked(false);setError('');};
   const playNext=()=>{
@@ -4095,18 +4091,19 @@ function RadioLiveTab({api,channels,cid,setCid}){
     try{Promise.resolve(audio.play()).catch(()=>finish(true,'پخش خودکار توسط مرورگر متوقف شد؛ فعال‌کردن صدا را بزنید.'));}catch(failure){finish(true,failure.message);}
   };
   const poll=async()=>{
-    const channel=Number(channelRef.current),generation=sessionRef.current;if(!channel||pollingRef.current?.generation===generation)return;
+    const channel=Number(channelRef.current),generation=sessionRef.current;if(!channel||document.hidden||Date.now()<pollRetryRef.current||pollingRef.current?.generation===generation)return;
     const requestScope={generation};pollingRef.current=requestScope;
     try{
       const initializing=!readyRef.current,response=await api(`monitor&channel_id=${channel}&after=${afterRef.current}${initializing?'&initialize=1':''}`);
       if(generation!==sessionRef.current)return;
+      pollFailRef.current=0;pollRetryRef.current=0;
       if(initializing){const cursor=Number(response.last_message_id);if(!Number.isSafeInteger(cursor)||cursor<0)throw Error('همگام‌سازی کانال ناموفق بود');afterRef.current=cursor;readyRef.current=true;setListening(true);setError('');return;}
       const messages=(response.messages||[]).filter(message=>Number(message.channel_id)===channel&&Number(message.id)>afterRef.current);
       if(messages.length){afterRef.current=Math.max(afterRef.current,...messages.map(message=>Number(message.id)));setItems(previous=>[...messages,...previous].slice(0,60));queueRef.current.push(...messages);if(queueRef.current.length>60)queueRef.current=queueRef.current.slice(-60);playNext();}
-    }catch(failure){if(generation===sessionRef.current)setError(failure.message||'دریافت بی‌سیم ناموفق بود');}
+    }catch(failure){if(generation===sessionRef.current){pollFailRef.current++;pollRetryRef.current=Date.now()+Math.min(60000,3000*2**Math.min(5,pollFailRef.current-1))+Math.floor(Math.random()*1000);setError(failure.message||'دریافت بی‌سیم ناموفق بود');}}
     finally{if(pollingRef.current===requestScope)pollingRef.current=null;}
   };
-  useEffect(()=>{reset();channelRef.current=cid;afterRef.current=0;if(cid)poll();const timer=setInterval(poll,1800);return()=>{sessionRef.current++;readyRef.current=false;clearInterval(timer);queueRef.current=[];stopAudio();};},[cid]);
+  useEffect(()=>{reset();channelRef.current=cid;afterRef.current=0;pollFailRef.current=0;pollRetryRef.current=0;const stop=cid?startVisiblePolling(poll,1800):()=>{};return()=>{sessionRef.current++;readyRef.current=false;stop();queueRef.current=[];stopAudio();};},[cid]);
   return <>
     <div className="panel"><div className="row" style={{gap:8,alignItems:'center',flexWrap:'wrap'}}>
       <label className="label">کانال</label>
@@ -7660,7 +7657,7 @@ function SubstituteCalendar(){
  const [lineFilter,setLineFilter]=useState('all'),[locationFilter,setLocationFilter]=useState('all'),[absentFilter,setAbsentFilter]=useState('all'),[typeFilter,setTypeFilter]=useState('all');
  const [lines,setLines]=useState([]),[locationSegment,setLocationSegment]=useState(0),[locationLine,setLocationLine]=useState(''),[locationName,setLocationName]=useState(''),[locationReason,setLocationReason]=useState(''),[savingLocation,setSavingLocation]=useState(false);
  const [data,setData]=useState({}),[busy,setBusy]=useState(false),[error,setError]=useState(''),[selected,setSelected]=useState(null);
- useEffect(()=>{if(!uid||selected||selectedDay)return;const timer=setInterval(()=>setReload(v=>v+1),60000);return()=>clearInterval(timer);},[uid,selected,selectedDay]);
+ // Calendar metadata and history load on selection or manual refresh, not every minute.
  const detailRef=useRef(null); const [locationError,setLocationError]=useState(''); const normalizeSearch=value=>String(value??'').replace(/[يى]/g,'ی').replace(/ك/g,'ک').replace(/[\u200c\s]+/g,' ').trim();
  useEffect(()=>{if(selected&&detailRef.current){const dialog=detailRef.current;if(!dialog.open)dialog.showModal();return()=>{if(dialog.open)dialog.close();};}},[selected]);
  const days=useMemo(()=>substituteMonthDays(year,month),[year,month]);
@@ -11794,7 +11791,7 @@ function SystemHealthDashboard(){
   const loadDevices=async(q=dq)=>{const request=++deviceRequestRef.current;setDevicesLoading(true);setDeviceError('');try{const x=await db.deviceHealth(q);if(request===deviceRequestRef.current){setDevices(x.items||[]);setDeviceStats(x.stats||{});}}catch(e){if(request===deviceRequestRef.current)setDeviceError(e.message||'دریافت وضعیت دستگاه‌ها ناموفق بود');}finally{if(request===deviceRequestRef.current)setDevicesLoading(false);} };
   const load=async(run)=>{if(busyRef.current)return;busyRef.current=true;setBusy(true);setMsg('');try{const r=run?await db.systemHealthRunChecks():await db.systemHealthDashboard();setD(r);await loadDevices();if(run)(setMsg('✓ چک سلامت اجرا و ثبت شد'),window.KhatyarToast?.success('✓ چک سلامت اجرا و ثبت شد'));}catch(e){setMsg(e.message||'خطا در دریافت سلامت سامانه');}finally{busyRef.current=false;setBusy(false);} };
   useEffect(()=>{ load(false); },[]);
-  useEffect(()=>{ if(!auto)return; const t=setInterval(()=>load(false),30000); return()=>clearInterval(t); },[auto]);
+  useEffect(()=>{ if(!auto)return; return startVisiblePolling(()=>load(false),30000); },[auto]);
   const badge=(st)=>{ const c=st==='ok'?'var(--ok)':(st==='warning'?'#d18b00':'var(--danger)'); const t=st==='ok'?'سالم':(st==='warning'?'هشدار':'خطا'); return <span className="badge" style={{color:c,borderColor:c}}>{t}</span>; };
   const meta=(v)=>{ try{return JSON.stringify(v||{},null,2);}catch(e){return '';} };
   const statCards=d?[['وضعیت کلی',d.status==='ok'?'سالم':(d.status==='warning'?'هشدار':'خطا')],['نسخه سایت',d.site_version],['نسخه اپ',d.app_version],['کاربران فعال',d.stats?.users_active],['رانندگان',d.stats?.drivers_total],['خطوط',d.stats?.lines_total],['جلسات باز',d.stats?.open_staff_sessions],['خطای اپ ۲۴ساعت',d.stats?.mobile_errors_24h],['رد حضور ۲۴ساعت',d.stats?.attendance_rejects_24h],['صف آفلاین ناموفق',d.stats?.offline_failed],['Dead-letter',d.stats?.delivery_dead_letters],['نمونه پلاک در انتظار',d.stats?.plate_pending]]:[];
@@ -12801,7 +12798,7 @@ function Login({onLogin,brand}){
   const [showPassword,setShowPassword]=useState(false);
   const [loginMethod,setLoginMethod]=useState(null); const [mode,setMode]=useState("request");
   const [configRetry,setConfigRetry]=useState(0);
-  const [err,setErr]=useState(""); const [info,setInfo]=useState(""); const [busy,setBusy]=useState(false); const [cooldown,setCooldown]=useState(0);
+  const [err,setErr]=useState(""); const [info,setInfo]=useState(()=>{try{const msg=sessionStorage.getItem('kh_idle_message')||'';sessionStorage.removeItem('kh_idle_message');return msg;}catch(_){return '';}}); const [busy,setBusy]=useState(false); const [cooldown,setCooldown]=useState(0);
   useEffect(()=>{ let active=true; setLoginMethod(null);setErr("");db.webLoginConfig().then(x=>{if(!['password','sms_otp','bale_otp'].includes(x?.method))throw new Error('روش ورود اعلام‌شده معتبر نیست.');if(active)setLoginMethod(x.method);}).catch(e=>{if(active)setErr(e.message||'دریافت روش ورود ناموفق بود.');}); return()=>{active=false}; },[configRetry]);
   useEffect(()=>{ if(cooldown<=0)return; const t=setInterval(()=>setCooldown(v=>Math.max(0,v-1)),1000); return()=>clearInterval(t); },[cooldown]);
   const methodLabel=loginMethod==="sms_otp"?"پیامک":loginMethod==="bale_otp"?"ربات بله":"نام کاربری و کلمه عبور";

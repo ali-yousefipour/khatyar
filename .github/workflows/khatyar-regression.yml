@@ -43,3 +43,15 @@ jobs:
         run: |
           npm --prefix mobile run test:reliability
           node mobile/scripts/test-mobile-traffic-budget.cjs
+      - name: Browser inactivity and manual dashboard refresh
+        run: |
+          php -l php/lib/Jwt.php
+          php php/tests/web_idle_session_test.php
+          php php/tests/token_access_policy_test.php
+          php php/tests/media_scoped_token_test.php
+          php php/tests/presence_image_security_test.php
+          php php/tests/android_permanent_session_test.php
+          php php/tests/radio_auth_security_test.php
+          node php/tests/web_idle_manual_refresh_test.cjs
+          node php/tests/web_auth_test.cjs
+          node php/tests/panel_polling_audit_test.cjs

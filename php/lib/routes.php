@@ -50,11 +50,17 @@ function _repair_jdate_value($value,$createdAt=null){
   return _app_jdate_from_time($createdAt ?: date('Y-m-d H:i:s'));
 }
 function _repair_jdate_rows(&$rows,$field){ foreach($rows as &$r){ $r[$field]=_repair_jdate_value($r[$field]??'', $r['created_at']??null); } unset($r); }
-function issueTokens($uid, $dev, $dtype) {
+function issueTokens($uid, $dev, $dtype, $idleId=null) {
   $c = $GLOBALS['CONFIG'];
+  $identity=['sub'=>$uid,'device_id'=>$dev,'dt'=>$dtype];
+  if($dtype==='web'){
+    // Only successful credential login creates a lease; renewal preserves it.
+    $identity['web_idle']=$idleId??Jwt::webIdleStart((int)$uid,(string)$dev,$c['jwt_secret']);
+    if(!$identity['web_idle'])Http::error('ایجاد نشست امن مرورگر ممکن نیست؛ دوباره تلاش کنید.',503);
+  }
   return [
-    'access'  => Jwt::sign(['sub'=>$uid,'device_id'=>$dev,'dt'=>$dtype,'t'=>'a'], $c['jwt_secret'], $c['access_ttl']),
-    'refresh' => Jwt::sign(['sub'=>$uid,'device_id'=>$dev,'dt'=>$dtype,'t'=>'r'], $c['jwt_secret'], $c['refresh_ttl']),
+    'access'  => Jwt::sign($identity+['t'=>'a'], $c['jwt_secret'], $c['access_ttl']),
+    'refresh' => Jwt::sign($identity+['t'=>'r'], $c['jwt_secret'], $c['refresh_ttl']),
   ];
 }
 
@@ -83,6 +89,7 @@ function _presence_image_token($user, $id, $kind, $ttl = 900) {
     't' => 'presence-image', 'sub' => (int)$user['id'],
     'dt' => (string)($user['device_type'] ?? 'web'),
     'device_id' => (string)($user['device_id'] ?? ''),
+    'web_idle' => $user['web_idle']??null,
     'image_id' => (int)$id, 'kind' => $kind,
   ], $GLOBALS['CONFIG']['jwt_secret'], $ttl);
 }
@@ -542,7 +549,7 @@ $refreshHandler = function ($p, $b) {
   // A refresh token may renew only the exact, non-revoked device session.
   $s = Db::one("SELECT device_id,revoked_at FROM user_sessions WHERE user_id=? AND device_type=? AND device_id=? LIMIT 1", [(int)$user['id'], $dt, $deviceId]);
   if (!$s || $s['revoked_at']) Http::error('نشست نامعتبر است', 401);
-  $issued = issueTokens((int)$user['id'], $deviceId, $dt);
+  $issued = issueTokens((int)$user['id'], $deviceId, $dt, $payload['web_idle']??null);
   if ($dt === 'web') _web_refresh_cookie($issued['refresh']);
   if ($dt === 'web' && ($fromCookie || ($_SERVER['HTTP_X_KHATYAR_COOKIE_SESSION'] ?? '') === '1')) unset($issued['refresh']);
   return $issued;
@@ -558,6 +565,7 @@ route('POST', '/api/session/web-signout', function () {
     $uid = (int)($payload['sub'] ?? 0);
     $device = (string)($payload['device_id'] ?? '');
     if ($uid > 0 && $device !== '') {
+      Jwt::webIdleEnd($payload,$GLOBALS['CONFIG']['jwt_secret']);
       try { Db::run("UPDATE user_sessions SET revoked_at=NOW() WHERE user_id=? AND device_type='web' AND device_id=?", [$uid, $device]); }
       catch (Throwable $e) { error_log('web session revoke failed: '.$e->getMessage()); }
     }

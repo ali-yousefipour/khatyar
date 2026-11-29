@@ -13,7 +13,7 @@ securityAssert($begin !== false && $end !== false, 'Scoped image signer not foun
 eval(substr($routes, $begin, $end-$begin));
 
 $GLOBALS['CONFIG'] = ['jwt_secret'=>'unit-test-key-only'];
-$actor = ['id'=>7,'device_type'=>'web','device_id'=>'test-device'];
+$actor = ['id'=>7,'device_type'=>'web','device_id'=>'test-device','web_idle'=>Jwt::webIdleStart(7,'test-device',$GLOBALS['CONFIG']['jwt_secret'])];
 $token = _presence_image_token($actor, 12, 'selfie', 30);
 $payload = Jwt::verify($token, $GLOBALS['CONFIG']['jwt_secret']);
 securityAssert($payload['t']==='presence-image' && $payload['image_id']===12 && $payload['kind']==='selfie', 'Token must be image-scoped');

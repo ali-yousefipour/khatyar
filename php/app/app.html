@@ -88,7 +88,7 @@ input,select,textarea,button{font-family:inherit;max-width:100%}
 <link rel="stylesheet" href="assets/android-app.css?v=20261026.attendance1">
 <link rel="stylesheet" href="assets/android-web-ux.css?v=20261031.checklist1">
 <script src="assets/android-navigation.js?v=20261025.2"></script>
-</head>
+<script src="/assets/web-idle-session.js?v=20261129.idle1"></script></head>
 <body>
 <div class="app">
   <div class="offline" id="offline">حالت آفلاین — موارد در صف ارسال</div>
@@ -255,7 +255,7 @@ async function doLogin(resend=false){
     if(!data.access||!data.refresh||!data.user)throw new Error('پاسخ ورود کامل نیست؛ دوباره تلاش کنید.');
     _clearApiCache();store.set('token',data.access);store.set('refresh',data.refresh);store.set('user',JSON.stringify(data.user));USER=data.user;
     webLogin={username:'',codeRequested:false,busy:false,resendAt:0};
-    window.dispatchEvent(new Event('khatyar-session-changed'));
+    window.KhatyarWebIdle?.sync();window.dispatchEvent(new Event('khatyar-session-changed'));
     nav('dashboard');
   }catch(failure){error.textContent=failure.message;}
   finally{webLogin.busy=false;const activeButton=document.getElementById('login-submit');if(activeButton)activeButton.disabled=false;}

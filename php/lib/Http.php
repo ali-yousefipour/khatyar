@@ -165,6 +165,7 @@ class Http {
         't' => 'media', 'sub' => (int)($access['sub'] ?? 0),
         'dt' => (string)($access['dt'] ?? 'web'),
         'device_id' => (string)($access['device_id'] ?? ''),
+        'web_idle' => $access['web_idle']??null,
         'path_hash' => hash('sha256', $mediaPath),
       ], $GLOBALS['CONFIG']['jwt_secret'], 900);
       $params['token'] = $scopedToken;
