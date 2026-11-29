@@ -172,14 +172,14 @@ export async function ensureLocalRandomSchedule(userId,open,windowMinutes=DEFAUL
   try{existing=JSON.parse(await AsyncStorage.getItem(PRESENCE_LOCAL_SCHEDULE_KEY)||'null')}catch{}
   // The clock-in epoch (not the temporary/server database ID) survives offline sync.
   const id=String(Math.floor(open.start/1000));
-  if(Number(existing?.user_id)===Number(userId)&&existing?.attendance_id===id&&existing?.items?.length&&existing.notification_channel_version===3){
+  if(Number(existing?.user_id)===Number(userId)&&existing?.attendance_id===id&&existing?.items?.length&&existing.notification_channel_version===4){
     const nextWindow=Math.min(10,Math.max(3,Number(windowMinutes)||DEFAULT_WINDOW_MINUTES));
-    if(!existing.suspended&&existing.notification_channel_version===3&&existing.items.every(item=>item.window_minutes===nextWindow))return existing;
+    if(!existing.suspended&&existing.notification_channel_version===4&&existing.items.every(item=>item.window_minutes===nextWindow))return existing;
     for(const item of existing.items)item.window_minutes=nextWindow;
     // Refresh pending notifications when the channel or policy window changes.
     for(const item of existing.items)if(item.notification_id){await Notifications.cancelScheduledNotificationAsync(item.notification_id).catch(()=>{});delete item.notification_id;}
     await installLocalAlerts(existing);
-    existing.notification_channel_version=3;
+    existing.notification_channel_version=4;
     existing.suspended=false;
     await AsyncStorage.setItem(PRESENCE_LOCAL_SCHEDULE_KEY,JSON.stringify(existing));
     return existing;
@@ -215,7 +215,7 @@ export async function ensureLocalRandomSchedule(userId,open,windowMinutes=DEFAUL
     const ts=Math.floor(at/1000);
     items.push({ts,slot:new Date(at).toLocaleTimeString('en-GB',{timeZone:'Asia/Tehran',hour:'2-digit',minute:'2-digit'}),request_id:'local_'+Number(userId)+'_'+id+'_'+ts,window_minutes:window});
   }
-  const schedule={user_id:Number(userId),attendance_id:id,start:open.start,shift_end_ms:Math.max(...intervals.map(x=>x.end)),items,created_at:Date.now(),notification_channel_version:3};
+  const schedule={user_id:Number(userId),attendance_id:id,start:open.start,shift_end_ms:Math.max(...intervals.map(x=>x.end)),items,created_at:Date.now(),notification_channel_version:4};
   await installLocalAlerts(schedule);
   await AsyncStorage.setItem(PRESENCE_LOCAL_SCHEDULE_KEY,JSON.stringify(schedule));
   return schedule;
