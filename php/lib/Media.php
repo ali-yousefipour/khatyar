@@ -339,6 +339,10 @@ final class MediaRetention {
       if(!$fields)continue;
       // Separate predicates can use existing indexes; never return unrelated large columns.
       foreach($fields as $field){
+        // Http::clientRequestKey stores the parsed HTTP request URI path here,
+        // not a filesystem ownership reference. It is a large receipt ledger.
+        // Keep scanning any actual file/attachment columns, even in this table.
+        if($table==='api_client_requests_v2'&&$field==='path')continue;
         $stage='reference:'.$table.'.'.$field;
         if(microtime(true)>$deadline)throw new RuntimeException('reference_scan_budget');
         $col=self::qi($field);
