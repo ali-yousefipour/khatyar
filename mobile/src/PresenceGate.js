@@ -186,8 +186,8 @@ export default function PresenceGate({navigationRef}){
      const session=await localAttendanceSession(userId);
      if(!session)return; // No active work session: ignore stale scheduled alerts.
      if(random){
-       const match=/^local_(?:\\d+_)?(\\d{10})_\\d{10}$/.exec(requestId);
-       if(match && Number(match[1])!==Math.floor(session.start/1000))return;
+       const match=/^local_(?:\d+_)?(\d{10})_\d{10}$/.exec(requestId);
+       if(!match || Number(match[1])!==Math.floor(session.start/1000))return;
      }
    }
    const key=scopedKey(immediate?`presence_immediate_done:${now.day}:${requestId}`:random?`presence_random_done:${requestId}`:`presence_done:${now.day}:${sl}`);
@@ -205,7 +205,7 @@ export default function PresenceGate({navigationRef}){
    // notification or late tap must never restart or extend the response window.
    // Old fixed-time pushes may not include ts. Reconstruct their original
    // slot boundary instead of granting a fresh window when the user taps late.
-   const canonicalFixed=/^(\\d{4}-\\d{2}-\\d{2})_(\\d{2}:\\d{2})$/.exec(requestId);
+   const canonicalFixed=/^(\d{4}-\d{2}-\d{2})_(\d{2}:\d{2})$/.exec(requestId);
    const scheduledDay=canonicalFixed?.[1]||now.day;
    const originalSlotMs=!random&&!immediate
      ?Date.parse(scheduledDay+'T'+sl+':00+03:30'):NaN;
