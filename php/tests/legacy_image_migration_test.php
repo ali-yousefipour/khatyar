@@ -34,4 +34,19 @@ file_put_contents($root.'/reports/existing.jpg',$jpeg);
 $duplicate=LegacyImageMigration::run($db,$root,true,[],10,'reports');
 ok($duplicate['ok']&&$duplicate['migrated']===1&&$duplicate['jpeg_bytes_written']===0,'verified duplicate reconciled');
 ok($db->query('SELECT attachment_data FROM reports WHERE id=4')->fetchColumn()===null,'duplicate source cleared');
+// Identical bytes behind a symlink must not authorize removal of legacy data.
+$st->execute([5,1,'uploads/reports/link.jpg',$png]);
+ok(symlink($root.'/reports/existing.jpg',$root.'/reports/link.jpg'),'symlink fixture');
+ok(LegacyImageMigration::existingFile($root,'uploads/reports/link.jpg')===null,'reject symlink file');
+ok(symlink($root.'/reports',$root.'/notices'),'symlink directory fixture');
+ok(LegacyImageMigration::existingFile($root,'uploads/notices/existing.jpg')===null,'reject symlink directory');
+ok(LegacyImageMigration::existingFile($root,'uploads/reports/../reports/existing.jpg')===null,'reject traversal');
+$symlink=LegacyImageMigration::run($db,$root,true,[],10,'reports');
+ok($symlink['ok']&&$db->query('SELECT attachment_data FROM reports WHERE id=5')->fetchColumn()===$png,'symlink source preserved');
+// Preserve transparent PNGs for explicit format policy rather than flattening signatures.
+$alpha=imagecreatetruecolor(32,32);
+imagealphablending($alpha,false);imagesavealpha($alpha,true);
+imagefill($alpha,0,0,imagecolorallocatealpha($alpha,255,255,255,127));
+ob_start();imagepng($alpha);$alphaRaw=ob_get_clean();imagedestroy($alpha);
+ok(LegacyImageMigration::jpeg(base64_encode($alphaRaw),240,240,45,100000)===null,'transparent PNG preserved');
 echo "PASS legacy JPEG migration preview, compression, CAS persistence, preservation and repeat\n";
