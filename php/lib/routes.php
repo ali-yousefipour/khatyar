@@ -2784,6 +2784,8 @@ route('GET', '/api/my/app-config', function($p,$b,$u){
     'image_quality'        => max(10, min(100, (int)($g('image_quality', 45) ?: 45))),     // درصد فشرده‌سازی JPEG
     'image_max_width'      => max(240, min(4096, (int)($g('image_max_width', 1024) ?: 1024))), // حداکثر عرض تصویر (پیکسل)
     'image_max_height'     => max(240, min(4096, (int)($g('image_max_height', 1920) ?: 1920))),
+    // 0 = no optional target. Keep the same stored app_setting as the website.
+    'image_max_bytes'      => max(0, min(3 * 1024 * 1024, (int)($g('image_max_bytes', 0) ?: 0))),
     // محدودیت‌های ماهانه
     'forget_checkin_monthly_limit' => (int)($g('forget_checkin_monthly_limit', 0) ?: 0), // 0 = بدون محدودیت
     'logout_monthly_limit'  => (int)($g('logout_monthly_limit', 0) ?: 0), // 0 = بدون محدودیت
