@@ -2937,7 +2937,7 @@ function _attendance_scoped_legacy_reply(int $uid,string $action,string $uuid): 
 }
 // Read-only reconciliation: authenticated owner and exact persisted identity.
 // Never infer a successful write from the current open session or a timestamp.
-function _delivery_receipt(int $uid,string $kind,string $uuid): array {
+function _delivery_receipt(int $uid,string $kind,string $uuid,int $sessionId=0,string $entryUuid=''): array {
   if($uid<=0||!in_array($kind,['checkin','checkout','presence','checklist'],true)||!preg_match('/^[A-Za-z0-9._:-]{1,128}$/D',$uuid))
     Http::error('شناسه رسید نامعتبر است.',422);
   $receipt=null;
@@ -2946,6 +2946,29 @@ function _delivery_receipt(int $uid,string $kind,string $uuid): array {
     $receipt=_attendance_saved_reply($uid,$kind,$uuid)??_attendance_scoped_legacy_reply($uid,$kind,$uuid);
     if($receipt&&$kind==='checkin'&&(int)($receipt['id']??0)<=0)$receipt=null;
     if($receipt&&$kind==='checkout'&&(empty($receipt['check_out'])||(int)($receipt['attendance_id']??0)<=0))$receipt=null;
+    if($receipt){
+      $id=(int)($kind==='checkin'?$receipt['id']:$receipt['attendance_id']);
+      $session=Db::one("SELECT id,user_id,check_in,check_out,line_id,method FROM staff_attendance WHERE id=?",[$id]);
+      if(!$session||(int)$session['user_id']!==$uid)$receipt=null;
+      elseif($kind==='checkin'){
+        $receipt['session_closed']=!empty($session['check_out']);
+        if(!$receipt['session_closed'])$receipt['open']=$session;
+      }elseif(empty($session['check_out']))$receipt=null;
+    }
+    if(!$receipt&&$kind==='checkout'&&($sessionId>0||$entryUuid!=='')){
+      // The requested goal is closure of this specific session. A closed
+      // owned session is sufficient evidence; no approximate time matching.
+      if($entryUuid!==''){
+        if(!preg_match('/^[A-Za-z0-9_-]{12,120}$/D',$entryUuid))Http::error('شناسه ورود مرتبط نامعتبر است.',422);
+        $entry=_attendance_saved_reply($uid,'checkin',$entryUuid)??_attendance_scoped_legacy_reply($uid,'checkin',$entryUuid);
+        $linked=(int)($entry['id']??0);
+        if($linked<=0||($sessionId>0&&$sessionId!==$linked))return ['ok'=>true,'found'=>false,'receipt'=>null];
+        $sessionId=$linked;
+      }
+      $session=Db::one("SELECT id,user_id,check_out FROM staff_attendance WHERE id=?",[$sessionId]);
+      if($session&&(int)$session['user_id']===$uid&&!empty($session['check_out']))
+        $receipt=['ok'=>true,'already_closed'=>true,'attendance_id'=>(int)$session['id'],'check_out'=>$session['check_out']];
+    }
   }elseif($kind==='presence'){
     $row=Db::one("SELECT id FROM presence_checks WHERE user_id=? AND request_id=? AND BINARY request_id=BINARY ? AND selfie_path IS NOT NULL AND selfie_path<>'' AND vehicles_photo_path IS NOT NULL AND vehicles_photo_path<>'' LIMIT 1",[$uid,$uuid,$uuid]);
     if($row&&(int)$row['id']>0)$receipt=['ok'=>true,'id'=>(int)$row['id'],'duplicate'=>true];
@@ -2958,7 +2981,7 @@ function _delivery_receipt(int $uid,string $kind,string $uuid): array {
 // ثبت ورود
 route('GET','/api/my/delivery-receipt',function($p,$b,$u){
   if(!headers_sent())header('Cache-Control: no-store, private');
-  return _delivery_receipt((int)$u['id'],(string)($_GET['kind']??''),(string)($_GET['uuid']??''));
+  return _delivery_receipt((int)$u['id'],(string)($_GET['kind']??''),(string)($_GET['uuid']??''),(int)($_GET['attendance_id']??0),(string)($_GET['entry_uuid']??''));
 });
 route('POST', '/api/my/checkin', function($p,$b,$u){
   $clientUuid=_attendance_request_uuid($b);
