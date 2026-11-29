@@ -4,7 +4,8 @@ require_once __DIR__ . '/../lib/Jwt.php';
 require_once __DIR__ . '/../lib/Http.php';
 
 $GLOBALS['CONFIG'] = ['jwt_secret' => 'media-scope-test-secret'];
-$access = Jwt::sign(['t'=>'a','sub'=>17,'dt'=>'web','device_id'=>'device-1'], $GLOBALS['CONFIG']['jwt_secret'], 3600);
+$idle=Jwt::webIdleStart(17,'device-1',$GLOBALS['CONFIG']['jwt_secret']);
+$access = Jwt::sign(['t'=>'a','sub'=>17,'dt'=>'web','device_id'=>'device-1','web_idle'=>$idle], $GLOBALS['CONFIG']['jwt_secret'], 3600);
 Http::$currentToken = $access;
 $stamp = new ReflectionMethod(Http::class, 'stampMediaUrls');
 $original = '/api/media?path=uploads%2Fusers%2Favatar.jpg&v=4';
