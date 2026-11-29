@@ -98,3 +98,5 @@ try {
     check($failed,'tampered backup rejected');
 } finally {unlink($manifest);unlink($dump);rmdir($dir);}
 echo "PASS bounded preview, cursor resume, 30/7-day policies, latest health, audit/attendance/receipt preservation and FK safety\n";
+
+require __DIR__.'/compact_telemetry_receipts_mysql_test.php';
