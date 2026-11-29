@@ -1035,6 +1035,10 @@ route('POST', '/api/my/presence-check', function($p,$b,$u){
   $policyRow=Db::one("SELECT value FROM app_settings WHERE `key`='presence_check'");
   $policy=$policyRow?json_decode((string)$policyRow['value'],true):[];
   if(!is_array($policy))$policy=[];
+  if(!empty($b['random'])){
+    $flag=Db::one('SELECT presence_required FROM users WHERE id=?',[(int)$u['id']]);
+    if(empty($flag['presence_required']))Http::error('صحت‌سنجی برای این کاربر فعال نیست.',403);
+  }
   try{
     PresenceChallengeGuard::validate($b,(int)$u['id'],$capturedTs,$policy,
       static function(int $uid,string $rid): ?array {
@@ -1097,9 +1101,15 @@ route('POST', '/api/my/presence-check', function($p,$b,$u){
       $counts=Db::one("SELECT COUNT(*) AS n FROM presence_checks WHERE user_id=? AND slot_date=? AND LEFT(request_id,6)='local_'",[(int)$u['id'],$date]);
       if((int)($counts['n']??0)>=6)throw new DomainException('سقف شش صحت‌سنجی تصادفی روزانه تکمیل شده است.');
     }
-    $selfiePath=Media::saveBase64($selfie,'presence',960,65);
+    // New mobile clients send two already-compressed JPG files. Preserve
+    // legacy JSON/base64 support without re-encoding native multipart images.
+    $selfiePath=isset($_FILES['selfie'])
+      ? Media::saveValidatedJpegUpload($_FILES['selfie'],'presence')
+      : Media::saveBase64($selfie,'presence',960,65);
     if (!$selfiePath)throw new RuntimeException('selfie file persistence failed');
-    $vehiclePath=Media::saveBase64($veh,'presence',1280,68);
+    $vehiclePath=isset($_FILES['vehicles_photo'])
+      ? Media::saveValidatedJpegUpload($_FILES['vehicles_photo'],'presence')
+      : Media::saveBase64($veh,'presence',1280,68);
     if (!$vehiclePath)throw new RuntimeException('vehicle file persistence failed');
     if($ex){
       Db::run("UPDATE presence_checks SET selfie_path=?,vehicles_photo_path=?,lat=?,lng=?,captured_at=? WHERE id=?",
