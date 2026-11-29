@@ -505,8 +505,22 @@ final class LegacyImageMigration {
     if(!is_string($raw)||strlen($raw)>Media::MAX_IMAGE_BYTES)return null;
     $dim=@getimagesizefromstring($raw);
     if(!$dim||!in_array($dim[2],[IMAGETYPE_JPEG,IMAGETYPE_PNG,IMAGETYPE_WEBP,IMAGETYPE_GIF],true)||$dim[0]<1||$dim[1]<1||$dim[0]*$dim[1]>16000000)return null;
-    // Animated formats are not a safe lossy migration target.
+    // Preserve animated or transparency-bearing formats for explicit policy review.
     if($dim[2]===IMAGETYPE_GIF)return null;
+    if($dim[2]===IMAGETYPE_WEBP&&substr($raw,12,4)==='VP8X'&&isset($raw[20])&&(ord($raw[20])&0x12))return null;
+    if($dim[2]===IMAGETYPE_PNG){
+      $color=isset($raw[25])?ord($raw[25]):-1;
+      if(in_array($color,[4,6],true))return null;
+      // Inspect PNG chunks, not arbitrary compressed bytes.
+      for($pos=8,$len=strlen($raw);$pos+12<=$len;){
+        $n=unpack('N',substr($raw,$pos,4))[1];
+        if($n>$len-$pos-12)return null;
+        $kind=substr($raw,$pos+4,4);
+        if($kind==='tRNS'||$kind==='acTL')return null;
+        if($kind==='IEND')break;
+        $pos+=12+$n;
+      }
+    }
     $src=@imagecreatefromstring($raw);
     if(!$src)return null;
     try{
@@ -555,6 +569,105 @@ final class LegacyImageMigration {
       return $verify($full)?'uploads/'.implode('/',$parts).'/'.$name:null;
     }finally{if(is_file($tmp))@unlink($tmp);}
   }
+  // Reject symlinks (including parent directories), traversal and non-managed extensions.
+  public static function existingFile(string $root,string $relative): ?string {
+    if(!preg_match('~^uploads/(?:reports|notices|messages|checklists|visits|covert|users|presence)/[a-zA-Z0-9_/-]+\\.(?:jpg|jpeg)$~D',$relative))return null;
+    $base=realpath($root);
+    if(!$base||!is_dir($base)||is_link($root))return null;
+    $file=$base;
+    foreach(explode('/',substr($relative,8)) as $part){
+      if($part===''||$part==='.'||$part==='..')return null;
+      $file.='/'.$part;
+      if(is_link($file))return null;
+    }
+    clearstatcache(true,$file);
+    return is_file($file)&&realpath($file)===$file?$file:null;
+  }
+  /** Read-only image detection: validate content rather than inferring from a string pattern.
+   * Bytes refer to the original scalar payload, not the entire JSON document. */
+  public static function auditValue(string $value): array {
+    $stats=['images'=>0,'base64_images'=>0,'base64_bytes'=>0,'image_source_bytes'=>0,'binary_images'=>0,'json_images'=>0,'unverified'=>0];
+    $visit=static function($node,bool $nested=false)use(&$visit,&$stats):void{
+      if(is_array($node)||is_object($node)){foreach($node as $child)$visit($child,true);return;}
+      if(!is_string($node)||strlen($node)<32)return;
+      $raw=$node;$body=null;$uri=false;
+      if(strncasecmp($node,'data:',5)===0){
+        if(!preg_match('~^data:image/[a-z0-9.+-]+;base64,~i',$node,$m))return;
+        $uri=true;$body=substr($node,strlen($m[0]));
+      }elseif(preg_match('~^[A-Za-z0-9+/=\\r\\n]+$~D',$node)){
+        $body=$node;
+      }
+      if($body!==null){$raw=base64_decode($body,true);if($raw===false){if($uri)$stats['unverified']++;return;}}
+      if(strlen($raw)>Media::MAX_IMAGE_BYTES){if($uri)$stats['unverified']++;return;}
+      $d=@getimagesizefromstring($raw);
+      if(!$d||!in_array($d[2],[IMAGETYPE_JPEG,IMAGETYPE_PNG,IMAGETYPE_WEBP,IMAGETYPE_GIF],true)){if($uri)$stats['unverified']++;return;}
+      if($d[0]<1||$d[1]<1||$d[0]*$d[1]>16000000||!function_exists('imagecreatefromstring')){$stats['unverified']++;return;}
+      $im=@imagecreatefromstring($raw);
+      if(!$im){$stats['unverified']++;return;}
+      imagedestroy($im);
+      $stats['images']++;$stats['image_source_bytes']+=strlen($node);
+      if($body!==null){$stats['base64_images']++;$stats['base64_bytes']+=strlen($body);}
+      else $stats['binary_images']++;
+      if($nested)$stats['json_images']++;
+    };
+    $trim=ltrim($value);
+    if($trim!==''&&in_array($trim[0],['{','[','"'],true)){
+      try{$decoded=json_decode($value,false,64,JSON_THROW_ON_ERROR|JSON_BIGINT_AS_STRING);$visit($decoded,true);return $stats;}
+      catch(JsonException $e){$stats['unverified']++;return $stats;}
+    }
+    $visit($value);
+    return $stats;
+  }
+  /** Scan one bounded primary-key page. Unsupported schemas are explicit, never silently complete. */
+  public static function auditColumnPage(PDO $db,string $table,string $column,?string $after=null,int $limit=10): array {
+    $types=['json','text','tinytext','mediumtext','longtext','varchar','blob','tinyblob','mediumblob','longblob','binary','varbinary'];
+    foreach([$table,$column] as $name)if(!preg_match('/^[a-zA-Z0-9_]+$/D',$name))throw new InvalidArgumentException('invalid_identifier');
+    if($after!==null&&!preg_match('/^-?[0-9]{1,20}$/D',$after))throw new InvalidArgumentException('invalid_cursor');
+    $limit=max(1,min(20,$limit));$deadline=microtime(true)+8;
+    $meta=self::query($db,"SELECT COLUMN_NAME,DATA_TYPE,COLUMN_KEY FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?",[$table])->fetchAll(PDO::FETCH_ASSOC);
+    $pk=[];$type=null;
+    foreach($meta as $m){if($m['COLUMN_NAME']===$column)$type=$m['DATA_TYPE'];if($m['COLUMN_KEY']==='PRI')$pk[]=$m;}
+    $out=['ok'=>true,'table'=>$table,'column'=>$column,'cursor'=>$after,'complete'=>false,'rows_scanned'=>0,'matching_rows'=>0,'oversize_rows'=>0,'changed_rows'=>0,'images'=>0,'base64_images'=>0,'base64_bytes'=>0,'image_source_bytes'=>0,'binary_images'=>0,'json_images'=>0,'unverified'=>0];
+    if(!in_array($type,$types,true)||count($pk)!==1||!in_array($pk[0]['DATA_TYPE'],['tinyint','smallint','mediumint','int','bigint'],true)||!preg_match('/^[a-zA-Z0-9_]+$/D',$pk[0]['COLUMN_NAME'])){
+      $out['ok']=false;$out['error']='unsupported_schema';return $out;
+    }
+    $t=self::q($table);$d=self::q($column);$id=self::q($pk[0]['COLUMN_NAME']);
+    $filter=$after===null?'':' WHERE '.$id.'>?';
+    $rows=self::query($db,"SELECT $id AS row_id,OCTET_LENGTH($d) AS n FROM $t".$filter." ORDER BY $id LIMIT ".($limit+1),$after===null?[]:[$after])->fetchAll(PDO::FETCH_ASSOC);
+    $processed=0;
+    foreach(array_slice($rows,0,$limit) as $row){
+      if(microtime(true)>$deadline)break;
+      $out['cursor']=(string)$row['row_id'];$out['rows_scanned']++;$processed++;
+      if((int)$row['n']>18874368){$out['oversize_rows']++;continue;}
+      if((int)$row['n']===0)continue;
+      $cell=self::query($db,"SELECT $d FROM $t WHERE $id=? AND OCTET_LENGTH($d)<=18874368",[$out['cursor']])->fetchColumn();
+      if(!is_string($cell)||strlen($cell)!==(int)$row['n']){$out['changed_rows']++;continue;}
+      $stats=self::auditValue($cell);
+      if($stats['images'])$out['matching_rows']++;
+      foreach($stats as $k=>$v)$out[$k]+=$v;
+    }
+    $out['complete']=$processed===count($rows);
+    return $out;
+  }
+  /** Read-only bounded inventory; never returns image payloads. */
+  public static function inventory(PDO $db,int $offset=0,int $limit=5): array {
+    $limit=max(1,min(10,$limit));$offset=max(0,$offset);
+    $size=self::query($db,"SELECT COALESCE(SUM(DATA_LENGTH+INDEX_LENGTH),0) allocated_bytes, COALESCE(SUM(DATA_FREE),0) reported_free_bytes FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE'")->fetch(PDO::FETCH_ASSOC);
+    $cols=self::query($db,"SELECT c.TABLE_NAME,c.COLUMN_NAME,c.DATA_TYPE FROM information_schema.COLUMNS c JOIN information_schema.TABLES t ON t.TABLE_SCHEMA=c.TABLE_SCHEMA AND t.TABLE_NAME=c.TABLE_NAME WHERE c.TABLE_SCHEMA=DATABASE() AND t.TABLE_TYPE='BASE TABLE' AND c.DATA_TYPE IN ('json','text','mediumtext','longtext','tinytext','varchar','blob','mediumblob','longblob') ORDER BY c.TABLE_NAME,c.ORDINAL_POSITION LIMIT ".($limit+1)." OFFSET ".$offset)->fetchAll(PDO::FETCH_ASSOC);
+    $out=['ok'=>true,'allocated_bytes'=>(int)$size['allocated_bytes'],'reported_free_bytes'=>(int)$size['reported_free_bytes'],'columns'=>[],'next_offset'=>null];
+    foreach(array_slice($cols,0,$limit) as $col){
+      $table=$col['TABLE_NAME'];$name=$col['COLUMN_NAME'];
+      if(!preg_match('/^[a-zA-Z0-9_]+$/D',$table)||!preg_match('/^[a-zA-Z0-9_]+$/D',$name)){$out['ok']=false;continue;}
+      $d=self::q($name);$t=self::q($table);
+      // Counts entire matching cells, not just image bytes; includes nested data URI strings.
+      try{
+        $r=self::query($db,"SELECT COUNT(*) matching_rows,COALESCE(SUM(OCTET_LENGTH($d)),0) matching_cell_bytes FROM $t WHERE $d LIKE ?",['%data:image/%;base64,%'])->fetch(PDO::FETCH_ASSOC);
+        $out['columns'][]=['table'=>$table,'column'=>$name,'type'=>$col['DATA_TYPE'],'matching_rows'=>(int)$r['matching_rows'],'matching_cell_bytes'=>(int)$r['matching_cell_bytes']];
+      }catch(Throwable $e){$out['ok']=false;$out['columns'][]=['table'=>$table,'column'=>$name,'error'=>'scan_failed'];}
+    }
+    if(count($cols)>$limit)$out['next_offset']=$offset+$limit;
+    return $out;
+  }
   public static function run(PDO $db,string $root,bool $apply=false,array $cursors=[],int $limit=10,?string $only=null): array {
     $limit=max(1,min(20,$limit));$deadline=microtime(true)+12;
     $out=['ok'=>true,'dry_run'=>!$apply,'report'=>[],'cursors'=>$cursors,'more'=>false,'migrated'=>0,'source_bytes_cleared'=>0,'jpeg_bytes_written'=>0,'errors'=>[]];
@@ -582,7 +695,7 @@ final class LegacyImageMigration {
         $days=$policy===null?0:($settings[$policy]??($policy==='official_visit_retention_days'?($settings['form_attachment_retention_days']??0):0));
         $after=max(0,(int)($cursors[$section]??0));$batch=min(5,$limit);
         // Read only metadata first, never fetch a batch of large base64 blobs.
-        $where="$d IS NOT NULL AND $d<>'' AND ($p IS NULL OR $p='')";
+        $where="$d IS NOT NULL AND $d<>'' ";
         if($days>0)$where.=" AND $dt>=DATE_SUB(NOW(), INTERVAL ".(int)$days." DAY)";
         $rows=self::query($db,"SELECT id,OCTET_LENGTH($d) n FROM $tb WHERE id>? AND $where ORDER BY id LIMIT ".($batch+1),[$after])->fetchAll(PDO::FETCH_ASSOC);
         $stat['more']=count($rows)>$batch;
@@ -590,19 +703,25 @@ final class LegacyImageMigration {
           if(microtime(true)>$deadline||$limit<=0){$stat['more']=true;break;}
           $id=(int)$row['id'];$out['cursors'][$section]=$id;$limit--;
           if((int)$row['n']>18*1024*1024){$stat['skipped']++;continue;}
-          $value=self::query($db,"SELECT $d FROM $tb WHERE id=? AND $where",[$id])->fetchColumn();
+          // Recheck the size in SQL: a concurrent writer may have enlarged this row.
+          $value=self::query($db,"SELECT $d AS source_data,$p AS source_path FROM $tb WHERE id=? AND $where AND OCTET_LENGTH($d)<=18874368",[$id])->fetch(PDO::FETCH_ASSOC);
+          $oldPath=$value['source_path']??null;$value=$value['source_data']??null;
           if(!is_string($value)||$value===''){$stat['skipped']++;continue;}
           $jpg=self::jpeg($value,$w,$h,$q,$bytes);
           if($jpg===null){$stat['failed']++;continue;}
+          if($oldPath!==null&&$oldPath!==''){
+            $existing=self::existingFile($root,(string)$oldPath);
+            if(!$existing||filesize($existing)!==strlen($jpg)||!hash_equals(hash('sha256',$jpg),(string)hash_file('sha256',$existing))){$stat['skipped']++;continue;}
+          }
           $stat['eligible']++;$stat['source_bytes']+=strlen($value);$stat['jpeg_bytes']+=strlen($jpg);
           if(!$apply)continue;
           $hash=hash('sha256',$value);
-          $rel=self::persist($root,$folder,$jpg,$table.':'.$id.':'.$data.':'.$hash);
+          $rel=$oldPath!==null&&$oldPath!==''?$oldPath:self::persist($root,$folder,$jpg,$table.':'.$id.':'.$data.':'.$hash);
           if(!$rel){$stat['failed']++;continue;}
           // Exact source identity, current retention condition and empty path must still match.
-          $changed=self::query($db,"UPDATE $tb SET $p=?, $d=NULL WHERE id=? AND $where AND SHA2(BINARY $d,256)=?",[$rel,$id,$hash])->rowCount();
+          $changed=self::query($db,"UPDATE $tb SET $p=?, $d=NULL WHERE id=? AND $where AND SHA2(BINARY $d,256)=? AND $p <=> ?",[$rel,$id,$hash,$oldPath])->rowCount();
           if($changed!==1){$stat['skipped']++;continue;} // preserve file on ambiguous DB outcomes
-          $stat['migrated']++;$out['migrated']++;$out['source_bytes_cleared']+=strlen($value);$out['jpeg_bytes_written']+=strlen($jpg);
+          $stat['migrated']++;$out['migrated']++;$out['source_bytes_cleared']+=strlen($value);$out['jpeg_bytes_written']+=($oldPath===null||$oldPath==='')?strlen($jpg):0;
         }
         if(!$stat['more'])$out['cursors'][$section]='done';
         else $out['more']=true;

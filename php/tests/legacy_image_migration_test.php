@@ -27,4 +27,42 @@ ok($db->query('SELECT attachment_data FROM reports WHERE id=3')->fetchColumn()==
 ok($db->query('SELECT attachment_data FROM reports WHERE id=4')->fetchColumn()===$png,'existing path conflict preserved');
 $again=LegacyImageMigration::run($db,$root,true,[],10,'reports');
 ok($again['ok']&&$again['migrated']===0,'idempotent');
+// Matching existing file is reusable; mismatches remain untouched.
+$jpeg=LegacyImageMigration::jpeg($png,240,240,45,100000);
+ok(is_string($jpeg),'fixture JPEG');
+file_put_contents($root.'/reports/existing.jpg',$jpeg);
+$duplicate=LegacyImageMigration::run($db,$root,true,[],10,'reports');
+ok($duplicate['ok']&&$duplicate['migrated']===1&&$duplicate['jpeg_bytes_written']===0,'verified duplicate reconciled');
+ok($db->query('SELECT attachment_data FROM reports WHERE id=4')->fetchColumn()===null,'duplicate source cleared');
+// Identical bytes behind a symlink must not authorize removal of legacy data.
+$st->execute([5,1,'uploads/reports/link.jpg',$png]);
+ok(symlink($root.'/reports/existing.jpg',$root.'/reports/link.jpg'),'symlink fixture');
+ok(LegacyImageMigration::existingFile($root,'uploads/reports/link.jpg')===null,'reject symlink file');
+ok(symlink($root.'/reports',$root.'/notices'),'symlink directory fixture');
+ok(LegacyImageMigration::existingFile($root,'uploads/notices/existing.jpg')===null,'reject symlink directory');
+ok(LegacyImageMigration::existingFile($root,'uploads/reports/../reports/existing.jpg')===null,'reject traversal');
+$symlink=LegacyImageMigration::run($db,$root,true,[],10,'reports');
+ok($symlink['ok']&&$db->query('SELECT attachment_data FROM reports WHERE id=5')->fetchColumn()===$png,'symlink source preserved');
+// Preserve transparent PNGs for explicit format policy rather than flattening signatures.
+$alpha=imagecreatetruecolor(32,32);
+imagealphablending($alpha,false);imagesavealpha($alpha,true);
+imagefill($alpha,0,0,imagecolorallocatealpha($alpha,255,255,255,127));
+ob_start();imagepng($alpha);$alphaRaw=ob_get_clean();imagedestroy($alpha);
+ok(LegacyImageMigration::jpeg(base64_encode($alphaRaw),240,240,45,100000)===null,'transparent PNG preserved');
+// Read-only audit validates raw Base64 and nested JSON separately from ordinary text.
+$rawB64=base64_encode($raw);
+$audit=LegacyImageMigration::auditValue(json_encode(['pictures'=>[$png,['raw'=>$rawB64]],'note'=>'unrelated data','pdf'=>$pdf]));
+ok($audit['images']===2&&$audit['json_images']===2&&$audit['base64_images']===2&&$audit['base64_bytes']===2*strlen($rawB64),'nested JSON audit bytes');
+ok(LegacyImageMigration::auditValue($raw)['binary_images']===1,'binary audit');
+ok(LegacyImageMigration::auditValue(str_repeat('a',100))['images']===0,'ordinary string ignored');
+ok(LegacyImageMigration::auditValue('data:image/png;base64,not_a_valid_image')['unverified']===1,'invalid data URI flagged');
+$db->exec("CREATE TABLE IF NOT EXISTS legacy_image_audit_fixture (id BIGINT PRIMARY KEY, payload LONGTEXT) ENGINE=InnoDB");
+$db->exec("DELETE FROM legacy_image_audit_fixture");
+$insert=$db->prepare('INSERT INTO legacy_image_audit_fixture VALUES (?,?)');
+$insert->execute([1,$rawB64]);$insert->execute([2,json_encode(['image'=>$png])]);$insert->execute([3,'ordinary text']);
+$page=LegacyImageMigration::auditColumnPage($db,'legacy_image_audit_fixture','payload',null,2);
+ok($page['ok']&&!$page['complete']&&$page['cursor']==='2'&&$page['base64_images']===2,'first keyset audit page');
+$next=LegacyImageMigration::auditColumnPage($db,'legacy_image_audit_fixture','payload',$page['cursor'],2);
+ok($next['ok']&&$next['complete']&&$next['rows_scanned']===1&&$next['base64_images']===0,'last keyset audit page');
+$db->exec("DROP TABLE legacy_image_audit_fixture");
 echo "PASS legacy JPEG migration preview, compression, CAS persistence, preservation and repeat\n";
