@@ -6,6 +6,7 @@ on:
       - 'php/lib/Http.php'
       - 'php/app/index.php'
       - 'php/app/radio*.php'
+      - 'php/tests/api_traffic_audit_test.php'
       - 'php/tests/db_connection_capacity_test.php'
       - 'php/tests/http_receipt_concurrency_test.php'
       - '.github/workflows/api-capacity-regression.yml'
@@ -24,5 +25,6 @@ jobs:
           set -euo pipefail
           cd php
           for f in lib/Db.php lib/Http.php app/index.php app/radio-api.php app/radio-api-v2.php app/radio-admin-api.php tests/db_connection_capacity_test.php tests/http_receipt_concurrency_test.php; do php -l "$f"; done
+          php tests/api_traffic_audit_test.php
           php tests/db_connection_capacity_test.php
           for scenario in race completed unavailable owner; do php tests/http_receipt_concurrency_test.php "$scenario"; done
