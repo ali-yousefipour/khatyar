@@ -27,7 +27,15 @@ try{
   $server=(string)$db->query("SELECT VERSION()")->fetchColumn();
   if(stripos($server,'MariaDB')!==false)$db->exec("SET SESSION max_statement_time=5");
   elseif($db->query("SHOW VARIABLES LIKE 'max_execution_time'")->fetch(PDO::FETCH_ASSOC))$db->exec("SET SESSION max_execution_time=5000");
-  $result=LegacyImageMigration::run($db,Media::baseDir(),$apply,$cursors,(int)($options['limit']??10),$section);
+  if($section==='form_answers'){
+    require_once __DIR__.'/../lib/FormAnswerMedia.php';
+    if(($cursors['form_answers']??null)==='done')$result=['ok'=>true,'dry_run'=>!$apply,'more'=>false,'cursors'=>$cursors,'migrated'=>0];
+    else {
+      $result=FormAnswerMedia::migrate($db,dirname(__DIR__),$apply,(int)($cursors['form_answers']??0),(int)($options['limit']??5));
+      $cursors['form_answers']=$result['more']||!$result['ok']?$result['cursor']:'done';
+      $result['cursors']=$cursors;
+    }
+  }else $result=LegacyImageMigration::run($db,Media::baseDir(),$apply,$cursors,(int)($options['limit']??10),$section);
   echo json_encode($result,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR).PHP_EOL;
   exit($result['ok']?0:1);
 }catch(Throwable $e){
