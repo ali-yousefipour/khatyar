@@ -34,6 +34,10 @@ const run=async(config,sizeSequence,sourceMime='image/png',options={})=>{
   assert.equal(regular.conversions.length,1);
   assert.equal(regular.conversions[0].actions[0].resize.width,1280);
   assert.equal(regular.conversions[0].params.compress,0.64);
+  const genericMime=await run({image_quality:55,image_max_width:1024,image_max_height:1920},[150000],
+    'application/octet-stream');
+  assert.equal(genericMime.result.mime,'image/jpeg','generic MIME must still convert photo.png to JPEG');
+  assert.equal(genericMime.result.name,'camera.jpg');
   const capped=await run({image_quality:70,image_max_width:1024,image_max_height:1920,image_max_bytes:180000},
     [300000,230000,120000]);
   assert.equal(capped.conversions.length,3,'size cap must lower quality and dimensions');
