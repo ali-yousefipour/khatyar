@@ -2,7 +2,9 @@
 declare(strict_types=1);
 $source=file_get_contents(__DIR__.'/../app/index.php');
 if($source===false)throw new RuntimeException('Public API router missing');
-$start=strpos($source,"!preg_match('~^/api/");
+$auditStart=strpos($source,'// Audit authenticated mutations');
+if($auditStart===false)throw new RuntimeException('Mutation audit block missing');
+$start=strpos($source,"!preg_match('~^/api/",$auditStart);
 if($start===false)throw new RuntimeException('Authenticated mutation audit filter missing');
 $begin=$start+strlen("!preg_match('");
 $end=strpos($source,"', \$path)",$begin);
