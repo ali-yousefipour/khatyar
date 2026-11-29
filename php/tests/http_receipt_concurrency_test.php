@@ -48,6 +48,12 @@ register_shutdown_function(static function()use($scenario){
       fwrite(STDERR,"FAIL $scenario\n");exit(1);
   }
   echo "PASS scoped receipt $scenario\n";
+  if($scenario==='owner'&&$GLOBALS['uid']===41){
+    foreach([['owner',42],['legacy',41],['mismatch',41],['anonymous',41]] as [$case,$id]){
+      passthru(escapeshellarg(PHP_BINARY).' '.escapeshellarg(__FILE__).' '.escapeshellarg($case).' '.(int)$id,$exit);
+      if($exit!==0)exit($exit);
+    }
+  }
 });
 Http::reserveClientRequest(['client_uuid'=>'receipt-test-1','value'=>7],$scenario==='anonymous'?null:['id'=>$uid]);
 if(!in_array($scenario,['owner','anonymous'],true))throw new RuntimeException('duplicate or unavailable request executed');

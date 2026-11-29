@@ -70,6 +70,37 @@ async function fetchTimeout(url,opts={},ms=25000){
     throw new Error('اتصال به سرور ممکن نشد.');
   }finally{clearTimeout(id);}
 }
+
+function retryAfterMilliseconds(response,now=Date.now()){
+  const raw=response?.headers?.get?.('retry-after');
+  if(typeof raw!=='string'||!raw.trim())return 0;
+  const v=raw.trim();
+  if(/^\d+$/.test(v)){
+    const ms=Number(v)*1000;
+    return Number.isSafeInteger(ms)?ms:0;
+  }
+  const date=Date.parse(v);
+  return Number.isFinite(date)?Math.max(0,date-now):0;
+}
+function responseError(response,message,status=response.status){
+  return Object.assign(new Error(message),{status,httpStatus:response.status,retryAfterMs:retryAfterMilliseconds(response)});
+}
+async function decodeApiResponse(response,{write=false}={}){
+  const raw=await response.text();
+  let data;
+  try{data=JSON.parse(raw)}catch(_){
+    throw responseError(response,response.ok?'پاسخ معتبر JSON از سرور دریافت نشد.':'خطای داخلی سرور؛ پاسخ JSON دریافت نشد.',response.ok?502:response.status);
+  }
+  if(!response.ok)throw responseError(response,data?.error||data?.message||'خطای سرور');
+  const contentType=response.headers?.get?.('content-type');
+  if(contentType&&!/^(?:application\/(?:json|[a-z0-9.+-]+\+json))(?:\s*;|$)/i.test(contentType.trim()))
+    throw responseError(response,'نوع پاسخ سرور نامعتبر است.',502);
+  if(!data||typeof data!=='object'||(write&&(Array.isArray(data)||Object.keys(data).length===0)))
+    throw responseError(response,'رسید معتبر عملیات از سرور دریافت نشد.',502);
+  if(data.ok===false||data.success===false)
+    throw responseError(response,data.error||data.message||'سرور عملیات را تأیید نکرد.',422);
+  return data;
+}
 // Multiple polling requests often observe the same expired access token.
 // Serialize renewal to avoid simultaneous updates and transient logout races.
 let renewalPromise=null,renewalEpoch=-1;
@@ -102,7 +133,7 @@ async function refreshAccess(){
           }
           return false;
         } // Only exact server session revocation forces logout
-        if(!r.ok){if(r.status>=500){if(attempt===0)continue;throw transient();}return false;}
+        if(!r.ok){if(r.status===429||r.status>=500){throw responseError(r,'سرور موقتاً در دسترس نیست؛ نشست شما حفظ شده است.');}return false;}
         const d=await r.json();
         if(!d?.access||!d?.refresh)throw transient();
         if(epoch!==userCacheEpoch)return false;
@@ -110,7 +141,7 @@ async function refreshAccess(){
       }catch(error){
         if(epoch!==userCacheEpoch)return false;
         if(error?.confirmedRevocation)throw error;
-        if(attempt===1)throw transient();
+        if(error?.status===429||error?.status>=500||attempt===1)throw error?.status?error:transient();
       }
     }
     throw transient();
@@ -230,11 +261,8 @@ export async function uploadFile(path,fields={},fileField='file',fileUri=null,fi
       r=await fetchTimeout(base+path,{method:'POST',headers:{...(accessToken?{Authorization:'Bearer '+accessToken,'X-Access-Token':accessToken}:{}),...(opts.clientUuid?{'X-Client-UUID':opts.clientUuid}:{})},body:fd2},timeout);
     }
     ensureSameAccount();
-    const text=await r.text();let json={};
+    const json=await decodeApiResponse(r,{write:true});
     ensureSameAccount();
-    try{json=JSON.parse(text)}catch(_){throw Object.assign(new Error(r.ok?'پاسخ نامعتبر از سرور دریافت شد.':'خطای داخلی سرور؛ پاسخ قابل خواندن نیست.'),{status:r.ok?502:r.status})}
-    if(!r.ok)throw Object.assign(new Error(json?.error||json?.message||`خطای سرور (HTTP ${r.status})`),{status:r.status});
-    if(!json||typeof json!=='object')throw Object.assign(new Error('پاسخ نامعتبر از سرور دریافت شد.'),{status:502});
     return json;
   };
   try{
@@ -262,7 +290,7 @@ export async function uploadFile(path,fields={},fileField='file',fileUri=null,fi
 // Preserve the existing JSON request/response API while transmitting the two
 // presence photos as binary multipart files. The backend accepts the same
 // selfie/vehicles_photo field names; the UUID remains stable across retries.
-async function sendPresenceJpegMultipart(path,body,headers,timeoutMs){
+async function sendPresenceJpegMultipart(path,body,headers,timeoutMs,ensureSameAccount=()=>{}){
   const temp=[];
   const form=new FormData();
   try{
@@ -300,6 +328,7 @@ async function sendPresenceJpegMultipart(path,body,headers,timeoutMs){
     }
     const multipartHeaders={...headers};
     delete multipartHeaders['content-type'];
+    ensureSameAccount();
     return await fetchTimeout(apiBase()+path,{method:'POST',headers:multipartHeaders,body:form},timeoutMs);
   }finally{
     for(const uri of temp)await FileSystem.deleteAsync(uri,{idempotent:true}).catch(()=>{});
@@ -313,7 +342,7 @@ function containsEmbeddedImage(value){
   if(Array.isArray(value))return value.some(containsEmbeddedImage);
   return !!value&&typeof value==='object'&&Object.values(value).some(containsEmbeddedImage);
 }
-async function sendImagePayloadMultipart(path,method,body,headers,timeoutMs){
+async function sendImagePayloadMultipart(path,method,body,headers,timeoutMs,ensureSameAccount=()=>{}){
   const temp=[],attachments=[];
   const encode=async value=>{
     if(typeof value==='string'&&/^data:image\/[a-z0-9.+-]+;base64,/i.test(value)){
@@ -347,6 +376,7 @@ async function sendImagePayloadMultipart(path,method,body,headers,timeoutMs){
     form.append('payload_json',JSON.stringify(envelope));
     for(const file of attachments)form.append(file.field,{uri:file.uri,name:file.field+'.jpg',type:'image/jpeg'});
     const h={...headers};delete h['content-type'];
+    ensureSameAccount();
     return await fetchTimeout(apiBase()+path,{method,headers:h,body:form},timeoutMs);
   }finally{
     for(const uri of temp)await FileSystem.deleteAsync(uri,{idempotent:true}).catch(()=>{});
@@ -362,9 +392,10 @@ function isTransientPresenceDeliveryFailure(path,method,queueable,forceNetwork,s
 function isQueueableWrite(path,method){if(!['POST','PUT','PATCH','DELETE'].includes(String(method).toUpperCase()))return false;const p=String(path||'');if(/^\/session\//.test(p)||/^\/auth\//.test(p)||p.includes('radio-api-v2.php'))return false;return true}
 function eventBody(body){const now=Date.now();if(body&&typeof body==='object'&&!Array.isArray(body))return{...body,client_uuid:body.client_uuid||`q_${now.toString(36)}_${Math.random().toString(36).slice(2,10)}`,client_time:body.client_time||now,client_timestamp_ms:body.client_timestamp_ms||now};return body}
 async function queueWrite(path,body,method){const b=eventBody(body);await enqueue({path,body:b,method,type:path,client_uuid:b?.client_uuid,client_time:b?.client_time});return{queued:true,ok:true,id:b?.client_uuid||`queued_${Date.now()}`,client_uuid:b?.client_uuid,client_time:b?.client_time}}
-async function requestImpl(path,{method='GET',body,auth=true,retry=true,noStore=false,timeoutMs,queueIfOffline=true,forceNetwork=false}={}){const readEpoch=userCacheEpoch,readAttendanceEpoch=attendanceMutationEpoch.current,upper=String(method||'GET').toUpperCase(),headers={'content-type':'application/json',...(noStore?{'cache-control':'no-store, no-cache'}:{})};setLastApi({path,method:upper,started_at:new Date().toISOString()});if(auth&&accessToken){headers.Authorization=`Bearer ${accessToken}`;headers['X-Access-Token']=accessToken;}const cachePath=String(path)==='/my/shift-schedule'?'/my/shift-schedule?scope=current-month':'cache:'+path;const cacheKey=cachePath.startsWith('cache:')?cachePath:'cache:'+cachePath,hasImagePayload=typeof body==='object'&&body&&!Array.isArray(body)&&Object.values(body).some(v=>typeof v==='string'&&v.length>100000),effectiveTimeout=timeoutMs||(hasImagePayload?45000:undefined),queueable=queueIfOffline&&isQueueableWrite(path,upper),sendBody=queueable?eventBody(body):body;let responseReceived=false,responseStatus=0;const startedMs=Date.now();try{if(queueable&&!forceNetwork){let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isConnected:true}}if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(net.isConnected===false||net.isInternetReachable===false)return queueWrite(path,sendBody,upper)}const res=path==='/my/presence-check'&&upper==='POST'&&sendBody?.selfie&&sendBody?.vehicles_photo ? await sendPresenceJpegMultipart(path,sendBody,headers,effectiveTimeout||45000) : sendBody!==undefined&&containsEmbeddedImage(sendBody) ? await sendImagePayloadMultipart(path,upper,sendBody,headers,effectiveTimeout||45000) : await fetchTimeout(`${apiBase()}${path}`,{method:upper,headers,body:sendBody!==undefined?JSON.stringify(sendBody):undefined},effectiveTimeout);responseReceived=true;responseStatus=res.status;if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(readEpoch===userCacheEpoch)latestApiObservation={ok:res.ok,latency_ms:Date.now()-startedMs,status:res.status,observed_at:Date.now()};if(res.status===401&&auth&&retry&&await refreshAccess()){if(readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');return request(path,{method:upper,body:sendBody,auth,retry:false,noStore,timeoutMs,queueIfOffline,forceNetwork});}const text=await res.text();if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');let data={};try{data=text?JSON.parse(text):{}}catch(_){throw Object.assign(new Error(res.ok?'نوع پاسخ سرور نامعتبر است.':'خطای داخلی سرور؛ پاسخ JSON دریافت نشد.'),{status:res.status})}if(!res.ok)throw Object.assign(new Error(data.error||data.message||'خطای سرور'),{status:res.status});if(upper==='GET'&&(!noStore||forceNetwork&&String(path)==='/my/shift-schedule?scope=current-month'&&Array.isArray(data?.days))&&readEpoch===userCacheEpoch&&(!isAttendanceRead(path)||readAttendanceEpoch===attendanceMutationEpoch.current)){memCache[cacheKey]=data;const write=AsyncStorage.setItem(cacheKey,JSON.stringify({t:Date.now(),data})).catch(()=>{});pendingCacheWrites.add(write);write.finally(()=>pendingCacheWrites.delete(write)).catch(()=>{})}return data}catch(e){
+async function requestImpl(path,{method='GET',body,auth=true,retry=true,noStore=false,timeoutMs,queueIfOffline=true,forceNetwork=false}={}){const readEpoch=userCacheEpoch,readAttendanceEpoch=attendanceMutationEpoch.current,upper=String(method||'GET').toUpperCase(),headers={'content-type':'application/json',...(noStore?{'cache-control':'no-store, no-cache'}:{})};setLastApi({path,method:upper,started_at:new Date().toISOString()});if(auth&&accessToken){headers.Authorization=`Bearer ${accessToken}`;headers['X-Access-Token']=accessToken;}const cachePath=String(path)==='/my/shift-schedule'?'/my/shift-schedule?scope=current-month':'cache:'+path;const cacheKey=cachePath.startsWith('cache:')?cachePath:'cache:'+cachePath,hasImagePayload=typeof body==='object'&&body&&!Array.isArray(body)&&Object.values(body).some(v=>typeof v==='string'&&v.length>100000),effectiveTimeout=timeoutMs||(hasImagePayload?45000:undefined),queueable=queueIfOffline&&isQueueableWrite(path,upper),sendBody=queueable?eventBody(body):body;let responseReceived=false,responseStatus=0;const startedMs=Date.now(),ensureSameAccount=()=>{if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');};try{if(queueable&&!forceNetwork){let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isConnected:true}}if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(net.isConnected===false||net.isInternetReachable===false)return queueWrite(path,sendBody,upper)}const res=path==='/my/presence-check'&&upper==='POST'&&sendBody?.selfie&&sendBody?.vehicles_photo ? await sendPresenceJpegMultipart(path,sendBody,headers,effectiveTimeout||45000,ensureSameAccount) : sendBody!==undefined&&containsEmbeddedImage(sendBody) ? await sendImagePayloadMultipart(path,upper,sendBody,headers,effectiveTimeout||45000,ensureSameAccount) : await fetchTimeout(`${apiBase()}${path}`,{method:upper,headers,body:sendBody!==undefined?JSON.stringify(sendBody):undefined},effectiveTimeout);responseReceived=true;responseStatus=res.status;if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(readEpoch===userCacheEpoch)latestApiObservation={ok:res.ok,latency_ms:Date.now()-startedMs,status:res.status,observed_at:Date.now()};if(res.status===401&&auth&&retry&&await refreshAccess()){if(readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');return request(path,{method:upper,body:sendBody,auth,retry:false,noStore,timeoutMs,queueIfOffline,forceNetwork});}const data=await decodeApiResponse(res,{write:['POST','PUT','PATCH','DELETE'].includes(upper)});if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(upper==='GET'&&(!noStore||forceNetwork&&String(path)==='/my/shift-schedule?scope=current-month'&&Array.isArray(data?.days))&&readEpoch===userCacheEpoch&&(!isAttendanceRead(path)||readAttendanceEpoch===attendanceMutationEpoch.current)){memCache[cacheKey]=data;const write=AsyncStorage.setItem(cacheKey,JSON.stringify({t:Date.now(),data})).catch(()=>{});pendingCacheWrites.add(write);write.finally(()=>pendingCacheWrites.delete(write)).catch(()=>{})}return data}catch(e){
     if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
-    if(readEpoch===userCacheEpoch&&(!responseReceived||responseStatus>=200&&responseStatus<300))latestApiObservation={ok:false,latency_ms:Date.now()-startedMs,status:responseStatus||0,observed_at:Date.now()};
+    if(readEpoch===userCacheEpoch&&(!responseReceived||responseStatus>=200&&responseStatus<300))latestApiObservation={ok:false,latency_ms:Date.now()-startedMs,status:Number(e?.status)||responseStatus||0,observed_at:Date.now()};
+    if(responseReceived&&responseStatus>=200&&responseStatus<300&&Number(e?.status)===502)responseStatus=502;
     if(queueable&&!forceNetwork&&['/locations','/activity/telemetry','/activity/vpn-status','/activity/device-health'].includes(path)&&(!responseReceived||responseStatus===408||responseStatus===429||responseStatus>=500))return await queueWrite(path,sendBody,upper);
     if(isTransientPresenceDeliveryFailure(path,upper,queueable,forceNetwork,responseStatus,responseReceived,e)){
       // enqueue() writes image data URIs as app-owned files. Only acknowledge
