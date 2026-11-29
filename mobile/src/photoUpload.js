@@ -30,7 +30,7 @@ const dimensionsOf=uri=>new Promise((resolve,reject)=>
 export async function prepareJpegUpload(uri,mime,name,options={}){
   const originalMime=String(mime||'').toLowerCase();
   const unspecifiedMime=!originalMime||originalMime==='application/octet-stream';
-  const imageByName=/\\.(?:jpe?g|png|webp|gif|heic|heif|bmp)$/i.test(String(name||'').split('?')[0]);
+  const imageByName=/\.(?:jpe?g|png|webp|gif|heic|heif|bmp)$/i.test(String(name||'').split('?')[0]);
   if(!uri||!(originalMime.startsWith('image/')||(unspecifiedMime&&imageByName)))
     return {uri,mime,name};
   const cfg=await latestImageSettings();
