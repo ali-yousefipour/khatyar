@@ -1,0 +1,47 @@
+name: Web background traffic inventory
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/web-background-traffic-inventory.yml'
+      - 'php/tools/panel_source.jsx'
+      - 'php/app/assets/web-idle-session.js'
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inventory scheduled and event-driven web work (no production traffic)
+        run: |
+          python3 - <<'PY'
+          import pathlib,re
+          files=[pathlib.Path('php/tools/panel_source.jsx')]
+          files+=sorted(pathlib.Path('php/app/assets').glob('*.js'))
+          files+=sorted(pathlib.Path('php/app').glob('*.js'))
+          timer=re.compile(r'\b(?:setInterval|startVisiblePolling|EventSource|WebSocket)\s*\(')
+          api=re.compile(r'\b(?:db\.[A-Za-z0-9_]+|fetch|GET|POST|api)\s*\(')
+          for p in files:
+              if 'bundle' in p.name or p.stat().st_size>2000000: continue
+              lines=p.read_text(errors='replace').splitlines()
+              scope=''
+              for i,line in enumerate(lines):
+                  m=re.match(r'\s*(?:export\s+)?function\s+(\w+)\s*\(',line)
+                  if m: scope=m.group(1)
+                  if not timer.search(line): continue
+                  # Do not print literal URLs, token values or unrelated minified code.
+                  timers=[m.group(0).strip() for m in timer.finditer(line)]
+                  near=' '.join(lines[max(0,i-4):min(len(lines),i+3)])
+                  calls=sorted(set(m.group(0).split('(')[0].strip() for m in api.finditer(near)))
+                  periods=re.findall(r',\s*(\d{3,7})\s*\)',line)
+                  snippet=' '.join(line.split())[:260] if p.name=='panel_source.jsx' else ''
+                  print(f'{p}:{i+1} scope={scope or "-"} timers={timers} period_literals={periods} nearby_calls={calls} {snippet}')
+          PY
+      - name: Check browser inactivity and manual refresh contracts
+        run: |
+          php php/tests/web_idle_session_test.php
+          node php/tests/web_idle_manual_refresh_test.cjs
+          node php/tests/panel_polling_audit_test.cjs
