@@ -14,6 +14,11 @@ $old=mk($root,'reports','a',100);$shared=mk($root,'reports','b',100);$fresh=mk($
 $st=$db->prepare("INSERT INTO reports VALUES(?,DATE_SUB(NOW(),INTERVAL ? DAY),?,?)");
 foreach([[1,100,$old,'base64'],[2,100,$shared,null],[3,100,$fresh,null],[4,1,$live,null]] as $r)$st->execute($r);
 $db->prepare("INSERT INTO protected_refs VALUES(1,?)")->execute([$shared]);
+$db->exec("CREATE TABLE api_client_requests_v2 (id INT PRIMARY KEY,path VARCHAR(255),file_path VARCHAR(255) NULL) ENGINE=InnoDB");
+// A request URI is not a media owner even if it resembles a file path.
+// Other actual ownership columns remain in the reference scan.
+$db->prepare("INSERT INTO api_client_requests_v2 VALUES(1,?,?)")->execute([$old,$shared]);
+
 $db->prepare("INSERT INTO official_visits VALUES(1,DATE_SUB(NOW(),INTERVAL 100 DAY),?,NULL)")->execute([$visit]);
 $dry=MediaRetention::run($db,$root,true,20);
 ok($dry['ok']&&$dry['sections']['reports']['rows']===2,'dry run identifies only eligible records');
@@ -30,6 +35,10 @@ ok((int)$db->query("SELECT COUNT(*) FROM media_retention_delete_queue")->fetchCo
 // An unrelated view is not a storage owner. Base-table references are still checked.
 $db->exec("CREATE VIEW protected_view AS SELECT file_path FROM protected_refs");
 $db->exec("DELETE FROM protected_refs");$db->exec("UPDATE media_retention_delete_queue SET next_attempt_at=NOW()");
+$receiptShared=MediaRetention::run($db,$root,false,20,'queue');
+ok($receiptShared['ok']&&$receiptShared['deferred_shared']===1&&is_file($root.'/'.substr($shared,8)),'receipt file_path remains protected');
+$db->exec("UPDATE api_client_requests_v2 SET file_path=NULL");
+$db->exec("UPDATE media_retention_delete_queue SET next_attempt_at=NOW()");
 $again=MediaRetention::run($db,$root,false,20,'queue');
 ok($again['ok']&&$again['deleted_files']===1&&$again['pending_queue']===0,'retries shared queue after ref removed');
 $again=MediaRetention::run($db,$root,false,20,'queue');
