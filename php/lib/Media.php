@@ -57,6 +57,9 @@ class Media {
    * خروجی: مسیر نسبی مثل "uploads/reports/2026/06/abc123.jpg" یا null در صورت خطا
    */
   static function saveBase64($b64, $type, $maxW = 1280, $quality = 70) {
+    // Audited multipart consumers preserve the existing compression settings
+    // but bypass the base64 encode/decode round trip entirely.
+    if($b64 instanceof KhatyarUploadedJpeg)return self::saveUploadedFile($b64->file(),$type,$maxW,$quality);
     [$maxW, $quality] = self::configured($maxW, $quality);
     if (!$b64 || !is_string($b64)) return null;
     // جدا کردن هدر data URI

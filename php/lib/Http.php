@@ -1,4 +1,24 @@
 <?php
+// A server-created reference to a validated multipart file. Never deserialize
+// this class from the request. Only explicitly audited fields may carry it.
+final class KhatyarUploadedJpeg {
+  private array $file;
+  private string $field;
+  private function __construct(array $file,string $field){$this->file=$file;$this->field=$field;}
+  public static function fromValidatedUpload(array $file,string $field): self {
+    if(!is_uploaded_file((string)($file['tmp_name']??'')))throw new InvalidArgumentException('invalid_upload');
+    return new self($file,$field);
+  }
+  public function __toString(): string {return 'data:image/jpeg;multipart';}
+  public function file(): array {return $this->file;}
+  public function fingerprintValue(): array {return ['__validated_jpeg_field'=>$this->field];}
+  // Only used when reconciling a receipt written by the prior representation.
+  public function legacyDataUri(): string {
+    $raw=file_get_contents($this->file['tmp_name']);
+    if($raw===false)throw new RuntimeException('legacy_upload_fingerprint_unavailable');
+    return 'data:image/jpeg;base64,'.base64_encode($raw);
+  }
+}
 class Http {
   public static $currentToken = null;
   private static $clientRequest = null;
@@ -19,11 +39,17 @@ class Http {
     $requestHash = hash('sha256',json_encode(['scoped-v1',$scope,$uuid,$method,$path],JSON_THROW_ON_ERROR));
     return [$uuid,$method,$path,$requestHash,$legacyHash];
   }
-  private static function canonicalPayload($value) {
+  private static function canonicalPayload($value,bool $legacyUploads=false) {
+    if($value instanceof KhatyarUploadedJpeg)return $legacyUploads?$value->legacyDataUri():$value->fingerprintValue();
     if (!is_array($value)) return $value;
     if (!array_is_list($value)) ksort($value,SORT_STRING);
-    foreach ($value as $key=>$part) $value[$key]=self::canonicalPayload($part);
+    foreach ($value as $key=>$part) $value[$key]=self::canonicalPayload($part,$legacyUploads);
     return $value;
+  }
+  private static function hasBinaryUpload($value): bool {
+    if($value instanceof KhatyarUploadedJpeg)return true;
+    if(is_array($value))foreach($value as $part)if(self::hasBinaryUpload($part))return true;
+    return false;
   }
   private static function uploadFingerprint(array $file) {
     $walk=static function($tmp,$error) use (&$walk) {
@@ -41,12 +67,12 @@ class Http {
     };
     return $walk($file['tmp_name']??'', $file['error']??UPLOAD_ERR_NO_FILE);
   }
-  private static function payloadFingerprint($body): string {
+  private static function payloadFingerprint($body,bool $legacyUploads=false): string {
     $query=$_GET;
     unset($query['token']);
     $files=[];
     foreach($_FILES as $key=>$file)if(is_array($file))$files[$key]=self::uploadFingerprint($file);
-    return hash('sha256',json_encode(self::canonicalPayload([$body,$query,$files]),
+    return hash('sha256',json_encode(self::canonicalPayload([$body,$query,$files],$legacyUploads),
       JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));
   }
   private static function domainReplaySafe(string $path, $body): bool {
@@ -56,11 +82,17 @@ class Http {
       return is_array($body)&&is_string($body['request_id']??null)&&$body['request_id']!=='';
     return false;
   }
-  private static function respondToReceipt(array $row, string $fingerprint, string $requestHash, bool $domainSafe=false): bool {
+  private static function respondToReceipt(array $row, string $fingerprint, string $requestHash, bool $domainSafe=false,$body=null): bool {
     $receipt=json_decode((string)($row['response_json']??''),true);
-    if(!is_array($receipt)||!isset($receipt['fingerprint'])||
-        !is_string($receipt['fingerprint'])||!hash_equals($receipt['fingerprint'],$fingerprint))
+    if(!is_array($receipt)||!isset($receipt['fingerprint'])||!is_string($receipt['fingerprint']))
       self::error('شناسه درخواست با اطلاعات متفاوت یا رسید نامعتبر استفاده شده است.',409);
+    if(!hash_equals($receipt['fingerprint'],$fingerprint)){
+      // Existing receipts retain their old exact-payload meaning. Do the
+      // expensive compatibility conversion ONLY when reconciling such a receipt.
+      if(!self::hasBinaryUpload($body)||!hash_equals($receipt['fingerprint'],self::payloadFingerprint($body,true)))
+        self::error('شناسه درخواست با اطلاعات متفاوت یا رسید نامعتبر استفاده شده است.',409);
+      $fingerprint=$receipt['fingerprint'];
+    }
     $status=(int)($row['status_code']??0);
     if($status>=200&&$status<300&&array_key_exists('result',$receipt))
       self::json($receipt['result'],$status);
@@ -94,7 +126,7 @@ class Http {
         self::error('ساختار ثبت امن تردد هنوز آماده نیست؛ درخواست را در صف حفظ کنید.',503);
       }
       $row=Db::one("SELECT id,status_code,response_json,created_at FROM api_client_requests_v2 WHERE request_hash=? LIMIT 1",[$requestHash]);
-      if($row&&self::respondToReceipt($row,$fingerprint,$requestHash,$domainSafe))return;
+      if($row&&self::respondToReceipt($row,$fingerprint,$requestHash,$domainSafe,$body))return;
       // Legacy receipts have no authenticated owner. Do not expose their
       // responses or silently re-execute a possibly committed mutation.
       $legacy=Db::one("SELECT id FROM api_client_requests_v2 WHERE request_hash=? LIMIT 1",[$legacyHash]);
@@ -105,7 +137,7 @@ class Http {
       } catch(PDOException $e) {
         if((int)($e->errorInfo[1]??0)!==1062)throw $e;
         $row=Db::one("SELECT id,status_code,response_json,created_at FROM api_client_requests_v2 WHERE request_hash=? LIMIT 1",[$requestHash]);
-        if($row&&self::respondToReceipt($row,$fingerprint,$requestHash,$domainSafe))return;
+        if($row&&self::respondToReceipt($row,$fingerprint,$requestHash,$domainSafe,$body))return;
         if(!headers_sent())header('Retry-After: 3');
         self::error('این عملیات هم‌زمان در حال پردازش است.',409);
       }
@@ -166,7 +198,20 @@ class Http {
         if (!is_array($decoded) || json_last_error() !== JSON_ERROR_NONE)
           self::error('ساختار اطلاعات همراه تصاویر نامعتبر است.',400);
         $used=[];
-        $restore=function($value) use (&$restore,&$used) {
+        // These exact top-level fields were audited: the handler consumes
+        // the image via Media::saveBase64 and stores only its resulting path.
+        // Other nested/form/legacy consumers keep their original contract.
+        $directFields=[
+          '/api/checklist'=>['photo_data'],
+          '/api/official-visits'=>['photo_data'],
+          '/api/my/periodic-renew'=>['photo'],
+          '/api/me/photo'=>['photo'],
+          '/api/admin/messages'=>['attachment_data'],
+          '/api/notices'=>['attachment_data'],
+        ];
+        $allowedFields=$verb==='POST'?($directFields[$path]??[]):[];
+        if($verb==='POST'&&preg_match('~^/api/admin/users/[0-9]+/photo$~D',(string)$path))$allowedFields=['photo'];
+        $restore=function($value,array $keys=[]) use (&$restore,&$used,$allowedFields) {
           if (is_array($value) && count($value)===1 && isset($value['__khatyar_upload_ref'])) {
             $field=(string)$value['__khatyar_upload_ref'];
             if (!preg_match('/^kh_jpeg_(?:[0-9]|1[01])$/D',$field))
@@ -184,11 +229,13 @@ class Http {
               self::error('تصویر ارسالی باید JPG معتبر و کم‌حجم باشد.',422);
             $dim=@getimagesize($tmp);
             if(!$dim||($dim[2]??0)!==IMAGETYPE_JPEG||$dim[0]<1||$dim[1]<1||$dim[0]>4096||$dim[1]>4096)self::error('ابعاد تصویر JPG معتبر نیست.',422);
+            if(count($keys)===1&&in_array($keys[0],$allowedFields,true))
+              return KhatyarUploadedJpeg::fromValidatedUpload($file,$field);
             $raw=file_get_contents($tmp);
             if ($raw===false)self::error('خواندن فایل ارسالی ناموفق بود.',503);
             return 'data:image/jpeg;base64,'.base64_encode($raw);
           }
-          if (is_array($value)) foreach ($value as $k=>$part) $value[$k]=$restore($part);
+          if (is_array($value)) foreach ($value as $k=>$part) $value[$k]=$restore($part,array_merge($keys,[$k]));
           return $value;
         };
         $body=$restore($decoded);

@@ -4,6 +4,9 @@ on:
     paths:
       - 'php/lib/Db.php'
       - 'php/lib/Http.php'
+      - 'php/lib/Media.php'
+      - 'php/tests/multipart_binary_fixture.php'
+      - 'php/tests/multipart_binary_http_test.sh'
       - 'php/app/index.php'
       - 'php/app/radio*.php'
       - 'php/tests/api_traffic_audit_test.php'
@@ -19,6 +22,11 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v6
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: gd
+          coverage: none
       - name: PHP syntax and concurrency regressions
         shell: bash
         run: |
@@ -28,3 +36,5 @@ jobs:
           php tests/api_traffic_audit_test.php
           php tests/db_connection_capacity_test.php
           for scenario in race completed unavailable owner; do php tests/http_receipt_concurrency_test.php "$scenario"; done
+          php -l tests/multipart_binary_fixture.php
+          bash tests/multipart_binary_http_test.sh
