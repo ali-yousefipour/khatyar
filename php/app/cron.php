@@ -18,6 +18,39 @@
  * اگر مسیر php مشخص است، می‌توانید از /usr/local/bin/php استفاده کنید.
  */
 
+// Dedicated maintenance command: no web access, no full API bootstrap,
+// and no accidental execution by the legacy "all" cron task.
+if(PHP_SAPI==='cli'&&($argv[1]??'')==='database-log-retention'){
+  try{
+    require_once __DIR__.'/../lib/Db.php';
+    require_once __DIR__.'/../lib/DatabaseLogRetention.php';
+    $mode=$argv[2]??'preview';
+    if(!in_array($mode,['preview','apply','inventory'],true))throw new InvalidArgumentException('invalid_mode');
+    $table=$argv[3]??null;
+    $db=Db::pdo(false);
+    if($mode==='inventory'){
+      echo json_encode(DatabaseLogRetention::inventory($db),JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES).PHP_EOL;
+      exit(0);
+    }
+    // Only raw logs are eligible through the standard host cron. Receipt
+    // deletion still requires a trusted checkout and explicit file hash checks.
+    if(in_array($table,['api_client_requests_v2','offline_sync_logs'],true))throw new RuntimeException('receipt_guard_requires_trusted_cli');
+    $backup=null;
+    if($mode==='apply'){
+      $manifest=getenv('KHATYAR_LOG_RETENTION_BACKUP_MANIFEST');
+      if(!is_string($manifest)||$manifest==='')throw new RuntimeException('verified_backup_required');
+      $backup=DatabaseLogRetention::verifyBackup($db,$manifest);
+    }
+    $result=DatabaseLogRetention::run($db,$mode==='apply',2000,20,$table);
+    if($backup!==null)$result['backup_verified_at']=$backup['verified_at_epoch'];
+    echo json_encode($result,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES).PHP_EOL;
+    exit($result['ok']?0:1);
+  }catch(Throwable $e){
+    fwrite(STDERR,json_encode(['ok'=>false,'type'=>get_class($e),'error'=>preg_match('/^[a-z_]+$/D',$e->getMessage())?$e->getMessage():'operation_failed']).PHP_EOL);
+    exit(1);
+  }
+}
+
 // فقط از خط فرمان قابل اجراست (نه از مرورگر) مگر با کلید معتبر
 $ROOT = __DIR__ . '/..';
 require "$ROOT/lib/Db.php";
