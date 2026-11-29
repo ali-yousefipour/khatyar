@@ -87,7 +87,7 @@ export async function localAttendanceSession(userId) {
 // Use the already cached shift schedule: no server-generated random slots.
 function dutyTimeMinutes(raw){
   if(typeof raw==='number')return raw>=0&&raw<1440?raw:null;
-  const m=String(raw||'').match(/^(\\d{1,2}):(\\d{2})/);
+  const m=String(raw||'').match(/^(\d{1,2}):(\d{2})/);
   if(!m)return null;
   const minutes=Number(m[1])*60+Number(m[2]);
   return minutes>=0&&minutes<1440?minutes:null;
