@@ -8,9 +8,27 @@ class Db {
   public static $ready=true;
   public static $receipts=[];
   public static $queries=[];
+  public static $sessions=[];
+  public static function all($sql,$params=[]) {
+    self::$queries[]=[$sql,$params];
+    if(strpos($sql,'FROM staff_attendance WHERE user_id=? AND check_out IS NOT NULL')!==false){
+      [$uid,$limit,$threshold]=$params;
+      return array_values(array_filter(self::$sessions,fn($r)=>(int)$r['user_id']===(int)$uid
+        && !empty($r['check_out']) && $r['check_in']<=$limit && $r['check_out']>=$threshold));
+    }
+    throw new RuntimeException('Unexpected SQL in receipt candidate test');
+  }
   public static function one($sql,$params=[]) {
     self::$queries[]=[$sql,$params];
     if(strpos($sql,'INFORMATION_SCHEMA.TABLES')!==false)return ['n'=>self::$ready?1:0];
+    if(strpos($sql,'FROM staff_attendance WHERE id=?')!==false){
+      foreach(self::$sessions as $session)if((int)$session['id']===(int)$params[0])return $session;
+      return null;
+    }
+    if(strpos($sql,'SELECT attendance_id FROM attendance_action_receipts')!==false){
+      $reply=self::$receipts[$params[0].':checkin:'.$params[1]]??null;
+      return $reply?['attendance_id'=>78]:null;
+    }
     if(strpos($sql,'FROM attendance_action_receipts')!==false) {
       $key=implode(':',$params);return self::$receipts[$key]??null;
     }
@@ -59,5 +77,30 @@ $logoutStart=strpos($source,"route('POST', '/api/auth/logout'");
 $logoutEnd=strpos($source,"route('POST', '/api/me/forget-checkin'",$logoutStart);
 $logout=substr($source,$logoutStart,$logoutEnd-$logoutStart);
 insist(strpos($logout,"['id'], ".chr(36)."eventAt")===false,'Logout SQL must not bind an undefined event time');
+
+
+// A delayed checkout must never be attributed to another user or a newer session.
+$first=['id'=>78,'user_id'=>14,'check_in'=>date('Y-m-d H:i:s',time()-7200),
+  'check_out'=>date('Y-m-d H:i:s',time()-3600),'line_id'=>4,'method'=>'gps'];
+$second=['id'=>79,'user_id'=>14,'check_in'=>date('Y-m-d H:i:s',time()-1800),
+  'check_out'=>null,'line_id'=>4,'method'=>'gps'];
+Db::$sessions=[$first,$second];
+$linked=_attendance_checkout_target(14,['attendance_id'=>78]);
+insist((int)$linked['id']===78 && !empty($linked['check_out']),'Explicit old session must resolve while new session is open');
+insist(_attendance_checkout_target(14,['attendance_id'=>79])['check_out']===null,'Current open session must remain distinct');
+try{_attendance_checkout_target(15,['attendance_id'=>78]);throw new RuntimeException('Cross-user checkout accepted');}
+catch(AttendanceReplayError $e){insist($e->getCode()===403,'Cross-user ID must be denied');}
+$previousAt=date('c',time()-4000);
+$legacy=_attendance_checkout_target(14,['client_time'=>$previousAt]);
+insist((int)$legacy['id']===78,'Legacy unique timestamp must match its own closed session');
+$ack=_attendance_closed_checkout_reply(14,'',$linked);
+insist($ack['ok'] && $ack['already_closed'] && (int)$ack['attendance_id']===78,'Closed session acknowledgement must be immutable');
+insist($second['check_out']===null,'New session must stay open after replay');
+Db::$sessions[]=['id'=>80,'user_id'=>14,'check_in'=>$first['check_in'],'check_out'=>$first['check_out'],'line_id'=>4,'method'=>'gps'];
+insist(_attendance_checkout_target(14,['client_time'=>$previousAt])===null,'Ambiguous legacy checkout must not be guessed');
+insist(_attendance_checkout_target(14,[])===null,'Missing legacy evidence must not be treated as success');
+insist(strpos($out,'_attendance_checkout_target')!==false,'Checkout route must resolve the intended attendance session');
+insist(strpos($out,'_attendance_closed_checkout_reply')!==false,'Checkout route must acknowledge proven closed sessions');
+insist(strpos($out,'\'attendance_id\'=>(int)$open[\'id\']')!==false,'Checkout success must contain session identity');
 
 echo "Attendance replay receipts: isolated tests passed\n";
