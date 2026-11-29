@@ -59,6 +59,32 @@ class Http {
     $max = 5 * 1024 * 1024;
     if ($len > $max) self::error('حجم درخواست بیش از حد مجاز است', 413);
     $contentType = strtolower((string)($_SERVER['CONTENT_TYPE'] ?? ''));
+    // Presence photographs arrive as binary multipart JPEGs. Translate the
+    // two validated temporary uploads into the existing Media::saveBase64
+    // contract, without sending base64 over the network or recompressing it.
+    if (strpos($contentType, 'multipart/form-data') !== false) {
+      $body = is_array($_POST) ? $_POST : [];
+      $path = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
+      if ($path === '/api/my/presence-check') {
+        foreach (['selfie','vehicles_photo'] as $field) {
+          $upload = $_FILES[$field] ?? null;
+          if (!is_array($upload) || is_array($upload['error'] ?? null)
+              || (int)($upload['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK)
+            self::error('هر دو تصویر صحت‌سنجی باید به صورت JPG ارسال شوند.',422);
+          $tmp = (string)($upload['tmp_name'] ?? '');
+          $size = (int)($upload['size'] ?? 0);
+          if (!$tmp || !is_uploaded_file($tmp) || $size < 1 || $size > 3 * 1024 * 1024)
+            self::error('فایل تصویر صحت‌سنجی نامعتبر یا بیش از حد مجاز است.',413);
+          $type = (new finfo(FILEINFO_MIME_TYPE))->file($tmp);
+          if ($type !== 'image/jpeg') self::error('فقط تصویر JPG پذیرفته می‌شود.',422);
+          $bytes = file_get_contents($tmp);
+          if ($bytes === false) self::error('خواندن تصویر ارسال‌شده ناموفق بود.',503);
+          $body[$field] = 'data:image/jpeg;base64,'.base64_encode($bytes);
+        }
+      }
+      self::beginClientRequest($body);
+      return $body;
+    }
     if (strpos($contentType, 'application/x-www-form-urlencoded') !== false) {
       $body = is_array($_POST) ? $_POST : [];
       self::beginClientRequest($body);
