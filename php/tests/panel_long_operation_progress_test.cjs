@@ -54,6 +54,9 @@ for(const url of ['/api/admin/stats','/api/admin/dashboard-discipline?days=30',
  assert.equal(result.delay,0,'dashboard spinner must begin on first interaction');
 }
 assert.equal(api.classify('/api/admin/attendance-report').delay,0);
+assert.equal(api.classify('/api/admin/users').blocking,false);
+assert.equal(api.classify('/api/admin/messages').blocking,false);
+assert.equal(api.classify('/api/admin/shift-report/export').blocking,true);
 assert.equal(api.classify('/api/admin/shift-report').delay,0);
 assert.equal(api.classify('/api/admin/shift-report/export').delay,0);
 // Rapid location polling must never dim the map with the global modal.
@@ -74,6 +77,7 @@ assert.equal(api.classify('/api/admin/users',{method:'DELETE'}),null);
  assert.equal(overlay().hidden,true,'XHR completion releases loader');
  const result=win.__KHATYAR_NATIVE_FETCH__('/api/admin/attendance-report?user_id=7');
  assert.equal(overlay().hidden,false,'captured authenticated native fetch is instrumented');
+ assert.equal(overlay().attrs['data-mode'],'background');
  let completeText;
  resolveFetch({
   ok:true,status:200,body:{},
@@ -105,6 +109,7 @@ assert.equal(api.classify('/api/admin/users',{method:'DELETE'}),null);
  mapMounted=false;
  const id=api.begin('گزارش ماهانه',{delay:0,percent:47});
  assert.equal(overlay().hidden,false,'explicit work begins on click');
+ assert.equal(overlay().attrs['data-mode'],'blocking');
  assert.equal(overlay().querySelector('progress').value,47);
  api.end(id);assert.equal(overlay().hidden,true);
  // Timer for untracked GETs must not trigger immediate display.
@@ -116,5 +121,7 @@ assert.equal(api.classify('/api/admin/users',{method:'DELETE'}),null);
  await slow;
  assert.equal(overlay().hidden,true);
  assert.ok([...scheduled.values()].every(x=>x.ms<180000),'completed tasks free watchdog timers');
+ const controller=new AbortController();const aborted=win.fetch('/api/admin/users',{signal:controller.signal});advanceShort(600);assert.equal(overlay().hidden,false);controller.abort();assert.equal(overlay().hidden,true,'aborted requests release indicator immediately');resolveFetch({status:204,body:null});await aborted;
+ const stalled=win.fetch('/api/admin/messages');advanceShort(600);assert.equal(overlay().hidden,false);advanceShort(20000);assert.equal(overlay().hidden,true,'stalled background requests cannot retain indicator');resolveFetch({status:204,body:null});await stalled;
  console.log('PASS tracked native fetch, response-body lifetime, XHR, dashboard and report loaders');
 })().catch(e=>{console.error(e);process.exitCode=1});

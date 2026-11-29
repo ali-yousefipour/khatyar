@@ -13272,6 +13272,9 @@ route('POST', '/api/admin/messages', function($p,$b,$u){
   return ['id'=>$mid, 'recipients'=>count($ids), 'sms_sent'=>$smsSent, 'bale_sent'=>$baleSent ?? 0, 'bale_not_connected'=>$baleNotConnected ?? 0, 'messenger_sent'=>$messengerSent ?? ($baleSent ?? 0), 'messenger_not_connected'=>$messengerNotConnected ?? ($baleNotConnected ?? 0), 'messenger_failed'=>$messengerFailed ?? 0];
 }, false, ADMIN);
 
+// Lightweight, admin-authorized recipient picker: no profile media or runtime DDL.
+route('GET', '/api/admin/messages/recipient-options', fn($p,$b,$u)=>Db::all("SELECT u.id,u.first_name,u.last_name,r.title AS role_title FROM users u JOIN roles r ON r.id=u.role_id WHERE u.is_active=1 ORDER BY r.title,u.first_name,u.last_name,u.id"),false,ADMIN);
+
 route('GET', '/api/admin/messages', fn($p,$b,$u) => Db::all(
   "SELECT m.id, m.title, m.body, m.target_type, m.created_at, CONCAT(s.first_name,' ',s.last_name) sender,
           CAST(COUNT(mr.user_id) AS UNSIGNED) total, CAST(SUM(mr.read_at IS NOT NULL) AS UNSIGNED) read_count

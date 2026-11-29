@@ -121,7 +121,9 @@ async function _renewBrowserSession(){
   _browserRenewalInFlight=(async()=>{
   const legacyRefresh=localStorage.getItem('refresh_token')||'';
   const rawFetch=window.__KHATYAR_NATIVE_FETCH__||fetch;
-  const rr=await rawFetch(API_BASE+'/session/renew',{
+  const controller=new AbortController();const renewalTimer=setTimeout(()=>controller.abort(),8000);
+  try{
+  const rr=await rawFetch(API_BASE+'/session/renew',{signal:controller.signal,
     method:'POST',credentials:'same-origin',cache:'no-store',
     headers:{'content-type':'application/json','accept':'application/json','cache-control':'no-store','X-Khatyar-Cookie-Session':'1'},
     body:JSON.stringify(legacyRefresh?{refresh:legacyRefresh}:{}),
@@ -131,6 +133,7 @@ async function _renewBrowserSession(){
   localStorage.token=d.access;
   localStorage.removeItem('refresh_token');
   return d;
+  }finally{clearTimeout(renewalTimer);}
   })();
   try{return await _browserRenewalInFlight;}finally{_browserRenewalInFlight=null;}
 }
@@ -149,7 +152,9 @@ async function _fetchWithAuth(url, options){
   let r=await rawFetch(url,init);
   if(r.status!==401||String(url).includes('/session/')) return r;
   try{
+    if(options?.signal?.aborted)return r;
     if((localStorage.token||'')===initialToken)await _renewBrowserSession();
+    if(options?.signal?.aborted)return r;
     return await rawFetch(url,{...options,credentials:'same-origin',headers:{...(options&&options.headers||{}),...tok()}});
   }catch(_){return r}
 }
@@ -158,13 +163,14 @@ let _readEpoch=0;
 async function GET(p, opts){
   const ttl=opts&&Object.prototype.hasOwnProperty.call(opts,'ttl')?opts.ttl:_cacheTtlFor(p);
   const key=p,token=localStorage.token||'',epoch=_readEpoch;
-  const shared=!!ttl&&!(opts&&opts.timeoutMs);
+  const shared=!(opts&&opts.timeoutMs);
   if(ttl&&_cache[key]&&_cache[key].token===token&&Date.now()-_cache[key].t<ttl)return _cache[key].v;
   const flightKey=epoch+'|'+token+'|'+key;
   if(shared&&_pendingReads.has(flightKey))return _pendingReads.get(flightKey);
   const load=async()=>{
-    const controller=opts&&opts.timeoutMs?new AbortController():null;
-    const timer=controller?setTimeout(()=>controller.abort(),opts.timeoutMs):null;
+    const timeoutMs=opts?.timeoutMs||(/(?:report|export|download|backup)/i.test(p)?120000:20000);
+    const controller=new AbortController();
+    const timer=setTimeout(()=>controller.abort(),timeoutMs);
     try{
       const r=await _fetchWithAuth(API_BASE+p,{cache:'no-store',...(controller?{signal:controller.signal}:{})});
       const v=await _readJsonResponse(r);
@@ -226,7 +232,8 @@ async function openMediaUrl(url){
 // بررسی اتصال به سرور (بدون حالت دمو؛ در صورت قطع اتصال خطا نمایش داده می‌شود)
 async function checkConnection(){
   for (const url of [API_BASE+'/health','/health']) {
-    try { const r=await fetch(url,{cache:'no-store'}); if(r.ok){ window.__health=await r.json().catch(()=>({})); return true; } } catch(e){}
+    const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),8000);
+    try { const r=await fetch(url,{cache:'no-store',signal:controller.signal}); if(r.ok){ window.__health=await r.json().catch(()=>({})); return true; } } catch(e){}finally{clearTimeout(timer);}
   }
   return false;
 }
@@ -6093,17 +6100,19 @@ function Messages(){
   const [tab,setTab]=useState("compose"); const [list,setList]=useState([]); const [users,setUsers]=useState([]); const [zones,setZones]=useState([]);
   const [target,setTarget]=useState("all"); const [zoneId,setZoneId]=useState(""); const [sel,setSel]=useState([]);
   const [title,setTitle]=useState(""); const [body,setBody]=useState(""); const [receipts,setReceipts]=useState(null); const [sending,setSending]=useState(false); const [att,setAtt]=useState(null); const [alsoSms,setAlsoSms]=useState(false); const [alsoBale,setAlsoBale]=useState(false);
-  const reload=()=>db.messages().then(setList).catch(()=>{});
-  useEffect(()=>{reload(); db.users().then(setUsers).catch(()=>{}); db.zones().then(setZones).catch(()=>{})},[]);
-  const send=async()=>{ if(!body)return alert("متن پیام را وارد کنید."); setSending(true);
+  const [dataError,setDataError]=useState('');const [dataBusy,setDataBusy]=useState(false);const [dataRetry,setDataRetry]=useState(0);
+  const reload=()=>setDataRetry(n=>n+1);
+  useEffect(()=>{const source=tab==='sent'?'messages':target==='selected'?'users':target==='zone'?'zones':null;setDataError('');setDataBusy(!!source);if(!source)return;let live=true;const job=source==='messages'?db.messages():source==='users'?GET('/admin/messages/recipient-options',{ttl:60000}):db.zones();job.then(rows=>{if(!live)return;if(!Array.isArray(rows))throw new Error('پاسخ فهرست معتبر نیست');if(source==='messages')setList(rows);else if(source==='users')setUsers(rows);else setZones(rows);}).catch(e=>{if(live)setDataError(e.message||'دریافت اطلاعات ناموفق بود');}).finally(()=>{if(live)setDataBusy(false);});return()=>{live=false;};},[tab,target,dataRetry]);
+  const send=async()=>{ if(!body.trim())return alert("متن پیام را وارد کنید.");if(target==='zone'&&!zoneId||target==='selected'&&!sel.length)return alert('گیرندگان را انتخاب کنید.'); setSending(true);
     try{ const r=await db.sendMessage({title,body,target_type:target,zone_id:zoneId?+zoneId:null,user_ids:sel,attachment_name:att?.name,attachment_data:att?.data,also_sms:alsoSms,also_bale:alsoBale,also_messengers:alsoBale});
       alert(`پیام به ${fa(r.recipients||0)} نفر ارسال شد.`+(alsoSms?` پیامک به ${fa(r.sms_sent||0)} شماره ارسال شد.`:"")+(alsoBale?` ربات‌ها: ${fa(r.messenger_sent||r.bale_sent||0)} ارسال، ${fa(r.messenger_not_connected||r.bale_not_connected||0)} متصل‌نشده.`:"")); setTitle("");setBody("");setSel([]);setAtt(null);setAlsoSms(false);setAlsoBale(false);setTab("sent");reload();
     }catch(e){alert(e.message);} setSending(false); };
-  const showReceipts=async m=>{ setReceipts({m,rows:null}); const rows=await db.receipts(m.id); setReceipts({m,rows}); };
+  const showReceipts=async m=>{setReceipts({m,rows:null});try{const rows=await db.receipts(m.id);setReceipts(current=>current?.m?.id===m.id?{m,rows}:current);}catch(e){setReceipts(current=>current?.m?.id===m.id?{m,rows:null,error:e.message||'دریافت رسید ناموفق بود'}:current);}};
   const toggleU=id=>setSel(s=>s.includes(id)?s.filter(x=>x!==id):[...s,id]);
   return(<div className="panel admin-workspace-page admin-form-page"><h3>پیام‌رسانی به نیروها
     <span className="row" style={{gap:8}}><button className={"btn "+(tab==="compose"?"p":"g")} onClick={()=>setTab("compose")}>ارسال پیام</button>
       <button className={"btn "+(tab==="sent"?"p":"g")} onClick={()=>setTab("sent")}>پیام‌های ارسالی</button></span></h3>
+    {dataBusy&&<p role="status" className="muted">در حال دریافت فهرست موردنیاز…</p>}{dataError&&<p role="alert">{dataError} <button className="btn g" onClick={reload}>تلاش مجدد</button></p>}
     {tab==="compose"?<div>
       <label className="label">گیرندگان</label>
       <div className="row" style={{gap:8}}>
@@ -6121,7 +6130,7 @@ function Messages(){
       <label className="label">پیوست (اختیاری)</label><input type="file" onChange={async e=>{const file=e.target.files[0]; if(!file)return; const data=await compressImage(file); if(data.length>4000000){alert("حجم فایل پس از فشرده‌سازی هم زیاد است");return;} setAtt({name:file.name,data});}}/>{att&&<p className="muted">پیوست: {att.name}</p>}
       <label className="row" style={{gap:8,marginTop:12}}><input type="checkbox" checked={alsoSms} onChange={e=>setAlsoSms(e.target.checked)}/>همین متن به‌صورت پیامک هم برای گیرندگان ارسال شود (نیازمند فعال‌بودن سرویس پیامک و وجود موبایل کاربران)</label>
       <label className="row" style={{gap:8,marginTop:8}}><input type="checkbox" checked={alsoBale} onChange={e=>setAlsoBale(e.target.checked)}/>همین متن از طریق ربات‌های بله، تلگرام و ایتا برای کاربران متصل ارسال شود</label>
-      <button className="btn p" style={{marginTop:14}} onClick={send} disabled={sending}>{sending?"در حال ارسال…":"ارسال پیام"}</button>
+      <button className="btn p" style={{marginTop:14}} onClick={send} disabled={sending||(target!=='all'&&(dataBusy||!!dataError))}>{sending?"در حال ارسال…":"ارسال پیام"}</button>
     </div>:<div>
       <table><thead><tr><th>عنوان/متن</th><th>فرستنده</th><th>زمان</th><th>خوانده‌شده</th><th></th></tr></thead>
       <tbody>{list.map(m=><tr key={m.id}><td>{m.title||m.body.slice(0,40)}</td><td>{m.sender}</td><td>{fj(m.created_at)}</td>
@@ -6129,7 +6138,7 @@ function Messages(){
         <td><button className="btn g" onClick={()=>showReceipts(m)}>چه کسانی خواندند</button></td></tr>)}</tbody></table>
     </div>}
     {receipts&&<Modal title={"رسید خواندن — "+(receipts.m.title||"پیام")} onClose={()=>setReceipts(null)}>
-      {!receipts.rows?<p className="muted">در حال بارگذاری…</p>:<>
+      {receipts.error?<p role="alert">{receipts.error} <button className="btn g" onClick={()=>showReceipts(receipts.m)}>تلاش مجدد</button></p>:!receipts.rows?<p className="muted">در حال بارگذاری…</p>:<>
       <div className="row" style={{justifyContent:"flex-start",marginBottom:8}}>
         <button className="btn g" onClick={()=>{
           const rows=[["نام","سمت","وضعیت","زمان خواندن (شمسی)"]];
@@ -13050,7 +13059,7 @@ function App(){
       <div id="panel-content" className="page-content" data-page={vk} tabIndex={-1}><View canNavigate={can}/></div></main></div>);
 }
 
-const PANEL_BUILD_VERSION = "2.0.1";
+const PANEL_BUILD_VERSION = "2.0.23";
 /* خطیار: تضمین می‌کند بعد از هر بار انتشار نسخهٔ جدید، کاربر با اولین بار باز کردن/ورود به پنل،
    نسخهٔ تازهٔ فایل‌ها (نه نسخهٔ کش‌شدهٔ قدیمی مرورگر) را ببیند — بدون این‌که مجبور شود دوباره وارد شود،
    چون این بررسی همیشه پیش از نمایش صفحهٔ ورود انجام می‌شود. */
@@ -13076,7 +13085,7 @@ async function khForceFreshReloadAfterLogin(){
   const root = document.getElementById("root");
   if(!ok){ const loader=document.getElementById("kh-initial-loader"); if(loader) loader.classList.add("kh-loader-hide"); root.innerHTML = '<div style="min-height:100vh;display:grid;place-items:center;text-align:center;padding:24px;font-family:Vazirmatn"><div><h2 style="color:#e23b54">اتصال به سرور برقرار نشد</h2><p style="color:#6b7890;max-width:420px;line-height:2">این پنل باید از آدرس سرور باز شود (مثل https://app.yousefipour.ir/). لطفاً آدرس <b>/api/health</b> را بررسی کنید و مطمئن شوید نصب کامل شده است.</p></div></div>'; return; }
   await khEnsureFreshBuild();
-  console.log("PANEL BUILD: 2.0.8 (shared-global-radio-shift-toggle)");
+  console.log("PANEL BUILD:",PANEL_BUILD_VERSION);
   ReactDOM.createRoot(root).render(<App/>); requestAnimationFrame(()=>requestAnimationFrame(()=>{const loader=document.getElementById("kh-initial-loader");if(loader)loader.classList.add("kh-loader-hide");}));
 })();
 

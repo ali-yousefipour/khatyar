@@ -8,7 +8,8 @@
   const nativeFetch = win.fetch;
   if (typeof nativeFetch !== 'function') return;
   const DELAY_MS = 600;
-  const MAX_WAIT_MS = 180000; // Safety guard if consumers never read a response body.
+  const MAX_WAIT_MS = 180000; // Explicit export/report jobs retain their own progress.
+  const BACKGROUND_WAIT_MS = 20000;
   const tasks = new Map();
   let seq = 0;
   let host = null;
@@ -47,6 +48,7 @@
     return {
       title: dashboard ? 'در حال بارگذاری داشبورد' : report ? 'در حال تهیه گزارش یا خروجی' : 'در حال دریافت اطلاعات',
       stage: dashboard ? 'در حال دریافت اطلاعات کارت‌ها و تب‌های داشبورد…' : report ? 'لطفاً تا آماده‌شدن نتیجه صبر کنید…' : 'دریافت اطلاعات از سامانه در حال انجام است…',
+      blocking: /(?:\/export(?:\/|$)|\/download(?:\/|$)|\/backup(?:\/|$)|\/print(?:\/|$))/i.test(url.pathname) || fileExtensions.test(url.pathname),
       delay: dashboard || report ? 0 : DELAY_MS
     };
   }
@@ -75,9 +77,11 @@
       el.hidden = true;
       return;
     }
-    const current = Array.from(tasks.values()).find(task => task.started);
+    const started = Array.from(tasks.values()).filter(task => task.started);
+    const current = started.find(task => task.blocking) || started[0];
     el.hidden = !current;
     if (!current) return;
+    el.setAttribute('data-mode',current.blocking?'blocking':'background');
     el.querySelector('[data-long-title]').textContent = current.title;
     el.querySelector('[data-long-stage]').textContent = current.stage;
     const bar = el.querySelector('progress');
@@ -107,7 +111,7 @@
         paint();
       }, wait);
     }
-    task.watchdog = win.setTimeout(() => end(id), MAX_WAIT_MS);
+    task.watchdog = win.setTimeout(() => end(id), task.blocking ? MAX_WAIT_MS : BACKGROUND_WAIT_MS);
     return id;
   }
   function update(id, details) {
@@ -125,7 +129,7 @@
     paint();
   }
   win.KhatyarLongOperation = Object.freeze({
-    begin: (title, options = {}) => begin({ title: String(title || 'در حال پردازش'), stage: options.stage || 'در حال انجام عملیات…', percent: options.percent }, options.delay),
+    begin: (title, options = {}) => begin({ title: String(title || 'در حال پردازش'), stage: options.stage || 'در حال انجام عملیات…', percent: options.percent, blocking: options.blocking !== false }, options.delay),
     update: (id, options) => update(id, options || {}),
     end,
     classify
@@ -139,12 +143,16 @@
       const detail = classify(input, init);
       if (!detail) return native.apply(this, arguments);
       const id = begin(detail, detail.delay);
+      const signal = init?.signal || input?.signal;
+      const finish = () => { signal?.removeEventListener?.('abort', finish); end(id); };
+      if(signal?.aborted){finish();return native.apply(this,arguments);}
+      signal?.addEventListener?.('abort',finish,{once:true});
       let result;
       try { result = native.apply(this, arguments); }
-      catch (error) { end(id); throw error; }
+      catch (error) { finish(); throw error; }
       return Promise.resolve(result).then(response => {
         if (!response || !response.body || response.status === 204 || response.status === 304) {
-          end(id); return response;
+          finish(); return response;
         }
         let consumed = false;
         const methods = ['json', 'text', 'blob', 'arrayBuffer', 'formData'];
@@ -157,16 +165,16 @@
                 consumed = true;
                 let value;
                 try { value = original.apply(response, arguments); }
-                catch (error) { end(id); throw error; }
-                return Promise.resolve(value).finally(() => end(id));
+                catch (error) { finish(); throw error; }
+                return Promise.resolve(value).finally(finish);
               }
             });
           } catch (_) {} // A frozen Response is still usable; watchdog cleans up.
         }
         // A caller that inspects only HTTP status must not leave an orphan loader.
-        win.setTimeout(() => { if (!consumed) end(id); }, 1600);
+        win.setTimeout(() => { if (!consumed) finish(); }, 1600);
         return response;
-      }, error => { end(id); throw error; });
+      }, error => { finish(); throw error; });
     };
   }
   win.fetch = trackedFetch(nativeFetch);
@@ -199,7 +207,8 @@
   // the React root so our own overlay updates cannot create observer loops.
   const root = doc.getElementById('root');
   if (root && typeof win.MutationObserver === 'function') {
-    const navObserver = new win.MutationObserver(() => paint());
+    let lastMap = liveMapVisible();
+    const navObserver = new win.MutationObserver(() => { if(!tasks.size)return;const next=liveMapVisible();if(next!==lastMap){lastMap=next;paint();} });
     navObserver.observe(root, { childList: true, subtree: true });
   }
   doc.addEventListener('visibilitychange', paint);
@@ -209,6 +218,11 @@
 .kh-login-startup .kh-long-operation-card{width:min(420px,100%)}
 #kh-long-operation-progress[hidden]{display:none!important}
 #kh-long-operation-progress{position:fixed;inset:0;z-index:2147483000;display:grid;place-items:center;padding:16px;background:rgba(8,33,28,.46);font:14px Vazirmatn,Tahoma,sans-serif;direction:rtl}
+#kh-long-operation-progress[data-mode="background"]{inset:auto 12px 48px auto;display:block;padding:0;background:transparent;pointer-events:none;max-width:calc(100vw - 24px)}
+#kh-long-operation-progress[data-mode="background"] .kh-long-operation-card{display:flex;align-items:center;gap:10px;width:auto;max-width:100%;padding:10px 14px;border-radius:12px;box-shadow:0 4px 20px #0002}
+#kh-long-operation-progress[data-mode="background"] .kh-long-operation-spinner{width:20px;height:20px;border-width:2px;flex-shrink:0;margin:0}
+#kh-long-operation-progress[data-mode="background"] h3{font-size:12px;margin:0}
+#kh-long-operation-progress[data-mode="background"] strong,#kh-long-operation-progress[data-mode="background"] progress,#kh-long-operation-progress[data-mode="background"] p{display:none}
 .kh-long-operation-card{width:min(420px,100%);max-height:calc(100dvh - 32px);overflow:auto;box-sizing:border-box;background:#fff;color:#16352b;border:1px solid #d3e5dd;border-radius:22px;box-shadow:0 20px 70px #0004;padding:26px;text-align:center}
 .kh-long-operation-card h3{font-size:17px;margin:13px 0}
 .kh-long-operation-card strong{display:block;font-size:18px;color:#087f5b}
