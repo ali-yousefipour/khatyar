@@ -1,0 +1,74 @@
+name: Emergency repair radio database pressure
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/repair-radio-db-pressure.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: khatyar-radio-db-pressure-repair
+  cancel-in-progress: false
+
+jobs:
+  deploy-radio-apis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          coverage: none
+      - name: Validate all radio endpoints and read-only poll regression
+        run: |
+          set -euo pipefail
+          php -l php/app/radio-api-v2.php
+          php -l php/app/radio-admin-api.php
+          php -l php/app/radio-api.php
+          php php/tests/radio_poll_connection_pressure_test.php
+          php php/tests/radio_shift_gate_test.php
+      - name: Deploy three radio endpoints via pinned FTPS and verify remote checksums
+        shell: bash
+        env:
+          FTP_HOST: 2870352177.cloudylink.com
+          FTP_USER: ${{ secrets.FTP_USERNAME }}
+          FTP_PASS: ${{ secrets.FTP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "${FTP_USER:-}" && test -n "${FTP_PASS:-}"
+          command -v lftp >/dev/null || timeout 90s sudo apt-get install -y -qq lftp
+          cert="$RUNNER_TEMP/khatyar-radio-ftp-cert.pem"
+          timeout 30s openssl s_client -starttls ftp -connect "${FTP_HOST}:21" -servername "${FTP_HOST}" -showcerts </dev/null 2>/dev/null | openssl x509 -out "$cert"
+          expected='89:D1:FA:62:43:86:94:55:EC:ED:41:A3:7C:82:D1:6C:DF:40:07:34'
+          actual="$(openssl x509 -in "$cert" -noout -fingerprint -sha1 | cut -d= -f2)"
+          test "$actual" = "$expected"
+          mkdir -p "$RUNNER_TEMP/verified-radio"
+          lftp --user "$FTP_USER" --password "$FTP_PASS" "ftp://$FTP_HOST:21" -e "
+            set cmd:fail-exit true;
+            set ftp:ssl-force true;
+            set ftp:ssl-protect-data true;
+            set ssl:ca-file $cert;
+            set ssl:check-hostname no;
+            set ssl:verify-certificate yes;
+            set ftp:passive-mode true;
+            set ftp:prefer-epsv false;
+            set net:timeout 35;
+            set net:max-retries 2;
+            put php/app/radio-api-v2.php -o /khat-yar.ir/radio-api-v2.php;
+            put php/app/radio-admin-api.php -o /khat-yar.ir/radio-admin-api.php;
+            put php/app/radio-api.php -o /khat-yar.ir/radio-api.php;
+            get /khat-yar.ir/radio-api-v2.php -o $RUNNER_TEMP/verified-radio/radio-api-v2.php;
+            get /khat-yar.ir/radio-admin-api.php -o $RUNNER_TEMP/verified-radio/radio-admin-api.php;
+            get /khat-yar.ir/radio-api.php -o $RUNNER_TEMP/verified-radio/radio-api.php;
+            bye
+          "
+          for file in radio-api-v2.php radio-admin-api.php radio-api.php; do
+            cmp "php/app/$file" "$RUNNER_TEMP/verified-radio/$file"
+            php -l "$RUNNER_TEMP/verified-radio/$file"
+          done
+          echo "PASS: all three production radio endpoints match checked-out main byte-for-byte"
