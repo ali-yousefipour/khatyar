@@ -41,7 +41,7 @@ function label(item){
 function deliveryLabel(item){
   switch(item?.delivery_status){
     case 'sending':return 'در حال ارسال';
-    case 'needs_reconciliation':return 'نیازمند تطبیق حضور';
+    case 'needs_reconciliation':return 'نیازمند تطبیق با سرور';
     case 'needs_authorization':return 'نیازمند بررسی دسترسی';
     case 'rejected':return 'ردشده؛ نیازمند رسیدگی';
     case 'retryable':return 'خطای موقت؛ قابل تلاش مجدد';
@@ -60,7 +60,7 @@ export default function SendQueueScreen(){
  const [loading,setLoading]=React.useState(true),[error,setError]=React.useState('');
  const load=React.useCallback(async({silent=false}={})=>{if(!silent)setLoading(true);try{const q=await pending();setItems(q.filter(x=>!hidden(x)&&Number(user?.id)>0&&Number(x.owner_user_id)===Number(user.id)));setError('')}catch(e){setError(e?.message||'خواندن صف ارسال ناموفق بود.')}finally{if(!silent)setLoading(false)}},[user?.id]);
  React.useEffect(()=>{load();const t=setInterval(()=>load({silent:true}),4000);return()=>clearInterval(t)},[load]);
- const retryOne=async id=>{setRetrying(x=>({...x,[id]:true}));try{await retryQueuedRequest(id);await load()}catch(e){Alert.alert('ارسال ناموفق',e?.message||'ارسال انجام نشد.')}finally{setRetrying(x=>({...x,[id]:false}))}};
+ const retryOne=async id=>{if(retrying[id]||busy)return;setRetrying(x=>({...x,[id]:true}));try{await retryQueuedRequest(id);await load()}catch(e){Alert.alert('ارسال ناموفق',e?.message||'ارسال انجام نشد.')}finally{setRetrying(x=>({...x,[id]:false}))}};
  const confirmRetry=item=>{
    if(item.owner_user_id)return retryOne(item.client_uuid);
    Alert.alert('بررسی ثبت قدیمی','حساب ثبت‌کننده این مورد در نسخه قدیمی ذخیره نشده است. فقط اگر مطمئن هستید این ثبت متعلق به حساب فعلی شماست، ارسال دستی را تأیید کنید.',[
@@ -78,8 +78,8 @@ export default function SendQueueScreen(){
    {!loading&&!error&&!items.length?<View style={s.empty}><Text style={s.emptyIcon}>✓</Text><Text style={s.emptyTitle}>موردی برای ارسال وجود ندارد</Text><Text style={s.emptyText}>داده‌های موقعیتی که در پس‌زمینه ارسال می‌شوند در این فهرست نمایش داده نمی‌شوند.</Text></View>:items.map(item=><View key={String(item.client_uuid)} style={s.card}>
     <View style={s.row}><View style={s.badge}><Text style={s.badgeText}>{deliveryLabel(item)}</Text></View><Text style={s.cardTitle}>{label(item)}</Text></View>
     <Text style={s.detail}>{detail(item)}</Text>
-    <Text style={s.time}>تلاش قبلی: {Number(item.attempts||0)} بار</Text>
-    <TouchableOpacity style={s.retry} disabled={!!retrying[item.client_uuid]} onPress={()=>confirmRetry(item)}><Text style={s.retryText}>{retrying[item.client_uuid]?'در حال ارسال…':'تلاش مجدد برای ارسال'}</Text></TouchableOpacity>
+    <Text style={s.time}>تلاش قبلی: {faNum(Number(item.attempts||0))} بار</Text>{Number(item.server_retry_at||0)>Date.now()?<Text style={s.time}>ارسال مجدد پس از {faNum(Math.ceil((Number(item.server_retry_at)-Date.now())/1000))} ثانیه</Text>:null}
+    <TouchableOpacity style={s.retry} disabled={busy||!!retrying[item.client_uuid]||Number(item.server_retry_at||0)>Date.now()} onPress={()=>confirmRetry(item)}><Text style={s.retryText}>{retrying[item.client_uuid]?'در حال ارسال…':Number(item.server_retry_at||0)>Date.now()?'در انتظار اجازه سرور':item.delivery_status==='needs_reconciliation'?'تطبیق و ارسال':'تلاش مجدد برای ارسال'}</Text></TouchableOpacity>
    </View>)}
   </ScrollView>
  </View>
