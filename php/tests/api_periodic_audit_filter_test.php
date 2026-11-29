@@ -5,7 +5,7 @@ if($source===false)throw new RuntimeException('Public API router missing');
 $start=strpos($source,"!preg_match('~^/api/");
 if($start===false)throw new RuntimeException('Authenticated mutation audit filter missing');
 $begin=$start+strlen("!preg_match('");
-$end=strpos($source,"', $path)",$begin);
+$end=strpos($source,"\', \$path)",$begin);
 if($end===false)throw new RuntimeException('Audit filter boundary missing');
 $pattern=substr($source,$begin,$end-$begin);
 foreach(['/api/activity/device-health','/api/activity/telemetry','/api/radio-api-v2.php','/api/heartbeat'] as $endpoint)
