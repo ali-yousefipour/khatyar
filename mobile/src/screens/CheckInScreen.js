@@ -834,11 +834,17 @@ function CheckInCore({ viewportHeight }) {
       } catch (e) {
         const message=String(e?.message||'');
         if (message.includes('جلسهٔ ورودِ باز') || message.includes('وضعیت جلسه حضور از سرور')) throw e;
-        // The server is authoritative for a new check-in. A failed read
-        // while the network reports online must not be interpreted as
-        // "no open session" and lead to a duplicate attendance record.
-        if(attendanceOnline)
-          throw new Error('وضعیت جلسه باز از سرور تأیید نشد. اتصال را بررسی و وضعیت حضور را تازه‌سازی کنید.');
+        // A mobile network can report "online" while the host is unreachable.
+        // Retain offline check-in in that specific transient case, but never
+        // bypass a 401/403/422 validation response or a pending checkout.
+        const status=Number(e?.status||0);
+        const transient=status===408||status===429||status>=500&&status<600||
+          /اتصال به سرور|ارتباط با سرور|زمان انتظار|Network request failed|Failed to fetch/.test(message);
+        if(attendanceOnline){
+          if(!transient||await hasPendingAttendanceCheckout(user?.id))
+            throw new Error('وضعیت جلسه باز از سرور تأیید نشد. ابتدا اتصال یا خروج قبلی را بررسی و صفحه را تازه‌سازی کنید.');
+          attendanceOnline=false; // allow the existing durable UUID queue path
+        }
       }
       if (appCfg?.gps_work_required && !isSecurityExempt()) {
         let gpsEnabled = true;
