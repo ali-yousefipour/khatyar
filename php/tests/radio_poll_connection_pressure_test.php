@@ -20,6 +20,10 @@ $monitor = substr($admin, $start, $end - $start);
 $assert(!str_contains($monitor, 'INSERT INTO radio_logs'), 'Read-only monitor still writes audit rows on every poll');
 $assert(str_contains($monitor, 'Db::all('), 'Admin monitor stopped reading messages');
 $assert(str_contains($android, 'Db::releaseIdle();'), 'Android radio long poll must release idle DB connections');
+$assert(str_contains($android, "getenv('KHATYAR_RADIO_LONG_POLL')!=='1'"), 'Long polling should be opt-in on shared hosting');
+$assert(str_contains($android, "radio_rules_prefetch(array_column(\$rows,'id'))"), 'Channel listing must prefetch access rules');
+$assert(str_contains($android, 'SELECT channel_id,$column v FROM $table WHERE channel_id IN ($marks)'), 'Channel rules must be loaded in batches');
+
 $assert(!str_contains($legacy, "radio_setup();\n\$u=radio_user(); radio_cleanup_locks();"), 'Legacy radio still runs DDL and cleanup on every GET');
 $assert(str_contains($legacy, "if(\$method==='POST'&&\$op==='create-channel'"), 'Legacy schema bootstrap not restricted to authorized mutation');
 $assert(str_contains($legacy, "if(\$method==='POST'&&\$op==='take')radio_cleanup_locks();"), 'Legacy cleanup should not run on every poll');
