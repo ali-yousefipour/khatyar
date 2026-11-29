@@ -502,8 +502,10 @@ function CheckInCore({ viewportHeight }) {
       const now = Date.now();
       if (now - lastNetworkRefreshRef.current < 30000) return;
       lastNetworkRefreshRef.current = now;
-      flushQueuedRequests({force:true}).catch(() => {});
-      load().catch(() => {});
+      // Reconnection should refresh server state without repeating GSM + six
+      // GPS samples and competing with queued image uploads.
+      flushQueuedRequests().catch(() => {});
+      load({refreshLocation:false}).catch(() => {});
     }); } catch {}
     AsyncStorage.getItem('attendance_exit_reminder_8h').then(v => setExitReminder(v === '1')).catch(() => {});
     getAppConfig().then((c) => c && setAppCfg(c)).catch(() => {});
