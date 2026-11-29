@@ -798,7 +798,7 @@ function CheckInCore({ viewportHeight }) {
       // اگر خروج روی گوشی ثبت شده ولی هنوز همگام نشده باشد، ورود جدید نباید قبل از
       // ارسال خروج به سرور اجرا شود.
       let attendanceOnline=false;
-      try {const state=await NetInfo.fetch();attendanceOnline=state?.isConnected!==false&&state?.isInternetReachable===true;}catch{}
+      try {const state=await NetInfo.fetch();attendanceOnline=state?.isConnected===true&&state?.isInternetReachable!==false;}catch{}
       if(attendanceOnline)try { await flushQueuedRequests({force:true}); } catch {}
       const previousQueuedOpen=retainQueuedOpen(await readLocalOpen(),await hasPendingAttendanceCheckin(user?.id),user?.id);
       if(previousQueuedOpen){setOpen(previousQueuedOpen);throw new Error('ورود قبلی در صف ارسال است؛ نیازی به ثبت ورود مجدد نیست.');}
@@ -972,7 +972,7 @@ function CheckInCore({ viewportHeight }) {
       let checkoutOnline = true;
       try {
         const net = await NetInfo.fetch();
-        checkoutOnline = net?.isInternetReachable === true;
+        checkoutOnline = net?.isConnected===true && net?.isInternetReachable!==false;
       } catch {}
       // در حالت آفلاین خروج را به‌خاطر عدم دسترسی لحظه‌ای به سرور یا
       // تغییر محدوده متوقف نکن؛ جلسهٔ باز از قبل روی گوشی معتبر است.
