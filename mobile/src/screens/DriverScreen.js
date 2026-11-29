@@ -5,7 +5,7 @@ import { postOrQueue, request } from '../api';
 import { imageSource } from '../api';
 
 import * as ImageManipulator from 'expo-image-manipulator';
-import { compressToDataUri } from '../img';
+import { compressToDataUri, getImageConfig } from '../img';
 import { getAppConfig } from '../appconfig';
 import * as Location from 'expo-location';
 import { C, FONT } from '../theme';
@@ -89,9 +89,17 @@ export default function DriverScreen({ route, navigation }) {
       const originY=Math.round((height-cropHeight)*(cropY+1)/2);
       const cropped=await ImageManipulator.manipulateAsync(uri,[{crop:{originX,originY,width:cropWidth,height:cropHeight}}],{format:ImageManipulator.SaveFormat.JPEG,compress:.85});
       const source = cropped.uri;
+      await getAppConfig().catch(()=>{});
+      const settings=getImageConfig();
       let compressed = null;
+      // Portraits have a stricter 120 KB/backend aspect-ratio requirement.
+      // Apply the user's central settings as additional upper limits.
       for (const [width, quality] of [[480, 0.34], [400, 0.28], [320, 0.22]]) {
-        compressed = await compressToDataUri(source, { maxW: width, maxH: 640, quality });
+        compressed = await compressToDataUri(source, {
+          maxW:Math.min(width,settings.maxWidth),
+          maxH:Math.min(640,settings.maxHeight),
+          quality:Math.min(quality,settings.quality/100)
+        });
         if (compressed && Math.floor((compressed.length - compressed.indexOf(',') - 1) * 3 / 4) <= 120 * 1024) break;
       }
       if (!compressed || Math.floor((compressed.length - compressed.indexOf(',') - 1) * 3 / 4) > 120 * 1024) throw new Error('فشرده‌سازی تصویر به حجم مجاز انجام نشد. دوباره عکس بگیرید.');
