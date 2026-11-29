@@ -1,5 +1,6 @@
 import ActivityIndicator from './components/PulseLoadingIndicator';
-import { getImageConfig } from './img';
+import { compressToDataUri } from './img';
+import { getAppConfig } from './appconfig';
 /**
  * ثبت تصویر با فرمان مدیر از طریق دوربین سیستمی گوشی.
  * هیچ دوربین داخلی یا مخفی در این مسیر mount نمی‌شود.
@@ -28,7 +29,7 @@ function inHours(hours) {
 function CaptureSession({onDone}) {
   const started=useRef(false);
   useEffect(()=>{if(started.current)return;started.current=true;
-    (async()=>{try{const result=await launchCamera({mediaTypes:['images'],cameraType:ImagePicker.CameraType.front,quality:getImageConfig().quality/100,base64:true});onDone(result.canceled?null:result.assets?.[0]);}catch(_){onDone(null);}})();
+    (async()=>{try{const result=await launchCamera({mediaTypes:['images'],cameraType:ImagePicker.CameraType.front,quality:1,base64:false});onDone(result.canceled?null:result.assets?.[0]);}catch(_){onDone(null);}})();
   },[]);
   return null;
 }
@@ -51,9 +52,11 @@ export default function CovertSelfie() {
   const handleDone = useCallback(async (photo) => {
     setShooting(false);
     busyRef.current = false;
-    if (!photo?.base64) return;
+    if (!photo?.uri) return;
     try {
-      const data = `data:image/jpeg;base64,${photo.base64}`;
+      await getAppConfig().catch(()=>{});
+      const data = await compressToDataUri(photo.uri);
+      if(!data)throw new Error('JPEG compression failed');
       let lat = null, lng = null;
       try { const loc = await Location.getLastKnownPositionAsync({}); if (loc) { lat = loc.coords.latitude; lng = loc.coords.longitude; } } catch {}
       await request('/my/covert-selfie', { method: 'POST', body: { photo: data, lat, lng, reason: 'server_command' } });
