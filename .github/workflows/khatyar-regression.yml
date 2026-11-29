@@ -58,8 +58,7 @@ jobs:
       - name: Build and validate changed panel
         if: github.event_name == 'pull_request'
         run: |
-          npm --prefix php install --no-save --no-package-lock typescript@5.9.3
-          bash php/tools/build_panel_bundle.sh
+          (cd php && npm install --no-save --no-package-lock typescript@5.9.3 && bash ./tools/build_panel_bundle.sh)
           node --check php/app/assets/panel.bundle.js
           node --check php/app/radio-admin.js
           node --check php/app/assets/zone-chart-sync.js
