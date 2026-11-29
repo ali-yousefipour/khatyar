@@ -7938,28 +7938,41 @@ function BackupSettings() {
     const [migResult, setMigResult] = useState(null);
     // مهاجرت تصاویر قدیمی از دیتابیس به فایل فیزیکی (دسته‌ای تا تمام شود)
     const runMigration = async () => {
-        if (!confirm("تصاویر قدیمی که داخل دیتابیس هستند به فایل فیزیکی منتقل می‌شوند. این کار ممکن است چند دقیقه طول بکشد و در چند دسته انجام می‌شود. ادامه می‌دهید؟"))
-            return;
         setBusy("migrate");
         setMigResult(null);
-        let totalMig = 0, rounds = 0;
+        let totalMig = 0, rounds = 0, failed = 0, skipped = 0, bytes = 0, cursors = {};
         try {
+            const preview = await SEND("POST", "/admin/migrate-images", { limit: 10, apply: false });
+            if (!preview.ok)
+                throw new Error("پیش‌نمایش مهاجرت ناموفق بود؛ وضعیت پاکسازی یا دیتابیس را بررسی کنید.");
+            const eligible = Object.values(preview.report || {}).reduce((n, r) => n + ((r === null || r === void 0 ? void 0 : r.eligible) || 0), 0);
+            const previewBytes = Object.values(preview.report || {}).reduce((n, r) => n + ((r === null || r === void 0 ? void 0 : r.source_bytes) || 0), 0);
+            if (!confirm("پیش‌نمایش دسته اول: " + fa(eligible) + " تصویر معتبر و " + fa(Math.round(previewBytes / 1024)) + " کیلوبایت داده. تصاویر پس از تأیید ذخیره فایل JPG منتقل می‌شوند؛ فایل‌های نامعتبر، اسناد و تصاویر منقضی حفظ می‌شوند. اجرای مهاجرت را تأیید می‌کنید؟"))
+                return;
             let more = true;
             while (more && rounds < 100) {
-                const d = await SEND("POST", "/admin/migrate-images", { limit: 100 });
+                const d = await SEND("POST", "/admin/migrate-images", { limit: 10, apply: true, cursors });
+                if (!d.ok)
+                    throw new Error("مهاجرت متوقف شد؛ تصاویر تأییدنشده در دیتابیس حفظ شده‌اند.");
                 rounds++;
-                for (const k in (d.report || {})) {
-                    const r = d.report[k];
-                    if (r && typeof r === "object" && r.migrated)
-                        totalMig += r.migrated;
+                totalMig += Number(d.migrated || 0);
+                bytes += Number(d.source_bytes_cleared || 0);
+                for (const r of Object.values(d.report || {})) {
+                    failed += Number((r === null || r === void 0 ? void 0 : r.failed) || 0);
+                    skipped += Number((r === null || r === void 0 ? void 0 : r.skipped) || 0);
                 }
-                more = d.more;
-                setMigResult({ running: true, total: totalMig, rounds });
+                more = !!d.more;
+                if (more && JSON.stringify(cursors) === JSON.stringify(d.cursors || {}))
+                    throw new Error("مهاجرت پیشرفتی نداشت؛ برای جلوگیری از درخواست تکراری متوقف شد.");
+                cursors = d.cursors || {};
+                setMigResult({ running: true, total: totalMig, rounds, failed, skipped, bytes });
+                if (more)
+                    await new Promise(resolve => setTimeout(resolve, 750));
             }
-            setMigResult({ running: false, total: totalMig, rounds, done: true });
+            setMigResult({ running: false, total: totalMig, rounds, failed, skipped, bytes, done: !more });
         }
         catch (e) {
-            setMigResult({ running: false, error: e.message, total: totalMig });
+            setMigResult({ running: false, error: e.message, total: totalMig, failed, skipped, bytes });
         }
         finally {
             setBusy("");
@@ -8096,9 +8109,16 @@ function BackupSettings() {
                     fa(migResult.rounds),
                     ")")
                     : React.createElement("p", { style: { color: "var(--brand)" } },
-                        "\u2705 \u0627\u0646\u062A\u0642\u0627\u0644 \u06A9\u0627\u0645\u0644 \u0634\u062F. \u0645\u062C\u0645\u0648\u0639\u0627\u064B ",
+                        migResult.done ? "پویش تصاویر واجد شرایط پایان یافت." : "سقف اجرای این نوبت رسید؛ برای ادامه دوباره اجرا کنید.",
+                        " ",
                         fa(migResult.total),
-                        " \u062A\u0635\u0648\u06CC\u0631 \u0628\u0647 \u0641\u0627\u06CC\u0644 \u0641\u06CC\u0632\u06CC\u06A9\u06CC \u0645\u0646\u062A\u0642\u0644 \u0634\u062F."))),
+                        " \u062A\u0635\u0648\u06CC\u0631 \u0645\u0646\u062A\u0642\u0644 \u0634\u062F\u061B ",
+                        fa(migResult.failed || 0),
+                        " \u062A\u0635\u0648\u06CC\u0631 \u0646\u0627\u0645\u0639\u062A\u0628\u0631 \u06CC\u0627 \u0630\u062E\u06CC\u0631\u0647\u200C\u0646\u0634\u062F\u0647 \u0648 ",
+                        fa(migResult.skipped || 0),
+                        " \u0645\u0648\u0631\u062F \u062A\u0639\u0648\u06CC\u0642\u06CC. \u062D\u062C\u0645 \u062F\u0627\u062F\u0647 \u062D\u0630\u0641\u200C\u0634\u062F\u0647 \u0627\u0632 \u0633\u062A\u0648\u0646\u200C\u0647\u0627: ",
+                        fa(Math.round((migResult.bytes || 0) / 1024)),
+                        " \u06A9\u06CC\u0644\u0648\u0628\u0627\u06CC\u062A."))),
         React.createElement("div", { style: { marginBottom: 20, paddingTop: 16, borderTop: "1px solid var(--line)" } },
             React.createElement("h4", { style: { margin: "0 0 8px" } }, "\u06F3) \u0628\u0627\u0632\u06CC\u0627\u0628\u06CC \u0627\u0632 \u0641\u0627\u06CC\u0644 \u067E\u0634\u062A\u06CC\u0628\u0627\u0646"),
             React.createElement("div", { style: { background: "#fdeef0", border: "1px solid #f5c2c7", borderRadius: 10, padding: 12, marginBottom: 10 } },
