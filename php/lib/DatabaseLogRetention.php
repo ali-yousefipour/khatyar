@@ -11,6 +11,7 @@ final class DatabaseLogRetention {
         // Only generated, time-bearing routine identities can be expired.
         // Older/unknown UUID formats and business operations remain protected.
         'api_client_requests_v2' => ['created_at',31,"BINARY method=BINARY 'POST' AND BINARY path IN ('/api/locations','/api/activity/telemetry','/api/activity/device-health','/api/activity/vpn-status') AND client_uuid REGEXP '^q_[0-9a-z]{7,11}_[0-9a-z]{1,16}
+        'offline_sync_logs' => ['created_at',31,"BINARY source_path IN ('/locations','/api/locations') AND client_uuid REGEXP '^q_[0-9a-z]{7,11}_[0-9a-z]{1,16} AND status IN ('processed','duplicate') AND processed_at < DATE_SUB(NOW(),INTERVAL 31 DAY) AND NOT EXISTS (SELECT 1 FROM offline_sync_audit a WHERE a.offline_sync_id=offline_sync_logs.id)"],
     ];
     private static function rows(PDO $db,string $sql,array $args=[]): array {
         $s=$db->prepare($sql); $s->execute($args); return $s->fetchAll(PDO::FETCH_ASSOC);
@@ -54,7 +55,7 @@ final class DatabaseLogRetention {
             $keyColumn=chr(96).'key'.chr(96);
             foreach(self::POLICIES as $table=>[$date,$days,$extra]){
                 if($only!==null&&$only!==$table)continue;
-                if($table==='api_client_requests_v2'&&!$receiptGuardVerified){
+                if(in_array($table,['api_client_requests_v2','offline_sync_logs'],true)&&!$receiptGuardVerified){
                     $result['tables'][$table]=['skipped'=>'deployed_expiry_guard_not_verified'];
                     continue;
                 }
