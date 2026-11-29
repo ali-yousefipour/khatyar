@@ -1,0 +1,35 @@
+<?php
+require __DIR__.'/../lib/Media.php';
+function ok($v,$m){if(!$v)throw new RuntimeException($m);}
+$db=new PDO(getenv('RETENTION_TEST_DSN'),getenv('RETENTION_TEST_USER'),getenv('RETENTION_TEST_PASS'),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);
+$db->exec("CREATE TABLE app_settings (`key` VARCHAR(100) PRIMARY KEY,value TEXT) ENGINE=InnoDB");
+$db->exec("INSERT INTO app_settings VALUES('attachment_retention_days','30'),('form_attachment_retention_days','60')");
+$db->exec("CREATE TABLE reports (id INT PRIMARY KEY,created_at DATETIME,attachment_path VARCHAR(255),attachment_data LONGTEXT) ENGINE=InnoDB");
+$db->exec("CREATE TABLE official_visits (id INT PRIMARY KEY,created_at DATETIME,photo_path VARCHAR(255),photo_data LONGTEXT) ENGINE=InnoDB");
+$db->exec("CREATE TABLE protected_refs (id INT PRIMARY KEY,file_path VARCHAR(255)) ENGINE=InnoDB");
+$root=sys_get_temp_dir().'/retention-db-test-'.bin2hex(random_bytes(8));
+mkdir($root.'/reports/2026/01',0700,true);mkdir($root.'/visits/2026/01',0700,true);
+function mk($root,$type,$char,$days){$p='uploads/'.$type.'/2026/01/'.str_repeat($char,24).'.jpg';$f=$root.'/'.substr($p,8);file_put_contents($f,'sample');touch($f,time()-$days*86400);return $p;}
+$old=mk($root,'reports','a',100);$shared=mk($root,'reports','b',100);$fresh=mk($root,'reports','c',1);$live=mk($root,'reports','d',100);$visit=mk($root,'visits','e',100);
+$st=$db->prepare("INSERT INTO reports VALUES(?,DATE_SUB(NOW(),INTERVAL ? DAY),?,?)");
+foreach([[1,100,$old,'base64'],[2,100,$shared,null],[3,100,$fresh,null],[4,1,$live,null]] as $r)$st->execute($r);
+$db->prepare("INSERT INTO protected_refs VALUES(1,?)")->execute([$shared]);
+$db->prepare("INSERT INTO official_visits VALUES(1,DATE_SUB(NOW(),INTERVAL 100 DAY),?,NULL)")->execute([$visit]);
+$dry=MediaRetention::run($db,$root,true,20);
+ok($dry['ok']&&$dry['sections']['reports']['rows']===2,'dry run identifies only eligible records');
+ok(is_file($root.'/'.substr($old,8)),'dry run preserves file');
+ok((int)$db->query("SELECT COUNT(*) FROM information_schema.tables WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='media_retention_delete_queue'")->fetchColumn()===0,'dry run no DDL');
+$rep=MediaRetention::run($db,$root,false,20);
+ok($rep['ok']&&$rep['cleared_rows']===3,'apply rows: '.json_encode($rep));
+ok($rep['deleted_files']===2&&$rep['deferred_shared']===1,'shared reference protected: '.json_encode($rep));
+ok(!is_file($root.'/'.substr($old,8))&&!is_file($root.'/'.substr($visit,8)),'expired files removed');
+ok(is_file($root.'/'.substr($shared,8))&&is_file($root.'/'.substr($fresh,8))&&is_file($root.'/'.substr($live,8)),'shared and recent preserved');
+ok($db->query("SELECT photo_path FROM official_visits WHERE id=1")->fetchColumn()==='expired:retention','visit tombstone');
+ok($db->query("SELECT attachment_path FROM reports WHERE id=3")->fetchColumn()===$fresh,'late file preserved');
+ok((int)$db->query("SELECT COUNT(*) FROM media_retention_delete_queue")->fetchColumn()===1,'durable shared queue');
+$db->exec("DELETE FROM protected_refs");$db->exec("UPDATE media_retention_delete_queue SET next_attempt_at=NOW()");
+$again=MediaRetention::run($db,$root,false,20,'queue');
+ok($again['ok']&&$again['deleted_files']===1&&$again['pending_queue']===0,'retries shared queue after ref removed');
+$again=MediaRetention::run($db,$root,false,20,'queue');
+ok($again['ok']&&$again['deleted_files']===0,'idempotent repeat');
+echo "PASS MySQL retention dry-run, atomic queue, shared references, tombstone, age and retry\n";
