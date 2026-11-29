@@ -17,6 +17,9 @@ const context={
   enqueue:async item=>{if(state.writeFails)throw Error('ذخیره صف آفلاین ناموفق بود');state.queue.set(item.client_uuid,item);},
   AsyncStorage:{getItem:async()=>null,setItem:async()=>{}},
   fetchTimeout:async()=>{state.fetches++;if(state.error)throw state.error;return {status:state.response.status,ok:state.response.status<400,text:async()=>state.response.raw===undefined?JSON.stringify(state.response.body||{}):state.response.raw}},
+  sendPresenceJpegMultipart:async(path,body,headers,timeoutMs)=>context.fetchTimeout(context.apiBase()+path,{method:'POST',headers,body},timeoutMs),
+  containsEmbeddedImage:body=>!!body&&typeof body==='object'&&Object.values(body).some(v=>typeof v==='string'&&v.startsWith('data:image/')),
+  sendImagePayloadMultipart:async(path,method,body,headers,timeoutMs)=>context.fetchTimeout(context.apiBase()+path,{method,headers,body},timeoutMs),
   request:async()=>{throw new Error('unwanted recursive request')}
 };
 vm.createContext(context);
