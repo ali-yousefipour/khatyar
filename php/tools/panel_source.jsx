@@ -174,10 +174,10 @@ async function GET(p, opts){
     try{
       const r=await _fetchWithAuth(API_BASE+p,{cache:'no-store',...(controller?{signal:controller.signal}:{})});
       const v=await _readJsonResponse(r);
-      if(!r.ok)throw new Error(v.error||v.message||'خطای سرور');
+      if(!r.ok)throw Object.assign(new Error(v.error||v.message||(r.status===503?'سرور موقتاً شلوغ است؛ دوباره تلاش کنید.':'خطای سرور (HTTP '+r.status+')')),{status:r.status});
       if(ttl&&epoch===_readEpoch&&token===(localStorage.token||''))_cache[key]={t:Date.now(),v,token};
       return v;
-    }catch(error){if(controller&&controller.signal.aborted)throw new Error('زمان دریافت اطلاعات پایان یافت؛ دوباره تلاش کنید.');throw error;}
+    }catch(error){if(controller&&controller.signal.aborted)throw new Error('زمان دریافت اطلاعات پایان یافت؛ دوباره تلاش کنید.');if(error?.name==='TypeError')throw new Error('ارتباط با سرور برقرار نشد. اتصال شبکه را بررسی کنید و دوباره تلاش کنید.');throw error;}
     finally{if(timer)clearTimeout(timer);}
   };
   if(!shared)return load();
@@ -5418,8 +5418,9 @@ function Settings(){
   const selectSettingsTab=key=>{setTab(key);setVisitedTabs(previous=>previous.includes(key)?previous:[...previous,key]);};
   const openSettingsSection=section=>{selectSettingsTab(section.tab);setTimeout(()=>document.getElementById(section.id)?.scrollIntoView({behavior:'smooth',block:'start'}),0);};
   const [settingsError,setSettingsError]=useState(''); const [settingsNotice,setSettingsNotice]=useState(''); const [settingsSaving,setSettingsSaving]=useState(false); const settingsLock=useRef(false);
-  useEffect(()=>{let active=true;db.settings().then(value=>{if(active)setV(value);}).catch(error=>{if(active)setSettingsError(error.message||'دریافت تنظیمات ناموفق بود');});return()=>{active=false;};},[]);
-  if(!v)return <div role={settingsError?'alert':'status'}>{settingsError||'در حال بارگذاری…'}</div>;
+  const [settingsAttempt,setSettingsAttempt]=useState(0);
+  useEffect(()=>{let active=true;setSettingsError('');db.settings(settingsAttempt?{ttl:0}:undefined).then(value=>{if(!active)return;if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('پاسخ تنظیمات معتبر نیست.');setV(value);}).catch(error=>{if(active)setSettingsError(error.message||'دریافت تنظیمات ناموفق بود');});return()=>{active=false;};},[settingsAttempt]);
+  if(!v)return <div className="card-p" style={{padding:22,textAlign:'center',maxWidth:560,margin:'20px auto'}} role={settingsError?'alert':'status'}><h3>{settingsError?'دریافت تنظیمات انجام نشد':'در حال دریافت تنظیمات'}</h3><p>{settingsError||'در حال ارتباط با سرور…'}</p>{settingsError&&<button type="button" className="btn p" onClick={()=>setSettingsAttempt(n=>n+1)}>تلاش مجدد</button>}</div>;
   const set=(k,val)=>{setSettingsNotice('');setV(previous=>({...previous,[k]:val}));};
   const save=async()=>{if(settingsLock.current)return;settingsLock.current=true;setSettingsSaving(true);setSettingsError('');setSettingsNotice('');try{await db.saveSettings(v);(setSettingsNotice('تنظیمات با موفقیت ذخیره شد.'),window.KhatyarToast?.success('تنظیمات با موفقیت ذخیره شد.'));}catch(error){setSettingsError(error.message||'ذخیره تنظیمات ناموفق بود؛ تغییرات شما حفظ شده‌اند.');}finally{settingsLock.current=false;setSettingsSaving(false);}};
   const TABS=[["general","⚙️","سازمان و هویت"],["subscription","💳","اشتراک"],["monitoring","⏱️","موقعیت، نظارت و هشدارها"],["dashboard","📊","داشبورد و محاسبهٔ عملکرد"],["hr","👥","منابع انسانی"],["fields","🧩","فیلدهای پرسنل"],["appitems","📱","آیتم‌های اپ هر سمت"],["sms","💬","پیامک"],["bale","🤖","ربات‌ها"],["security","🔐","امنیت و نسخه اپ"],["radio","📻","تنظیمات بی‌سیم"],["files","📎","تصاویر و پیوست‌ها"],["drivers","🚕","خطوط و رانندگان"],["print","🖨️","قالب چاپ"],["access","🛡️","دسترسی‌ها"],["backup","💾","پشتیبان‌گیری و پاکسازی"]];
