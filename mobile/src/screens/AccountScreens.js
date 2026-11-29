@@ -1,3 +1,4 @@
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import AccountFormHeader from '../components/AccountFormHeader';
 import { FieldInput,PrivateProfileAttachment,formatProfileFieldValue } from './CustomFieldsScreen';
 import {profileFieldState,profileSchemaCustomFields,profileCanEdit} from '../userProfileRules';
@@ -219,8 +220,11 @@ export function EditProfileScreen({ navigation, vehicleAction }) {
   const [originalExtraValues,setOriginalExtraValues] = useState({});
   const [formInfo,setFormInfo] = useState(null);
   const [extraError,setExtraError] = useState('');
+  const [profileError,setProfileError]=useState('');
+  const [loadAttempt,setLoadAttempt]=useState(0);
   useEffect(() => {
-    request('/me/full-profile', { noStore: true }).then(profile=>{setP(profile);setOriginalProfile(profile);}).catch(() => setP({}));
+    setProfileError('');setExtraError('');
+    request('/me/full-profile', { noStore: true }).then(profile=>{if(!profile||typeof profile!=='object'||Array.isArray(profile))throw new Error('اطلاعات حساب معتبر نیست');setP(profile);setOriginalProfile(profile);}).catch(e=>setProfileError(e.message||'دریافت اطلاعات ناموفق بود'));
     Promise.all([request('/my/custom-fields',{noStore:true}),request('/my/user-profile-form',{noStore:true}).catch(()=>null)])
       .then(([list,form])=>{
         setFormInfo(form);
@@ -244,7 +248,7 @@ export function EditProfileScreen({ navigation, vehicleAction }) {
       setZoneOpts(z);
       if (z.current) { setZoneId(z.current.zone_id || null); setInspectors(z.current.inspector_ids || []); }
     }).catch(() => setZoneOpts({ enabled: false }));
-  }, []);
+  }, [loadAttempt]);
   useEffect(() => {
     if (!zoneId) { setZoneChief(null); setZoneInspectors([]); return; }
     setLoadingZ(true);
@@ -252,8 +256,8 @@ export function EditProfileScreen({ navigation, vehicleAction }) {
       setZoneChief(r.chief || null); setZoneInspectors(r.inspectors || []); setIsAdminStaff(!!r.is_admin_staff);
     }).catch(() => { setZoneChief(null); setZoneInspectors([]); }).finally(() => setLoadingZ(false));
   }, [zoneId]);
-  if (!p) return <View style={s.center}><Text style={s.muted}>در حال بارگذاری…</Text></View>;
-  const set = (k, v) => { if(p.profile_edit_allowed===false)return; setP({ ...p, [k]: v }); };
+  if (!p) return <View style={s.center}><Text style={s.muted}>{profileError||'در حال بارگذاری اطلاعات…'}</Text>{!!profileError&&<TouchableOpacity accessibilityRole="button" style={s.btn} onPress={()=>setLoadAttempt(n=>n+1)}><Text style={s.btnTxt}>تلاش مجدد</Text></TouchableOpacity>}</View>;
+  const set = (k, v) => { if(p.profile_edit_allowed===false||formInfo?.profile_edit_allowed===false)return; setP(prev=>({ ...prev, [k]: v })); };
   const profileReadOnly=p.profile_edit_allowed===false||formInfo?.profile_edit_allowed===false;
   const valuesForRules={...p,...Object.fromEntries(Object.entries(extraValues).map(([id,value])=>['cf_'+id,value])),
     ...Object.fromEntries(Object.entries(attachmentPresence).map(([id,exists])=>['cf_'+id,exists?'1':null]))};
@@ -284,7 +288,7 @@ export function EditProfileScreen({ navigation, vehicleAction }) {
   const toggleInspector = (id) => { if(profileReadOnly)return; setInspectors((cur) => cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]); };
   const notFoundMsg = () => Alert.alert('بازرس پیدا نشد', 'اگر بازرس شما در فهرست نیست، لطفاً با بازرس خود تماس بگیرید و با ایشان هماهنگ کنید که ابتدا منطقه و مسئول بالادستی خود را در برنامه انتخاب کند تا نامش به فهرست بازرسین این منطقه اضافه شود. سپس این صفحه را دوباره بررسی کنید.');
   async function save() {
-    if(p?.profile_edit_allowed===false){Alert.alert('فقط مشاهده','مدیر سامانه امکان ویرایش اطلاعات پرسنلی را غیرفعال کرده است.');return;}
+    if(profileReadOnly||busy){Alert.alert('فقط مشاهده','مدیر سامانه امکان ویرایش اطلاعات پرسنلی را غیرفعال کرده است.');return;}
     const national=normalizeIranianDigits(p?.national_code||'');
     const validation=validateUserInput({national_code:national});
     if(national && !validation.valid){
@@ -300,7 +304,7 @@ export function EditProfileScreen({ navigation, vehicleAction }) {
         const value=key==='national_code'?(normalizeIranianDigits(p.national_code||'')||null):p[key]??null;
         const before=key==='national_code'?(normalizeIranianDigits(originalProfile?.national_code||'')||null):originalProfile?.[key]??null;
         const state=systemFieldState(key);
-        if(String(value??'')!==String(before??'')&&state.visible&&state.enabled&&!state.readonly)changed[key]=value;
+        if(String(value??'')!==String(before??'')&&systemCanEdit(key))changed[key]=value;
       }
       for(const field of extraFields){
         const key='cf_'+field.id,val=extraValues[field.id];
@@ -336,43 +340,45 @@ export function EditProfileScreen({ navigation, vehicleAction }) {
     } catch (e) { Alert.alert('خطا', e.message); } finally { setBusy(false); }
   }
   return (
-    <ScrollView style={{ backgroundColor: CC.paper }} contentContainerStyle={s.formContent} keyboardShouldPersistTaps="handled">
+    <View style={s.editShell}><ScrollView style={{flex:1}} contentContainerStyle={s.formContent} keyboardShouldPersistTaps="handled">
       <AccountFormHeader section="حساب کاربری" title="ویرایش اطلاعات من" description="اطلاعات تماس، مشخصات فردی و اطلاعات سازمانی خود را مرور و به‌روز کنید." />
       {profileReadOnly&&<Text accessibilityRole="alert" style={s.muted}>ویرایش اطلاعات توسط مدیر سامانه غیرفعال شده است؛ اطلاعات فعلاً فقط برای مشاهده هستند.</Text>}
       {vehicleAction}
-      <Text style={s.label}>نام</Text>
+      <View style={s.formSection}><View style={s.sectionHeading}><MaterialCommunityIcons name="account-outline" size={22} color={CC.brand}/><Text accessibilityRole="header" style={s.supplementaryTitle}>مشخصات فردی</Text></View>
+      <Text style={s.label}>نام و نام خانوادگی</Text>
       <TextInput style={[s.input, s.ro]} value={`${p.first_name || ''} ${p.last_name || ''}`} editable={false} />
+      </View><View style={s.formSection}><View style={s.sectionHeading}><MaterialCommunityIcons name="card-account-mail-outline" size={22} color={CC.brand}/><Text accessibilityRole="header" style={s.supplementaryTitle}>اطلاعات تماس و هویتی</Text></View>
       {systemFieldState('email').visible&&<Text style={s.label}>ایمیل</Text>}
-      <TextInput editable={systemCanEdit('email')} style={s.input} value={p.email || ''} onChangeText={(v) => set('email', v)} keyboardType="email-address" autoCapitalize="none" />
+      {systemFieldState('email').visible&&<TextInput editable={systemCanEdit('email')} style={s.input} value={p.email || ''} onChangeText={(v) => set('email', v)} keyboardType="email-address" autoCapitalize="none" />}
       {systemFieldState('mobile').visible&&<Text style={s.label}>موبایل</Text>}
-      <TextInput editable={systemCanEdit('mobile')} style={s.input} value={p.mobile || ''} onChangeText={(v) => set('mobile', v)} keyboardType="phone-pad" />
+      {systemFieldState('mobile').visible&&<TextInput editable={systemCanEdit('mobile')} style={s.input} value={p.mobile || ''} onChangeText={(v) => set('mobile', v)} keyboardType="phone-pad" />}
       {systemFieldState('national_code').visible&&<Text style={s.label}>کد ملی</Text>}
-      <TextInput editable={systemCanEdit('national_code')} style={[s.input, s.nationalInput]} value={p.national_code || ''} onChangeText={(v) => {setNationalTouched(false);set('national_code', normalizeIranianDigits(v));}} onBlur={() => setNationalTouched(true)} keyboardType="number-pad" maxLength={32} placeholder="کد ملی ۱۰ رقمی" placeholderTextColor={CC.muted} />
+      {systemFieldState('national_code').visible&&<TextInput editable={systemCanEdit('national_code')} style={[s.input, s.nationalInput]} value={p.national_code || ''} onChangeText={(v) => {setNationalTouched(false);set('national_code', normalizeIranianDigits(v));}} onBlur={() => setNationalTouched(true)} keyboardType="number-pad" maxLength={32} placeholder="کد ملی ۱۰ رقمی" placeholderTextColor={CC.muted} />}
       {nationalTouched && !!p.national_code && <Text accessibilityRole="alert" style={{color:validateNationalId(p.national_code).valid?CC.muted:'#b91c1c',textAlign:'right',marginTop:4}}>{validateNationalId(p.national_code).valid?'✓ ساختار کد ملی معتبر است؛ هویت صاحب آن تأیید نشده است.':validateNationalId(p.national_code).errors[0]}</Text>}
       {systemFieldState("birth_date").visible&&<Text style={s.label}>تاریخ تولد</Text>}
-      <TouchableOpacity style={[s.input, s.dateInput]} disabled={!systemCanEdit("birth_date")} onPress={() => setBirthPickerOpen(true)}>
+      {systemFieldState('birth_date').visible&&<TouchableOpacity accessibilityRole="button" style={[s.input, s.dateInput]} disabled={!systemCanEdit("birth_date")} onPress={() => setBirthPickerOpen(true)}>
         <Text style={p.birth_date ? s.dateTxt : s.datePlaceholder}>{p.birth_date ? cleanJDateLabel(p.birth_date) : 'انتخاب تاریخ تولد'}</Text>
-      </TouchableOpacity>
+      </TouchableOpacity>}
       <JDatePicker visible={birthPickerOpen} initial={parseJDate(p.birth_date) || null} minYear={1300} maxYear={1410} onClose={() => setBirthPickerOpen(false)} onSelect={(d) => set('birth_date', `${d.jy}-${String(d.jm).padStart(2, '0')}-${String(d.jd).padStart(2, '0')}`)} />
       {systemFieldState('address').visible&&<Text style={s.label}>آدرس</Text>}
-      <TextInput editable={systemCanEdit('address')} style={[s.input, { height: 70, textAlignVertical: 'top' }]} multiline value={p.address || ''} onChangeText={(v) => set('address', v)} />
+      {systemFieldState('address').visible&&<TextInput editable={systemCanEdit('address')} style={[s.input, { height: 70, textAlignVertical: 'top' }]} multiline value={p.address || ''} onChangeText={(v) => set('address', v)} />}
       {systemFieldState("marital_status").visible&&<Text style={s.label}>وضعیت تأهل</Text>}
       {systemFieldState("marital_status").visible&&<View style={{ flexDirection: 'row-reverse', gap: 8 }}>
         {['مجرد', 'متأهل'].map((m) => <TouchableOpacity key={m} style={[s.chip, p.marital_status === m && s.chipOn]} disabled={!systemCanEdit("marital_status")} onPress={() => set('marital_status', m)}><Text style={[s.chipTxt, p.marital_status === m && { color: '#fff' }]}>{m}</Text></TouchableOpacity>)}
       </View>}
       {systemFieldState('children_count').visible&&<Text style={s.label}>تعداد فرزند</Text>}
-      <TextInput editable={systemCanEdit('children_count')} style={s.input} value={String(p.children_count || '')} onChangeText={(v) => set('children_count', v.replace(/[^0-9]/g, ''))} keyboardType="numeric" />
-      <View style={{marginTop:18,paddingVertical:12,borderTopWidth:1,borderColor:CC.line}}>
+      {systemFieldState('children_count').visible&&<TextInput editable={systemCanEdit('children_count')} style={s.input} value={String(p.children_count || '')} onChangeText={(v) => set('children_count', v.replace(/[^0-9]/g, ''))} keyboardType="numeric" />}
+      </View><View style={s.formSection}>
         <Text style={s.supplementaryTitle}>اطلاعات جامع پرسنلی — فیلدهای تکمیلی</Text>
         {!!extraError&&<Text accessibilityRole="alert" style={{color:'#b91c1c',textAlign:'right',marginTop:8}}>{extraError}</Text>}
-        {groupedExtraFields.map(section=><View key={section.key} style={{marginTop:14,padding:12,borderRadius:12,borderWidth:1,borderColor:CC.line}}>
+        {groupedExtraFields.map(section=><View key={section.key} style={s.extraSection}>
           <Text style={[s.supplementaryTitle,{fontSize:14}]}>{section.title}</Text>
           {section.fields.map(field=>{
             const state=profileFieldState(field.profile_definition||field,valuesForRules);
             const editable=extraEditable(field)&&state.enabled;
             return <View key={field.id} style={{marginTop:12}}>
               <Text style={s.label}>{field.label}{state.required&&editable?' *':''}{!editable?' (فقط نمایش)':''}</Text>
-              {editable?<FieldInput field={field} value={extraValues[field.id]??''}
+              {editable?<FieldInput presentation="dropdown" field={field} value={extraValues[field.id]??''}
                 onChange={value=>setExtraValues(prev=>({...prev,[field.id]:value}))}
                 onAttachmentStatus={(id,exists)=>setAttachmentPresence(prev=>({...prev,[id]:exists}))}/>:
                 ['image','file'].includes(field.ftype)?
@@ -408,8 +414,7 @@ export function EditProfileScreen({ navigation, vehicleAction }) {
         </View>
       )}
       {!profileReadOnly&&<SignaturePad value={p.signature_data || null} onChange={(v) => set('signature_data', v)} />}
-      {!profileReadOnly&&<TouchableOpacity style={[s.btn, busy && { opacity: 0.6 }]} disabled={busy} onPress={save}><Text style={s.btnTxt}>{busy ? 'در حال ذخیره…' : 'ذخیرهٔ اطلاعات'}</Text></TouchableOpacity>}
-    </ScrollView>
+    </ScrollView>{!profileReadOnly&&<View style={s.saveFooter}><TouchableOpacity accessibilityRole="button" style={[s.btn,s.saveButton,busy&&{opacity:.6}]} disabled={busy} onPress={save}><MaterialCommunityIcons name="check-circle-outline" size={22} color="#fff"/><Text style={s.btnTxt}>{busy ? 'در حال ذخیره…' : 'ذخیرهٔ اطلاعات'}</Text></TouchableOpacity></View>}</View>
   );
 }
 
@@ -418,11 +423,8 @@ export function ProfileScreen({ navigation }) {
   const [photo, setPhoto] = useState(user?.photo || null);
   const [busy, setBusy] = useState(false);
   const [photoCaptureOpen, setPhotoCaptureOpen] = useState(false);
-  const [lines, setLines] = useState([]);
-  const [linesOpen, setLinesOpen] = useState(false);
   const [viewPhoto, setViewPhoto] = useState(false);
 
-  useEffect(() => { request('/my/lines').then(setLines).catch(() => setLines([])); }, []);
   useEffect(()=>{let active=true;(async()=>{const saved=await readProfilePhotoCache(user?.id);if(active&&saved?.uri)setPhoto(saved.uri);
     try{const profile=await request('/me/full-profile',{noStore:true,timeoutMs:10000});if(profile?.photo){const uri=await cacheProfilePhoto(user?.id,profile.photo);if(active&&uri)setPhoto(uri)}}catch{}
   })();return()=>{active=false}},[user?.id]);
@@ -468,33 +470,10 @@ export function ProfileScreen({ navigation }) {
       </View>
 
       <View style={s.accountSection}>
-        <Text style={s.accountSectionTitle}>مدیریت حساب و خدمات من</Text>
-        <AccountAction icon="✏️" title="ویرایش اطلاعات من" description="اطلاعات شخصی و سازمانی خود را ویرایش کنید" onPress={() => navigation.navigate('EditProfile')} />
-        <AccountAction icon="🔑" title="تغییر رمز عبور" description="رمز ورود حساب خود را تغییر دهید" onPress={() => navigation.navigate('ChangePassword')} />
-        <AccountAction icon="💵" title="فیش‌های حقوقی من" description="مشاهده و پیگیری فیش‌های حقوقی" onPress={() => navigation.navigate('SalarySlips')} />
-        <AccountAction icon="📋" title="گزارش‌های من و گردش آن‌ها" description="گزارش‌های ارسال‌شده و وضعیت آن‌ها" onPress={() => navigation.navigate('Reports')} />
-        <AccountAction icon="💳" title="اشتراک گروهی و انفرادی" description="مشاهده و مدیریت اشتراک برنامه" onPress={() => navigation.navigate('Subscription')} />
+        <Text style={s.accountSectionTitle}>مدیریت حساب و امنیت</Text>
+        <AccountAction icon="account-edit-outline" title="ویرایش اطلاعات من" description="اطلاعات شخصی و سازمانی خود را ویرایش کنید" onPress={() => navigation.navigate('EditProfile')} />
+        <AccountAction icon="lock-reset" title="تغییر رمز عبور" description="رمز ورود حساب خود را تغییر دهید" onPress={() => navigation.navigate('ChangePassword')} />
       </View>
-
-      <Text style={[s.label, { fontFamily: FONT.bold, color: CC.ink }]}>خطوط زیر نظر شما</Text>
-      {lines.length === 0 ? (
-        <Text style={{ color: CC.muted, fontFamily: FONT.regular, textAlign: 'right', marginBottom: 6 }}>خطی به شما اختصاص نیافته است.</Text>
-      ) : (
-        <>
-          <TouchableOpacity onPress={() => setLinesOpen(o => !o)} style={s.linesHead}>
-            <Text style={{ fontFamily: FONT.bold, color: CC.ink, textAlign: 'right' }}>خطوط مجاز برای شما ({faNum(lines.length)})</Text>
-            <Text style={{ color: CC.brand, fontFamily: FONT.bold }}>{linesOpen ? '▲' : '▼'}</Text>
-          </TouchableOpacity>
-          {linesOpen && lines.map((l) => (
-            <View key={l.id} style={s.lineCard}>
-              <Text style={s.lineTitle}>{faNum(l.code)} — {l.origin}{l.destination ? ' ← ' + l.destination : ''}</Text>
-              <View style={s.lineStats}>
-                {[["ناوگان",l.fleet_count],["راننده اصلی",l.primary_driver_count],["راننده کمکی",l.helper_driver_count]].map(([label,count])=><View key={label} style={s.lineStat}><Text style={s.lineStatNumber}>{count==null?'—':faNum(count)}</Text><Text style={s.lineStatLabel}>{label}</Text></View>)}
-              </View>
-            </View>
-          ))}
-        </>
-      )}
 
       <Text style={{ textAlign: 'center', color: CC.muted, fontFamily: FONT.regular, fontSize: 12, marginTop: 18 }}>نسخهٔ برنامه: {faNum(Application.nativeApplicationVersion || '—')}</Text>
       <Text style={{ textAlign: 'center', color: CC.muted, fontFamily: FONT.regular, fontSize: 11, marginTop: 4, marginBottom: 6 }}>شرکت مبین شات مشهد</Text>
@@ -505,18 +484,24 @@ export function ProfileScreen({ navigation }) {
 
 function AccountAction({ icon, title, description, onPress }) {
   return (
-    <TouchableOpacity style={s.accountAction} activeOpacity={0.82} onPress={onPress}>
-      <View style={s.accountIcon}><Text style={s.accountIconText}>{icon}</Text></View>
+    <TouchableOpacity accessibilityRole="button" accessibilityLabel={title} style={s.accountAction} activeOpacity={0.82} onPress={onPress}>
+      <View style={s.accountIcon}><MaterialCommunityIcons name={icon} size={24} color={CC.brand}/></View>
       <View style={s.accountActionText}>
         <Text style={s.accountActionTitle}>{title}</Text>
         <Text style={s.accountActionDesc}>{description}</Text>
       </View>
-      <Text style={s.accountArrow}>‹</Text>
+      <MaterialCommunityIcons name="chevron-left" size={25} color={CC.brand}/>
     </TouchableOpacity>
   );
 }
 
 const s = StyleSheet.create({
+  editShell:{flex:1,backgroundColor:CC.paper},
+  formSection:{backgroundColor:'#fff',borderRadius:18,borderWidth:1,borderColor:CC.line,padding:15,marginBottom:14},
+  sectionHeading:{flexDirection:'row-reverse',alignItems:'center',gap:8,paddingBottom:10,borderBottomWidth:1,borderBottomColor:CC.line,marginBottom:6},
+  extraSection:{marginTop:12,padding:12,backgroundColor:'#f7faf9',borderRadius:14,borderWidth:1,borderColor:CC.line},
+  saveFooter:{backgroundColor:'#fff',borderTopWidth:1,borderColor:CC.line,paddingHorizontal:16,paddingVertical:10},
+  saveButton:{marginTop:0,minHeight:52,flexDirection:'row-reverse',justifyContent:'center',gap:8},
   formContent: { width:'100%', maxWidth:600, alignSelf:'center', padding:16, paddingBottom:56 },
   wrap: { flex: 1, backgroundColor: CC.paper, padding: 18 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: CC.paper },

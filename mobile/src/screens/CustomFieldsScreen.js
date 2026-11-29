@@ -1,5 +1,7 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Switch, Alert } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Switch, Alert, Modal } from 'react-native';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { faNum } from '../num';
 import { request,uploadFile } from '../api';
 import * as DocumentPicker from 'expo-document-picker';
 import { validateIban,validateAccount,normalizeIranianDigits,bankCodeFromName } from '../identityBankingValidation';
@@ -89,8 +91,15 @@ export function PrivateProfileAttachment({field,onStatus,readOnly=false}){
   </View>;
 }
 
-export function FieldInput({ field, value, onChange, onBlur, onAttachmentStatus }) {
+export function ProfileDropdown({label,options,value,onChange}){
+  const [open,setOpen]=useState(false),[query,setQuery]=useState('');
+  const choices=[...new Set(options.map(String))];const selected=String(value??'');
+  return <><TouchableOpacity accessibilityRole="button" accessibilityLabel={label+': '+(selected||'انتخاب کنید')} accessibilityState={{expanded:open}} style={dd.trigger} onPress={()=>{setQuery('');setOpen(true)}}><Text style={[dd.value,!selected&&{color:C.muted}]}>{selected?faNum(selected):'انتخاب کنید'}</Text><MaterialCommunityIcons name="chevron-down" size={24} color={C.brand}/></TouchableOpacity><Modal visible={open} transparent animationType="fade" onRequestClose={()=>setOpen(false)}><View style={dd.backdrop}><View style={dd.sheet} accessibilityViewIsModal><View style={dd.head}><Text accessibilityRole="header" style={dd.title}>{label}</Text><TouchableOpacity accessibilityRole="button" accessibilityLabel="بستن" style={dd.close} onPress={()=>setOpen(false)}><MaterialCommunityIcons name="close" size={24} color={C.ink}/></TouchableOpacity></View>{choices.length>8&&<TextInput accessibilityLabel="جستجوی گزینه" style={dd.search} placeholder="جستجوی گزینه…" placeholderTextColor={C.muted} value={query} onChangeText={setQuery}/>}<ScrollView keyboardShouldPersistTaps="handled" style={{maxHeight:330}}>{choices.filter(o=>normalizeIranianDigits(o).toLowerCase().includes(normalizeIranianDigits(query).toLowerCase())).map(o=><TouchableOpacity key={o} accessibilityRole="radio" accessibilityState={{checked:selected===o}} style={[dd.option,selected===o&&{backgroundColor:'#e8f5ef'}]} onPress={()=>{onChange(o);setOpen(false)}}><Text style={dd.value}>{faNum(o)}</Text><MaterialCommunityIcons name={selected===o?'check-circle':'radiobox-blank'} size={21} color={C.brand}/></TouchableOpacity>)}</ScrollView></View></View></Modal></>;
+}
+const dd=StyleSheet.create({trigger:{backgroundColor:'#fff',borderWidth:1,borderColor:C.line,borderRadius:12,minHeight:52,paddingHorizontal:13,flexDirection:'row-reverse',alignItems:'center',gap:8},value:{fontFamily:FONT.regular,color:C.ink,fontSize:15,textAlign:'right',flex:1},backdrop:{flex:1,backgroundColor:'rgba(0,0,0,.45)',justifyContent:'center',padding:20},sheet:{backgroundColor:'#fff',borderRadius:20,padding:16,width:'100%',maxWidth:480,alignSelf:'center'},head:{flexDirection:'row-reverse',alignItems:'center',marginBottom:10},title:{fontFamily:FONT.bold,fontSize:17,color:C.ink,textAlign:'right',flex:1},close:{width:44,height:44,alignItems:'center',justifyContent:'center'},search:{borderColor:C.line,borderWidth:1,borderRadius:10,minHeight:46,paddingHorizontal:12,textAlign:'right',color:C.ink,fontFamily:FONT.regular},option:{minHeight:48,flexDirection:'row-reverse',alignItems:'center',gap:8,paddingHorizontal:10,borderBottomWidth:1,borderColor:C.line}});
+export function FieldInput({ field, value, onChange, onBlur, onAttachmentStatus, presentation }) {
   const opts = (field.options || '').split('|').filter(Boolean);
+  if(presentation==='dropdown'&&['select','radio'].includes(field.ftype)&&opts.length)return <ProfileDropdown label={field.label||'انتخاب گزینه'} options={opts} value={value} onChange={onChange}/>;
   if (field.ftype === 'repeater') {
     let settings={};
     try{settings=JSON.parse(field.options||'{}')||{};}catch(_){}

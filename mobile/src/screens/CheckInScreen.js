@@ -1571,7 +1571,7 @@ function CheckInShiftTab(){
           if(seq===requestSeq.current){setCoverage({});setCoverageError('وضعیت مرخصی و جایگزینی بارگذاری نشد؛ دوباره به‌روزرسانی کنید.');}
         }
       } else if(seq===requestSeq.current){setCoverage({});setCoverageError('');}
-    }catch(e){if(seq===requestSeq.current){setErr(e.message||'دریافت برنامه شیفت ناموفق بود.');setScheduleFromCache(true);}}
+    }catch(e){if(seq===requestSeq.current){setErr(e.message||'دریافت برنامه شیفت ناموفق بود.');if([401,403].includes(Number(e?.status))){setData(null);setLastScheduleRefresh(null);setScheduleFromCache(false);}else setScheduleFromCache(true);}}
     finally{if(seq===requestSeq.current)setBusy(false);}
   };
   useEffect(()=>{loadSchedule();return()=>{requestSeq.current++}},[]);

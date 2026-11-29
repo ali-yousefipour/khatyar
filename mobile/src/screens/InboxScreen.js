@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
-import { View, Text, FlatList, StyleSheet, TouchableOpacity, TextInput, ScrollView, Alert, Switch, Linking, useWindowDimensions } from 'react-native';
+import { View, Text, FlatList, StyleSheet, TouchableOpacity, TextInput, ScrollView, Alert, Switch, Linking, Modal, useWindowDimensions } from 'react-native';
 import { request, imageSource, cachedValue, invalidateCachedValue } from '../api';
+import { openDrawer } from '../drawerControl';
 import { C, FONT } from '../theme';
 import { fj, inJRange } from '../jdate';
 import ImageViewer from '../components/ImageViewer';
@@ -203,7 +204,7 @@ export function InboxReportsScreen({ navigation }) {
 
   return (
     <View style={s.wrap}>
-      <View style={[s.pageHeader,s.premiumHeader]}><View style={s.headerTitleRow}><MaterialCommunityIcons name="email-newsletter" color="#f4d99e" size={27}/><Text style={[s.pageTitle,s.premiumTitle]}>{tab==='inbox'?'گزارش‌های دریافتی':tab==='forwarded'?'گزارش‌های ارجاع‌شده توسط من':tab==='cc'?'رونوشت‌های من':'بایگانی گزارش‌ها'}</Text>{tab==='inbox'&&<View style={s.unreadCount}><Text style={s.unreadCountText}>{(data||[]).filter(x=>x.status==='sent').length.toLocaleString('fa-IR')} جدید</Text></View>}</View><Text style={[s.pageSubtitle,s.premiumSub]}>{tab==='inbox'?'گزارش‌ها و موارد ارجاع‌شده به شما':tab==='forwarded'?'مواردی که به سایر کاربران ارجاع داده‌اید':tab==='cc'?'رونوشت گزارش‌های ارسال‌شده برای شما':'گزارش‌های بایگانی‌شده'}</Text></View>
+      <View style={[s.pageHeader,s.premiumHeader]}><View style={s.headerTitleRow}><TouchableOpacity accessibilityRole="button" accessibilityLabel="باز کردن منوی خطیار" style={s.inboxMenu} onPress={openDrawer}><MaterialCommunityIcons name="menu" size={25} color="#fff"/></TouchableOpacity><MaterialCommunityIcons name="email-newsletter" color="#f4d99e" size={27}/><Text style={[s.pageTitle,s.premiumTitle]}>{tab==='inbox'?'گزارش‌های دریافتی':tab==='forwarded'?'گزارش‌های ارجاع‌شده توسط من':tab==='cc'?'رونوشت‌های من':'بایگانی گزارش‌ها'}</Text>{tab==='inbox'&&<View style={s.unreadCount}><Text style={s.unreadCountText}>{(data||[]).filter(x=>x.status==='sent').length.toLocaleString('fa-IR')} جدید</Text></View>}</View><Text style={[s.pageSubtitle,s.premiumSub]}>{tab==='inbox'?'گزارش‌ها و موارد ارجاع‌شده به شما':tab==='forwarded'?'مواردی که به سایر کاربران ارجاع داده‌اید':tab==='cc'?'رونوشت گزارش‌های ارسال‌شده برای شما':'گزارش‌های بایگانی‌شده'}</Text></View>
       {!!error && <View style={{ margin: 12, padding: 14, backgroundColor: '#fff1f1', borderColor: '#f3b8c0', borderWidth: 1, borderRadius: 14 }}><Text style={{ fontFamily: FONT.regular, color: '#982b3d', textAlign: 'right', lineHeight: 22 }}>{error}</Text><TouchableOpacity accessibilityRole="button" onPress={load} style={{ alignSelf: 'flex-end', padding: 10, marginTop: 8 }}><Text style={{ fontFamily: FONT.bold, color: C.brand }}>تلاش مجدد</Text></TouchableOpacity></View>}
       <View style={s.tabs}>
         {[
@@ -211,12 +212,13 @@ export function InboxReportsScreen({ navigation }) {
           {id:'forwarded',label:'ارجاع‌های من',icon:'share-outline'},
           {id:'cc',label:'رونوشت‌های من',icon:'content-copy'},
           {id:'archived',label:'بایگانی',icon:'archive-outline'},
-        ].map((t)=><TouchableOpacity key={t.id} accessibilityRole="tab" accessibilityState={{selected:tab===t.id}} style={[s.tab,tab===t.id&&s.tabOn]} onPress={()=>{setSelectedIds([]);setTab(t.id);setSender(null);setStatusF(null);setQuery('');setAdvancedOpen(false);setSenderPickerOpen(false);setSenderFilterQuery('');}}>
+        ].map((t)=><TouchableOpacity key={t.id} accessibilityRole="tab" accessibilityState={{selected:tab===t.id}} style={[s.tab,tab===t.id&&s.tabOn]} onPress={()=>{setSelectedIds([]);setTab(t.id);setSender(null);setStatusF(null);setQuery('');setActionOnly(false);setAdvancedOpen(false);setSenderPickerOpen(false);setSenderFilterQuery('');}}>
           <MaterialCommunityIcons name={t.icon} size={19} color={tab===t.id?'#fff':C.brand}/><Text numberOfLines={2} style={[s.tabTxt,tab===t.id&&s.tabTxtOn]}>{t.label}</Text>
         </TouchableOpacity>)}
       </View>
-      <View style={s.searchBox}><MaterialCommunityIcons name="magnify" size={21} color={C.muted}/><TextInput value={query} onChangeText={setQuery} placeholder="جستجو در عنوان، متن و نام فرستنده…" placeholderTextColor={C.muted} style={s.searchInput} returnKeyType="search"/>{query.length>0?<TouchableOpacity accessibilityLabel="پاک کردن جستجو" onPress={()=>setQuery('')}><MaterialCommunityIcons name="close-circle" size={20} color={C.muted}/></TouchableOpacity>:null}</View>
-      <View style={s.filterPanel}>
+      <View style={s.inboxTools}><View style={s.searchBox}><MaterialCommunityIcons name="magnify" size={21} color={C.muted}/><TextInput value={query} onChangeText={setQuery} placeholder="جستجو در عنوان، متن و نام فرستنده…" placeholderTextColor={C.muted} style={s.searchInput} returnKeyType="search"/>{query.length>0?<TouchableOpacity accessibilityLabel="پاک کردن جستجو" onPress={()=>setQuery('')}><MaterialCommunityIcons name="close-circle" size={20} color={C.muted}/></TouchableOpacity>:null}</View>
+      <TouchableOpacity accessibilityRole="button" accessibilityLabel="فیلترهای پیشرفته" accessibilityState={{expanded:advancedOpen}} style={s.inboxFilterButton} onPress={()=>setAdvancedOpen(true)}><MaterialCommunityIcons name="filter-variant" size={23} color={C.brand}/><Text style={s.filterHeadingTitle}>فیلتر</Text>{(from||to||sender||statusF||priorityFilter!=='all'||actionOnly||sortBy!=='date'||groupBy!=='none'||!newestFirst)&&<View style={s.filterDot}/>}</TouchableOpacity></View>
+      <Modal visible={advancedOpen} transparent animationType="slide" onRequestClose={()=>setAdvancedOpen(false)}><View style={s.filterBackdrop}><View style={s.filterSheet} accessibilityViewIsModal><View style={s.filterPanel}>
         <TouchableOpacity accessibilityRole="button" accessibilityState={{expanded:advancedOpen}} accessibilityLabel={advancedOpen?'بستن فیلترهای پیشرفته':'باز کردن فیلترهای پیشرفته'} onPress={()=>setAdvancedOpen(v=>!v)} style={s.filterHeading}>
           <View style={s.filterTitleGroup}><MaterialCommunityIcons name="filter-variant" size={21} color={C.brand}/><Text style={s.filterHeadingTitle}>فیلترهای پیشرفته</Text></View>
           <View style={s.filterHeadingEnd}>
@@ -224,7 +226,7 @@ export function InboxReportsScreen({ navigation }) {
             <MaterialCommunityIcons name={advancedOpen?'chevron-up':'chevron-down'} size={23} color={C.brand}/>
           </View>
         </TouchableOpacity>
-        {advancedOpen && <View style={s.filterContent}>
+        {advancedOpen && <View style={s.filterContent}><ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={{maxHeight:420}}>
           <Text style={s.filterHint}>بازه زمانی، فرستنده، وضعیت، اولویت و ترتیب نمایش را انتخاب کنید.</Text>
           <View style={s.filters}>
         <TouchableOpacity style={s.fBtn} onPress={() => setPick('from')}><Text style={s.fBtnTxt}>{from ? jLabel(from.jy, from.jm, from.jd) : 'از تاریخ'}</Text></TouchableOpacity>
@@ -262,12 +264,13 @@ export function InboxReportsScreen({ navigation }) {
         {['none','status','priority'].map(k=><TouchableOpacity key={k} onPress={()=>setGroupBy(k)} style={[s.advancedChip,groupBy===k&&s.advancedActive]}><Text style={[s.advancedText,groupBy===k&&{color:'#fff'}]}>{k==='none'?'بدون گروه':k==='status'?'وضعیت':'اولویت'}</Text></TouchableOpacity>)}
         {groupBy!=='none'&&Object.entries(groupCounts).map(([name,n])=><Text key={name} style={s.advancedText}>{name}: {n.toLocaleString('fa-IR')}</Text>)}
       </View>
-          <View style={s.filterFooter}>
+          </ScrollView><View style={s.filterFooter}>
             <TouchableOpacity accessibilityRole="button" onPress={()=>{setFrom(null);setTo(null);setSender(null);setStatusF(null);setPriorityFilter('all');setSortBy('date');setNewestFirst(true);setGroupBy('none');setActionOnly(false);setSelectedIds([]);}} style={s.filterReset}><MaterialCommunityIcons name="restore" size={18} color={C.brand}/><Text style={s.filterResetText}>پاک‌سازی فیلترها</Text></TouchableOpacity>
             <TouchableOpacity accessibilityRole="button" onPress={()=>setAdvancedOpen(false)} style={s.filterApply}><MaterialCommunityIcons name="check" size={18} color="#fff"/><Text style={s.filterApplyText}>اعمال فیلترها</Text></TouchableOpacity>
           </View>
         </View>}
-      </View>
+      </View></View></View>      <JDatePicker visible={!!pick} onClose={() => setPick(null)} initial={null}
+        onSelect={(d) => { const v = { jy: d.jy, jm: d.jm, jd: d.jd }; if (pick === 'from') setFrom(v); else setTo(v); }} /></Modal>
       {undoArchive && <View style={s.undoBar}><Text style={s.undoText}>عملیات {undoArchive.label} برای {undoArchive.ids.length.toLocaleString('fa-IR')} گزارش انجام شد.</Text><TouchableOpacity disabled={undoBusy || bulkBusy} accessibilityRole="button" onPress={restoreArchive} style={s.undoButton}><MaterialCommunityIcons name="undo-variant" color="#fff" size={18}/><Text style={s.undoButtonText}>{undoBusy?'در حال بازگردانی…':'بازگرداندن'}</Text></TouchableOpacity><TouchableOpacity accessibilityLabel="بستن پیام" onPress={()=>setUndoArchive(null)}><MaterialCommunityIcons name="close" color={C.muted} size={19}/></TouchableOpacity></View>}
       <View style={s.listSummary}><Text style={s.listSummaryTitle}>{(rows || []).length.toLocaleString('fa-IR')} گزارش</Text><Text style={s.listSummaryHint}>فهرست گزارش‌ها · انتخاب چندتایی</Text></View>
       <View style={s.bulkHeader}>
@@ -309,8 +312,7 @@ export function InboxReportsScreen({ navigation }) {
           </View>
         )} />
       <ReportPersonPickerModal visible={bulkPicker} targets={bulkTargets} title={`ارجاع ${chosenIds.length.toLocaleString('fa-IR')} گزارش به`} onClose={() => setBulkPicker(false)} onSelect={(person) => { setBulkPicker(false); runBulk('forward', person.id); }}/>
-      <JDatePicker visible={!!pick} onClose={() => setPick(null)} initial={null}
-        onSelect={(d) => { const v = { jy: d.jy, jm: d.jm, jd: d.jd }; if (pick === 'from') setFrom(v); else setTo(v); }} />
+
     </View>
   );
 }
@@ -596,6 +598,12 @@ export function ReportDetailScreen({ route, navigation }) {
 }
 
 const s = StyleSheet.create({
+  inboxMenu:{width:46,height:46,borderRadius:13,backgroundColor:'rgba(255,255,255,.15)',alignItems:'center',justifyContent:'center'},
+  inboxTools:{flexDirection:'row-reverse',gap:8,paddingHorizontal:14,marginBottom:8,alignItems:'center'},
+  inboxFilterButton:{minHeight:48,borderRadius:13,borderWidth:1,borderColor:C.line,backgroundColor:'#fff',paddingHorizontal:10,flexDirection:'row-reverse',alignItems:'center',gap:5},
+  filterDot:{width:8,height:8,borderRadius:4,backgroundColor:C.brand},
+  filterBackdrop:{flex:1,backgroundColor:'rgba(0,0,0,.4)',justifyContent:'flex-end'},
+  filterSheet:{backgroundColor:'#fff',borderTopLeftRadius:24,borderTopRightRadius:24,paddingTop:10,paddingBottom:12,maxHeight:'92%'},
   reportBadges:{alignItems:'flex-start',gap:5,maxWidth:106,flexShrink:1},
 
   detailBadgeRow:{flexDirection:'row-reverse',alignItems:'center',gap:8,marginBottom:12},
@@ -647,7 +655,7 @@ const s = StyleSheet.create({
   undoButton: {flexDirection:'row-reverse',gap:5,alignItems:'center',padding:8,backgroundColor:C.brand,borderRadius:9},
   undoButtonText: {fontFamily:FONT.bold,fontSize:12,color:'#fff'},
 
-  bulkHeader: { flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 9 },
+  bulkHeader: { flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 2 },
   bulkSelect: { flexDirection: 'row-reverse', alignItems: 'center', gap: 7, minHeight: 42 },
   bulkSelectText: { fontFamily: FONT.bold, color: C.ink, fontSize: 12 },
   bulkCount: { fontFamily: FONT.bold, color: C.brand, fontSize: 12 },
@@ -661,13 +669,13 @@ const s = StyleSheet.create({
   wrap: { flex: 1, backgroundColor: '#f3f8f6' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: C.paper },
   empty: { color: C.muted, fontFamily: FONT.regular, textAlign: 'center', marginTop: 30 },
-  pageHeader:{paddingHorizontal:19,paddingTop:22,paddingBottom:20},pageTitle:{fontFamily:FONT.bold,color:C.ink,fontSize:20,textAlign:'right'},pageSubtitle:{fontFamily:FONT.regular,color:C.muted,fontSize:12,textAlign:'right',marginTop:6,lineHeight:21},searchBox:{marginHorizontal:16,marginBottom:12,backgroundColor:'#fff',borderWidth:1,borderColor:C.line,borderRadius:15,minHeight:49,flexDirection:'row-reverse',alignItems:'center',paddingHorizontal:13,gap:9},searchInput:{fontFamily:FONT.regular,color:C.ink,fontSize:13,flex:1,textAlign:'right',paddingVertical:9},listSummary:{paddingHorizontal:17,paddingVertical:11,flexDirection:'row-reverse',justifyContent:'space-between',alignItems:'center'},listSummaryTitle:{fontFamily:FONT.bold,color:C.ink,fontSize:14},listSummaryHint:{fontFamily:FONT.regular,color:C.muted,fontSize:11},emptyCard:{alignItems:'center',justifyContent:'center',backgroundColor:'#fff',borderRadius:20,borderWidth:1,borderColor:C.line,padding:28,marginTop:18},reportId:{fontFamily:FONT.regular,color:C.muted,fontSize:10,textAlign:'right',marginTop:5},metaRow:{flexDirection:'row-reverse',alignItems:'center',gap:5,marginTop:10},openHint:{flexDirection:'row-reverse',alignItems:'center',gap:3,marginTop:12},openHintText:{fontFamily:FONT.bold,color:C.brand,fontSize:11},
-  premiumHeader:{backgroundColor:'#075f51',borderBottomLeftRadius:24,borderBottomRightRadius:24,marginBottom:16,paddingVertical:19,elevation:3},headerTitleRow:{flexDirection:'row-reverse',alignItems:'center',gap:9},premiumTitle:{color:'#fff',fontSize:19,flex:1},premiumSub:{color:'#dfefe6'},unreadCount:{backgroundColor:'#f6dfae',paddingHorizontal:10,paddingVertical:6,borderRadius:12},unreadCountText:{fontFamily:FONT.bold,color:'#744e16',fontSize:11},
+  pageHeader:{paddingHorizontal:19,paddingTop:22,paddingBottom:20},pageTitle:{fontFamily:FONT.bold,color:C.ink,fontSize:20,textAlign:'right'},pageSubtitle:{fontFamily:FONT.regular,color:C.muted,fontSize:12,textAlign:'right',marginTop:6,lineHeight:21},searchBox:{flex:1,minWidth:0,backgroundColor:'#fff',borderWidth:1,borderColor:C.line,borderRadius:15,minHeight:49,flexDirection:'row-reverse',alignItems:'center',paddingHorizontal:13,gap:9},searchInput:{fontFamily:FONT.regular,color:C.ink,fontSize:13,flex:1,textAlign:'right',paddingVertical:9},listSummary:{paddingHorizontal:17,paddingVertical:11,flexDirection:'row-reverse',justifyContent:'space-between',alignItems:'center'},listSummaryTitle:{fontFamily:FONT.bold,color:C.ink,fontSize:14},listSummaryHint:{fontFamily:FONT.regular,color:C.muted,fontSize:11},emptyCard:{alignItems:'center',justifyContent:'center',backgroundColor:'#fff',borderRadius:20,borderWidth:1,borderColor:C.line,padding:28,marginTop:18},reportId:{fontFamily:FONT.regular,color:C.muted,fontSize:10,textAlign:'right',marginTop:5},metaRow:{flexDirection:'row-reverse',alignItems:'center',gap:5,marginTop:10},openHint:{flexDirection:'row-reverse',alignItems:'center',gap:3,marginTop:12},openHintText:{fontFamily:FONT.bold,color:C.brand,fontSize:11},
+  premiumHeader:{backgroundColor:'#075f51',borderBottomLeftRadius:24,borderBottomRightRadius:24,marginBottom:10,paddingVertical:12,elevation:1},headerTitleRow:{flexDirection:'row-reverse',alignItems:'center',gap:9},premiumTitle:{color:'#fff',fontSize:19,flex:1},premiumSub:{color:'#dfefe6'},unreadCount:{backgroundColor:'#f6dfae',paddingHorizontal:10,paddingVertical:6,borderRadius:12},unreadCountText:{fontFamily:FONT.bold,color:'#744e16',fontSize:11},
   detailHero:{backgroundColor:'#075f51',padding:19,borderRadius:22,marginBottom:13,elevation:2},detailHeroSub:{fontFamily:FONT.regular,color:'#e5f3ec',fontSize:12,marginTop:6,textAlign:'right'},
-  tabs: { flexDirection: 'row-reverse', gap: 4, paddingHorizontal: 8, paddingBottom: 9, marginHorizontal:16,marginTop:-2,marginBottom:12,backgroundColor:'#fff',borderRadius:20,borderWidth:1,borderColor:'#dbe9e2',elevation:2 },
-  tab: { flex: 1, minWidth:0, minHeight:67, backgroundColor: '#fff', borderRadius: 15, paddingVertical: 7, paddingHorizontal:3, alignItems: 'center', justifyContent:'center',gap:5 },
+  tabs: { flexDirection: 'row-reverse', gap: 4, paddingHorizontal: 5, paddingVertical:5, marginHorizontal:14,marginTop:0,marginBottom:9,backgroundColor:'#fff',borderRadius:20,borderWidth:1,borderColor:'#dbe9e2',elevation:2 },
+  tab: { flex: 1, minWidth:0, minHeight:54, backgroundColor: '#fff', borderRadius: 15, paddingVertical: 7, paddingHorizontal:3, alignItems: 'center', justifyContent:'center',gap:5 },
   tabOn: { backgroundColor: C.brand, borderColor: C.brand },
-  tabTxt: { fontFamily: FONT.bold, color: C.ink, fontSize: 10.5, textAlign:'center',lineHeight:17 },
+  tabTxt: { fontFamily: FONT.bold, color: C.ink, fontSize: 11, textAlign:'center',lineHeight:17 },
   tabTxtOn: { color: '#fff' },
   filters: { flexDirection: 'row-reverse', gap: 8, paddingHorizontal: 16, alignItems: 'center',flexWrap:'wrap' },
   fBtn: { backgroundColor: '#fff', borderColor: C.line, borderWidth: 1, borderRadius: 12, minHeight:39,justifyContent:'center',paddingVertical: 8, paddingHorizontal: 13 },
