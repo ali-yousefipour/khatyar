@@ -50,7 +50,26 @@ export async function setTokens(access,refresh,expectedEpoch=userCacheEpoch){
 }
 export async function loadTokens(){accessToken=await SecureStore.getItemAsync('access');return accessToken}
 export async function clearTokens(){revocationReported=false;accessToken=null;const clearingCache=clearUserScopedApiCache();const task=tokenWrites.catch(()=>{}).then(async()=>{await SecureStore.deleteItemAsync('access');await SecureStore.deleteItemAsync('refresh');});tokenWrites=task;await Promise.all([task,clearingCache]);}
-async function fetchTimeout(url,opts={},ms=25000){const ctrl=new AbortController(),id=setTimeout(()=>ctrl.abort(),ms);try{return await fetch(url,{...opts,signal:ctrl.signal})}catch(e){if(e.name==='AbortError')throw new Error('ارتباط با سرور برقرار نشد (زمان انتظار به پایان رسید).');throw new Error('اتصال به سرور ممکن نشد.')}finally{clearTimeout(id)}}
+async function fetchTimeout(url,opts={},ms=25000){
+  const ctrl=new AbortController();
+  let id;
+  // The deadline covers both HTTP headers and the entire JSON response body.
+  // A proxy may send headers immediately and stall before its body arrives.
+  const deadline=new Promise((_,reject)=>{
+    id=setTimeout(()=>{ctrl.abort();reject(new Error('ارتباط با سرور برقرار نشد (زمان انتظار به پایان رسید).'));},ms);
+  });
+  try{
+    return await Promise.race([(async()=>{
+      const response=await fetch(url,{...opts,signal:ctrl.signal});
+      const body=await response.text();
+      return {ok:response.ok,status:response.status,headers:response.headers,
+        text:async()=>body,json:async()=>JSON.parse(body)};
+    })(),deadline]);
+  }catch(e){
+    if(ctrl.signal.aborted||e?.name==='AbortError')throw new Error('ارتباط با سرور برقرار نشد (زمان انتظار به پایان رسید).');
+    throw new Error('اتصال به سرور ممکن نشد.');
+  }finally{clearTimeout(id);}
+}
 // Multiple polling requests often observe the same expired access token.
 // Serialize renewal to avoid simultaneous updates and transient logout races.
 let renewalPromise=null,renewalEpoch=-1;
@@ -180,10 +199,12 @@ async function uploadMultipartXHR(url,fields,fileField,fileUri,fileName,mimeType
 }
 
 export async function uploadFile(path,fields={},fileField='file',fileUri=null,fileName='photo.jpg',mimeType='image/jpeg',opts={}){
+  const uploadEpoch=userCacheEpoch,ensureSameAccount=()=>{if(uploadEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');};
   const base=apiBase(),clientUuid=opts.clientUuid||`q_${Date.now().toString(36)}_${Math.random().toString(36).slice(2,10)}`;
   const sendFields={...(fields||{}),client_uuid:clientUuid};
   let net;
   try{net=await Network.getNetworkStateAsync()}catch(_){net={isConnected:true,isInternetReachable:true}}
+  ensureSameAccount();
   const definitelyOffline=net.isConnected===false||net.isInternetReachable===false;
   if(opts.queueIfOffline!==false&&definitelyOffline)return queueMultipart(path,sendFields,fileField,fileUri,fileName,mimeType);
   const timeout=opts.timeoutMs||60000;
@@ -194,20 +215,26 @@ export async function uploadFile(path,fields={},fileField='file',fileUri=null,fi
   fileUri=prepared.uri; mimeType=prepared.mime; fileName=prepared.name;
   let receivedHttpResponse=false;
   const doFetch=async()=>{
+    ensureSameAccount();
     const fd=new FormData();
     for(const[k,v]of Object.entries(sendFields)){if(v!=null)fd.append(k,String(v))}
     if(fileUri)fd.append(fileField,{uri:fileUri,name:fileName,type:mimeType});
     let r=await fetchTimeout(base+path,{method:'POST',headers:{...(accessToken?{Authorization:'Bearer '+accessToken,'X-Access-Token':accessToken}:{}),...(opts.clientUuid?{'X-Client-UUID':opts.clientUuid}:{})},body:fd},timeout);
     receivedHttpResponse=true;
+    ensureSameAccount();
     if(r.status===401&&await refreshAccess()){
+      ensureSameAccount();
       const fd2=new FormData();
       for(const[k,v]of Object.entries(sendFields)){if(v!=null)fd2.append(k,String(v))}
       if(fileUri)fd2.append(fileField,{uri:fileUri,name:fileName,type:mimeType});
       r=await fetchTimeout(base+path,{method:'POST',headers:{...(accessToken?{Authorization:'Bearer '+accessToken,'X-Access-Token':accessToken}:{}),...(opts.clientUuid?{'X-Client-UUID':opts.clientUuid}:{})},body:fd2},timeout);
     }
+    ensureSameAccount();
     const text=await r.text();let json={};
-    try{json=text?JSON.parse(text):{}}catch(_){if(!r.ok)throw new Error('خطای داخلی سرور؛ پاسخ قابل خواندن نیست.');throw new Error('پاسخ نامعتبر از سرور دریافت شد.')}
-    if(!r.ok)throw new Error(json.error||json.message||`خطای سرور (HTTP ${r.status})`);
+    ensureSameAccount();
+    try{json=JSON.parse(text)}catch(_){throw Object.assign(new Error(r.ok?'پاسخ نامعتبر از سرور دریافت شد.':'خطای داخلی سرور؛ پاسخ قابل خواندن نیست.'),{status:r.ok?502:r.status})}
+    if(!r.ok)throw Object.assign(new Error(json?.error||json?.message||`خطای سرور (HTTP ${r.status})`),{status:r.status});
+    if(!json||typeof json!=='object')throw Object.assign(new Error('پاسخ نامعتبر از سرور دریافت شد.'),{status:502});
     return json;
   };
   try{
