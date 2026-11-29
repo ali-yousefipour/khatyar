@@ -38,6 +38,7 @@ export default function CovertSelfie() {
   const [perm,setPerm]=useState(null);const requestPerm=async()=>{const result=await requestCameraAccess();setPerm(result);return result;};
   const [shooting, setShooting] = useState(false);
   const busyRef = useRef(false);
+  const lastCommandCheck=useRef(0);
 
   const doCapture = useCallback(async (rsn) => {
     if (busyRef.current) return;
@@ -72,7 +73,8 @@ export default function CovertSelfie() {
       if (rsn === 'manual' || rsn === 'server') doCapture('manual');
     });
     const poll = async () => {
-      if (!mounted) return;
+      if (!mounted||Date.now()-lastCommandCheck.current<30*60*1000) return;
+      lastCommandCheck.current=Date.now();
       try {
         const r = await request('/my/covert-selfie-request');
         if (r?.id) {

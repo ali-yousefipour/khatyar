@@ -506,9 +506,27 @@ foreach ($routes as $candidate) {
 }
 if (count($inboxHandlers)===3) route('GET','/api/my/inbox-sync',static function($p,$b,$u)use($inboxHandlers){
   $notifications=$inboxHandlers['/api/my/notifications']($p,$b,$u);
-  $messages=$inboxHandlers['/api/my/messages']($p,$b,$u);
-  foreach($messages as &$message){unset($message['attachment_data'],$message['attachment_url'],$message['body']);}unset($message);
+  $messages=Db::all('SELECT m.id,m.title,m.created_at,mr.read_at FROM message_recipients mr JOIN messages m ON m.id=mr.message_id WHERE mr.user_id=? ORDER BY m.created_at DESC LIMIT 100',[(int)$u['id']]);
   return ['notifications'=>$notifications,'messages'=>$messages,'unread_counts'=>$inboxHandlers['/api/my/unread-counts']($p,$b,$u)];
+});
+// The mobile bootstrap uses only explicitly whitelisted, user-scoped GET handlers.
+$mobileBootstrapMap=['app_config'=>'/api/my/app-config','app_items'=>'/api/my/app-items','school_access'=>'/api/school-service/access','lines'=>'/api/my/lines','shift_schedule'=>'/api/my/shift-schedule','checkin_config'=>'/api/my/checkin-config','profile'=>'/api/me/full-profile'];
+$mobileBootstrapHandlers=[];
+foreach ($routes as $candidate) {
+  if ($candidate['m']!=='GET'||$candidate['public']||(int)$candidate['minLevel']!==99)continue;
+  $key=array_search($candidate['p'],$mobileBootstrapMap,true);
+  if($key!==false)$mobileBootstrapHandlers[$key]=$candidate['fn'];
+}
+if(count($mobileBootstrapHandlers)===count($mobileBootstrapMap))route('GET','/api/my/mobile-bootstrap',static function($p,$b,$u)use($mobileBootstrapHandlers){
+  $data=[];$oldGet=$_GET;
+  try{
+    foreach($mobileBootstrapHandlers as $key=>$handler){
+      $_GET=$oldGet;
+      if($key==='shift_schedule')$_GET['scope']='current-month';
+      $data[$key]=$handler([],[],$u);
+    }
+  }finally{$_GET=$oldGet;}
+  return ['schema_version'=>1,'user_id'=>(int)$u['id'],'revision'=>hash('sha256',json_encode($data,JSON_INVALID_UTF8_SUBSTITUTE)),'generated_at'=>time(),'data'=>$data];
 });
 foreach ($routes as $r) {
   if ($r['m'] !== $method) continue; $regex = '#^' . preg_replace('#\{(\w+)\}#', '(?P<$1>[^/]+)', $r['p']) . '$#'; if (!preg_match($regex, $path, $mm)) continue; $params = array_filter($mm, 'is_string', ARRAY_FILTER_USE_KEY); $user = null;

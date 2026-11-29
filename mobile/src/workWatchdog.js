@@ -6,8 +6,10 @@ import {getAppConfig} from './appconfig';
 import {cachedValue,postOrQueue,request} from './api';
 import {readVerifiedUser} from './offlineSession';
 import {playSound} from './soundFx';
+import {subscribeAttendanceChanges} from './attendanceState';
 export const WORK_WATCHDOG_INTERVAL_MS=30*60*1000;
-let inflight=null,previous=null;
+let inflight=null,previous=null,attendanceChanged=false;
+subscribeAttendanceChanges(()=>{attendanceChanged=true;previous=null;});
 export function runWorkWatchdog({source='foreground_watchdog'}={}){
   if(inflight)return inflight;
   inflight=(async()=>{
@@ -16,7 +18,8 @@ export function runWorkWatchdog({source='foreground_watchdog'}={}){
     const key='work_watchdog_v2:'+owner.id;
     const now=Date.now();
     const last=Number(await AsyncStorage.getItem(key)||0);
-    if(last&&now-last<WORK_WATCHDOG_INTERVAL_MS)return previous?.owner===owner.id?previous.result:{checked:false,reason:'interval'};
+    if(!attendanceChanged&&last&&now-last<WORK_WATCHDOG_INTERVAL_MS)return previous?.owner===owner.id?previous.result:{checked:false,reason:'interval'};
+    attendanceChanged=false;
     let timer=null;
     try{timer=await request('/my/work-timer',{noStore:true,timeoutMs:7000});}catch{}
     const cfg=await getAppConfig(false);
@@ -26,7 +29,7 @@ export function runWorkWatchdog({source='foreground_watchdog'}={}){
       open=!!(local?.check_in&&!local?.check_out&&Number(local.owner_user_id)===Number(owner.id));
       if(!open)open=!!(await cachedValue('/my/checkin-config'))?.open;
     }
-    if(!open){await AsyncStorage.setItem(key,String(now));return {checked:false,reason:'inactive'};}
+    if(!open){const result={checked:false,reason:'inactive'};await AsyncStorage.setItem(key,String(now));previous={owner:owner.id,result};return result;}
     const gpsRequired=timer?.gps_work_required??!!cfg?.gps_work_required, internetRequired=cfg?.internet_work_required!==false;
     const [gps,net]=await Promise.all([gpsRequired?Location.hasServicesEnabledAsync().catch(()=>null):null,internetRequired?NetInfo.fetch().catch(()=>null):null]);
     if((await readVerifiedUser())?.id!==owner.id)return {checked:false,reason:'inactive'};

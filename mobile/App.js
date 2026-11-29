@@ -36,7 +36,8 @@ import UpdateScreen from './src/screens/UpdateScreen';
 import { checkVersion } from './src/update';
 import {runWorkWatchdog,WORK_WATCHDOG_INTERVAL_MS} from './src/workWatchdog';
 import * as Network from 'expo-network';
-import { request, flushQueuedRequests } from './src/api';
+import { request, flushQueuedRequests, loadMobileBootstrap } from './src/api';
+import {applyBootstrapConfig} from './src/appconfig';
 import LoginScreen from './src/screens/LoginScreen';
 import DashboardScreen from './src/screens/DashboardScreen';
 import CustomFieldsScreen from './src/screens/CustomFieldsScreen';
@@ -161,25 +162,31 @@ function RootShell({children}){
     {android?<View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{height:Math.max(insets.bottom,18),backgroundColor:'#073d35'}}/>:null}
   </View>;
 }
-function SchoolServicePreloader(){const{user}=useAuth();React.useEffect(()=>{if(!user?.id)return;let alive=true;let lastNetworkRefreshAt=0;const refresh=async()=>{const cached=await readSchoolServiceCache();if(cached&&Date.now()-Number(cached.savedAt||0)<30*60*1000)return cached;return loadSchoolServiceCache({refresh:true}).catch(()=>cached||null);};const refreshDashboardContext=()=>Promise.allSettled([
-    request('/me/full-profile',{noStore:true,timeoutMs:10000}).then(async p=>{if(alive&&p&&typeof p==='object'){
-      await AsyncStorage.setItem('dashboard:profile:v1:'+user.id,JSON.stringify({savedAt:Date.now(),data:p}));
-      if(p.photo)await cacheProfilePhoto(user.id,p.photo);
-    }}),
-    request('/weather.php',{auth:false,noStore:true,timeoutMs:8000,queueIfOffline:false}).then(w=>{if(alive&&w?.ok&&Number.isFinite(Number(w.temperature)))return AsyncStorage.setItem('dashboard:weather:v1',JSON.stringify({savedAt:Date.now(),data:w}));})
-  ]);
-  // این درخواست‌ها بدون انتظار برای کش سنگین سرویس مدارس و به‌صورت موازی در ابتدای برنامه آغاز می‌شوند.
-  refreshDashboardContext();
-  (async()=>{try{await readAccessCache();await Promise.allSettled([refreshAccessCache(),refresh()]);}catch(_){try{await Promise.allSettled([refreshAccessCache(),refresh()]);}catch(__){}}
-    // کش زمینهٔ ثبت حضور: خطوط مجاز، محدوده‌ها، جلسهٔ باز، شیفت ماه جاری و تنظیمات GPS.
-    try{await Promise.allSettled([
-      request('/my/checkin-config',{timeoutMs:8000}),
-      request('/my/shift-schedule',{timeoutMs:8000}),
-      request('/my/app-config',{timeoutMs:8000}),
-      refreshAllowedLines(user.id),
-      request('/my/lines',{timeoutMs:8000})
-    ])}catch(_){}
-  })();let netSub=null,wasReachable=null;try{netSub=Network.addNetworkStateListener(s=>{const reachable=s?.isInternetReachable===true;if(!alive)return;if(wasReachable===null){wasReachable=reachable;return;}const recovered=reachable&&!wasReachable;wasReachable=reachable;if(recovered&&Date.now()-lastNetworkRefreshAt>=15*60*1000){lastNetworkRefreshAt=Date.now();refresh();refreshDashboardContext();}})}catch(_){}return()=>{alive=false;try{netSub?.remove()}catch(_){}}},[user?.id]);return null;}
+function SchoolServicePreloader(){
+  const{user}=useAuth();
+  React.useEffect(()=>{
+    if(!user?.id)return;
+    let alive=true,lastNetworkRefreshAt=0;
+    const refresh=async()=>{
+      try{
+        const data=await loadMobileBootstrap(user.id);
+        if(!alive)return;
+        applyBootstrapConfig(data.app_config);
+        if(data.profile){await AsyncStorage.setItem('dashboard:profile:v1:'+user.id,JSON.stringify({savedAt:Date.now(),data:data.profile}));if(data.profile.photo)await cacheProfilePhoto(user.id,data.profile.photo);}
+        if(Array.isArray(data.lines))await AsyncStorage.setItem('my-allowed-lines-v1:'+user.id,JSON.stringify(data.lines));
+        // School master data is large: load it only for authorized users.
+        if(data.school_access?.allowed){const cached=await readSchoolServiceCache();if(!cached||Date.now()-Number(cached.savedAt||0)>=30*60*1000)await loadSchoolServiceCache({refresh:true});}
+      }catch(_){
+        // Rolling deployment fallback: preserve the existing per-route cache.
+        await Promise.allSettled([refreshAccessCache(),request('/my/checkin-config'),request('/my/shift-schedule'),request('/my/app-config'),refreshAllowedLines(user.id)]);
+      }
+    };
+    refresh().catch(()=>{});
+    let netSub=null,wasReachable=null;
+    try{netSub=Network.addNetworkStateListener(s=>{const reachable=s?.isInternetReachable===true;if(!alive)return;const recovered=reachable&&wasReachable===false;wasReachable=reachable;if(recovered&&Date.now()-lastNetworkRefreshAt>=15*60*1000){lastNetworkRefreshAt=Date.now();refresh().catch(()=>{});}});}catch(_){}
+    return()=>{alive=false;try{netSub?.remove()}catch(_){}};
+  },[user?.id]);return null;
+}
 function CustomDrawerOverlay(){
   const [open,setOpen]=React.useState(false);
   const [flashing,setFlashing]=React.useState(false);
