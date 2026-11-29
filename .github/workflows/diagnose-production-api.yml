@@ -197,6 +197,25 @@ jobs:
               if (!is_string($tail)) continue;
               $found = [];
               foreach (preg_split('/\r?\n/', $tail) as $line) {
+                  // Group connection-capacity incidents without exposing IDs, tokens or raw logs.
+                  if (preg_match('~API database connection capacity reached method=([A-Z]+) route=([^ ]+)~', $line, $capacity)) {
+                      $route = preg_replace('~/[0-9]{2,}~', '/:id', $capacity[2]);
+                      $key = 'mysql_capacity|' . $capacity[1] . '|' . $route;
+                      $found[$key] = [
+                          'route' => $route, 'method' => $capacity[1],
+                          'exception' => 'PDOException', 'category' => 'mysql_capacity',
+                          'occurrences' => ($found[$key]['occurrences'] ?? 0) + 1,
+                      ];
+                      continue;
+                  }
+                  if (strpos($line, 'db connection capacity reached; retry attempt=') !== false) {
+                      $key = 'mysql_connection_retries';
+                      $found[$key] = [
+                          'category' => 'mysql_connection_retry',
+                          'occurrences' => ($found[$key]['occurrences'] ?? 0) + 1,
+                      ];
+                      continue;
+                  }
                   if (!preg_match('~API error \[([^]]+)\] ([A-Za-z_\\\\]+):~', $line, $m)) continue;
                   $route = preg_replace('~/[0-9]{2,}~', '/:id', $m[1]);
                   $type = $m[2];
