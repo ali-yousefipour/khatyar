@@ -222,7 +222,7 @@ async function sendPresenceJpegMultipart(path,body,headers,timeoutMs){
   try{
     for(const [key,value] of Object.entries(body||{})){
       if((key==='selfie'||key==='vehicles_photo')&&typeof value==='string'&&value.startsWith('data:image/')){
-        const match=/^data:(image\\/[a-z0-9.+-]+);base64,([a-z0-9+/=]+)$/i.exec(value);
+        const match=/^data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/=]+)$/i.exec(value);
         if(!match)throw new Error('فرمت تصویر صحت‌سنجی معتبر نیست.');
         const uri=FileSystem.cacheDirectory+'presence_'+Date.now()+'_'+Math.random().toString(36).slice(2)+'.img';
         await FileSystem.writeAsStringAsync(uri,match[2],{encoding:FileSystem.EncodingType.Base64});
