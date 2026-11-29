@@ -14843,14 +14843,26 @@ function _phase7p4_offline_locations($b,$u,$uuid,$it){
     if (!is_array($p)) continue;
     $lat = is_numeric($p['lat'] ?? null) ? (float)$p['lat'] : null; $lng = is_numeric($p['lng'] ?? null) ? (float)$p['lng'] : null;
     if ($lat===null || $lng===null) continue;
-    $ts = _phase7p4_client_time($p['captured_at'] ?? $p['ts'] ?? $it['queued_at'] ?? null);
-    try { Db::run("INSERT INTO location_pings(user_id,lat,lng,captured_at,mocked) VALUES(?,?,?,?,?)", [$u['id'],$lat,$lng,$ts,!empty($p['mocked'])?1:0]); $n++; } catch (Throwable $e) {}
+    $rawTime=$p['captured_at'] ?? $p['ts'] ?? $it['queued_at'] ?? time();
+    if(method_exists('Http','telemetryExpiry')){
+      $policy=Http::telemetryExpiry('/api/locations',['client_uuid'=>$uuid,'pings'=>[['captured_at'=>$rawTime]]]);
+      if($policy['invalid']||$policy['response']!==null)continue;
+      $ts=$policy['body']['pings'][0]['captured_at'];
+    }else $ts=_phase7p4_client_time($rawTime);
+    Db::run("INSERT INTO location_pings(user_id,lat,lng,captured_at,mocked) VALUES(?,?,?,?,?)", [$u['id'],$lat,$lng,$ts,!empty($p['mocked'])?1:0]); $n++;
   }
   return ['ok'=>true,'kind'=>'locations','inserted'=>$n];
 }
 function _phase7p4_offline_activity($b,$u,$uuid,$it){
   $event = preg_replace('/[^a-zA-Z0-9_\-]/','', (string)($b['kind'] ?? $b['event'] ?? 'offline_event'));
-  Db::run("INSERT INTO activity_logs(user_id,event,meta,created_at) VALUES(?,?,?,?)", [$u['id'],$event,json_encode(['offline'=>true,'client_uuid'=>$uuid,'payload'=>$b],JSON_UNESCAPED_UNICODE),_phase7p4_client_time($b['at'] ?? $it['queued_at'] ?? null)]);
+  $rawTime=$b['at'] ?? $it['queued_at'] ?? time();
+  $eventTime=_phase7p4_client_time($rawTime);
+  if(method_exists('Http','telemetryExpiry')&&in_array($event,['online','offline','gps_on','gps_off','internet_off','internet_on','heartbeat','session_start','session_end','app_foreground','app_background','bill_pay_click'],true)){
+    $policy=Http::telemetryExpiry('/api/activity/telemetry',['client_uuid'=>$uuid,'kind'=>$event,'at'=>$rawTime]);
+    if($policy['invalid']||$policy['response']!==null)return ['ok'=>true,'kind'=>'activity','expired'=>true];
+    $eventTime=$policy['body']['at'];
+  }
+  Db::run("INSERT INTO activity_logs(user_id,event,meta,created_at) VALUES(?,?,?,?)", [$u['id'],$event,json_encode(['offline'=>true,'client_uuid'=>$uuid,'payload'=>$b],JSON_UNESCAPED_UNICODE),$eventTime]);
   return ['ok'=>true,'kind'=>'activity'];
 }
 
