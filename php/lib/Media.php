@@ -150,6 +150,31 @@ class Media {
   }
 
   /**
+   * Persist a JPEG already resized/compressed on the mobile device. Do not
+   * decode and recompress it on the shared PHP host. The caller must pass an
+   * authenticated, validated multipart upload.
+   */
+  static function saveValidatedJpegUpload($file, $type='presence') {
+    if (!is_array($file) || (int)($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) return null;
+    $tmp=(string)($file['tmp_name'] ?? '');
+    $size=(int)($file['size'] ?? 0);
+    if (!$tmp || !is_uploaded_file($tmp) || $size<1 || $size>3*1024*1024) return null;
+    if ((new finfo(FILEINFO_MIME_TYPE))->file($tmp) !== 'image/jpeg') return null;
+    $dim=@getimagesize($tmp);
+    if (!is_array($dim) || ($dim[2]??0)!==IMAGETYPE_JPEG
+        || $dim[0]<32 || $dim[1]<32 || $dim[0]>4096 || $dim[1]>4096) return null;
+    if (!preg_match('/^[a-z0-9_-]+$/D',$type))return null;
+    $sub=$type.'/'.date('Y').'/'.date('m');
+    $dir=self::baseDir().'/'.$sub;
+    if(!is_dir($dir) && !@mkdir($dir,0755,true) && !is_dir($dir))return null;
+    $name=bin2hex(random_bytes(12)).'.jpg';
+    $full=$dir.'/'.$name;
+    if(!@move_uploaded_file($tmp,$full))return null;
+    @chmod($full,0644);
+    return 'uploads/'.$sub.'/'.$name;
+  }
+
+  /**
    * ذخیرهٔ فایل آپلودشده (از $_FILES) — بدون تبدیل base64.
    * برای آپلود مستقیم از موبایل (multipart/form-data).
    * @param array $file  یک عنصر از $_FILES
