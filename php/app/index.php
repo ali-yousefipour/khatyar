@@ -500,6 +500,16 @@ if (is_file("$ROOT/lib/LeaveSubstituteCoverage.php")) {
   require_once "$ROOT/lib/LeaveSubstituteCoverage.php";
   LeaveSubstituteCoverage::register($routes);
 }
+$inboxHandlers=[];
+foreach ($routes as $candidate) {
+  if ($candidate['m']==='GET' && !$candidate['public'] && (int)$candidate['minLevel']===99 && in_array($candidate['p'], ['/api/my/notifications','/api/my/messages','/api/my/unread-counts'], true)) $inboxHandlers[$candidate['p']]=$candidate['fn'];
+}
+if (count($inboxHandlers)===3) route('GET','/api/my/inbox-sync',static function($p,$b,$u)use($inboxHandlers){
+  $notifications=$inboxHandlers['/api/my/notifications']($p,$b,$u);
+  $messages=$inboxHandlers['/api/my/messages']($p,$b,$u);
+  foreach($messages as &$message){unset($message['attachment_data'],$message['attachment_url'],$message['body']);}unset($message);
+  return ['notifications'=>$notifications,'messages'=>$messages,'unread_counts'=>$inboxHandlers['/api/my/unread-counts']($p,$b,$u)];
+});
 foreach ($routes as $r) {
   if ($r['m'] !== $method) continue; $regex = '#^' . preg_replace('#\{(\w+)\}#', '(?P<$1>[^/]+)', $r['p']) . '$#'; if (!preg_match($regex, $path, $mm)) continue; $params = array_filter($mm, 'is_string', ARRAY_FILTER_USE_KEY); $user = null;
   try {

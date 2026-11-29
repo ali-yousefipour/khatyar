@@ -5,8 +5,7 @@ import * as Battery from 'expo-battery';
 import * as Device from 'expo-device';
 import * as FileSystem from 'expo-file-system';
 import * as Network from 'expo-network';
-import { request } from './api';
-import { apiBase } from './config';
+import { request, getLatestApiObservation } from './api';
 
 const QUEUE_KEY = '@khatyar:health_queue:v1';
 const STATE_KEY = '@khatyar:health_state:v1';
@@ -19,20 +18,6 @@ let lastSentAt = 0;
 const clampInterval = seconds => Math.max(120, Math.min(1800, Number(seconds) || 300));
 const safe = async (fn, fallback = null) => { try { return await fn(); } catch (_) { return fallback; } };
 
-async function probeApiLatency() {
-  const started = Date.now();
-  try {
-    const base = apiBase().replace(/\/api\/?$/, '');
-    const ctrl = new AbortController();
-    const id = setTimeout(() => ctrl.abort(), 8000);
-    const r = await fetch(`${base}/api/health`, { method: 'GET', cache: 'no-store', signal: ctrl.signal });
-    clearTimeout(id);
-    return { ok: !!r.ok, latency_ms: Date.now() - started, status: r.status };
-  } catch (_) {
-    return { ok: false, latency_ms: Date.now() - started, status: 0 };
-  }
-}
-
 async function collectSnapshot(reason = 'periodic') {
   const [batteryLevel, batteryState, lowPower, network, ip, freeDisk, totalDisk, apiProbe] = await Promise.all([
     safe(() => Battery.getBatteryLevelAsync(), -1),
@@ -42,7 +27,7 @@ async function collectSnapshot(reason = 'periodic') {
     safe(() => Network.getIpAddressAsync(), null),
     safe(() => FileSystem.getFreeDiskStorageAsync(), null),
     safe(() => FileSystem.getTotalDiskCapacityAsync(), null),
-    probeApiLatency(),
+    Promise.resolve(getLatestApiObservation() || {ok:null,latency_ms:null,status:null}),
   ]);
   const now = new Date().toISOString();
   return {
@@ -92,7 +77,7 @@ export async function flushHealthQueue() {
 
 export async function sendHealthSnapshot(reason = 'periodic', force = false) {
   if (running) return null;
-  if (!force && Date.now() - lastSentAt < 90000) return null;
+  if (!force && Date.now() - lastSentAt < 30 * 60 * 1000) return null;
   running = true;
   try {
     const payload = await collectSnapshot(reason);
@@ -109,15 +94,14 @@ export async function sendHealthSnapshot(reason = 'periodic', force = false) {
   } finally { running = false; }
 }
 
-export function startHealthMonitor({ intervalSeconds = 300 } = {}) {
+export function startHealthMonitor({ intervalSeconds = 1800 } = {}) {
   if (timer) return;
   global.__KHATYAR_HEALTH_STARTED_AT = global.__KHATYAR_HEALTH_STARTED_AT || Date.now();
   const ms = clampInterval(intervalSeconds) * 1000;
   sendHealthSnapshot('monitor_start', true).catch(() => {});
   timer = setInterval(() => sendHealthSnapshot('periodic').catch(() => {}), ms);
   appStateSub = AppState.addEventListener('change', state => {
-    if (state === 'active') sendHealthSnapshot('app_foreground', true).catch(() => {});
-    else if (state === 'background') sendHealthSnapshot('app_background', true).catch(() => {});
+    if (state === 'active') sendHealthSnapshot('app_foreground').catch(() => {});
   });
 }
 

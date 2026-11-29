@@ -81,7 +81,7 @@ export default function CovertSelfie() {
       } catch {}
     };
     poll();
-    const pollIv = setInterval(poll, 30000);
+    const pollIv = setInterval(poll, 30 * 60 * 1000);
     return () => { mounted = false; off(); clearInterval(pollIv); };
   }, [doCapture]);
 

@@ -155,7 +155,7 @@ function orderedReplayItems(queue){
     ...queue.filter(item=>item?.path==='/my/presence-check'),
     ...queue.filter(item=>item?.path!=='/my/checkin'&&item?.path!=='/my/checkout'&&item?.path!=='/my/presence-check')];
 }
-export async function flush(send,{force=false,paths=null}={}){if(flushPromise)return flushPromise;flushPromise=(async()=>{let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isInternetReachable:true}}if(!force&&net.isConnected===false)return 0;const queue=await pending();if(!queue.length)return 0;let synced=0;const selected=Array.isArray(paths)?new Set(paths.map(String)):null;for(const item of orderedReplayItems(queue)){if(selected&&!selected.has(String(item.path||'')))continue;
+export async function flush(send,{force=false,paths=null}={}){if(flushPromise)return flushPromise;flushPromise=(async()=>{let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isInternetReachable:true}}if(!force&&net.isConnected===false)return 0;const queue=await pending();if(!queue.length)return 0;let synced=0,attempted=0;const selected=Array.isArray(paths)?new Set(paths.map(String)):null;for(const item of orderedReplayItems(queue)){if(selected&&!selected.has(String(item.path||'')))continue;
       const owner=await readVerifiedUser().catch(()=>null);
       if(!owner?.id || !item.owner_user_id || String(item.owner_user_id)!==String(owner.id))continue;
       if(retryLocks.has(String(item.client_uuid)))continue;
@@ -170,7 +170,7 @@ export async function flush(send,{force=false,paths=null}={}){if(flushPromise)re
           String(other.client_uuid)===String(item.body.checkin_client_uuid)))
           continue;
       }
-      const attempts=Number(item.attempts||0),last=Number(item.last_attempt_at||0);if(!force&&last&&Date.now()-last<Math.min(15*60*1000,Math.max(30*1000,attempts*30*1000)))continue;try{
+      const attempts=Number(item.attempts||0),last=Number(item.last_attempt_at||0);if(!force&&last&&Date.now()-last<Math.min(15*60*1000,Math.max(30*1000,attempts*30*1000)))continue;if(attempted>=10)break;attempted++;try{
         await updateItem(item,{delivery_status:'sending'});
         const res=await send(item);
         if(res?.queued){await updateItem(item,{delivery_status:'pending'});continue;}

@@ -135,7 +135,7 @@ export async function checkVpnNow({ force = false } = {}) {
 
     const changed = !previous || previousConfirmed !== confirmed;
     const lastSentAt = Number(previous?.last_sent_at || 0);
-    const heartbeatDue = Date.now() - lastSentAt >= 5 * 60 * 1000;
+    const heartbeatDue = Date.now() - lastSentAt >= 20 * 60 * 1000;
     const state = { ...snapshot, positive_count: positiveCount, negative_count: negativeCount };
     if (force || changed || heartbeatDue) {
       const payload = { ...state, event: changed ? (confirmed ? 'vpn_on' : 'vpn_off') : 'vpn_heartbeat' };

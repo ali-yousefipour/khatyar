@@ -21,11 +21,13 @@ async function updateLauncherBadge(total) {
   } catch (_) {}
 }
 
+export function applyUnreadCounts(d){if(!d)return;emit(d);lastSuccessAt=Date.now();updateLauncherBadge(d.total||0).catch(()=>{});}
+
 export async function refreshUnreadCounts({force=false}={}) {
   if (loading||(!force&&Date.now()-lastSuccessAt<12000)) return current;
   loading = true;
   try {
-    const d = await request('/my/unread-counts', { noStore: true });
+    const d = (await request('/my/inbox-sync', { noStore: true })).unread_counts;
     emit(d || {});
     lastSuccessAt=Date.now();
     await updateLauncherBadge(d?.total || 0);
@@ -46,8 +48,7 @@ export function subscribeUnreadCounts(fn) {
 export function startUnreadPolling() {
   if (timer) return;
   refreshUnreadCounts();
-  timer = setInterval(refreshUnreadCounts, 45000);
-  appStateSub = AppState.addEventListener('change', state => { if (state === 'active') refreshUnreadCounts(); });
+  // notify.js owns periodic inbox polling. Explicit screen actions may refresh.
 }
 
 export function stopUnreadPolling() {
