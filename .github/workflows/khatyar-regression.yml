@@ -1,0 +1,43 @@
+name: Khatyar API and mobile regression
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'mobile/**'
+      - 'php/**'
+      - '.github/workflows/khatyar-regression.yml'
+  pull_request:
+    paths:
+      - 'mobile/**'
+      - 'php/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: mbstring, pdo_mysql, fileinfo, gd
+          coverage: none
+      - name: PHP syntax
+        run: |
+          php -l php/lib/Http.php
+          php -l php/lib/Media.php
+          php -l php/lib/PresenceChallengeGuard.php
+          php -l php/lib/routes.php
+          php -l php/app/index.php
+      - name: PHP presence and checkout regression
+        run: |
+          php php/tests/presence_challenge_guard_test.php
+          php php/tests/presence_photo_storage_test.php
+          php php/tests/attendance_replay_receipts_test.php
+      - name: Mobile API, offline queue, images and shift scheduling
+        run: npm --prefix mobile run test:reliability
