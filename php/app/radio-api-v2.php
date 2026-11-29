@@ -48,7 +48,11 @@ function radio_active_speakers(){
 // maximum 3.5 seconds per request. Overflow immediately falls back to regular polling.
 function radio_wait_for_change($readMessages,$isBusy){
   $requested=max(0,min(3500,(int)($_GET['wait_ms']??0)));
-  if($requested<1000)return [$readMessages(),false];
+  // Shared hosting limits this account to a small number of concurrent MySQL
+  // connections. A long poll repeatedly disconnects/reconnects and occupies a
+  // PHP worker while waiting. Default to one immediate indexed read per poll.
+  // Dedicated servers may explicitly opt in to bounded long polling.
+  if($requested<1000 || getenv('KHATYAR_RADIO_LONG_POLL')!=='1')return [$readMessages(),false];
   $slot=null;
   $dir=sys_get_temp_dir();
   for($i=0;$i<6;$i++){
