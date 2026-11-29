@@ -4,6 +4,10 @@ on:
     branches: [main]
     paths: [.github/workflows/production-performance-smoke.yml]
   workflow_dispatch:
+  workflow_run:
+    workflows: [Upload to Khatyar Host]
+    branches: [main]
+    types: [completed]
 permissions:
   contents: read
 concurrency:
@@ -11,16 +15,23 @@ concurrency:
   cancel-in-progress: true
 jobs:
   measure:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Measure sequential public read-only requests
         shell: bash
+        env:
+          MEASUREMENT_EVENT: ${{ github.event_name }}
+          DEPLOYED_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
           python3 - <<'PY'
-          import subprocess, statistics, time, json
+          import subprocess, statistics, time, json, os
           base='https://khat-yar.ir'
           targets={'/':200,'/api/health':200,'/api/session/app-login-config':200,'/api/session/web-login-config':200,'/api/auth/me':401,'/api/admin/attendance-report':401}
+          if os.environ['MEASUREMENT_EVENT']=='workflow_run': targets['/api/live']=200
+          print('Measurement event:',os.environ['MEASUREMENT_EVENT'],'revision:',os.environ['DEPLOYED_SHA'])
+          print('Sequential non-load probe; revision is trigger metadata, not independent proof of deployed bytes.')
           failed=False
           print('| Endpoint | Status | Median TTFB (ms) | Median total (ms) | Max total (ms) |')
           print('|---|---:|---:|---:|---:|')
