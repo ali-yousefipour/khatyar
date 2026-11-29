@@ -5,12 +5,12 @@ import { openDrawer } from '../drawerControl';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FONT } from '../theme';
 
-export default function DetailPageHeader({ title, navigation, compact=false }) {
+export default function DetailPageHeader({ title, navigation, compact=true }) {
   const insets=useSafeAreaInsets();
   const back=()=>navigation.canGoBack()?navigation.goBack():navigation.navigate('Dashboard');
   return <View style={[s.header,compact&&s.compact,compact&&Platform.OS==='ios'&&{paddingTop:insets.top+6}]}>
-    <View style={s.shine} />
-    <View style={s.shineSecondary} />
+    <View pointerEvents="none" style={s.shine} />
+    <View pointerEvents="none" style={s.shineSecondary} />
     <View style={s.row}>
       <TouchableOpacity activeOpacity={0.75} style={s.button} accessibilityRole="button" accessibilityLabel="باز کردن منو" onPress={openDrawer}>
         <MaterialCommunityIcons name="menu" size={25} color="#fff" />

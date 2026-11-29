@@ -205,7 +205,7 @@ export function InboxReportsScreen({ navigation }) {
 
   return (
     <View style={s.wrap}>
-      <View style={[s.pageHeader,s.premiumHeader]}><View style={s.headerTitleRow}><TouchableOpacity accessibilityRole="button" accessibilityLabel="باز کردن منوی خطیار" style={s.inboxMenu} onPress={openDrawer}><MaterialCommunityIcons name="menu" size={25} color="#fff"/></TouchableOpacity><MaterialCommunityIcons name="email-newsletter" color="#f4d99e" size={27}/><Text style={[s.pageTitle,s.premiumTitle]}>{tab==='inbox'?'گزارش‌های دریافتی':tab==='forwarded'?'گزارش‌های ارجاع‌شده توسط من':tab==='cc'?'رونوشت‌های من':'بایگانی گزارش‌ها'}</Text>{tab==='inbox'&&<View style={s.unreadCount}><Text style={s.unreadCountText}>{(data||[]).filter(x=>x.status==='sent').length.toLocaleString('fa-IR')} جدید</Text></View>}</View><Text style={[s.pageSubtitle,s.premiumSub]}>{tab==='inbox'?'گزارش‌ها و موارد ارجاع‌شده به شما':tab==='forwarded'?'مواردی که به سایر کاربران ارجاع داده‌اید':tab==='cc'?'رونوشت گزارش‌های ارسال‌شده برای شما':'گزارش‌های بایگانی‌شده'}</Text></View>
+      <View style={[s.pageHeader,s.premiumHeader]}><View style={s.headerTitleRow}><TouchableOpacity accessibilityRole="button" accessibilityLabel="باز کردن منوی خطیار" style={s.inboxMenu} onPress={openDrawer}><MaterialCommunityIcons name="menu" size={25} color="#fff"/></TouchableOpacity><Text accessibilityRole="header" style={[s.pageTitle,s.premiumTitle]}>{tab==='inbox'?'گزارش‌های دریافتی':tab==='forwarded'?'گزارش‌های ارجاع‌شده توسط من':tab==='cc'?'رونوشت‌های من':'بایگانی گزارش‌ها'}</Text><TouchableOpacity accessibilityRole="button" accessibilityLabel="بازگشت" style={s.inboxMenu} onPress={()=>navigation.canGoBack()?navigation.goBack():navigation.navigate('Dashboard')}><MaterialCommunityIcons name="arrow-right" size={24} color="#fff"/></TouchableOpacity></View><View style={s.inboxSubtitleRow}><Text style={[s.pageSubtitle,s.premiumSub,{flex:1,marginTop:0}]}>{tab==='inbox'?'گزارش‌ها و موارد ارجاع‌شده به شما':tab==='forwarded'?'مواردی که به سایر کاربران ارجاع داده‌اید':tab==='cc'?'رونوشت گزارش‌های ارسال‌شده برای شما':'گزارش‌های بایگانی‌شده'}</Text>{tab==='inbox'&&<View style={s.unreadCount}><Text style={s.unreadCountText}>{(data||[]).filter(x=>x.status==='sent').length.toLocaleString('fa-IR')} جدید</Text></View>}</View></View>
       {!!error && <View style={{ margin: 12, padding: 14, backgroundColor: '#fff1f1', borderColor: '#f3b8c0', borderWidth: 1, borderRadius: 14 }}><Text style={{ fontFamily: FONT.regular, color: '#982b3d', textAlign: 'right', lineHeight: 22 }}>{error}</Text><TouchableOpacity accessibilityRole="button" onPress={load} style={{ alignSelf: 'flex-end', padding: 10, marginTop: 8 }}><Text style={{ fontFamily: FONT.bold, color: C.brand }}>تلاش مجدد</Text></TouchableOpacity></View>}
       <View style={s.tabs}>
         {[
@@ -356,10 +356,10 @@ export function ReportDetailScreen({ route, navigation }) {
       if(seq!==detailSequence.current)return;
       if(!result||typeof result!=='object'||Array.isArray(result))throw new Error('پاسخ گزارش معتبر نیست.');
       setR(result);
+      Promise.resolve(refreshUnreadCounts()).catch(()=>{});
       if(result.history_hidden_for_sender){setFlow([]);return;}
       try{const rows=await request('/my/reports/' + id + '/flow',{noStore:true});if(seq===detailSequence.current){if(!Array.isArray(rows))throw new Error('پاسخ گردش کار معتبر نیست.');setFlow(rows);}}
       catch(e){if(seq===detailSequence.current){setFlow([]);setFlowError(e?.message||'دریافت گردش کار ناموفق بود.');}}
-      Promise.resolve(refreshUnreadCounts()).catch(()=>{});
     }catch(e){if(seq===detailSequence.current){setLoadError(e?.message||'دریافت جزئیات گزارش ناموفق بود.');if([401,403,404].includes(Number(e?.status))){setR(null);setFlow([]);}}}
     finally{if(seq===detailSequence.current)setDetailLoading(false);}
   },[id]);
@@ -572,11 +572,11 @@ export function ReportDetailScreen({ route, navigation }) {
         );
       })}
       </View>
-      {<View style={s.detailCard}>
+      <View style={s.detailCard}>
         <Text style={s.detailSectionTitle}>عملیات حساس</Text>
         {!mine&&<TouchableOpacity accessibilityRole="button" style={[s.detailOutline,s.detailDangerOutline]} disabled={busy} onPress={()=>{setRejectReason('');setTextModalMode('reject');}}><MaterialCommunityIcons name="close-circle-outline" color={C.danger} size={20}/><Text style={s.detailDangerText}>رد گزارش بی‌مورد</Text></TouchableOpacity>}
         {(mine||!r.can_edit)&&<TouchableOpacity accessibilityRole="button" style={[s.detailOutline,s.detailDangerOutline]} disabled={busy} onPress={()=>{setRejectReason('');setTextModalMode('delete');}}><MaterialCommunityIcons name="delete-outline" color={C.danger} size={20}/><Text style={s.detailDangerText}>حذف گزارش</Text></TouchableOpacity>}
-      </View>}
+      </View>
       <ReportPersonPickerModal
         visible={showPersonPicker}
         title={personPickerMode === 'forward' ? 'انتخاب شخص برای ارجاع گزارش' : 'انتخاب شخص برای رونوشت'}
@@ -615,6 +615,7 @@ export function ReportDetailScreen({ route, navigation }) {
 }
 
 const s = StyleSheet.create({
+  inboxSubtitleRow:{direction:'ltr',flexDirection:'row-reverse',alignItems:'center',gap:8,marginTop:5},
   inboxMenu:{width:48,height:48,borderRadius:13,backgroundColor:'rgba(255,255,255,.15)',alignItems:'center',justifyContent:'center'},
   inboxTools:{flexDirection:'row-reverse',gap:8,paddingHorizontal:14,marginBottom:8,alignItems:'center'},
   inboxFilterButton:{minHeight:48,borderRadius:13,borderWidth:1,borderColor:C.line,backgroundColor:'#fff',paddingHorizontal:10,flexDirection:'row-reverse',alignItems:'center',gap:5},
@@ -628,12 +629,12 @@ const s = StyleSheet.create({
   detailMetaValue:{fontFamily:FONT.regular,fontSize:13,color:C.ink,textAlign:'right',flex:1},
   detailBody:{fontFamily:FONT.regular,color:C.ink,fontSize:15,textAlign:'right',writingDirection:'rtl',lineHeight:28},
   detailNotice:{backgroundColor:'#fff5e5',padding:12,borderRadius:12,marginBottom:10},detailNoticeText:{fontFamily:FONT.regular,color:'#8a4c11',textAlign:'right'},detailRetry:{minHeight:44,justifyContent:'center',alignSelf:'flex-end'},
-  detailActionGrid:{flexDirection:'row-reverse',flexWrap:'wrap',gap:8},detailActionTile:{flexGrow:1,flexBasis:'43%',minHeight:52,backgroundColor:'#eef6f2',borderRadius:12,padding:10,alignItems:'center',justifyContent:'center',flexDirection:'row-reverse',gap:6},
+  detailActionGrid:{direction:'ltr',flexDirection:'row-reverse',flexWrap:'wrap',gap:8},detailActionTile:{flexGrow:1,flexBasis:'43%',minHeight:52,backgroundColor:'#eef6f2',borderRadius:12,padding:10,alignItems:'center',justifyContent:'center',flexDirection:'row-reverse',gap:6},
   detailOutline:{minHeight:48,padding:10,marginTop:9,borderRadius:12,borderWidth:1,borderColor:C.line,flexDirection:'row-reverse',alignItems:'center',justifyContent:'center',gap:8},detailLink:{fontFamily:FONT.bold,color:C.brand,fontSize:13,textAlign:'right'},detailDangerOutline:{borderColor:'#f2d0d0',backgroundColor:'#fff7f7'},detailDangerText:{fontFamily:FONT.bold,color:C.danger,fontSize:13,textAlign:'right'},
   flowDot:{position:'absolute',right:-6,top:18,width:10,height:10,borderRadius:5},
   reportBadges:{alignItems:'flex-start',gap:5,maxWidth:106,flexShrink:1},
 
-  detailBadgeRow:{flexDirection:'row-reverse',alignItems:'center',gap:8,marginBottom:12},
+  detailBadgeRow:{direction:'ltr',flexDirection:'row-reverse',alignItems:'center',gap:8,marginBottom:12},
   detailBadge:{fontFamily:FONT.bold,fontSize:11,overflow:'hidden',borderRadius:12,paddingHorizontal:12,paddingVertical:7},
   detailReportTitle:{fontFamily:FONT.bold,color:C.ink,fontSize:18,textAlign:'right',lineHeight:30},
   detailNumber:{fontFamily:FONT.regular,fontSize:12,color:C.muted,textAlign:'right',marginTop:6,marginBottom:12},
@@ -648,7 +649,7 @@ const s = StyleSheet.create({
   senderOptionText:{fontFamily:FONT.regular,color:C.ink,textAlign:'right',fontSize:12,flex:1},
   statusFilterWrap:{flexDirection:'row-reverse',flexWrap:'wrap',alignItems:'center',gap:7,paddingHorizontal:12,paddingVertical:9},
 
-  detailSectionHead:{flexDirection:'row-reverse',gap:8,alignItems:'center',marginTop:17,marginBottom:10,paddingHorizontal:4},
+  detailSectionHead:{direction:'ltr',flexDirection:'row-reverse',gap:8,alignItems:'center',marginTop:17,marginBottom:10,paddingHorizontal:4},
   detailSectionTitle:{fontFamily:FONT.bold,fontSize:16,color:C.ink,textAlign:'right'},
   detailSecondaryAction:{backgroundColor:'#e7f5ef',borderWidth:1,borderColor:'#bcdfce',marginTop:8},
   detailCopyAction:{backgroundColor:'#f0eaff',borderWidth:1,borderColor:'#dcd0ff',marginTop:8},
