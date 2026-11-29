@@ -133,6 +133,17 @@ async function testOfflineReplayConcurrency() {
   await ongoingFlush;
   await duplicateRejected;
   assert.equal(sends, 2, 'manual retry must not resubmit an automatically delivered item');
+  await ctx.queue.enqueue({path:'/my/checkout',client_uuid:'checkout-reconcile-23',body:{attendance_id:78}});
+  await ctx.queue.flush(async()=>{
+    throw Object.assign(new Error('جلسه حضور به تطبیق نیاز دارد.'),{status:409});
+  },{force:true});
+  let pending=await ctx.queue.pending();
+  assert.equal(pending.length,1,'an unresolved checkout must remain durable');
+  assert.equal(pending[0].delivery_status,'needs_reconciliation','409 requires reconciliation instead of deleting attendance');
+  assert.equal(pending[0].attempts,1,'failed delivery must track attempts');
+  await ctx.queue.retryOne('checkout-reconcile-23',async()=>({ok:true,attendance_id:78,check_out:'2026-11-29 07:30:00'}));
+  assert.equal((await ctx.queue.pending()).length,0,'a confirmed closed attendance may finally leave the queue');
+
 }
 
 
@@ -197,6 +208,11 @@ async function testMultipartQueueDuplicateSafety() {
   assert.match(api, /const id=String\(fields\?\.client_uuid\|\|/,'multipart queue must use original UUID');
   assert.match(api, /Only requests known offline BEFORE the first send enter the queue/);
   assert.match(api, /Number\(item.owner_user_id\)===Number\(userId\)/,'offline checkout must be user scoped');
+  assert.match(api,/item.path==='\/my\/checkout' && !\(result\?\.ok===true/,'checkout queue must require a meaningful server ACK');
+  assert.match(api,/item.path==='\/my\/checkin' && !\(result\?\.ok===true/,'checkin queue must require an ID-bearing server ACK');
+  assert.match(checkinScreen,/attendance_id:sessionId/,'checkout must send its original server session');
+  assert.match(checkinScreen,/historicalCheckoutPending/,'stale checkout must not permanently block a valid new checkin');
+
   assert.match(checkinScreen, /hasPendingAttendanceCheckout\(user\?\.id\)/, 'check-in screen must pass current user to pending checkout verification');
   assert.match(api, /readEpoch!==userCacheEpoch\|\|isAttendanceRead\(path\)/,'asynchronous cache fallback must re-check session');
   assert.match(api, /Date.now\(\)-Number\(j.t\)<=CACHE_MAX_AGE_MS/,'offline cache must expire');
