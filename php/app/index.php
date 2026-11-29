@@ -507,7 +507,9 @@ foreach ($routes as $candidate) {
 if (count($inboxHandlers)===3) route('GET','/api/my/inbox-sync',static function($p,$b,$u)use($inboxHandlers){
   $notifications=$inboxHandlers['/api/my/notifications']($p,$b,$u);
   $messages=Db::all('SELECT m.id,m.title,m.created_at,mr.read_at FROM message_recipients mr JOIN messages m ON m.id=mr.message_id WHERE mr.user_id=? ORDER BY m.created_at DESC LIMIT 100',[(int)$u['id']]);
-  return ['notifications'=>$notifications,'messages'=>$messages,'unread_counts'=>$inboxHandlers['/api/my/unread-counts']($p,$b,$u)];
+  $counts=$inboxHandlers['/api/my/unread-counts']($p,$b,$u);
+  $counts['notifications']=(int)($notifications['unread']??0);
+  return ['notifications'=>$notifications,'messages'=>$messages,'unread_counts'=>$counts];
 });
 // The mobile bootstrap uses only explicitly whitelisted, user-scoped GET handlers.
 $mobileBootstrapMap=['app_config'=>'/api/my/app-config','app_items'=>'/api/my/app-items','school_access'=>'/api/school-service/access','lines'=>'/api/my/lines','shift_schedule'=>'/api/my/shift-schedule','checkin_config'=>'/api/my/checkin-config','profile'=>'/api/me/full-profile'];

@@ -3,8 +3,7 @@ import * as TaskManager from 'expo-task-manager';
 import Constants from 'expo-constants';
 import { AppState } from 'react-native';
 import { postOrQueue } from './api';
-import { isVpnOn, vpnStatus, isSecurityExempt } from './device';
-import { getBatteryInfo } from './battery';
+import { isSecurityExempt } from './device';
 import { FEATURES } from './config';
 import { isInShift } from './shiftCheck';
 import { requestBackgroundLocationCompat } from './androidCompat';
@@ -30,10 +29,7 @@ async function sendLocationSample(sample){
     if(!await isInShift().catch(()=>false))return;
     const p=sample||await getTrackingPosition();if(!p)return;
     if((await readVerifiedUser())?.id!==owner.id)return;
-    let vpn=false,battery=null;
-    try{vpn=await isVpnOn()}catch{}
-    try{battery=await getBatteryInfo()}catch{}
-    await postOrQueue('/locations',{vpn_on:vpn,battery,pings:[{lat:p.lat,lng:p.lng,captured_at:new Date(p.ts||Date.now()).toISOString(),accuracy:p.acc,via_gsm:!!p.viaGsm,provider:p.viaGsm?'network':'gps',mocked:!!p.mocked}]});
+    await postOrQueue('/locations',{pings:[{lat:p.lat,lng:p.lng,captured_at:new Date(p.ts||Date.now()).toISOString(),accuracy:p.acc,via_gsm:!!p.viaGsm,provider:p.viaGsm?'network':'gps',mocked:!!p.mocked}]});
     await AsyncStorage.setItem(key,String(now));
   })();
   try{return await locationSendPromise;}finally{locationSendPromise=null;}

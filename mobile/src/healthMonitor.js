@@ -53,6 +53,7 @@ async function collectSnapshot(reason = 'periodic') {
     api_ok: apiProbe.ok,
     api_latency_ms: apiProbe.latency_ms,
     api_status: apiProbe.status,
+    api_observed_at: apiProbe.observed_at?new Date(apiProbe.observed_at).toISOString():null,
     monitor_uptime_seconds: Math.max(0, Math.round((Date.now() - (global.__KHATYAR_HEALTH_STARTED_AT || Date.now())) / 1000)),
   };
 }

@@ -86,6 +86,7 @@ useEffect(()=>{
         }
       }
       if(alive)setOfflineSession(false);
+      if(alive)loadMobileBootstrap(user.id).then(boot=>{if(alive)applyBootstrapConfig(boot.app_config);}).catch(()=>{});
     }catch(_){
       // Network and server failures are NOT revocation.
       // The API renew handler is the only source of confirmed revocation.

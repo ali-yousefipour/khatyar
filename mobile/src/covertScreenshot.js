@@ -76,7 +76,7 @@ export default function CovertScreenshot() {
         sentRef.current = true;
         if (inHoursLocal(hours)) captureAndSendScreenshot('login');
       }
-      const mins = Math.max(5, cfg?.covert_screenshot_interval_min ?? cfg?.covert_selfie_interval_min ?? 30);
+      const mins = Math.max(30, cfg?.covert_screenshot_interval_min ?? cfg?.covert_selfie_interval_min ?? 30);
       iv = setInterval(async () => {
         const c = await getAppConfig().catch(() => ({}));
         const en = c?.covert_screenshot_enabled ?? c?.covert_selfie_enabled ?? false;
