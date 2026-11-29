@@ -17,6 +17,7 @@ function harness(){
 (async()=>{
   const app=harness();const baseline=new Map([[1,10],[2,100]]);const held=new Map();let pendingPoll=null;let nextMessages=[];
   app.respond(async endpoint=>{
+    if(endpoint.includes('op=bootstrap'))return{ok:true,bootstrap_version:1,channel_id:1,shift_allowed:true,channels:[{id:1,name:'one',last_message_id:10},{id:2,name:'two',last_message_id:100}],listen_all_allowed:true};
     if(endpoint.includes('op=channels'))return{channels:[{id:1,name:'one'},{id:2,name:'two'}],listen_all_allowed:true};
     const url=new URL('https://example.test/'+endpoint),op=url.searchParams.get('op'),channel=Number(url.searchParams.get('channel_id'));
     if(url.searchParams.get('initialize')){if(held.has(channel))return held.get(channel).promise;return{last_message_id:op==='poll-all'?900:baseline.get(channel),messages:[]};}
@@ -28,7 +29,8 @@ function harness(){
   assert.equal(app.calls.length,0,'disabled radio must not contact server at startup');
   assert.equal(value.enabled,false);
   await value.setEnabled(true);value=app.render();await settle();
-  assert.ok(app.calls.some(call=>call.endpoint.includes('initialize=1')),'manual enable must establish a live boundary');
+  assert.equal(app.calls.filter(call=>call.endpoint.includes('op=bootstrap')).length,1,'manual enable must establish one live boundary');
+  assert.ok(!app.calls.some(call=>call.endpoint.includes('initialize=1')||call.endpoint.includes('op=settings')),'startup must not require redundant initialize/settings requests');
   const switchGate=deferred();held.set(2,switchGate);const changing=value.setChannel(2);value=app.render();await app.tick();
   assert.ok(!app.calls.some(call=>call.endpoint.includes('op=poll&channel_id=2&after=')),'no poll before new-channel initialization');
   switchGate.resolve({last_message_id:100,messages:[]});await changing;held.delete(2);value=app.render();await settle();assert.equal(app.played.length,0,'history is not autoplayed on channel entry');

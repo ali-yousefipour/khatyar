@@ -95,7 +95,7 @@ export default function RadioScreen() {
   const busy = recording ? false : !!ctxBusy;
   const playbackBusy = !!playingMessageId || playbackLockUntil > Date.now();
   const uploading = /تکمیل ضبط|در حال .*ارسال/.test(String(status||''));
-  const pttDisabled = !enabled || !channelId || playbackBusy || uploading;
+  const pttDisabled = !enabled || loading || !!loadError || !channelId || playbackBusy || uploading;
   const changingDisabled = recording || uploading || loading || busy || playbackBusy;
   const maxSeconds = Math.max(1, Math.round((maxTalkMs || 25000) / 1000));
   const minSeconds = Math.max(1, Math.ceil((minTalkMs || 1500) / 1000));
@@ -146,12 +146,13 @@ export default function RadioScreen() {
       <View style={s.header}>
         <View style={s.headerText}>
           <Text style={s.heading}>بی‌سیم خطیار</Text>
-          <Text style={s.headerSub}>{enabled ? 'آماده دریافت پیام‌های کانال' : 'برای دریافت و ارسال، بی‌سیم را روشن کنید'}</Text>
+          <Text style={s.headerSub}>{loading ? 'در حال برقراری ارتباط…' : enabled && !loadError ? 'آماده دریافت پیام‌های کانال' : 'برای دریافت و ارسال، بی‌سیم را روشن کنید'}</Text>
         </View>
         <TouchableOpacity
           accessibilityRole="switch"
           accessibilityLabel="روشن یا خاموش کردن بی‌سیم"
           accessibilityState={{ checked: !!enabled }}
+          disabled={loading && enabled}
           onPress={() => setEnabled(!enabled)}
           style={[s.power, enabled && s.powerOn]}
         >

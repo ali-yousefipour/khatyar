@@ -7,7 +7,7 @@ if ($android === false || $admin === false || $legacy === false) throw new Runti
 $assert = static function (bool $ok, string $message): void {
     if (!$ok) throw new RuntimeException($message);
 };
-$assert(str_contains($android, "if(\$op==='settings'&&\$method==='POST') radio_schema();"), 'Android channel GET unexpectedly bootstraps schema');
+$assert(!str_contains($android, 'radio_schema(') && !preg_match('/CREATE TABLE|ALTER TABLE/i',$android), 'Radio API must never execute schema DDL');
 $assert(!str_contains($android, "if(in_array(\$op,['channels','settings'],true))"), 'Android GET still runs schema DDL');
 $assert(str_contains($admin, "\$op=\$_GET['op']??\$_POST['op']??'bootstrap';"), 'Admin operation dispatch missing');
 $assert(str_contains($admin, "\$me=auth();\n// Schema creation"), 'Admin schema setup must follow authentication');
@@ -28,4 +28,6 @@ $assert(!str_contains($legacy, "radio_setup();\n\$u=radio_user(); radio_cleanup_
 $assert(str_contains($legacy, "if(\$method==='POST'&&\$op==='create-channel'"), 'Legacy schema bootstrap not restricted to authorized mutation');
 $assert(str_contains($legacy, "if(\$method==='POST'&&\$op==='take')radio_cleanup_locks();"), 'Legacy cleanup should not run on every poll');
 $assert(str_contains($legacy, 'Db::releaseIdle();readfile($p);'), 'Legacy audio download holds DB connection');
+$assert(str_contains($android, "\$op==='bootstrap'&&\$method==='POST'"), 'Unified startup route missing');
+$assert(str_contains($android, 'AS latest_id'), 'Channel cursor query must be batched');
 echo "PASS radio GETs do not execute DDL or per-poll audit writes; guarded live polling preserved\n";
