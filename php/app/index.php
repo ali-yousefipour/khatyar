@@ -51,11 +51,15 @@ if ($path === '/health' || $path === '/api/health') {
     if (method_exists('Db', 'capacityResponse')) Db::capacityResponse($e);
     error_log('health db unavailable type='.get_class($e).' driver_code='.(int)($e instanceof PDOException ? ($e->errorInfo[1] ?? 0) : 0));
   } finally { Db::releaseIdle(); }
-  $siteV = '2.0.21'; $appV = '2.0.21';
+  $siteV = '2.0.22'; $appV = '2.0.22';
   $releaseNotes = [
-    'version' => '2.0.21',
-    'title' => 'تغییرات نسخه ۲.۰.۲۱',
+    'version' => '2.0.22',
+    'title' => 'تغییرات نسخه ۲.۰.۲۲',
     'items' => [
+      'تغییر خودکار دکمه حضور به ارسال برای درخواست آفلاین و بازگشت به وضعیت صحیح پس از دریافت رسید سرور',
+      'جلوگیری از ثبت ورود و خروج تکراری با قفل عملیات و اصلاح callback اسلایدر',
+      'اصلاح فراخوانی مشترک دوربین و گالری سرویس مدارس و آزادسازی دوربین در جابه‌جایی صفحات',
+      'پایش محلی سریع‌تر زمان صحت‌سنجی، حفظ درخواست فوری و رفع رقابت شروع و توقف هشدار صوتی',
       'ممیزی یکپارچگی نشست و جلوگیری از انتقال پاسخ‌های دیررس حساب قبلی به حساب جدید',
       'حفظ خروج و ورود در صف آفلاین هنگام دریافت پاسخ ناموفق و جلوگیری از سبقت گرفتن جلسات بعدی',
       'تازه‌سازی اعتبار هویت آفلاین پس از تأیید نشست و کنترل پاسخ دیررس سرویس بی‌سیم',
@@ -115,7 +119,7 @@ if ($path === '/health' || $path === '/api/health') {
     'db' => $db_ok,
     'site_version' => $siteV,
     'app_version' => $appV,
-    'api_build' => '2026-11-29-v2.0.21-release-integrity',
+    'api_build' => '2026-11-29-v2.0.22-attendance-camera',
     'release_notes' => $releaseNotes,
   ], $db_ok ? 200 : 503);
 }
