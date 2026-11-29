@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import {ensurePresenceChannel,PRESENCE_ALARM_CHANNEL} from './notify';
-import {tehranGregorianParts} from './jdate';
+import {tehranGregorianParts,g2j} from './jdate';
 
 export const PRESENCE_LOCAL_SCHEDULE_KEY = 'presence_local_schedule_v2';
 const MODE_KEY = 'presence_daily_policy_v2';
@@ -105,14 +105,21 @@ async function cachedDutyWindow(open){
     };
     const today=dayString(open.start);
     const yesterday=dayString(open.start-86400000);
+    const jalaliDate=epoch=>{
+      const p=tehranGregorianParts(new Date(epoch));
+      if(!p)return null;
+      const [y,m,d]=g2j(p.year,p.month,p.day);
+      return y+'-'+String(m).padStart(2,'0')+'-'+String(d).padStart(2,'0');
+    };
+    const todayJ=jalaliDate(open.start),yesterdayJ=jalaliDate(open.start-86400000);
     const candidates=days.filter(day=>day?.is_today||day?.is_yesterday||
-      [today,yesterday].includes(String(day?.date||'').slice(0,10)));
+      [today,yesterday,todayJ,yesterdayJ].includes(String(day?.date||'').replace(/\\//g,'-').slice(0,10)));
     // Night shifts starting before midnight may belong to yesterday, even
     // though the phone's current calendar day has already changed.
     for(const day of candidates){
       if(day?.is_off)continue;
-      const rawDate=String(day?.date||'').slice(0,10);
-      const dutyDate=rawDate===yesterday||day.is_yesterday?yesterday:today;
+      const rawDate=String(day?.date||'').replace(/\\//g,'-').slice(0,10);
+      const dutyDate=[yesterday,yesterdayJ].includes(rawDate)||day.is_yesterday?yesterday:today;
       if(!dutyDate)continue;
       let segments=day.segments??day.day_config?.segments??day.shift_segments;
       if(typeof segments==='string')segments=JSON.parse(segments);
