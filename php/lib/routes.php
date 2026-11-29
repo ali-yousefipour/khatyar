@@ -10554,6 +10554,17 @@ function _forms_validate($schema,&$answers){
     }
   }
 }
+// File-backed images preserve the old JSON API contract for authorized readers.
+function _forms_persist_answers(array $answers,array $schema): string {
+  require_once __DIR__.'/FormAnswerMedia.php';
+  try {
+    $json=json_encode($answers,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR);
+    $r=FormAnswerMedia::externalize(dirname(__DIR__),$json,$schema,true,true,FormAnswerMedia::settings(Db::pdo(false)));
+    return $r['json'];
+  } catch(InvalidArgumentException $e){Http::error('تصویر فرم نامعتبر است یا مجوز ذخیره در این فیلد را ندارد.',422);}
+  catch(Throwable $e){error_log('form_media_storage_failed '.get_class($e));Http::error('ذخیره تصویر فرم ناموفق بود؛ دوباره تلاش کنید.',503);}
+  throw new RuntimeException('form_media_storage_failed');
+}
 route('GET', '/api/admin/forms', function($p,$b,$u){
   _forms_ensure_schema();
   $all = !empty($_GET['all']);
@@ -10603,7 +10614,13 @@ route('GET', '/api/admin/forms/{id}/submissions', function($p,$b,$u){
     FROM form_submissions fs LEFT JOIN users us ON us.id=fs.user_id LEFT JOIN drivers d ON d.id=fs.driver_id
     WHERE fs.form_id=? ORDER BY fs.id DESC LIMIT 1000", [$p['id']]);
   foreach ($subs as &$row) {
-    $ans = json_decode($row['answers'] ?? '{}', true) ?: [];
+    $raw=$row['answers']??'{}';
+    if(is_string($raw)&&strpos($raw,'khform:v1:')!==false){
+      require_once __DIR__.'/FormAnswerMedia.php';
+      try{$raw=FormAnswerMedia::hydrate(dirname(__DIR__),$raw,$form['schema']);}
+      catch(Throwable $e){$row['media_error']=true;error_log('form_media_read_failed '.get_class($e));}
+    }
+    $ans = json_decode($raw, true) ?: [];
     foreach ($form['schema'] as $f) {
       $key=(string)($f['key']??''); $label=(string)($f['label']??'');
       if ($key!=='' && !array_key_exists($key,$ans) && $label!=='' && array_key_exists($label,$ans)) $ans[$key]=$ans[$label];
@@ -10636,7 +10653,7 @@ route('GET', '/api/admin/forms/{id}/export', function($p,$b,$u){
       $v = $ans[$k] ?? (($label !== '' && array_key_exists($label,$ans)) ? $ans[$label] : '');
       if (is_array($v)) $v = implode('، ', $v);
       // عکس/امضا را به‌صورت متن کوتاه نشان بده
-      if (is_string($v) && strpos($v,'data:image')===0) $v='[تصویر/امضا]';
+      if (is_string($v) && (strpos($v,'data:image')===0||strpos($v,'khform:v1:')===0)) $v='[تصویر/امضا]';
       $row[] = $v;
     }
     fputcsv($out,$row);
@@ -10660,7 +10677,7 @@ route('POST', '/api/admin/form-submit', function($p,$b,$u){
   $driverId=(int)($b['driver_id']??0);
   if(!$driverId && $nationalId!=='') { $dr=Db::one("SELECT id FROM drivers WHERE "._driver_national_where_sql('drivers'),_driver_national_args($nationalId)); if($dr)$driverId=(int)$dr['id']; }
   $id = Db::insert("INSERT INTO form_submissions(form_id,user_id,driver_id,answers) VALUES(?,?,?,?)",
-    [$formId, $u['id'], $driverId?:null, json_encode($normalized, JSON_UNESCAPED_UNICODE)]);
+    [$formId, $u['id'], $driverId?:null, _forms_persist_answers($normalized,$schema)]);
   return ['id'=>$id,'driver_id'=>$driverId?:null];
 });
 // فرم عمومی — قابل مشاهده و تکمیل بدون ورود به سامانه، فقط از طریق لینک اختصاصی هر فرم
@@ -10688,7 +10705,7 @@ route('POST', '/api/public/forms/{slug}/submit', function($p,$b,$u){
   if($nationalId!==''){ $dr=Db::one("SELECT id FROM drivers WHERE "._driver_national_where_sql('drivers'),_driver_national_args($nationalId)); if($dr)$driverId=(int)$dr['id']; }
   $name=trim((string)($b['submitter_name']??'')); $mobile=_digits_only((string)($b['submitter_mobile']??''));
   $id = Db::insert("INSERT INTO form_submissions(form_id,user_id,driver_id,answers,is_public,submitter_name,submitter_mobile) VALUES(?,NULL,?,?,1,?,?)",
-    [(int)$form['id'], $driverId?:null, json_encode($normalized, JSON_UNESCAPED_UNICODE), $name?:null, $mobile?:null]);
+    [(int)$form['id'], $driverId?:null, _forms_persist_answers($normalized,$schema), $name?:null, $mobile?:null]);
   return ['id'=>$id,'ok'=>true];
 }, true);
 
