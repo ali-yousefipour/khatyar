@@ -555,6 +555,25 @@ final class LegacyImageMigration {
       return $verify($full)?'uploads/'.implode('/',$parts).'/'.$name:null;
     }finally{if(is_file($tmp))@unlink($tmp);}
   }
+  /** Read-only bounded inventory; never returns image payloads. */
+  public static function inventory(PDO $db,int $offset=0,int $limit=5): array {
+    $limit=max(1,min(10,$limit));$offset=max(0,$offset);
+    $size=self::query($db,"SELECT COALESCE(SUM(DATA_LENGTH+INDEX_LENGTH),0) allocated_bytes, COALESCE(SUM(DATA_FREE),0) reported_free_bytes FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE'")->fetch(PDO::FETCH_ASSOC);
+    $cols=self::query($db,"SELECT c.TABLE_NAME,c.COLUMN_NAME,c.DATA_TYPE FROM information_schema.COLUMNS c JOIN information_schema.TABLES t ON t.TABLE_SCHEMA=c.TABLE_SCHEMA AND t.TABLE_NAME=c.TABLE_NAME WHERE c.TABLE_SCHEMA=DATABASE() AND t.TABLE_TYPE='BASE TABLE' AND c.DATA_TYPE IN ('json','text','mediumtext','longtext','tinytext','varchar','blob','mediumblob','longblob') ORDER BY c.TABLE_NAME,c.ORDINAL_POSITION LIMIT ".($limit+1)." OFFSET ".$offset)->fetchAll(PDO::FETCH_ASSOC);
+    $out=['ok'=>true,'allocated_bytes'=>(int)$size['allocated_bytes'],'reported_free_bytes'=>(int)$size['reported_free_bytes'],'columns'=>[],'next_offset'=>null];
+    foreach(array_slice($cols,0,$limit) as $col){
+      $table=$col['TABLE_NAME'];$name=$col['COLUMN_NAME'];
+      if(!preg_match('/^[a-zA-Z0-9_]+$/D',$table)||!preg_match('/^[a-zA-Z0-9_]+$/D',$name)){$out['ok']=false;continue;}
+      $d=self::q($name);$t=self::q($table);
+      // Counts entire matching cells, not just image bytes; includes nested data URI strings.
+      try{
+        $r=self::query($db,"SELECT COUNT(*) matching_rows,COALESCE(SUM(OCTET_LENGTH($d)),0) matching_cell_bytes FROM $t WHERE $d LIKE ?",['%data:image/%;base64,%'])->fetch(PDO::FETCH_ASSOC);
+        $out['columns'][]=['table'=>$table,'column'=>$name,'type'=>$col['DATA_TYPE'],'matching_rows'=>(int)$r['matching_rows'],'matching_cell_bytes'=>(int)$r['matching_cell_bytes']];
+      }catch(Throwable $e){$out['ok']=false;$out['columns'][]=['table'=>$table,'column'=>$name,'error'=>'scan_failed'];}
+    }
+    if(count($cols)>$limit)$out['next_offset']=$offset+$limit;
+    return $out;
+  }
   public static function run(PDO $db,string $root,bool $apply=false,array $cursors=[],int $limit=10,?string $only=null): array {
     $limit=max(1,min(20,$limit));$deadline=microtime(true)+12;
     $out=['ok'=>true,'dry_run'=>!$apply,'report'=>[],'cursors'=>$cursors,'more'=>false,'migrated'=>0,'source_bytes_cleared'=>0,'jpeg_bytes_written'=>0,'errors'=>[]];
