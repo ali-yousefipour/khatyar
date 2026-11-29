@@ -2917,6 +2917,24 @@ function _attendance_save_reply(int $uid,string $action,string $uuid,int $attend
   Db::run('INSERT INTO attendance_action_receipts(user_id,action_name,client_uuid,attendance_id,response_json) VALUES(?,?,?,?,?)',[$uid,$action,$uuid,$attendanceId,json_encode($reply,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)]);
 }
 
+// Recover only an authenticated scoped legacy success, never an unowned
+// UUID or a guessed recent session. This also repairs missing linked-entry
+// receipts from older app versions without rewriting attendance times.
+function _attendance_scoped_legacy_reply(int $uid,string $action,string $uuid): ?array {
+  if(!in_array($action,['checkin','checkout'],true)||$uid<=0||$uuid==='')return null;
+  $path='/api/my/'.$action;
+  $hash=hash('sha256',json_encode(['scoped-v1','user:'.$uid,$uuid,'POST',$path],JSON_THROW_ON_ERROR));
+  $row=Db::one("SELECT response_json FROM api_client_requests_v2 WHERE request_hash=? AND status_code BETWEEN 200 AND 299 LIMIT 1",[$hash]);
+  $wrapped=$row?json_decode((string)$row['response_json'],true):null;
+  $reply=is_array($wrapped)?($wrapped['result']??null):null;
+  if(!is_array($reply)||empty($reply['ok']))return null;
+  $id=(int)($action==='checkin'?($reply['id']??0):($reply['attendance_id']??0));
+  if($id<=0)return null;
+  $session=Db::one("SELECT id,user_id,check_in,check_out FROM staff_attendance WHERE id=?",[$id]);
+  if(!$session||(int)$session['user_id']!==$uid)return null;
+  if($action==='checkout'&&(empty($session['check_out'])||empty($reply['check_out'])))return null;
+  return array_merge($reply,['duplicate'=>true]);
+}
 // Read-only reconciliation: authenticated owner and exact persisted identity.
 // Never infer a successful write from the current open session or a timestamp.
 function _delivery_receipt(int $uid,string $kind,string $uuid): array {
@@ -2925,7 +2943,7 @@ function _delivery_receipt(int $uid,string $kind,string $uuid): array {
   $receipt=null;
   if($kind==='checkin'||$kind==='checkout'){
     if(!_attendance_receipts_ready())Http::error('ساختار رسید تردد آماده نیست.',503);
-    $receipt=_attendance_saved_reply($uid,$kind,$uuid);
+    $receipt=_attendance_saved_reply($uid,$kind,$uuid)??_attendance_scoped_legacy_reply($uid,$kind,$uuid);
     if($receipt&&$kind==='checkin'&&(int)($receipt['id']??0)<=0)$receipt=null;
     if($receipt&&$kind==='checkout'&&(empty($receipt['check_out'])||(int)($receipt['attendance_id']??0)<=0))$receipt=null;
   }elseif($kind==='presence'){
@@ -3094,6 +3112,10 @@ function _attendance_checkout_target(int $uid,array $body): ?array {
   if($checkinUuid!=='') {
     if(!_attendance_receipts_ready()) Http::error('رسید ورود برای تطبیق جلسه در دسترس نیست.',409);
     $receipt=Db::one("SELECT attendance_id FROM attendance_action_receipts WHERE user_id=? AND action_name='checkin' AND client_uuid=?",[$uid,$checkinUuid]);
+    if(!$receipt){
+      $legacy=_attendance_scoped_legacy_reply($uid,'checkin',$checkinUuid);
+      if($legacy)$receipt=['attendance_id'=>(int)$legacy['id']];
+    }
     if(!$receipt) Http::error('ورود مرتبط هنوز همگام نشده است؛ ابتدا ورود را ارسال کنید.',409);
     $linkedId=(int)$receipt['attendance_id'];
     if($requestedId>0 && $linkedId!==$requestedId) Http::error('شناسه جلسه و رسید ورود یکسان نیستند.',409);
