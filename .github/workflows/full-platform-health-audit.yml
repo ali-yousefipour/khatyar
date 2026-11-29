@@ -1,0 +1,131 @@
+name: Full platform live health and latency audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/full-platform-health-audit.yml]
+permissions:
+  contents: read
+concurrency:
+  group: khatyar-readonly-platform-audit
+  cancel-in-progress: true
+jobs:
+  source-contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: mbstring,pdo_mysql,gd,fileinfo
+          coverage: none
+      - name: Audit app upload, presence, queue and attendance
+        run: npm --prefix mobile run test:reliability
+      - name: Audit PHP API contracts, syntax and bootstrap
+        run: |
+          set -e
+          php -l php/app/index.php
+          php -l php/lib/Http.php
+          php -l php/lib/Media.php
+          php -l php/lib/routes.php
+          php php/tests/api_startup_performance_test.php
+          php php/tests/presence_challenge_guard_test.php
+          php php/tests/presence_photo_storage_test.php
+          php php/tests/attendance_replay_receipts_test.php
+
+  production-readonly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Bounded HTTP latency, security and version observations
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/khatyar_audit.py" <<'PY'
+          import concurrent.futures, json, os, statistics, subprocess, time
+          from datetime import datetime, timezone
+          BASE='https://khat-yar.ir'
+          endpoints=[
+            ('/', {200}, 'html'),
+            ('/login',{200},'html'),
+            ('/api/health',{200},'json'),
+            ('/api/session/app-login-config',{200},'json'),
+            ('/api/session/web-login-config',{200},'json'),
+            ('/api/auth/me',{401,403},'protected'),
+            ('/api/admin/users',{401,403},'protected'),
+            ('/api/my/checkin-config',{401,403},'protected'),
+            ('/api/my/work-timer',{401,403},'protected')
+          ]
+          rows=[];failures=[];warnings=[]
+          def req(path):
+              # Safe unauthenticated GET only; connection reuse intentionally
+              # not simulated, to measure actual TLS/HTTP overhead.
+              r=subprocess.run(['curl','--silent','--show-error','--location','--max-time','18',
+                '--connect-timeout','6','--header','Cache-Control: no-cache',
+                '--output','/dev/null','--write-out',
+                '%{http_code} %{time_namelookup} %{time_connect} %{time_appconnect} %{time_starttransfer} %{time_total} %{size_download}',
+                BASE+path],capture_output=True,text=True,timeout=22)
+              try:
+                code,dns,connect,tls,ttfb,total,size=r.stdout.strip().split()
+                return {'status':int(code),'dns_ms':round(float(dns)*1000,1),
+                  'connect_ms':round(float(connect)*1000,1),
+                  'tls_ms':round(float(tls)*1000,1),
+                  'ttfb_ms':round(float(ttfb)*1000,1),
+                  'total_ms':round(float(total)*1000,1),
+                  'bytes':int(float(size)), 'transport_error':r.returncode!=0}
+              except (ValueError,TypeError):
+                return {'status':0,'total_ms':18000,'ttfb_ms':18000,'transport_error':True}
+          print('ENDPOINT LATENCY (unauthenticated, 3 sequential probes each)')
+          print('| Endpoint | HTTP statuses | Median TTFB | Median total | Pessimistic total |')
+          print('|---|---|---:|---:|---:|')
+          for path,allowed,kind in endpoints:
+              samples=[]
+              for _ in range(3):
+                  samples.append(req(path))
+                  time.sleep(.3)
+              codes=[x['status'] for x in samples]
+              ttfb=statistics.median(x['ttfb_ms'] for x in samples)
+              total=statistics.median(x['total_ms'] for x in samples)
+              worst=max(x['total_ms'] for x in samples)
+              print(f'| {path} | {codes} | {ttfb:.0f}ms | {total:.0f}ms | {worst:.0f}ms |')
+              if any(x['transport_error'] or x['status'] not in allowed for x in samples):
+                  failures.append({'path':path,'expected':sorted(allowed),'observed':codes})
+              if total>1500 or worst>3500:
+                  warnings.append({'path':path,'median_ms':total,'max_ms':worst})
+              rows.append({'path':path,'kind':kind,'status':codes,'median_ttfb_ms':ttfb,
+                'median_total_ms':total,'max_total_ms':worst,'samples':samples})
+          print('BOUNDED CONCURRENCY (at most four parallel GETs)')
+          loads=[]
+          for workers in [1,2,4]:
+              paths=['/api/health','/api/session/web-login-config','/api/auth/me']*2
+              with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                  samples=list(pool.map(req,paths))
+              latency=[x['total_ms'] for x in samples]
+              ok=all(not x['transport_error'] and x['status'] in
+                ({401,403} if paths[i]=='/api/auth/me' else {200}) for i,x in enumerate(samples))
+              loads.append({'workers':workers,'median_ms':round(statistics.median(latency),1),
+                'max_ms':max(latency),'success':ok})
+              print('workers',workers,'median_ms',loads[-1]['median_ms'],
+                'max_ms',loads[-1]['max_ms'],'ok',ok)
+              if not ok:failures.append({'concurrency':workers,'requests':'read-only'})
+              time.sleep(1)
+          out={'timestamp':datetime.now(timezone.utc).isoformat(),'source':'GitHub-hosted Ubuntu runner',
+            'probe':'remote unauthenticated GET, not authenticated browser session',
+            'endpoints':rows,'concurrency':loads,'warnings':warnings,'failures':failures}
+          with open('health-audit.json','w') as f:json.dump(out,f,ensure_ascii=False,indent=2)
+          print('PERFORMANCE_WARNINGS',json.dumps(warnings,ensure_ascii=False))
+          print('AUDIT_FAILURES',json.dumps(failures,ensure_ascii=False))
+          if failures:raise SystemExit(1)
+          PY
+          python3 "$RUNNER_TEMP/khatyar_audit.py"
+      - name: Upload redacted latency metrics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: khatyar-health-latency-json
+          path: health-audit.json
+          if-no-files-found: ignore
+          retention-days: 14
