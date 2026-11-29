@@ -36,9 +36,9 @@ const tehranGregorianParts=()=>{
   return{year:get('year'),month:get('month'),day:get('day')};
 };
 const script=source.replace(/^import[^\n]*\n/gm,'').replace(/\bexport\s+/g,'');
-const localModule=new Function('AsyncStorage','Notifications','ensurePresenceChannel','PRESENCE_ALARM_CHANNEL','tehranGregorianParts',script+
+const localModule=new Function('AsyncStorage','Notifications','ensurePresenceChannel','PRESENCE_ALARM_CHANNEL','tehranGregorianParts','g2j',script+
  '\nreturn {scheduleFixedAlerts,currentPresencePolicy,storePresencePolicy,ensureLocalRandomSchedule,localAttendanceSession,markLocalPresenceCompleted,localPresenceCompletions,clearLocalRandomSchedule};')(
- AsyncStorage,Notifications,async()=>{},'presence_alarm_v2',tehranGregorianParts
+ AsyncStorage,Notifications,async()=>{},'presence_alarm_v2',tehranGregorianParts,()=>[1405,9,8]
 );
 (async()=>{
   let fetched=0;
@@ -48,18 +48,22 @@ const localModule=new Function('AsyncStorage','Notifications','ensurePresenceCha
   assert.equal(fetched,1,'Presence mode must be fetched only once on the same Tehran day');
   assert.deepEqual(policy1,policy2);
   const start=Date.now()+300000;
-  await AsyncStorage.setItem('attendance_local_open_v1',JSON.stringify({id:'local123',owner_user_id:42,check_in:new Date(start).toISOString()}));
+  const shiftEnd=start+9*3600000;
+  await AsyncStorage.setItem('attendance_local_open_v1',JSON.stringify({
+    id:'local123',owner_user_id:42,check_in:new Date(start).toISOString(),shift_end_ms:shiftEnd
+  }));
   assert.ok(await localModule.localAttendanceSession(42));
   assert.equal(await localModule.localAttendanceSession(99),null,'Offline attendance must be user-scoped');
   const open=await localModule.localAttendanceSession(42);
   const schedule=await localModule.ensureLocalRandomSchedule(42,open,3);
-  assert.equal(schedule.items.length,6,'Three checks per four-hour block, six per shift/day');
-  assert.equal(schedule.notification_channel_version,2,'new notifications use DND-respecting channel');
+  assert.equal(schedule.items.length,6,'Six checks must be distributed across the actual duty session');
+  assert.equal(schedule.notification_channel_version,4,'new notifications use DND-respecting channel');
   assert.ok(notifications.filter(x=>x.content).every(x=>x.content.channelId==='presence_alarm_v2'),'all local scheduled alerts use new notification channel');
   for(let i=0;i<schedule.items.length;i++){
-    const row=schedule.items[i],block=Math.floor(i/3);
-    assert.ok(row.ts*1000>=start+block*4*3600000,'Random check must follow clock-in');
-    assert.ok(row.ts*1000<start+(block+1)*4*3600000,'Random check must stay in its four-hour block');
+    const row=schedule.items[i];
+    assert.ok(row.ts*1000>=start,'Random check must follow clock-in');
+    assert.ok(row.ts*1000<shiftEnd,'Random check must remain in the actual shift');
+    if(i)assert.ok(row.ts>schedule.items[i-1].ts,'Random checks must remain ordered');
   }
   const originalCount=notifications.length;
   const same=await localModule.ensureLocalRandomSchedule(42,{...open,attendance_id:'server543'},3);
@@ -102,5 +106,5 @@ const localModule=new Function('AsyncStorage','Notifications','ensurePresenceCha
   assert.equal(restored.suspended,false,'Pending future notifications resume without new challenge IDs');
   await localModule.clearLocalRandomSchedule();
   assert.equal(await AsyncStorage.getItem('presence_local_schedule_v2'),null);
-  console.log('PASS local random presence: daily config, offline clock-in, 3+3 checks, dedupe, completion and cleanup');
+  console.log('PASS local random presence: daily config, offline clock-in, six shift-scoped checks, dedupe, completion and cleanup');
 })().catch(error=>{console.error(error);process.exitCode=1;});
