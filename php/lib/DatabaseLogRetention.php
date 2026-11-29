@@ -8,10 +8,53 @@ final class DatabaseLogRetention {
         'user_activity' => ['at',30,'1=1'],
         'mobile_device_health' => ['captured_at',7,"NOT EXISTS (SELECT 1 FROM mobile_device_health_latest l WHERE l.user_id=mobile_device_health.user_id AND l.device_key=mobile_device_health.device_key AND l.health_id=mobile_device_health.id)"],
         'activity_logs' => ['created_at',30,"(event='api_action' AND CASE WHEN JSON_VALID(meta) THEN JSON_UNQUOTE(JSON_EXTRACT(meta,'$.route')) END IN ('/api/activity/telemetry','/api/activity/device-health','/api/locations','/api/activity/vpn-status')) OR (event IN ('online','offline','gps_on','gps_off','internet_off','internet_on','heartbeat','session_start','session_end','app_foreground','app_background','bill_pay_click') AND CASE WHEN JSON_VALID(meta) THEN JSON_UNQUOTE(JSON_EXTRACT(meta,'$.offline')) END='true')"],
+        'notifications' => ['created_at',30,"CASE WHEN JSON_VALID(data) THEN JSON_UNQUOTE(JSON_EXTRACT(data,'$.type')) END IN ('station_exit','station_enter','vpn_on','gps_off','internet_off','attendance_checkin','attendance_checkout','daily_report')"],
         // Only successful, time-bearing periodic receipts may expire.
         'api_client_requests_v2' => ['created_at',31,"BINARY method=BINARY 'POST' AND BINARY path IN ('/api/locations','/api/activity/telemetry','/api/activity/device-health','/api/activity/vpn-status') AND client_uuid REGEXP '^q_[0-9a-z]{7,11}_[0-9a-z]{1,16}$' AND BINARY client_uuid=BINARY LOWER(client_uuid) AND BINARY LEFT(client_uuid,2)=BINARY 'q_' AND CAST(CONV(SUBSTRING_INDEX(SUBSTRING(client_uuid,3),'_',1),36,10) AS UNSIGNED) BETWEEN 1 AND UNIX_TIMESTAMP(DATE_SUB(NOW(),INTERVAL 31 DAY))*1000-1 AND status_code BETWEEN 200 AND 299 AND completed_at < DATE_SUB(NOW(),INTERVAL 31 DAY)"],
         'offline_sync_logs' => ['created_at',31,"BINARY source_path IN ('/locations','/api/locations') AND client_uuid REGEXP '^q_[0-9a-z]{7,11}_[0-9a-z]{1,16}$' AND BINARY client_uuid=BINARY LOWER(client_uuid) AND BINARY LEFT(client_uuid,2)=BINARY 'q_' AND CAST(CONV(SUBSTRING_INDEX(SUBSTRING(client_uuid,3),'_',1),36,10) AS UNSIGNED) BETWEEN 1 AND UNIX_TIMESTAMP(DATE_SUB(NOW(),INTERVAL 31 DAY))*1000-1 AND status IN ('processed','duplicate') AND processed_at < DATE_SUB(NOW(),INTERVAL 31 DAY) AND NOT EXISTS (SELECT 1 FROM offline_sync_audit a WHERE a.offline_sync_id=offline_sync_logs.id)"],
     ];
+    /** Verify the existing isolated-restore manifest, database identity and dump digest. */
+    public static function verifyBackup(PDO $db,string $manifestPath,?int $now=null): array {
+      $now=$now??time();
+      $path=realpath($manifestPath);
+      if(!$path||!is_file($path)||is_link($manifestPath)||filesize($path)>65536)throw new RuntimeException('backup_manifest_unavailable');
+      $private=static function($p){$mode=fileperms($p);return $mode!==false&&($mode&0077)===0;};
+      if(!$private($path)||!$private(dirname($path)))throw new RuntimeException('backup_manifest_not_private');
+      $m=json_decode((string)file_get_contents($path),true,16,JSON_THROW_ON_ERROR);
+      if(!is_array($m)||($m['format']??null)!=='khatyar-mysql-verified-backup-v1'||($m['restore_verified']??null)!==true||
+         !is_int($m['verified_at_epoch']??null)||$m['verified_at_epoch']>$now+60||$m['verified_at_epoch']<$now-86400||
+         !is_int($m['backup_bytes']??null)||$m['backup_bytes']<1||
+         !is_int($m['base_table_count']??null)||$m['base_table_count']<1||
+         !is_int($m['rows_verified']??null)||$m['rows_verified']<0)throw new RuntimeException('backup_manifest_invalid_or_stale');
+      foreach(['source_identity_sha256','restore_identity_sha256','backup_sha256'] as $k)
+        if(!is_string($m[$k]??null)||!preg_match('/^[a-f0-9]{64}$/D',$m[$k]))throw new RuntimeException('backup_manifest_invalid');
+      $identity=(string)$db->query("SELECT CONCAT_WS(':',@@hostname,@@port,@@server_id,DATABASE())")->fetchColumn();
+      if(!hash_equals($m['source_identity_sha256'],hash('sha256',$identity))||hash_equals($m['source_identity_sha256'],$m['restore_identity_sha256']))
+        throw new RuntimeException('backup_database_identity_mismatch');
+      $name=$m['backup_file']??'';
+      if(!is_string($name)||!preg_match('/^khatyar-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{8}\.sql\.gz$/D',$name))throw new RuntimeException('backup_filename_invalid');
+      $dump=dirname($path).'/'.$name;
+      if(is_link($dump)||!is_file($dump)||!$private($dump)||filesize($dump)!==$m['backup_bytes']||!hash_equals($m['backup_sha256'],(string)hash_file('sha256',$dump)))
+        throw new RuntimeException('backup_integrity_mismatch');
+      return ['restore_verified'=>true,'verified_at_epoch'=>$m['verified_at_epoch'],'backup_sha256'=>$m['backup_sha256'],'rows_verified'=>$m['rows_verified']];
+    }
+
+    /** Read-only metadata; no full-table counts, BLOB reads or DDL. */
+    public static function inventory(PDO $db): array {
+        $tables=self::rows($db,"SELECT TABLE_NAME table_name,ENGINE engine,COALESCE(TABLE_ROWS,0) estimated_rows,COALESCE(DATA_LENGTH,0) data_bytes,COALESCE(INDEX_LENGTH,0) index_bytes,COALESCE(DATA_FREE,0) reported_free_bytes FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE' ORDER BY COALESCE(DATA_LENGTH,0)+COALESCE(INDEX_LENGTH,0) DESC");
+        $totals=['table_count'=>count($tables),'allocated_bytes'=>0,'data_bytes'=>0,'index_bytes'=>0];
+        foreach($tables as &$t){
+            foreach(['estimated_rows','data_bytes','index_bytes','reported_free_bytes'] as $k)$t[$k]=(int)$t[$k];
+            $t['allocated_bytes']=$t['data_bytes']+$t['index_bytes'];
+            foreach(['allocated_bytes','data_bytes','index_bytes'] as $k)$totals[$k]+=$t[$k];
+            $t['retention_policy']=isset(self::POLICIES[$t['table_name']])?self::POLICIES[$t['table_name']][1]:null;
+        }
+        unset($t);
+        $indexes=self::rows($db,"SELECT TABLE_NAME table_name,INDEX_NAME index_name,NON_UNIQUE non_unique,SEQ_IN_INDEX seq_in_index,COLUMN_NAME column_name,SUB_PART sub_part,INDEX_TYPE index_type,COLLATION collation FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() ORDER BY TABLE_NAME,INDEX_NAME,SEQ_IN_INDEX");
+        $target=array_fill_keys(array_keys(self::POLICIES),true);
+        $indexes=array_values(array_filter($indexes,static fn($i)=>isset($target[$i['table_name']])));
+        return ['ok'=>true,'approximate'=>true,'physical_space_reclaimed'=>null,'totals'=>$totals,'tables'=>$tables,'retention_indexes'=>$indexes];
+    }
     private static function rows(PDO $db,string $sql,array $args=[]): array {
         $s=$db->prepare($sql); $s->execute($args); return $s->fetchAll(PDO::FETCH_ASSOC);
     }
