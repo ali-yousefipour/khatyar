@@ -57,6 +57,9 @@ class Media {
    * خروجی: مسیر نسبی مثل "uploads/reports/2026/06/abc123.jpg" یا null در صورت خطا
    */
   static function saveBase64($b64, $type, $maxW = 1280, $quality = 70) {
+    // Audited multipart consumers preserve the existing compression settings
+    // but bypass the base64 encode/decode round trip entirely.
+    if($b64 instanceof KhatyarUploadedJpeg)return self::saveUploadedFile($b64->file(),$type,$maxW,$quality);
     [$maxW, $quality] = self::configured($maxW, $quality);
     if (!$b64 || !is_string($b64)) return null;
     // جدا کردن هدر data URI
@@ -322,6 +325,38 @@ final class MediaRetention {
     foreach(self::rows($db,"SELECT c.TABLE_NAME,c.COLUMN_NAME,c.DATA_TYPE FROM information_schema.COLUMNS c JOIN information_schema.TABLES t ON t.TABLE_SCHEMA=c.TABLE_SCHEMA AND t.TABLE_NAME=c.TABLE_NAME WHERE c.TABLE_SCHEMA=DATABASE() AND t.TABLE_TYPE='BASE TABLE'") as $r){
       if(preg_match('/^[a-zA-Z0-9_]+$/D',$r['TABLE_NAME'])&&preg_match('/^[a-zA-Z0-9_]+$/D',$r['COLUMN_NAME']))$out[$r['TABLE_NAME']][$r['COLUMN_NAME']]=$r['DATA_TYPE'];
     }
+    return $out;
+  }
+
+  // Explicit maintenance-only, online additive indexes for the two financial
+  // receipt ownership checks. Never create indexes from an ordinary API or
+  // inside a retention transaction. Fail closed if the host cannot add them
+  // online; existing receipt rows and their file references are untouched.
+  public static function ensureReferenceIndexes(PDO $db): array {
+    $out=['ok'=>true,'indexes'=>[],'error_details'=>[]];
+    $stage='reference_index_lock';$locked=false;
+    try{
+      if($db->inTransaction())throw new RuntimeException('maintenance_transaction_active');
+      $locked=(int)(self::rows($db,"SELECT GET_LOCK('khatyar.retention.v2',0) AS acquired")[0]['acquired']??0)===1;
+      if(!$locked)throw new RuntimeException('maintenance_busy');
+      foreach(['company_card_payments','company_request_payments'] as $table){
+        $field='receipt_file_path';$stage='reference_index:'.$table.'.'.$field;
+        $meta=self::rows($db,"SELECT c.DATA_TYPE,c.CHARACTER_MAXIMUM_LENGTH,t.ENGINE FROM information_schema.COLUMNS c JOIN information_schema.TABLES t ON t.TABLE_SCHEMA=c.TABLE_SCHEMA AND t.TABLE_NAME=c.TABLE_NAME WHERE c.TABLE_SCHEMA=DATABASE() AND c.TABLE_NAME=? AND c.COLUMN_NAME=? AND t.TABLE_TYPE='BASE TABLE'",[$table,$field]);
+        if(!$meta){$out['indexes'][$table]='absent';continue;}
+        $col=$meta[0];
+        if(strtolower((string)$col['ENGINE'])!=='innodb'||!in_array($col['DATA_TYPE'],['varchar','char','text','tinytext','mediumtext','longtext'],true))throw new RuntimeException('unsupported_reference_index_schema');
+        $prefix=min(191,(int)$col['CHARACTER_MAXIMUM_LENGTH']);
+        if($prefix<1)throw new RuntimeException('invalid_reference_index_length');
+        $hasIndex=static function() use($db,$table,$field,$prefix){
+          return (bool)self::rows($db,"SELECT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=? AND SEQ_IN_INDEX=1 AND INDEX_TYPE='BTREE' AND (SUB_PART IS NULL OR SUB_PART>=?) LIMIT 1",[$table,$field,$prefix]);
+        };
+        if($hasIndex()){$out['indexes'][$table]='existing';continue;}
+        $db->exec('ALTER TABLE '.self::qi($table).' ADD INDEX idx_kh_retention_receipt_path ('.self::qi($field).'('.$prefix.')), ALGORITHM=INPLACE, LOCK=NONE');
+        if(!$hasIndex())throw new RuntimeException('reference_index_not_verified');
+        $out['indexes'][$table]='created';
+      }
+    }catch(Throwable $e){$out['ok']=false;$out['error_details'][]=self::errorDetail($e,$stage);}
+    finally{if($locked){try{self::rows($db,"SELECT RELEASE_LOCK('khatyar.retention.v2')");}catch(Throwable $ignored){}}}
     return $out;
   }
 

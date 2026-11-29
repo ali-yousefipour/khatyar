@@ -14158,7 +14158,7 @@ function enforce_attachment($section, $name, $dataUrl) {
   // محاسبهٔ حجم تقریبی از data URL (base64)
   $b64 = (string)$dataUrl;
   if (($pos = strpos($b64, 'base64,')) !== false) $b64 = substr($b64, $pos + 7);
-  $bytes = (int)(strlen($b64) * 3 / 4);
+  $bytes = $dataUrl instanceof KhatyarUploadedJpeg ? (int)($dataUrl->file()['size']??0) : (int)(strlen($b64) * 3 / 4);
   $kb = $bytes / 1024;
   if ($maxKb > 0 && $kb > $maxKb) Http::error('حجم فایل پیوست بیش از حد مجاز است (حداکثر '.$maxKb.' کیلوبایت)', 413);
 }
