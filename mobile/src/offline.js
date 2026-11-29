@@ -148,6 +148,17 @@ export async function flush(send,{force=false,paths=null}={}){if(flushPromise)re
       const owner=await readVerifiedUser().catch(()=>null);
       if(!owner?.id || !item.owner_user_id || String(item.owner_user_id)!==String(owner.id))continue;
       if(retryLocks.has(String(item.client_uuid)))continue;
+      // A checkout tied to an offline check-in must never outrun that
+      // check-in's durable server acknowledgement. Failed/paused check-ins
+      // remain in the queue; keep the dependent exit untouched until the
+      // next successful replay, preserving its capture timestamp and UUID.
+      if(item.path==='/my/checkout'&&item.body?.checkin_client_uuid){
+        const outstanding=await pending();
+        if(outstanding.some(other=>other.path==='/my/checkin'&&
+          String(other.owner_user_id)===String(item.owner_user_id)&&
+          String(other.client_uuid)===String(item.body.checkin_client_uuid)))
+          continue;
+      }
       const attempts=Number(item.attempts||0),last=Number(item.last_attempt_at||0);if(!force&&last&&Date.now()-last<Math.min(15*60*1000,Math.max(30*1000,attempts*30*1000)))continue;try{
         await updateItem(item,{delivery_status:'sending'});
         const res=await send(item);
@@ -172,6 +183,13 @@ export async function retryOne(clientUuid,send){
     const owner=await readVerifiedUser().catch(()=>null);
     if(!owner?.id || !item.owner_user_id || String(item.owner_user_id)!==String(owner.id))
       throw new Error('این مورد مربوط به حساب دیگری است یا ورود شما تأیید نشده است.');
+    if(item.path==='/my/checkout'&&item.body?.checkin_client_uuid){
+      const outstanding=await pending();
+      if(outstanding.some(other=>other.path==='/my/checkin'&&
+        String(other.owner_user_id)===String(item.owner_user_id)&&
+        String(other.client_uuid)===String(item.body.checkin_client_uuid)))
+        throw new Error('ابتدا باید رسید ثبت ورود مرتبط با این خروج از سرور دریافت شود.');
+    }
     try{
       await updateItem(item,{delivery_status:'sending'});
       const res=await send(item);
