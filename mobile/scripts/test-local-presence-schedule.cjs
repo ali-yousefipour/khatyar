@@ -48,7 +48,7 @@ function harness(segments){
   assert.equal(first.items.length,6);
   assert.equal(duty.notifications.length,6);
   const second=await duty.ensureLocalRandomSchedule(7,open,3);
-  assert.deepEqual(second.items.map(v=>v.request_id),first.items.map(v=>v.request_id),'same session must retain slots');
+  assert.deepEqual(Array.from(second.items,v=>v.request_id),Array.from(first.items,v=>v.request_id),'same session must retain slots');
   assert.equal(duty.notifications.length,6,'schedule must not duplicate alerts');
   const intervals=first.items.map(v=>v.ts*1000);
   assert.ok(intervals.every(x=>x>=fixedNow&&x<=Date.parse('2026-11-29T11:30:00Z')));
