@@ -22,7 +22,24 @@ function has_radio_permission($u){if(is_super_admin($u))return true;try{$r=Db::o
 function has_radio_listen_permission($u){return has_radio_permission($u);}
 function auth(){ $u=load_user();if(!has_radio_listen_permission($u))e('این سمت مجوز دسترسی به بی‌سیم را ندارد',403);return$u;}
 function require_admin_op($u){if(!has_radio_permission($u))e('این سمت مجوز مدیریت بی‌سیم را ندارد',403);}
-function retention_hours(){try{$r=Db::one("SELECT value FROM app_settings WHERE `key`='radio_archive_retention_hours' LIMIT 1");$v=(int)($r['value']??0);if($v>0)return max(1,min(87600,$v));$r=Db::one("SELECT value FROM app_settings WHERE `key`='radio_archive_retention_days' LIMIT 1");$d=(int)($r['value']??0);if($d>0)return max(1,min(87600,$d*24));}catch(Throwable$e){}return 24;}
+// Request-local only: authorization and retention are never cached across HTTP requests.
+function radio_admin_channel_stats(array $channels): array {
+  $ids=array_values(array_unique(array_map('intval',array_column($channels,'id'))));
+  $rules=[];$online=[];
+  foreach($ids as $id){$rules[$id]=['regions'=>[],'users'=>[],'roles'=>[]];$online[$id]=0;}
+  foreach(array_chunk($ids,500) as $chunk){
+    $marks=implode(',',array_fill(0,count($chunk),'?'));
+    foreach(['regions'=>['radio_channel_regions','region_id'],'users'=>['radio_channel_users','user_id'],'roles'=>['radio_channel_roles','role_id']] as $kind=>$spec){
+      [$table,$column]=$spec;
+      foreach(Db::all("SELECT channel_id,$column AS member_id FROM $table WHERE channel_id IN ($marks)",$chunk) as $row)
+        $rules[(int)$row['channel_id']][$kind][]=(int)$row['member_id'];
+    }
+    foreach(Db::all("SELECT channel_id,COUNT(*) AS n FROM radio_presence WHERE channel_id IN ($marks) AND last_seen_at>=DATE_SUB(NOW(),INTERVAL 90 SECOND) GROUP BY channel_id",$chunk) as $row)
+      $online[(int)$row['channel_id']]=(int)$row['n'];
+  }
+  return [$rules,$online];
+}
+function retention_hours(){static $cached=null;if($cached!==null)return $cached;try{$r=Db::one("SELECT value FROM app_settings WHERE `key`='radio_archive_retention_hours' LIMIT 1");$v=(int)($r['value']??0);if($v>0)return $cached=max(1,min(87600,$v));$r=Db::one("SELECT value FROM app_settings WHERE `key`='radio_archive_retention_days' LIMIT 1");$d=(int)($r['value']??0);if($d>0)return $cached=max(1,min(87600,$d*24));}catch(Throwable$e){}return $cached=24;}
 function retention_days(){return max(1,(int)ceil(retention_hours()/24));}
 function audio_sig($id,$exp,$dl=0){global$CONFIG;return hash_hmac('sha256',((int)$id).'|'.((int)$exp).'|'.((int)$dl),(string)$CONFIG['jwt_secret']);}
 function audio_url($id,$dl=0){$exp=time()+900;$u='/api/radio-admin-api.php?op=monitor-audio&id='.(int)$id.'&exp='.$exp.'&sig='.audio_sig($id,$exp,$dl);if($dl)$u.='&dl=1';return $u;}
@@ -61,7 +78,7 @@ if($op==='save'&&$method==='POST'){
   $pdo=Db::pdo();try{$pdo->beginTransaction();
     if($id){if(!Db::one('SELECT id FROM radio_channels WHERE id=? FOR UPDATE',[$id])){$pdo->rollBack();e('کانال یافت نشد',404);}Db::run('UPDATE radio_channels SET name=?,code=?,description=?,channel_type=?,match_mode=?,max_talk_ms=?,priority=?,is_active=? WHERE id=?',[$name,$code,$description,$type,$mode,$max,$priority,!empty($x['is_active'])?1:0,$id]);}
     else{Db::run('INSERT INTO radio_channels(name,code,description,channel_type,match_mode,max_talk_ms,priority,is_active) VALUES(?,?,?,?,?,?,?,?)',[$name,$code,$description,$type,$mode,$max,$priority,!empty($x['is_active'])?1:0]);$id=(int)$pdo->lastInsertId();}
-    foreach(['regions'=>['radio_channel_regions','region_id'],'users'=>['radio_channel_users','user_id'],'roles'=>['radio_channel_roles','role_id']]as$key=>$spec){[$table,$column]=$spec;Db::run("DELETE FROM $table WHERE channel_id=?",[$id]);foreach($lists[$key]as$memberId)Db::run("INSERT INTO $table(channel_id,$column) VALUES(?,?)",[$id,$memberId]);}
+    foreach(['regions'=>['radio_channel_regions','region_id'],'users'=>['radio_channel_users','user_id'],'roles'=>['radio_channel_roles','role_id']]as$key=>$spec){[$table,$column]=$spec;Db::run("DELETE FROM $table WHERE channel_id=?",[$id]);foreach(array_chunk(array_values($lists[$key]),250) as $chunk){$args=[];foreach($chunk as $memberId){$args[]=$id;$args[]=$memberId;}Db::run("INSERT INTO $table(channel_id,$column) VALUES ".implode(',',array_fill(0,count($chunk),'(?,?)')),$args);}}
     $pdo->commit();j(['ok'=>true,'id'=>$id]);
   }catch(Throwable$ex){if($pdo->inTransaction())$pdo->rollBack();error_log('radio channel save failed: '.$ex->getMessage());e('ذخیره کانال ناموفق بود؛ کد تکراری یا داده نامعتبر را بررسی کنید',500);}
 }
@@ -70,5 +87,5 @@ if($op==='delete'&&$method==='POST'){
   try{Db::run('UPDATE radio_channels SET is_active=0,current_speaker_id=NULL,lock_until=NULL WHERE id=?',[$id]);j(['ok'=>true,'id'=>$id]);}catch(Throwable$ex){error_log('radio channel deactivate failed: '.$ex->getMessage());e('غیرفعال‌سازی کانال ناموفق بود',500);}
 }
 if($op==='access'&&$method==='GET')j(['ok'=>true,'allowed'=>true,'role_id'=>(int)$me['role_id'],'can_manage'=>has_radio_permission($me)]);
-if($op==='bootstrap'&&$method==='GET'){ require_admin_op($me);$chs=Db::all('SELECT id,name,code,description,is_active,channel_type,match_mode,min_talk_ms,max_talk_ms,priority,current_speaker_id,lock_until FROM radio_channels ORDER BY priority DESC,id');foreach($chs as&$c){$c['id']=(int)$c['id'];$c['is_active']=(bool)$c['is_active'];$c['min_talk_ms']=max(1500,(int)($c['min_talk_ms']??1500));$c['max_talk_ms']=max($c['min_talk_ms'],min(120000,(int)($c['max_talk_ms']??25000)));$c['priority']=(int)$c['priority'];$c['rules']=['regions'=>array_map('intval',array_column(Db::all('SELECT region_id FROM radio_channel_regions WHERE channel_id=?',[$c['id']]),'region_id')),'users'=>array_map('intval',array_column(Db::all('SELECT user_id FROM radio_channel_users WHERE channel_id=?',[$c['id']]),'user_id')),'roles'=>array_map('intval',array_column(Db::all('SELECT role_id FROM radio_channel_roles WHERE channel_id=?',[$c['id']]),'role_id'))];$c['online_count']=(int)(Db::one('SELECT COUNT(*) n FROM radio_presence WHERE channel_id=? AND last_seen_at>=DATE_SUB(NOW(),INTERVAL 90 SECOND)',[$c['id']])['n']??0);}unset($c);$roles=Db::all('SELECT id,title name FROM roles ORDER BY title');$users=Db::all("SELECT id,first_name,last_name,username,role_id FROM users WHERE is_active=1 ORDER BY first_name,last_name,id");foreach($roles as&$r){$r['id']=(int)$r['id'];$r['name']=(string)($r['name']??'');}unset($r);foreach($users as&$u){$u['id']=(int)$u['id'];$u['role_id']=(int)($u['role_id']??0);$u['name']=trim((string)($u['first_name']??'').' '.(string)($u['last_name']??''));if($u['name']==='')$u['name']=(string)($u['username']??('کاربر '.$u['id']));unset($u['first_name'],$u['last_name'],$u['username']);}unset($u);j(['ok'=>true,'channels'=>$chs,'regions'=>regions(),'roles'=>$roles,'users'=>$users,'retention_hours'=>retention_hours(),'retention_days'=>retention_days()]);}
+if($op==='bootstrap'&&$method==='GET'){ require_admin_op($me);$chs=Db::all('SELECT id,name,code,description,is_active,channel_type,match_mode,min_talk_ms,max_talk_ms,priority,current_speaker_id,lock_until FROM radio_channels ORDER BY priority DESC,id');[$rules,$online]=radio_admin_channel_stats($chs);foreach($chs as&$c){$c['id']=(int)$c['id'];$c['is_active']=(bool)$c['is_active'];$c['min_talk_ms']=max(1500,(int)($c['min_talk_ms']??1500));$c['max_talk_ms']=max($c['min_talk_ms'],min(120000,(int)($c['max_talk_ms']??25000)));$c['priority']=(int)$c['priority'];$c['rules']=$rules[$c['id']];$c['online_count']=$online[$c['id']];}unset($c);$roles=Db::all('SELECT id,title name FROM roles ORDER BY title');$users=Db::all("SELECT id,first_name,last_name,username,role_id FROM users WHERE is_active=1 ORDER BY first_name,last_name,id");foreach($roles as&$r){$r['id']=(int)$r['id'];$r['name']=(string)($r['name']??'');}unset($r);foreach($users as&$u){$u['id']=(int)$u['id'];$u['role_id']=(int)($u['role_id']??0);$u['name']=trim((string)($u['first_name']??'').' '.(string)($u['last_name']??''));if($u['name']==='')$u['name']=(string)($u['username']??('کاربر '.$u['id']));unset($u['first_name'],$u['last_name'],$u['username']);}unset($u);j(['ok'=>true,'channels'=>$chs,'regions'=>regions(),'roles'=>$roles,'users'=>$users,'retention_hours'=>retention_hours(),'retention_days'=>retention_days()]);}
 e('عملیات بی‌سیم پشتیبانی نمی‌شود',404);
