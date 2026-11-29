@@ -31,5 +31,6 @@ checkPermanent(str_contains($routes,"\$unlimited = \$dtype === 'web'"),'Android 
 checkPermanent(str_contains($router,"\$unlimitedRole = \$dt === 'web'"),'Android API access has no role exemption');
 checkPermanent(str_contains($router,'SELECT device_id,revoked_at FROM user_sessions WHERE user_id=? AND device_type=? AND device_id=? LIMIT 1'),'API checks the registered device');
 checkPermanent(str_contains($mobileApi,'onSessionRevoked')&&str_contains($mobileAuth,'onSessionRevoked'),'Mobile handles only confirmed remote revocation');
-checkPermanent(str_contains($mobileAuth,'setInterval(()=>{validate().catch(()=>{})},120000)'),'Foreground app periodically validates server revocation');
+checkPermanent(str_contains($mobileAuth,'setInterval(()=>{validate().catch(()=>{})},15*60*1000)'),'Foreground app periodically validates server revocation');
+checkPermanent(str_contains($mobileAuth,'Date.now()-latest<15*60*1000')&&str_contains($mobileAuth,"request('/auth/me'"),'Foreground validation uses authenticated API and shares the 15-minute throttle');
 echo "PASS Android permanent renewal: expiration override restricted to signed refresh and bound active device; all access tokens still expire\n";
