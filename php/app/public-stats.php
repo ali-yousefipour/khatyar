@@ -15,6 +15,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
 $stats=['drivers'=>null,'lines'=>null,'vehicles'=>null,'users'=>null,'reports'=>null];
 $cacheDir=dirname(__DIR__).'/.runtime-public-stats';
 if(!is_dir($cacheDir))@mkdir($cacheDir,0700);
+if(is_link($cacheDir)) { echo json_encode($stats,JSON_UNESCAPED_UNICODE);exit; }
 $cacheFile=$cacheDir.'/counts.json';
 $readCache=static function()use($cacheFile,$stats){
   if(!is_file($cacheFile)||is_link($cacheFile)||@filesize($cacheFile)>2048)return null;
@@ -41,6 +42,13 @@ $cached=$readCache();
 if($cached&&time()-$cached['at']<=120&&$cached['at']<=time()){
   flock($lock,LOCK_UN);fclose($lock);
   echo json_encode($cached['counts'],JSON_UNESCAPED_UNICODE);exit;
+}
+// Brief server-side failure cooldown, including clients bypassing HTTP caches.
+$failureFile=$cacheDir.'/refresh-failed';
+if(is_file($failureFile)&&!is_link($failureFile)&&time()-(int)@filemtime($failureFile)<15){
+  flock($lock,LOCK_UN);fclose($lock);
+  header('Cache-Control: public, max-age=15');
+  echo json_encode($cached&&time()-$cached['at']<=86400?$cached['counts']:$stats,JSON_UNESCAPED_UNICODE);exit;
 }
 try {
   require_once __DIR__.'/../lib/Db.php';
@@ -77,6 +85,7 @@ try {
 unset($stmt,$pdo);
 if(class_exists('Db',false))Db::releaseIdle();
 if(count(array_filter($stats,static fn($value)=>$value!==null))>0){
+  if(is_file($failureFile)&&!is_link($failureFile))@unlink($failureFile);
   $tmp=@tempnam($cacheDir,'counts-');
   if(is_string($tmp)){
     @chmod($tmp,0600);
@@ -84,6 +93,7 @@ if(count(array_filter($stats,static fn($value)=>$value!==null))>0){
     if(is_file($tmp))@unlink($tmp);
   }
 }else{
+  if(!is_link($failureFile))@touch($failureFile);
   header('Cache-Control: public, max-age=15');
   if($cached&&time()-$cached['at']<=86400)$stats=$cached['counts'];
 }
