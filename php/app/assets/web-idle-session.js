@@ -27,6 +27,11 @@ function schedule(){
 function sync(){
   const p=claims(token());const next=p?.dt==='web'&&/^[a-f0-9]{32}$/.test(p?.web_idle||'')?p.web_idle:'';
   if(next!==lease){
+    if(lease&&!next&&storage.getItem('kh_web_idle_expired')==='1'){
+      cancel();expired=true;lease='';
+      win.sessionStorage.setItem('kh_idle_message','نشست به علت پنج دقیقه عدم فعالیت منقضی شد؛ دوباره وارد شوید.');
+      win.location.replace(win.location.pathname==='/app.html'||win.location.pathname==='/app'?'/app.html':'/panel.html');return;
+    }
     if(lease)storage.removeItem('kh_idle_at_'+lease);
     cancel();lease=next;expired=false;pending=false;dirty=false;lastSent=0;
     if(lease){last=readLast()||Math.min(Date.now(),Number(p.iat||0)*1000);storage.setItem('kh_idle_at_'+lease,String(last));storage.removeItem('kh_web_idle_expired');schedule();}
