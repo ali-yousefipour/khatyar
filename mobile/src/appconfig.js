@@ -6,7 +6,7 @@ let mem = null;
 export async function getAppConfig(force = false) {
   if (mem && !force) return mem;
   try {
-    const c = await request('/my/app-config');
+    const c = await request('/my/app-config', force?{noStore:true,timeoutMs:10000}:{});
     if (c && typeof c === 'object') { mem = c; setImageConfig(c); AsyncStorage.setItem(KEY, JSON.stringify(c)).catch(() => {}); return c; }
   } catch (e) {}
   try { const s = await AsyncStorage.getItem(KEY); if (s) { mem = JSON.parse(s); setImageConfig(mem); return mem; } } catch (e) {}
