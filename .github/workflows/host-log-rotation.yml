@@ -1,0 +1,91 @@
+name: Khatyar error log rotation
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/host-log-rotation.yml]
+  pull_request:
+    paths: [php/tools/HostErrorLogRetention.php, php/tests/host_error_log_retention_test.php, .github/workflows/host-log-rotation.yml]
+  schedule:
+    - cron: '41 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Rotate PHP error_log and expire private archives older than 30 days
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: khatyar-error-log-rotation
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Validate rotation safeguards
+        run: |
+          php -l php/tools/HostErrorLogRetention.php
+          php php/tests/host_error_log_retention_test.php
+  rotate:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v6
+      - name: Preview and rotate oversized log using verified FTPS
+        shell: bash
+        env:
+          FTP_HOST: 2870352177.cloudylink.com
+          FTP_USER: ${{ secrets.FTP_USERNAME }}
+          FTP_PASS: ${{ secrets.FTP_PASSWORD }}
+          APPLY: ${{ github.event_name == 'push' || github.event_name == 'schedule' || inputs.apply == true }}
+        run: |
+          set -euo pipefail
+          command -v lftp >/dev/null || sudo apt-get install -y -qq lftp
+          cert="$RUNNER_TEMP/rotation-cert.pem"
+          for attempt in 1 2 3; do
+            if timeout 25s openssl s_client -starttls ftp -connect "$FTP_HOST:21" -servername "$FTP_HOST" -showcerts </dev/null 2>/dev/null | openssl x509 -out "$cert" && test "$(openssl x509 -in "$cert" -noout -fingerprint -sha1 | cut -d'=' -f2)" = "89:D1:FA:62:43:86:94:55:EC:ED:41:A3:7C:82:D1:6C:DF:40:07:34"; then break; fi
+            rm -f "$cert"; sleep 2
+          done
+          test -s "$cert"
+          ftp_secure() { lftp --user "$FTP_USER" --password "$FTP_PASS" "ftp://$FTP_HOST:21" -e "set cmd:fail-exit yes; set ftp:ssl-force true; set ftp:ssl-protect-data true; set ssl:ca-file $cert; set ssl:check-hostname no; set ssl:verify-certificate yes; set ftp:prefer-epsv false; set net:timeout 25; set net:max-retries 2; $1; bye"; }
+          DEST=''
+          cleanup() { if [ -n "$DEST" ]; then ftp_secure "rm -f $DEST" >/dev/null 2>&1 || true; fi; }
+          trap cleanup EXIT
+          run_one() {
+            local mode="$1" token name sha expiry response
+            token="$(openssl rand -hex 32)"
+            name="log-rotation-$(openssl rand -hex 16).php"
+            sha="$(printf '%s' "$token" | sha256sum | cut -d' ' -f1)"
+            expiry="$(($(date +%s)+300))"
+            echo "::add-mask::$token"
+            echo "::add-mask::$name"
+            DEST="/khat-yar.ir/assets/$name"
+            cp php/tools/HostErrorLogRetention.php "$RUNNER_TEMP/log-rotation.php"
+            cat >> "$RUNNER_TEMP/log-rotation.php" <<'PHP'
+
+          ini_set('display_errors','0');
+          header('Content-Type: application/json; charset=utf-8');
+          header('Cache-Control: no-store');
+          header('X-Robots-Tag: noindex, nofollow');
+          if(($_SERVER['REQUEST_METHOD']??'')!=='POST'||!hash_equals('__TOKEN_HASH__',hash('sha256',(string)($_SERVER['HTTP_X_KHATYAR_ROTATE']??'')))){http_response_code(404);exit;}
+          if(time()>__EXPIRY__){@unlink(__FILE__);http_response_code(410);exit;}
+          if(!@unlink(__FILE__)){http_response_code(500);echo '{"ok":false,"error":"one_use_removal_failed"}';exit;}
+          echo json_encode(HostErrorLogRetention::run(dirname(__DIR__),dirname(__DIR__,2),'__MODE__'==='apply'),JSON_UNESCAPED_SLASHES);
+          PHP
+            sed -i "s/__TOKEN_HASH__/$sha/g;s/__EXPIRY__/$expiry/g;s/__MODE__/$mode/g" "$RUNNER_TEMP/log-rotation.php"
+            php -l "$RUNNER_TEMP/log-rotation.php"
+            ftp_secure "put $RUNNER_TEMP/log-rotation.php -o $DEST" >/dev/null
+            response="$(curl --fail --silent --show-error --max-time 35 -X POST -H "X-Khatyar-Rotate: $token" "https://khat-yar.ir/assets/$name")"
+            cleanup; DEST=''
+            echo "$mode"
+            printf '%s\n' "$response" | python3 -m json.tool
+            printf '%s\n' "$response" | python3 -c 'import json,sys; assert json.load(sys.stdin).get("ok") is True'
+          }
+          run_one dry
+          if [ "$APPLY" = true ]; then
+            run_one apply
+            run_one dry
+          fi
