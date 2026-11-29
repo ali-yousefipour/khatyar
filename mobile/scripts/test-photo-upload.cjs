@@ -6,7 +6,7 @@ const code=fs.readFileSync(path.join(__dirname,'../src/photoUpload.js'),'utf8')
   .replace(/^import .*;\s*$/gm,'').replace(/^export /gm,'');
 (async()=>{
   const calls=[];
-  const AsyncStorage={getItem:async()=>JSON.stringify({data:{image_compression:{quality:64,max_width:1280}}})};
+  const AsyncStorage={getItem:async()=>JSON.stringify({data:{image_quality:64,image_max_width:1280,image_max_height:1920}})};
   const Image={getSize:(uri,success)=>success(2400,1600)};
   const ImageManipulator={
     SaveFormat:{JPEG:'jpeg'},
