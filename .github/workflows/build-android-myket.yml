@@ -17,6 +17,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
   group: android-myket-${{ github.ref }}
@@ -36,6 +37,8 @@ jobs:
     steps:
       - name: Checkout source
         uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
 
       - name: Resolve release version
         id: version
@@ -462,21 +465,15 @@ jobs:
       # Contents: Read and Write on ali-yousefipour/khatyar-releases.
       - name: Confirm matching backend deployment before APK publication
         if: github.ref == 'refs/heads/main'
+        timeout-minutes: 10
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           EXPECTED_VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          for attempt in 1 2 3 4 5 6; do
-            if curl --fail --silent --show-error --max-time 15 https://khat-yar.ir/api/health -o "$RUNNER_TEMP/backend-health.json" &&
-              node -e 'const x=require(process.argv[1]); if(x.ok!==true||x.db!==true||x.site_version!==process.env.EXPECTED_VERSION)process.exit(1)' "$RUNNER_TEMP/backend-health.json"; then
-              echo "Matching production backend is ready."
-              exit 0
-            fi
-            sleep 10
-          done
-          echo "::error::Matching healthy production backend not verified; APK artifact retained, publication blocked."
-          exit 1
+          node --test .github/scripts/verify-backend-deployment.test.cjs
+          node .github/scripts/verify-backend-deployment.cjs
 
       - name: Publish verified APK to public khatyar-releases
         if: github.ref == 'refs/heads/main'

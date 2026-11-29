@@ -1,0 +1,27 @@
+name: Android publication deployment gate
+on:
+  pull_request:
+    paths:
+      - '.github/scripts/verify-backend-deployment*.cjs'
+      - '.github/workflows/build-android-myket.yml'
+      - '.github/workflows/android-publication-gate.yml'
+      - '.github/workflows/deploy-php.yml'
+  push:
+    branches: [main]
+    paths:
+      - '.github/scripts/verify-backend-deployment*.cjs'
+      - '.github/workflows/build-android-myket.yml'
+      - '.github/workflows/android-publication-gate.yml'
+      - '.github/workflows/deploy-php.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test .github/scripts/verify-backend-deployment.test.cjs
