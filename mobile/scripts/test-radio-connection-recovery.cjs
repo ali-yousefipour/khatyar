@@ -6,6 +6,7 @@ const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 const api = read('mobile/src/api.js');
 const radio = read('mobile/src/radio/RadioContext.js');
 const server = read('php/app/radio-api-v2.php');
+const nativeRadio = read('mobile/plugins/khatyar-radio-native/KhatyarRadioService.java');
 
 assert.match(api, /export function onAccessTokenChanged\(listener\)/);
 assert.match(api, /for\(const listener of tokenListeners\)/);
@@ -21,4 +22,7 @@ const hotPath=server.slice(dispatchStart,server.indexOf("if($op==='channels'"));
 assert.doesNotMatch(hotPath, /\$u=au\(\);radio_schema\(\)/);
 assert.match(server, /radio channel rules unavailable/);
 assert.match(server, /تنظیمات دسترسی کانال بی‌سیم در دسترس نیست/);
+assert.match(radio, /setInterval\(tick,2700\)/, 'foreground radio polling should stay at sustainable 2.7-second cadence');
+assert.match(nativeRadio, /POLL_MS = 2700L/, 'background radio must match foreground cadence');
+assert.match(server, /getenv\('KHATYAR_RADIO_LONG_POLL'\)!=='1'/, 'shared-host long polling must be disabled by default');
 console.log('Radio connection recovery: token updates and lightweight live polling verified.');
