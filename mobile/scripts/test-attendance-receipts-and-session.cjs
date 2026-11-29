@@ -52,7 +52,9 @@ const scoped=new Function('pendingOfflineItems',
     'do not resurrect an already locally closed session');
   assert.match(screen,/snapshot&&Object\.prototype\.hasOwnProperty\.call\(snapshot,'open'\)/,
     'only a confirmed server close can clear a stale local session');
-  assert.match(screen,/if\(attendanceOnline\)\s*throw new Error/,
-    'online check-in may not proceed on an unverifiable open-session state');
+  assert.match(screen,/const transient=status===408\|\|status===429/,
+    'host outages must be recognized independently of network reachability');
+  assert.match(screen,/if\(!transient\|\|await hasPendingAttendanceCheckout\(user\?\.id\)\)/,
+    'unauthorized reads or pending checkouts must not allow an unsafe check-in');
   console.log('PASS attendance reconciliation: user/session isolation, historical checkout, durable presence ACK and server-only closure');
 })().catch(e=>{console.error(e);process.exitCode=1;});
