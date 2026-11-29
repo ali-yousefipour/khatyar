@@ -183,8 +183,7 @@ export async function flush(send,{force=false,paths=null}={}){if(flushPromise)re
         // reconciliation before sending later attendance from this device.
         // Continuing would generate misleading "already open" failures.
         if(isTemporaryDeliveryFailure(e)||
-          (Number(e?.status)===409&&
-           (item.path==='/my/checkout'||item.path==='/my/checkin')))break;
+          (item.path==='/my/checkout'||item.path==='/my/checkin'))break;
         continue;
       }}return synced})();try{return await flushPromise}finally{flushPromise=null}}
 
