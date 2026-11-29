@@ -41,4 +41,9 @@ assert.ok(src.includes('shiftMissing=days.length===0'),'temporary substitute shi
 for(const marker of ['setScheduleFromCache(true)','setScheduleFromCache(false)','زمان آخرین همگام‌سازی این کش مشخص نیست','آخرین دریافت موفق برنامه'])assert.ok(src.includes(marker),'explicit stale/offline calendar metadata: '+marker);
 assert.ok(request.includes('setSub(prev=>'),'selection must be checked after a date change');
 assert.ok(request.includes('available:false,reason:'),'stale substitute selection must be disabled');
+assert.equal(context.shiftDisplayTitle('اداری مقیم سازمان','advanced'),'اداری مقیم سازمان');
+assert.equal(context.shiftDisplayTitle('advanced'),'شیفت پیشرفته');
+assert.equal(context.shiftDisplayTitle('unknown_internal_code'),'شیفت کاری');
+assert.ok(src.includes('shiftDisplayTitle(d.shift_title'),'daily title must prefer configured Persian title');
+assert.ok(src.includes('requestFreshCached(cacheKey'),'authoritative schedule refresh must persist validated cache');
 console.log('PASS shift calendar: approved leave, named substitute, authoritative requester shift and dates');
