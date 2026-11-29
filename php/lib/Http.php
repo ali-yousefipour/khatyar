@@ -111,6 +111,60 @@ class Http {
     self::error('نتیجه عملیات قبلی هنوز تأیید نشده است؛ درخواست باید با سرور تطبیق داده شود.',409);
     return false;
   }
+  // Keep periodic receipts compact without weakening the business ledger.
+  // A UUID must carry a trustworthy, bounded timestamp. Unknown formats,
+  // other methods and all business paths retain the existing reservation.
+  public static function compactTelemetryExpiryAt(string $method,string $path,$body,?int $now=null): ?int {
+    if($method!=='POST'||!is_array($body)||!in_array($path,['/api/locations','/api/activity/telemetry','/api/activity/vpn-status','/api/activity/device-health'],true))return null;
+    if($path==='/api/activity/telemetry'&&!in_array($body['kind']??null,['online','offline','gps_on','gps_off','internet_off','internet_on','heartbeat','session_start','session_end','app_foreground','app_background'],true))return null;
+    $uuid=$body['client_uuid']??null;
+    if(!is_string($uuid)||!preg_match('/^q_([0-9a-z]{7,11})_[0-9a-z]{1,16}$/D',$uuid,$m))return null;
+    $now=$now??time();
+    $ts=(int)floor((float)base_convert($m[1],36,10)/1000);
+    // The telemetry route shares a UUID namespace across kinds, so preserve
+    // heartbeat receipts for 31 days too (a changed kind must not replay).
+    $days=$path==='/api/activity/device-health'?8:31;
+    if($ts<=0||$ts>$now+600||$ts<$now-($days-1)*86400)return null;
+    return $ts+$days*86400;
+  }
+  private static function compactTelemetryEnabled(): bool {
+    $row=Db::one("SELECT value FROM app_settings WHERE ".chr(96)."key".chr(96)."='api_telemetry_receipts_v1_enabled' LIMIT 1");
+    return $row!==null&&json_decode((string)$row['value'],true)===true;
+  }
+  private static function compactReceipt(string $hash): ?array {
+    $row=Db::one("SELECT HEX(fingerprint) fingerprint,status_code,result_json FROM api_telemetry_receipts_v1 WHERE request_hash=UNHEX(?) LIMIT 1",[$hash]);
+    if(!$row)return null;
+    $receipt=['fingerprint'=>strtolower((string)$row['fingerprint'])];
+    if((int)$row['status_code']>=200&&(int)$row['status_code']<300&&$row['result_json']!==null)$receipt['result']=json_decode((string)$row['result_json'],true,512,JSON_THROW_ON_ERROR);
+    return ['status_code'=>$row['status_code'],'response_json'=>json_encode($receipt,JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE)];
+  }
+  // Amortized, indexed expiry work. Nonblocking lock prevents a thundering
+  // herd; never delete fresh receipts or touch the business ledger here.
+  public static function pruneCompactTelemetryReceipts(int $limit=128): int {
+    $limit=max(1,min(512,$limit));
+    $lock='khatyar.telemetry.receipts.gc.v1';
+    if((int)(Db::one("SELECT GET_LOCK(?,0) acquired",[$lock])['acquired']??0)!==1)return 0;
+    try{
+      return Db::exec("DELETE FROM api_telemetry_receipts_v1 WHERE expires_at_epoch < UNIX_TIMESTAMP() ORDER BY expires_at_epoch LIMIT $limit");
+    }finally{Db::one("SELECT RELEASE_LOCK(?) released",[$lock]);}
+  }
+  private static function reserveCompactTelemetry(string $hash,string $fingerprint,int $expiresAt,$body): void {
+    try{
+      Db::run("INSERT INTO api_telemetry_receipts_v1(request_hash,fingerprint,status_code,expires_at_epoch) VALUES(UNHEX(?),UNHEX(?),102,?)",[$hash,$fingerprint,$expiresAt]);
+    }catch(PDOException $e){
+      if((int)($e->errorInfo[1]??0)!==1062)throw $e;
+      $row=self::compactReceipt($hash);
+      if($row)self::respondToReceipt($row,$fingerprint,$hash,false,$body);
+      if(!headers_sent())header('Retry-After: 3');
+      self::error('این عملیات هم‌زمان در حال پردازش است.',409);
+    }
+    self::$clientRequest=[$hash,$fingerprint,'telemetry'];
+    // Approximately one in 32 reservations, capacity four times ingestion.
+    // A failed cleanup cannot turn an accepted reservation into a failed one.
+    if(hexdec(substr($hash,0,2))%32===0){
+      try{self::pruneCompactTelemetryReceipts();}catch(Throwable $e){error_log('telemetry receipt expiry unavailable type='.get_class($e));}
+    }
+  }
   private static function beginClientRequest($body, ?array $actor=null) {
     if (self::$clientRequestReady) return;
     $key = self::clientRequestKey($body,$actor);
@@ -119,6 +173,12 @@ class Http {
     [$uuid,$method,$path,$requestHash,$legacyHash] = $key;
     try {
       $fingerprint=self::payloadFingerprint($body);
+      $compactExpires=self::compactTelemetryExpiryAt($method,$path,$body);
+      $compact=$compactExpires!==null&&self::compactTelemetryEnabled();
+      if($compact){
+        $compactRow=self::compactReceipt($requestHash);
+        if($compactRow)self::respondToReceipt($compactRow,$fingerprint,$requestHash,false,$body);
+      }
       // The existing unique request_hash index is the reservation arbiter.
       $domainSafe=self::domainReplaySafe($path,$body);
       if(in_array($path,['/api/my/checkin','/api/my/checkout'],true)&&function_exists('_attendance_receipts_ready')&&!$domainSafe){
@@ -131,6 +191,7 @@ class Http {
       // responses or silently re-execute a possibly committed mutation.
       $legacy=Db::one("SELECT id FROM api_client_requests_v2 WHERE request_hash=? LIMIT 1",[$legacyHash]);
       if($legacy&&!$domainSafe)self::error('رسید قدیمی فاقد مالک تأییدشده است؛ ابتدا وضعیت عملیات را بررسی کنید.',409);
+      if($compact){self::reserveCompactTelemetry($requestHash,$fingerprint,$compactExpires,$body);return;}
       try {
         Db::run("INSERT INTO api_client_requests_v2(request_hash,client_uuid,method,path,status_code,response_json) VALUES(?,?,?,?,102,?)",
           [$requestHash,$uuid,$method,$path,json_encode(['fingerprint'=>$fingerprint],JSON_THROW_ON_ERROR)]);
@@ -154,6 +215,15 @@ class Http {
     if(!self::$clientRequest||!class_exists('Db'))return;
     [$requestHash,$fingerprint]=self::$clientRequest;
     try {
+      if((self::$clientRequest[2]??null)==='telemetry'){
+        if($code>=200&&$code<300){
+          Db::run("UPDATE api_telemetry_receipts_v1 SET status_code=?,result_json=? WHERE request_hash=UNHEX(?) AND status_code=102",
+            [$code,json_encode($data,JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE),$requestHash]);
+        }else{
+          Db::run("UPDATE api_telemetry_receipts_v1 SET status_code=? WHERE request_hash=UNHEX(?) AND status_code=102",[$code,$requestHash]);
+        }
+        return;
+      }
       if($code>=200&&$code<300){
         Db::run("UPDATE api_client_requests_v2 SET status_code=?,response_json=?,completed_at=NOW() WHERE request_hash=?",
           [$code,json_encode(['fingerprint'=>$fingerprint,'result'=>$data],JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE),$requestHash]);
