@@ -16,7 +16,7 @@ export default function OfflineBanner() {
   useEffect(() => {
     let alive = true, busy = false, syncTimer;
     const tick = async () => {
-      if (!alive || busy || AppState.currentState !== 'active') return;
+      if (!alive || busy || ['background','inactive'].includes(AppState.currentState)) return;
       busy = true;
       try {
         const net = await Network.getNetworkStateAsync().catch(() => null);

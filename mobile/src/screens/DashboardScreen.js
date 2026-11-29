@@ -293,17 +293,18 @@ export default function DashboardScreen({ navigation }) {
   };
 
   useEffect(() => {
-    let active = true, running = false, failures = 0, nextRetryAt = 0, retryTimer, uiTimer;
+    let active = true, running = false, failures = 0, nextRetryAt = 0, manualRetryAt = 0, retryTimer, uiTimer;
     let cached = null;
     setAllowed([]);setPermissionState('loading');
     const retry = async (manual = false) => {
-      if (!active || !user?.id || running || AppState.currentState !== 'active') return;
-      if (Date.now() < nextRetryAt) return;
+      if (!active || !user?.id || running || ['background','inactive'].includes(AppState.currentState)) return;
+      if (Date.now() < (manual ? manualRetryAt : nextRetryAt)) return;
       if (!manual && failures > 0) {
         const net = await Network.getNetworkStateAsync().catch(() => null);
         if (!active || running || !mayAttemptNetwork(net)) return;
       }
       running = true;
+      manualRetryAt=Date.now()+5000;
       clearTimeout(retryTimer);
       if (cached === null) {
         setPermissionState('loading');
@@ -317,6 +318,7 @@ export default function DashboardScreen({ navigation }) {
         if (permissionDenied(error)) { cached=null;setAllowed([]); }
         if (cached === null) setPermissionState('error');
         failures++;
+        manualRetryAt=Math.max(manualRetryAt,Date.now()+Math.max(0,Number(error?.retryAfterMs)||0));
         nextRetryAt = Date.now() + permissionRetryDelay(error, failures);
         retryTimer = setTimeout(() => retry(), Math.min(2147483647, Math.max(0,nextRetryAt-Date.now())));
       } finally { running=false;clearTimeout(uiTimer); }

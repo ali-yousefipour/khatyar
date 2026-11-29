@@ -60,7 +60,7 @@ export async function refreshAppItems(userId) {
     let result;
     try { result = await request('/my/app-items', { noStore: true, forceNetwork: true, queueIfOffline: false, timeoutMs: 15000 }); }
     catch (error) {
-      if ([401,403].includes(Number(error?.status)) && epoch === (epochs.get(key) || 0)) await invalidateAppItems(userId);
+      if ([401,403].includes(Number(error?.status)) && epoch === (epochs.get(key) || 0)) await invalidateAppItems(userId).catch(() => {});
       throw error;
     }
     if (!Array.isArray(result?.items)) throw new Error('فهرست مجوزهای سمت معتبر نیست.');
