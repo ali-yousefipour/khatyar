@@ -170,6 +170,7 @@ export async function uploadFile(path,fields={},fileField='file',fileUri=null,fi
   const timeout=opts.timeoutMs||60000;
   // All image-bearing multipart endpoints upload a compressed JPG file, not
   // a JSON/base64 payload. Preserve the request UUID across auth renewal.
+  const preparedOriginalUri=fileUri;
   const prepared=await prepareJpegUpload(fileUri,mimeType,fileName,opts);
   fileUri=prepared.uri; mimeType=prepared.mime; fileName=prepared.name;
   let receivedHttpResponse=false;
@@ -201,7 +202,11 @@ export async function uploadFile(path,fields={},fileField='file',fileUri=null,fi
     // this upload; neither automatic XHR replay nor offline queuing is safe.
     // Only requests known offline BEFORE the first send enter the queue.
     throw firstError;
-
+  }finally{
+    // Native image-manipulator output is temporary. Preserve the original
+    // queued/source attachment, never leak repeated transcoded JPEGs.
+    if(fileUri&&fileUri!==preparedOriginalUri)
+      FileSystem.deleteAsync(fileUri,{idempotent:true}).catch(()=>{});
   }
 }
 
