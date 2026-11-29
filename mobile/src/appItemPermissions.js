@@ -57,7 +57,12 @@ export async function refreshAppItems(userId) {
   if (pending.has(key)) return pending.get(key);
   const epoch = epochs.get(key) || 0;
   const task = (async () => {
-    const result = await request('/my/app-items', { noStore: true, forceNetwork: true, queueIfOffline: false, timeoutMs: 10000 });
+    let result;
+    try { result = await request('/my/app-items', { noStore: true, forceNetwork: true, queueIfOffline: false, timeoutMs: 15000 }); }
+    catch (error) {
+      if ([401,403].includes(Number(error?.status)) && epoch === (epochs.get(key) || 0)) await invalidateAppItems(userId).catch(() => {});
+      throw error;
+    }
     if (!Array.isArray(result?.items)) throw new Error('فهرست مجوزهای سمت معتبر نیست.');
     const items = [...new Set(result.items.filter(x => typeof x === 'string'))];
     const assertCurrent = () => {

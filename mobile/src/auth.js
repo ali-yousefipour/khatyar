@@ -26,7 +26,7 @@ let activityStartPromise=null;
 async function beginActivityNow(){if(activityStartPromise)return activityStartPromise;activityStartPromise=(async()=>{try{const owner=await readVerifiedUser();if(owner?.id){const boot=await loadMobileBootstrap(owner.id);applyBootstrapConfig(boot.app_config);}}catch{}try{await registerPush()}catch{}try{sendTelemetry('session_start')}catch{}let gpsCheckSeconds=60,vpnCheckSeconds=60,stationCheckSeconds=60;try{const cfg=await getAppConfig();if(cfg){gpsCheckSeconds=cfg.gps_check_seconds||60;vpnCheckSeconds=cfg.vpn_check_seconds||60;stationCheckSeconds=cfg.station_check_seconds||60}}catch{}try{startTelemetry({gpsCheckSeconds,vpnCheckSeconds,stationCheckSeconds,securityExempt:isSecurityExempt()})}catch{}if(!isSecurityExempt())try{startVpnMonitor({intervalSeconds:vpnCheckSeconds,initialDelayMs:60000})}catch{}try{startHealthMonitor({intervalSeconds:1800})}catch{}try{await startTracking()}catch{}try{startNotifyPolling()}catch{}})();try{return await activityStartPromise}finally{activityStartPromise=null}}
 function beginActivity(){return afterUiReady(()=>beginActivityNow(),1200)}
 
-export function AuthProvider({children}){const[user,setUser]=useState(null),[loading,setLoading]=useState(true),[offlineSession,setOfflineSession]=useState(false);useEffect(()=>{(async()=>{try{const token=await loadTokens();if(token){try{const net=await Network.getNetworkStateAsync().catch(()=>null);if(net?.isConnected===false||net?.isInternetReachable===false)throw new Error('اتصال به سرور ممکن نشد.');const me=await request('/auth/me',{noStore:true,timeoutMs:4500});const normalized=normalizeUser(me.user);applySecurityExemption(normalized);setUser(normalized);setOfflineSession(false);await saveVerifiedUser(normalized);beginActivity()}catch(e){// A transient 500, timeout or JSON/proxy error is not proof of a revoked
+export function AuthProvider({children}){const[user,setUser]=useState(null),[loading,setLoading]=useState(true),[offlineSession,setOfflineSession]=useState(false);useEffect(()=>{(async()=>{try{const token=await loadTokens();if(token){try{const net=await Network.getNetworkStateAsync().catch(()=>null);if(net?.isConnected===false)throw new Error('اتصال به سرور ممکن نشد.');const me=await request('/auth/me',{noStore:true,timeoutMs:4500});const normalized=normalizeUser(me.user);applySecurityExemption(normalized);setUser(normalized);setOfflineSession(false);await saveVerifiedUser(normalized);beginActivity()}catch(e){// A transient 500, timeout or JSON/proxy error is not proof of a revoked
 // session. Preserve verified offline identity and refresh credentials.
 const confirmedRevocation=e?.confirmedRevocation===true; // 401/403 alone can be a transient gateway or token error
 const cached=!confirmedRevocation?await readVerifiedUser():null;
@@ -62,7 +62,7 @@ useEffect(()=>{
     latest=Date.now();
     try{
       const net=await Network.getNetworkStateAsync();
-      if(net?.isConnected===false||net?.isInternetReachable===false)return;
+      if(net?.isConnected===false)return;
       const me=await request('/auth/me',{noStore:true,timeoutMs:8000});
       if(!alive)return;
       const fresh=me?.user&&normalizeUser(me.user);

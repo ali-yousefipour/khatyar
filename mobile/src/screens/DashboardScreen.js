@@ -17,6 +17,8 @@ import { todayFaLong } from '../jdate';
 import { useRadio } from '../radio/RadioContext';
 import { getLockConfig, lockAppNow } from '../AppLock';
 import { readAppItems, refreshAppItems } from '../appItemPermissions';
+import * as Network from 'expo-network';
+import { mayAttemptNetwork, permissionRetryDelay, permissionDenied } from '../networkRecovery';
 import KhatyarBrandMark from '../components/KhatyarBrandMark';
 
 function RadioHeaderToggle({ navigation }) {
@@ -123,6 +125,7 @@ export default function DashboardScreen({ navigation }) {
   // A missing role-app-items configuration is not permission to show everything.
   const [allowed, setAllowed] = useState([]);
   const [permissionState, setPermissionState] = useState('loading');
+  const permissionRetryRef = useRef(() => {});
   const [access, setAccess] = useState({ welfare: false, cultural: false, temp: false });
   const [schoolServiceAllowed, setSchoolServiceAllowed] = useState(false);
   const [menuSearch, setMenuSearch] = useState('');
@@ -290,17 +293,49 @@ export default function DashboardScreen({ navigation }) {
   };
 
   useEffect(() => {
-    let active = true;
+    let active = true, running = false, failures = 0, nextRetryAt = 0, manualRetryAt = 0, retryTimer, uiTimer;
+    let cached = null;
     setAllowed([]);setPermissionState('loading');
+    const retry = async (manual = false) => {
+      if (!active || !user?.id || running || ['background','inactive'].includes(AppState.currentState)) return;
+      if (Date.now() < (manual ? manualRetryAt : nextRetryAt)) return;
+      if (!manual && failures > 0) {
+        const net = await Network.getNetworkStateAsync().catch(() => null);
+        if (!active || running || !mayAttemptNetwork(net)) return;
+      }
+      running = true;
+      manualRetryAt=Date.now()+5000;
+      clearTimeout(retryTimer);
+      if (cached === null) {
+        setPermissionState('loading');
+        uiTimer = setTimeout(() => { if (active && cached === null) setPermissionState('error'); }, 25000);
+      }
+      try {
+        const fresh = await refreshAppItems(user?.id);
+        if(active){setAllowed(fresh);setPermissionState('ready');cached=fresh;failures=0;nextRetryAt=0;}
+      } catch (error) {
+        if (!active) return;
+        if (permissionDenied(error)) { cached=null;setAllowed([]); }
+        if (cached === null) setPermissionState('error');
+        failures++;
+        manualRetryAt=Math.max(manualRetryAt,Date.now()+Math.max(0,Number(error?.retryAfterMs)||0));
+        nextRetryAt = Date.now() + permissionRetryDelay(error, failures);
+        retryTimer = setTimeout(() => retry(), Math.min(2147483647, Math.max(0,nextRetryAt-Date.now())));
+      } finally { running=false;clearTimeout(uiTimer); }
+    };
+    permissionRetryRef.current = () => retry(true);
     (async () => {
-      const cached = await readAppItems(user?.id);
+      cached = await readAppItems(user?.id);
       if (!active) return;
       if (cached !== null) { setAllowed(cached);setPermissionState('ready'); }
-      try { const fresh = await refreshAppItems(user?.id); if(active){setAllowed(fresh);setPermissionState('ready');} }
-      catch (_) { if(active && cached === null) setPermissionState('error'); }
+      await retry();
     })();
-    return () => { active = false; };
-  }, [user?.id]);
+    const recover = () => { if (failures > 0) retry(); };
+    const app = AppState.addEventListener('change', state => { if(state==='active')recover(); });
+    let network;try{network=Network.addNetworkStateListener(recover);}catch(_){}
+    const interval = setInterval(recover,30000);
+    return () => { active=false;clearTimeout(retryTimer);clearTimeout(uiTimer);clearInterval(interval);app.remove();network?.remove();permissionRetryRef.current=()=>{}; };
+  }, [user?.id,user?.role_id,user?.level,user?.is_admin,user?.role_title]);
 
   useEffect(() => {
     let alive = true;
@@ -420,7 +455,7 @@ export default function DashboardScreen({ navigation }) {
   const manualSync = async () => {
     if (syncing) return;
     setSyncing(true);
-    try { setSyncDetail('پاک‌سازی کش و آغاز همگام‌سازی…'); const keys = await AsyncStorage.getAllKeys(); const cacheKeys = keys.filter((k) => String(k).startsWith('cache:')); if (cacheKeys.length) await AsyncStorage.multiRemove(cacheKeys); flushQueuedRequests({force:true}).catch(() => {}); load({force:true}); Alert.alert('بروزرسانی آغاز شد', 'دریافت اطلاعات جدید و ارسال موارد ذخیره‌شده در پس‌زمینه انجام می‌شود. وضعیت موارد ارسال‌نشده را در «صف ارسال» بررسی کنید.'); } catch (e) { Alert.alert('خطا', 'آغاز بروزرسانی ناموفق بود.'); } finally { setSyncDetail(''); setSyncing(false); }
+    try { setSyncDetail('پاک‌سازی کش و آغاز همگام‌سازی…'); const keys = await AsyncStorage.getAllKeys(); const cacheKeys = keys.filter((k) => String(k).startsWith('cache:')); if (cacheKeys.length) await AsyncStorage.multiRemove(cacheKeys); flushQueuedRequests({force:true}).catch(() => {}); permissionRetryRef.current(); load({force:true}); Alert.alert('بروزرسانی آغاز شد', 'دریافت اطلاعات جدید و ارسال موارد ذخیره‌شده در پس‌زمینه انجام می‌شود. وضعیت موارد ارسال‌نشده را در «صف ارسال» بررسی کنید.'); } catch (e) { Alert.alert('خطا', 'آغاز بروزرسانی ناموفق بود.'); } finally { setSyncDetail(''); setSyncing(false); }
   };
 
   useLayoutEffect(() => {
@@ -484,7 +519,7 @@ export default function DashboardScreen({ navigation }) {
 <View style={s.toolbarControls}>
   {MENU_TABS.map(([key,label])=><TouchableOpacity key={key} accessibilityRole="tab" accessibilityState={{selected:menuTab===key}} style={[s.menuTab,menuTab===key&&s.menuTabOn]} onPress={()=>setMenuTab(key)}><Text maxFontSizeMultiplier={1.2} numberOfLines={1} style={[s.menuTabTxt,menuTab===key&&s.menuTabTxtOn]}>{label}</Text></TouchableOpacity>)}
   <TouchableOpacity accessibilityRole="button" accessibilityLabel="تنظیم ترتیب نمایش آیتم‌ها" style={s.orderBtn} onPress={()=>{setOrderTab(menuTab);setOrderModal(true);}}><MaterialCommunityIcons name="sort" size={17} color="#fff"/><Text maxFontSizeMultiplier={1.2} numberOfLines={1} style={s.orderBtnTxt}>تنظیم ترتیب</Text></TouchableOpacity>
-</View>{visibleMenu.length ? <View style={s.grid}>{visibleMenu.map((m) => <DashboardTool key={m.r} label={m.t} icon={MENU_ICONS[m.r] || 'view-grid-outline'} width={gridCardWidth} favorite={favoriteRoutes.includes(m.r)} onToggleFavorite={() => toggleFavorite(m.r)} onPress={() => navigation.navigate(destinationFor(m.r))} />)}</View> : <View style={s.emptyMenu}><MaterialCommunityIcons name="view-grid-outline" size={36} color={C.brand} style={{marginBottom:10}} /><Text style={s.emptyMenuTitle}>{permissionState === "loading" ? "در حال دریافت دسترسی‌ها…" : permissionState === "error" ? "دسترسی‌ها دریافت نشد" : allowed.length === 0 ? "هیچ آیتمی برای سمت شما فعال نیست" : menuTab === "favorites" && !menuSearch.trim() ? "هنوز مورد دلخواهی انتخاب نشده است" : "موردی پیدا نشد"}</Text><Text style={s.emptyMenuText}>{permissionState === "error" ? "اتصال اینترنت را بررسی کنید و دوباره تلاش کنید." : permissionState === "loading" ? "آیتم‌ها پس از بررسی مجوز سمت شما نمایش داده می‌شوند." : allowed.length === 0 ? "مدیر سامانه می‌تواند آیتم‌های موردنیاز شما را در بخش «آیتم‌های اپ هر سمت» فعال کند." : "عبارت دیگری جست‌وجو کنید یا فیلتر را روی «همه» بگذارید."}</Text>{permissionState === "error" ? <TouchableOpacity style={s.emptyMenuAction} accessibilityRole="button" onPress={load}><Text style={s.emptyMenuActionText}>تلاش دوباره</Text></TouchableOpacity> : permissionState === "ready" && allowed.length > 0 ? <TouchableOpacity style={s.emptyMenuAction} accessibilityRole="button" onPress={() => { setMenuSearch(""); setMenuTab("all"); }}><Text style={s.emptyMenuActionText}>پاک‌کردن جست‌وجو و فیلتر</Text></TouchableOpacity> : null}</View>}<Modal visible={orderModal} transparent animationType="slide" onRequestClose={() => setOrderModal(false)}><View style={s.orderBg}><View style={s.orderCard}><View style={s.orderHead}><Text style={s.orderTitle}>مرتب‌سازی داشبورد</Text><TouchableOpacity accessibilityRole="button" accessibilityLabel="بستن پنجره مرتب‌سازی" onPress={() => setOrderModal(false)}><Text style={s.orderClose}>✕</Text></TouchableOpacity></View><View style={s.orderTabBar}>{MENU_TABS.map(([key,label])=><TouchableOpacity key={key} accessibilityRole="tab" accessibilityState={{selected:orderTab===key}} style={[s.orderTabChip,orderTab===key&&s.menuTabOn]} onPress={()=>setOrderTab(key)}><Text style={[s.menuTabTxt,orderTab===key&&s.menuTabTxtOn]}>{label}</Text></TouchableOpacity>)}</View><View style={s.orderActions}><TouchableOpacity accessibilityRole="button" style={s.orderAction} onPress={sortMenuOrder}><Text style={s.orderActionTxt}>مرتب‌سازی الفبایی</Text></TouchableOpacity><TouchableOpacity accessibilityRole="button" style={s.orderAction} onPress={resetMenuOrder}><Text style={s.orderActionTxt}>بازگردانی ترتیب پیش‌فرض</Text></TouchableOpacity></View><ScrollView style={s.orderList} contentContainerStyle={s.orderListContent} showsVerticalScrollIndicator={false} scrollEnabled={!dragRoute}>{(menuOrder.length ? menuOrder : MENU.map((m) => m.r)).filter((route) => allowed.includes(route)).filter((route) => { const item=MENU.find(m=>m.r===route); return item && allowed.includes(route) && canShow(item) && (orderTab==='all' || favoriteRoutes.includes(route)); }).map((route, i, arr) => { const m = MENU.find((x) => x.r === route); if (!m) return null; const dragging = dragRoute === route; const responder = dragResponder(route); return <Animated.View key={route} style={[s.orderRow, dragging && s.orderRowDragging, dragging && { borderColor: C.brand }]}><View style={s.orderIndex}><Text style={s.orderIndexTxt}>{faNum(i + 1)}</Text></View><View style={s.orderName}><Text style={s.orderNameTxt} maxFontSizeMultiplier={1.4}>{m.t}</Text></View><TouchableOpacity accessibilityRole="button" accessibilityLabel={favoriteRoutes.includes(route) ? `حذف ${m.t} از موارد دلخواه` : `افزودن ${m.t} به موارد دلخواه`} style={s.orderFavorite} onPress={() => toggleFavorite(route)}><MaterialCommunityIcons name={favoriteRoutes.includes(route) ? 'star' : 'star-outline'} size={22} color={favoriteRoutes.includes(route)?'#d9a225':C.slate}/></TouchableOpacity><View style={[s.dragHandle,orderTab==='favorites'&&{opacity:.35}]} {...(orderTab==='all' ? responder.panHandlers : {})} accessibilityRole="button" accessibilityLabel="جابجایی آیتم"><Text style={s.dragHandleDots}>☷</Text></View><TouchableOpacity style={s.moveBtn} disabled={orderTab==='favorites' || i === 0} onPress={() => moveMenuItem(route, -1)} accessibilityLabel="انتقال به بالا"><Text style={[s.moveTxt, i === 0 && s.moveDisabled]}>▲</Text></TouchableOpacity><TouchableOpacity style={s.moveBtn} disabled={orderTab==='favorites' || i === arr.length - 1} onPress={() => moveMenuItem(route, 1)} accessibilityLabel="انتقال به پایین"><Text style={[s.moveTxt, i === arr.length - 1 && s.moveDisabled]}>▼</Text></TouchableOpacity></Animated.View>; })}</ScrollView><View style={s.orderFooter}><Text style={s.orderFooterHint}>آیتم‌ها را با ستاره به موارد دلخواه اضافه کنید. برای تغییر ترتیب، در تب «همه» دستگیره را بکشید یا از فلش‌ها استفاده کنید.</Text><TouchableOpacity accessibilityRole="button" accessibilityLabel="ذخیره ترتیب و بستن پنجره" style={s.orderDone} onPress={async () => { await persistMenuOrder(menuOrderRef.current); setOrderModal(false); }}><MaterialCommunityIcons name="check-circle-outline" color="#fff" size={21}/><Text style={s.orderDoneTxt}>تأیید و ذخیره ترتیب</Text></TouchableOpacity></View></View></View></Modal><Modal visible={!!pop} transparent animationType="fade" onRequestClose={() => setPop(null)}><TouchableOpacity style={s.popBg} activeOpacity={1} onPress={() => setPop(null)}><View style={s.popCard}><TouchableOpacity style={s.popBtn} onPress={() => setPop(null)}><Text style={s.popBtnTxt}>بستن</Text></TouchableOpacity></View></TouchableOpacity></Modal></View></ScrollView>;
+</View>{visibleMenu.length ? <View style={s.grid}>{visibleMenu.map((m) => <DashboardTool key={m.r} label={m.t} icon={MENU_ICONS[m.r] || 'view-grid-outline'} width={gridCardWidth} favorite={favoriteRoutes.includes(m.r)} onToggleFavorite={() => toggleFavorite(m.r)} onPress={() => navigation.navigate(destinationFor(m.r))} />)}</View> : <View style={s.emptyMenu}><MaterialCommunityIcons name="view-grid-outline" size={36} color={C.brand} style={{marginBottom:10}} /><Text style={s.emptyMenuTitle}>{permissionState === "loading" ? "در حال دریافت دسترسی‌ها…" : permissionState === "error" ? "دسترسی‌ها دریافت نشد" : allowed.length === 0 ? "هیچ آیتمی برای سمت شما فعال نیست" : menuTab === "favorites" && !menuSearch.trim() ? "هنوز مورد دلخواهی انتخاب نشده است" : "موردی پیدا نشد"}</Text><Text style={s.emptyMenuText}>{permissionState === "error" ? "دریافت مجوز از سرور ناموفق بود. پس از برقراری ارتباط، برنامه دوباره تلاش می‌کند." : permissionState === "loading" ? "آیتم‌ها پس از بررسی مجوز سمت شما نمایش داده می‌شوند." : allowed.length === 0 ? "مدیر سامانه می‌تواند آیتم‌های موردنیاز شما را در بخش «آیتم‌های اپ هر سمت» فعال کند." : "عبارت دیگری جست‌وجو کنید یا فیلتر را روی «همه» بگذارید."}</Text>{permissionState === "error" ? <TouchableOpacity style={s.emptyMenuAction} accessibilityRole="button" onPress={() => permissionRetryRef.current()}><Text style={s.emptyMenuActionText}>تلاش دوباره</Text></TouchableOpacity> : permissionState === "ready" && allowed.length > 0 ? <TouchableOpacity style={s.emptyMenuAction} accessibilityRole="button" onPress={() => { setMenuSearch(""); setMenuTab("all"); }}><Text style={s.emptyMenuActionText}>پاک‌کردن جست‌وجو و فیلتر</Text></TouchableOpacity> : null}</View>}<Modal visible={orderModal} transparent animationType="slide" onRequestClose={() => setOrderModal(false)}><View style={s.orderBg}><View style={s.orderCard}><View style={s.orderHead}><Text style={s.orderTitle}>مرتب‌سازی داشبورد</Text><TouchableOpacity accessibilityRole="button" accessibilityLabel="بستن پنجره مرتب‌سازی" onPress={() => setOrderModal(false)}><Text style={s.orderClose}>✕</Text></TouchableOpacity></View><View style={s.orderTabBar}>{MENU_TABS.map(([key,label])=><TouchableOpacity key={key} accessibilityRole="tab" accessibilityState={{selected:orderTab===key}} style={[s.orderTabChip,orderTab===key&&s.menuTabOn]} onPress={()=>setOrderTab(key)}><Text style={[s.menuTabTxt,orderTab===key&&s.menuTabTxtOn]}>{label}</Text></TouchableOpacity>)}</View><View style={s.orderActions}><TouchableOpacity accessibilityRole="button" style={s.orderAction} onPress={sortMenuOrder}><Text style={s.orderActionTxt}>مرتب‌سازی الفبایی</Text></TouchableOpacity><TouchableOpacity accessibilityRole="button" style={s.orderAction} onPress={resetMenuOrder}><Text style={s.orderActionTxt}>بازگردانی ترتیب پیش‌فرض</Text></TouchableOpacity></View><ScrollView style={s.orderList} contentContainerStyle={s.orderListContent} showsVerticalScrollIndicator={false} scrollEnabled={!dragRoute}>{(menuOrder.length ? menuOrder : MENU.map((m) => m.r)).filter((route) => allowed.includes(route)).filter((route) => { const item=MENU.find(m=>m.r===route); return item && allowed.includes(route) && canShow(item) && (orderTab==='all' || favoriteRoutes.includes(route)); }).map((route, i, arr) => { const m = MENU.find((x) => x.r === route); if (!m) return null; const dragging = dragRoute === route; const responder = dragResponder(route); return <Animated.View key={route} style={[s.orderRow, dragging && s.orderRowDragging, dragging && { borderColor: C.brand }]}><View style={s.orderIndex}><Text style={s.orderIndexTxt}>{faNum(i + 1)}</Text></View><View style={s.orderName}><Text style={s.orderNameTxt} maxFontSizeMultiplier={1.4}>{m.t}</Text></View><TouchableOpacity accessibilityRole="button" accessibilityLabel={favoriteRoutes.includes(route) ? `حذف ${m.t} از موارد دلخواه` : `افزودن ${m.t} به موارد دلخواه`} style={s.orderFavorite} onPress={() => toggleFavorite(route)}><MaterialCommunityIcons name={favoriteRoutes.includes(route) ? 'star' : 'star-outline'} size={22} color={favoriteRoutes.includes(route)?'#d9a225':C.slate}/></TouchableOpacity><View style={[s.dragHandle,orderTab==='favorites'&&{opacity:.35}]} {...(orderTab==='all' ? responder.panHandlers : {})} accessibilityRole="button" accessibilityLabel="جابجایی آیتم"><Text style={s.dragHandleDots}>☷</Text></View><TouchableOpacity style={s.moveBtn} disabled={orderTab==='favorites' || i === 0} onPress={() => moveMenuItem(route, -1)} accessibilityLabel="انتقال به بالا"><Text style={[s.moveTxt, i === 0 && s.moveDisabled]}>▲</Text></TouchableOpacity><TouchableOpacity style={s.moveBtn} disabled={orderTab==='favorites' || i === arr.length - 1} onPress={() => moveMenuItem(route, 1)} accessibilityLabel="انتقال به پایین"><Text style={[s.moveTxt, i === arr.length - 1 && s.moveDisabled]}>▼</Text></TouchableOpacity></Animated.View>; })}</ScrollView><View style={s.orderFooter}><Text style={s.orderFooterHint}>آیتم‌ها را با ستاره به موارد دلخواه اضافه کنید. برای تغییر ترتیب، در تب «همه» دستگیره را بکشید یا از فلش‌ها استفاده کنید.</Text><TouchableOpacity accessibilityRole="button" accessibilityLabel="ذخیره ترتیب و بستن پنجره" style={s.orderDone} onPress={async () => { await persistMenuOrder(menuOrderRef.current); setOrderModal(false); }}><MaterialCommunityIcons name="check-circle-outline" color="#fff" size={21}/><Text style={s.orderDoneTxt}>تأیید و ذخیره ترتیب</Text></TouchableOpacity></View></View></View></Modal><Modal visible={!!pop} transparent animationType="fade" onRequestClose={() => setPop(null)}><TouchableOpacity style={s.popBg} activeOpacity={1} onPress={() => setPop(null)}><View style={s.popCard}><TouchableOpacity style={s.popBtn} onPress={() => setPop(null)}><Text style={s.popBtnTxt}>بستن</Text></TouchableOpacity></View></TouchableOpacity></Modal></View></ScrollView>;
 }
 
 const s = StyleSheet.create({

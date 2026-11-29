@@ -145,7 +145,7 @@ function RestrictedScreen({routeName,Component,...props}){
     if(!user?.id||routeName==='Dashboard')return undefined;
     let active=true;
     setAccess(null);setAuthorizedScope('');setPending(true);setFailure(false);
-    (async()=>{const cached=await readAppItems(user.id);if(!active)return;if(cached!==null){setAccess(cached);setAuthorizedScope(scopeKey);setPending(false);}try{const fresh=await refreshAppItems(user.id);if(active){setAccess(fresh);setAuthorizedScope(scopeKey);setPending(false);setFailure(false);}}catch(_){if(active&&cached===null){setAccess([]);setAuthorizedScope(scopeKey);setFailure(true);setPending(false);}}})();
+    (async()=>{const cached=await readAppItems(user.id);if(!active)return;if(cached!==null){setAccess(cached);setAuthorizedScope(scopeKey);setPending(false);}try{const fresh=await refreshAppItems(user.id);if(active){setAccess(fresh);setAuthorizedScope(scopeKey);setPending(false);setFailure(false);}}catch(error){if(active&&(cached===null||[401,403].includes(Number(error?.status)))){setAccess([]);setAuthorizedScope(scopeKey);setFailure(true);setPending(false);}}})();
     return()=>{active=false};
   },[scopeKey,attempt]);
   if(routeName==='Dashboard')return <Component {...props}/>;
