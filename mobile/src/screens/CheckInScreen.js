@@ -1556,11 +1556,11 @@ function CheckInShiftTab(){
     const seq=++requestSeq.current,cacheKey='/my/shift-schedule?scope=current-month';
     const month=shiftCurrentJalaliMonthDates()[0].slice(0,7);
     const validSchedule=value=>Array.isArray(value?.days)&&value.days.length>0&&value.days.every(d=>shiftCoverageJdate(d.date)?.slice(0,7)===month);
-    const validCoverage=value=>value?.days&&typeof value.days==='object'&&!Array.isArray(value.days);
+    const validCoverage=value=>value?.days&&typeof value.days==='object'&&(!Array.isArray(value.days)||value.days.length===0);
     const maxAgeMs=7*24*60*60*1000,refreshMs=60*1000;
     const current=()=>seq===requestSeq.current;
     const isDenied=e=>[401,403].includes(Number(e?.status));
-    setBusy(true);setErr('');setCoverageError('');setCoverageFromCache(false);
+    setBusy(true);setErr('');setCoverageError('');setCoverageFromCache(false);setCoverage({});
     let schedule=null;
     try{
       const saved=await cachedSnapshot(cacheKey,{maxAgeMs});
@@ -1590,7 +1590,7 @@ function CheckInShiftTab(){
       const savedCoverage=await cachedSnapshot(coverageKey,{maxAgeMs});
       if(!current())return;
       if(savedCoverage&&validCoverage(savedCoverage.data)){setCoverage(savedCoverage.data.days);setCoverageFromCache(true);}
-      else setCoverage({});
+      else {setCoverage({});if(offline)setCoverageError('اطلاعات ذخیره‌شده مرخصی و جایگزینی در دسترس نیست.');}
       if(!offline&&(force||!savedCoverage||!validCoverage(savedCoverage.data)||Date.now()-savedCoverage.t>=refreshMs)){
         try{
           const snapshot=await requestFreshCached(coverageKey,{queueIfOffline:false,timeoutMs:10000,validate:validCoverage});
@@ -1640,7 +1640,7 @@ function CheckInShiftTab(){
     {shiftMissing?<View style={[s.perfCardWide,{marginTop:12,alignItems:'center'}]}><Text style={s.perfTitleEmpty}>برنامه شیفت نمایش داده نمی‌شود</Text><Text style={s.perfHint}>{data?.message||err||'برای این کاربر شیفت فعالی پیدا نشد.'}</Text></View>:days.map((d,index)=>{
       const coverageDay=coverage[shiftCoverageJdate(d.date)]||{};
       const hasConfirmedCoverage=!!coverageDay.cover?.length;
-      const ownIntervals=shiftIntervals(hasConfirmedCoverage?{segments:d.primary_segments||[]}:d).map(interval=>({...interval,label:hasConfirmedCoverage?(d.primary_shift_title||'شیفت اصلی'):'ساعت تردد'}));
+      const ownIntervals=shiftIntervals(hasConfirmedCoverage?{segments:d.primary_segments||[]}:d).map(interval=>({...interval,label:hasConfirmedCoverage?shiftDisplayTitle(d.primary_shift_title,'شیفت اصلی'):'ساعت تردد'}));
       const leaveCaption=shiftCoverageCaption(coverageDay);
       const fullDayLeave=!!coverageDay.leave?.some(v=>v.unit!=='hourly');
       const coverNames=[...new Set((coverageDay.cover||[]).map(v=>v.absent_name).filter(Boolean))];
