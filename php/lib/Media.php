@@ -328,8 +328,8 @@ final class MediaRetention {
     return $out;
   }
 
-  // Explicit maintenance-only, online additive indexes for the two financial
-  // receipt ownership checks. Never create indexes from an ordinary API or
+  // Explicit maintenance-only, online additive indexes for the known slow
+  // receipt and school inspection ownership checks. Never create indexes from an ordinary API or
   // inside a retention transaction. Fail closed if the host cannot add them
   // online; existing receipt rows and their file references are untouched.
   public static function ensureReferenceIndexes(PDO $db): array {
@@ -339,8 +339,8 @@ final class MediaRetention {
       if($db->inTransaction())throw new RuntimeException('maintenance_transaction_active');
       $locked=(int)(self::rows($db,"SELECT GET_LOCK('khatyar.retention.v2',0) AS acquired")[0]['acquired']??0)===1;
       if(!$locked)throw new RuntimeException('maintenance_busy');
-      foreach(['company_card_payments','company_request_payments'] as $table){
-        $field='receipt_file_path';$stage='reference_index:'.$table.'.'.$field;
+      foreach(['company_card_payments'=>'receipt_file_path','company_request_payments'=>'receipt_file_path','school_service_inspection_photos'=>'file_path'] as $table=>$field){
+        $stage='reference_index:'.$table.'.'.$field;
         $meta=self::rows($db,"SELECT c.DATA_TYPE,c.CHARACTER_MAXIMUM_LENGTH,t.ENGINE FROM information_schema.COLUMNS c JOIN information_schema.TABLES t ON t.TABLE_SCHEMA=c.TABLE_SCHEMA AND t.TABLE_NAME=c.TABLE_NAME WHERE c.TABLE_SCHEMA=DATABASE() AND c.TABLE_NAME=? AND c.COLUMN_NAME=? AND t.TABLE_TYPE='BASE TABLE'",[$table,$field]);
         if(!$meta){$out['indexes'][$table]='absent';continue;}
         $col=$meta[0];
@@ -351,7 +351,8 @@ final class MediaRetention {
           return (bool)self::rows($db,"SELECT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=? AND SEQ_IN_INDEX=1 AND INDEX_TYPE='BTREE' AND (SUB_PART IS NULL OR SUB_PART>=?) LIMIT 1",[$table,$field,$prefix]);
         };
         if($hasIndex()){$out['indexes'][$table]='existing';continue;}
-        $db->exec('ALTER TABLE '.self::qi($table).' ADD INDEX idx_kh_retention_receipt_path ('.self::qi($field).'('.$prefix.')), ALGORITHM=INPLACE, LOCK=NONE');
+        $index=$field==='receipt_file_path'?'idx_kh_retention_receipt_path':'idx_kh_retention_file_path';
+        $db->exec('ALTER TABLE '.self::qi($table).' ADD INDEX '.self::qi($index).' ('.self::qi($field).'('.$prefix.')), ALGORITHM=INPLACE, LOCK=NONE');
         if(!$hasIndex())throw new RuntimeException('reference_index_not_verified');
         $out['indexes'][$table]='created';
       }
@@ -360,42 +361,66 @@ final class MediaRetention {
     return $out;
   }
 
-  // One read per table for the bounded candidate set. No file content or base64 is fetched.
-  // Exact paths in any conventional path/URL column protect a shared file.
-  private static function referenced(PDO $db,array $schema,array $paths,float $deadline,string &$stage): array {
-    $refs=[];$lookup=[];
+  // Batch independent ownership probes into UNION ALL statements. Every
+  // conventional path/URL column still participates, including tables not
+  // covered by the explicit retention policy. Binary output avoids mixing
+  // collations across tables. The predicates remain indexable; no function
+  // is applied to a WHERE column. Never authorize unlink from a partial scan.
+  private static function referenced(PDO $db,array $schema,array $paths,float $deadline,string &$stage,array &$metrics): array {
+    $refs=[];$lookup=[];$fields=[];
     foreach($paths as $p){$lookup[$p]=true;$lookup['/'.$p]=true;}
     if(!$lookup)return [];
     foreach($schema as $table=>$cols){
       if(in_array($table,[self::QUEUE,'media_retention_cursor'],true))continue;
-      if(microtime(true)>$deadline)throw new RuntimeException('reference_scan_budget');
-      $fields=[];
-      foreach($cols as $c=>$type)if(in_array($type,['varchar','char','text','mediumtext','longtext','tinytext'],true)&&preg_match('/(?:^path$|_path$|^file_url$|^image_url$|^photo_url$|^attachment_url$)/iD',$c))$fields[]=$c;
-      if(!$fields)continue;
-      // Separate predicates can use existing indexes; never return unrelated large columns.
-      foreach($fields as $field){
-        // Http::clientRequestKey stores the parsed HTTP request URI path here,
-        // not a filesystem ownership reference. It is a large receipt ledger.
-        // Keep scanning any actual file/attachment columns, even in this table.
+      foreach($cols as $field=>$type){
+        if(!in_array($type,['varchar','char','text','mediumtext','longtext','tinytext'],true)||!preg_match('/(?:^path$|_path$|^file_url$|^image_url$|^photo_url$|^attachment_url$)/iD',$field))continue;
+        // Only this specifically audited column is an HTTP URI ledger.
         if($table==='api_client_requests_v2'&&$field==='path')continue;
-        $stage='reference:'.$table.'.'.$field;
-        if(microtime(true)>$deadline)throw new RuntimeException('reference_scan_budget');
-        $col=self::qi($field);
-        foreach(array_chunk(array_keys($lookup),250) as $chunk){
-          $in=implode(',',array_fill(0,count($chunk),'?'));
-          foreach(self::rows($db,'SELECT DISTINCT '.$col.' AS media_ref FROM '.self::qi($table).' WHERE '.$col." IN ($in)",$chunk) as $r){
-            $v=$r['media_ref']??null;
-            if(is_string($v)&&isset($lookup[$v]))$refs[ltrim($v,'/')]=true;
-          }
-        }
+        $fields[]=[$table,$field];
       }
     }
+    $metrics['fields_total']=count($fields);
+    $keys=array_keys($lookup);
+    $scan=function(array $group,array $chunk)use(&$scan,$db,$deadline,&$stage,&$metrics,&$refs,$lookup):void{
+      $stage='reference_batch:'.implode(',',array_map(fn($f)=>implode('.',$f),$group));
+      if(microtime(true)>$deadline)throw new RuntimeException('reference_scan_budget');
+      $in=implode(',',array_fill(0,count($chunk),'?'));
+      $queries=[];$args=[];
+      foreach($group as [$table,$field]){
+        $col=self::qi($field);
+        $queries[]='SELECT DISTINCT CAST('.$col.' AS BINARY) AS media_ref FROM '.self::qi($table).' WHERE '.$col." IN ($in)";
+        array_push($args,...$chunk);
+      }
+      try{
+        $metrics['queries']++;
+        $found=self::rows($db,implode(' UNION ALL ',$queries),$args);
+      }catch(PDOException $e){
+        // Split a timed-out read once per subdivision only while there is
+        // time. Never ignore a single-column failure or proceed to unlink.
+        if(count($group)>1&&in_array((int)($e->errorInfo[1]??0),[3024,1969,1205],true)&&microtime(true)<$deadline-2){
+          $half=intdiv(count($group),2);
+          $scan(array_slice($group,0,$half),$chunk);
+          $scan(array_slice($group,$half),$chunk);
+          return;
+        }
+        throw $e;
+      }
+      foreach($found as $r){
+        $v=$r['media_ref']??null;
+        if(is_string($v)&&isset($lookup[$v]))$refs[ltrim($v,'/')]=true;
+      }
+      $metrics['field_probes_completed']+=count($group);
+    };
+    foreach(array_chunk($keys,250) as $chunk){
+      foreach(array_chunk($fields,8) as $group)$scan($group,$chunk);
+    }
+    $metrics['complete']=true;
     return $refs;
   }
 
   public static function run(PDO $db,string $root,bool $dryRun=false,int $limit=100,?string $only=null,bool $stageOnly=false): array {
     $limit=max(1,min(250,$limit));$deadline=microtime(true)+16;
-    $out=['ok'=>false,'dry_run'=>$dryRun,'deleted_files'=>0,'deleted_bytes'=>0,'cleared_rows'=>0,'errors'=>[],'error_details'=>[],'sections'=>[],'pending_queue'=>null,'deferred_shared'=>0,'deferred_files'=>0,'bounded'=>true];
+    $out=['ok'=>false,'dry_run'=>$dryRun,'deleted_files'=>0,'deleted_bytes'=>0,'cleared_rows'=>0,'cleared_legacy_payload_bytes'=>0,'errors'=>[],'error_details'=>[],'sections'=>[],'pending_queue'=>null,'due_queue'=>null,'deferred_shared'=>0,'deferred_files'=>0,'reference_scan'=>['fields_total'=>0,'field_probes_completed'=>0,'queries'=>0,'complete'=>false],'bounded'=>true];
     $lock=false;$stage='root';
     try{
       if(realpath($root)===false||!is_dir($root))throw new RuntimeException('media_root_missing');
@@ -433,7 +458,7 @@ final class MediaRetention {
       foreach($cfg as $table=>[$days,$date,$paths,$data,$mode]){
         if($only!==null&&$only!==$table)continue;
         $stage='select:'.$table;
-        $section=['days'=>$days,'candidates'=>0,'rows'=>0,'files'=>0,'candidate_bytes'=>0,'deferred'=>0,'scanned_ids'=>0];
+        $section=['days'=>$days,'candidates'=>0,'rows'=>0,'files'=>0,'candidate_bytes'=>0,'candidate_legacy_payload_bytes'=>0,'cleared_legacy_payload_bytes'=>0,'deferred'=>0,'scanned_ids'=>0];
         $out['sections'][$table]=$section;
         if($days<=0){$out['sections'][$table]['disabled']=true;continue;}
         if(microtime(true)>$deadline-4){$out['sections'][$table]['time_budget']=true;continue;}
@@ -446,9 +471,14 @@ final class MediaRetention {
         if(!$paths&&!$data){$out['sections'][$table]['no_media_columns']=true;continue;}
         $terms=[];foreach(array_merge($paths,$data) as $c){$q=self::qi($c);$terms[]="(f.$q IS NOT NULL AND f.$q<>''".($mode==='tombstone'&&$c==='photo_path'?" AND f.$q<>'expired:retention'":'').")";}
         $fields=['f.id'];foreach($paths as $p)$fields[]='f.'.self::qi($p);
+        // Measure bytes of legacy payloads cleared by retention without
+        // selecting the base64 or other private content into PHP memory.
+        $lengths=array_map(fn($c)=>'COALESCE(OCTET_LENGTH(f.'.self::qi($c).'),0)',$data);
+        $fields[]=($lengths?implode('+',$lengths):'0').' AS legacy_payload_bytes';
         $from=self::qi($table).' f'.($company?' JOIN company_requests r ON r.id=f.request_id':'');
         $dateExpr=$company?'r.created_at':'f.'.self::qi($date);
-        $cursor=$dryRun?0:(int)(self::rows($db,"SELECT last_id FROM media_retention_cursor WHERE section_name=?",[$table])[0]['last_id']??0);
+        $cursor=($dryRun&&!isset($schema['media_retention_cursor']))?0:(int)(self::rows($db,"SELECT last_id FROM media_retention_cursor WHERE section_name=?",[$table])[0]['last_id']??0);
+        $section['start_cursor']=$cursor;
         // LIMIT on a filtered query does not bound the number of rows examined.
         // First obtain a small primary-key window, then evaluate eligibility
         // only inside that window. The cursor advances even on empty matches.
@@ -472,6 +502,8 @@ final class MediaRetention {
               $found[$path]=$info;
             }
             if(!$valid){$section['deferred']++;continue;}
+            $legacyBytes=(int)($r['legacy_payload_bytes']??0);
+            $section['candidate_legacy_payload_bytes']+=$legacyBytes;
             foreach($found as $path=>$info){
               if($info['state']==='file'){$section['files']++;$section['candidate_bytes']+=$info['bytes'];}
               if(!$dryRun)self::exec($db,"INSERT IGNORE INTO media_retention_delete_queue(path_hash,relative_path,expected_mtime,expected_bytes) VALUES(?,?,?,?)",[hash('sha256',$path),$path,$info['mtime']??null,$info['bytes']??null]);
@@ -483,6 +515,7 @@ final class MediaRetention {
               $changed=self::exec($db,'UPDATE '.self::qi($table).' SET '.implode(',',$sets).' WHERE id=?',[$r['id']]);
             }
             $section['rows']+=$changed;
+            if($changed===1)$section['cleared_legacy_payload_bytes']+=$legacyBytes;
           }
           if(!$dryRun){
             $stage='commit:'.$table;
@@ -492,9 +525,9 @@ final class MediaRetention {
             $next=!$ids?0:(!empty($section['time_budget'])||count($rows)>=$limit?$last:$upper);
             self::exec($db,"INSERT INTO media_retention_cursor(section_name,last_id) VALUES(?,?) ON DUPLICATE KEY UPDATE last_id=VALUES(last_id)",[$table,$next]);
             $section['next_cursor']=$next;
-            $db->commit();$out['cleared_rows']+=$section['rows'];
+            $db->commit();$out['cleared_rows']+=$section['rows'];$out['cleared_legacy_payload_bytes']+=$section['cleared_legacy_payload_bytes'];
           }
-        }catch(Throwable $e){if(!$dryRun&&$db->inTransaction())$db->rollBack();$section['rows']=0;$out['errors'][]=$table.':'.get_class($e);$out['error_details'][]=self::errorDetail($e,$stage);}
+        }catch(Throwable $e){if(!$dryRun&&$db->inTransaction())$db->rollBack();$section['rows']=0;$section['cleared_legacy_payload_bytes']=0;$out['errors'][]=$table.':'.get_class($e);$out['error_details'][]=self::errorDetail($e,$stage);}
         $out['sections'][$table]=$section;
       }
       if(!$dryRun&&!$stageOnly&&microtime(true)<$deadline-2){
@@ -502,7 +535,7 @@ final class MediaRetention {
         $queue=self::rows($db,"SELECT path_hash,relative_path,expected_mtime,expected_bytes FROM media_retention_delete_queue WHERE next_attempt_at<=NOW() ORDER BY next_attempt_at,path_hash LIMIT ".min(250,$limit*2));
         // A timed-out ownership check must never authorize deletion.
         // Report the exact stage/driver code and leave the committed queue intact.
-        $refs=self::referenced($db,$schema,array_column($queue,'relative_path'),$deadline-1,$stage);
+        $refs=self::referenced($db,$schema,array_column($queue,'relative_path'),$deadline-1,$stage,$out['reference_scan']);
         $stage='queue_unlink';
         foreach($queue as $row){
           if(microtime(true)>$deadline)break;
@@ -520,7 +553,10 @@ final class MediaRetention {
         }
       }
       $stage='queue_count';
-      if(!$dryRun)$out['pending_queue']=(int)(self::rows($db,"SELECT COUNT(*) n FROM media_retention_delete_queue")[0]['n']??0);
+      if(!$dryRun){
+        $counts=self::rows($db,"SELECT COUNT(*) n,COALESCE(SUM(next_attempt_at<=NOW()),0) due FROM media_retention_delete_queue")[0];
+        $out['pending_queue']=(int)$counts['n'];$out['due_queue']=(int)$counts['due'];
+      }
       $out['ok']=!$out['errors'];
     }catch(Throwable $e){if($db->inTransaction())$db->rollBack();$out['errors'][]=in_array($e->getMessage(),['media_root_missing','reference_scan_budget','invalid_identifier'],true)?$e->getMessage():get_class($e);$out['error_details'][]=self::errorDetail($e,$stage);}
     finally{if($lock){try{self::rows($db,"SELECT RELEASE_LOCK('khatyar.retention.v2')");}catch(Throwable $ignored){}}}
