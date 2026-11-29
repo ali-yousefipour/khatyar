@@ -799,7 +799,7 @@ function CheckInCore({ viewportHeight }) {
       // ارسال خروج به سرور اجرا شود.
       let attendanceOnline=false;
       try {const state=await NetInfo.fetch();attendanceOnline=state?.isConnected===true&&state?.isInternetReachable!==false;}catch{}
-      if(attendanceOnline)try { await flushQueuedRequests({force:true}); } catch {}
+      if(attendanceOnline)try { await flushQueuedRequests({force:true,paths:['/my/checkin','/my/checkout']}); } catch {}
       const previousQueuedOpen=retainQueuedOpen(await readLocalOpen(),await hasPendingAttendanceCheckin(user?.id),user?.id);
       if(previousQueuedOpen){setOpen(previousQueuedOpen);throw new Error('ورود قبلی در صف ارسال است؛ نیازی به ثبت ورود مجدد نیست.');}
       try {
@@ -961,7 +961,7 @@ function CheckInCore({ viewportHeight }) {
     if(open?.provisional){
       try{
         const state=await NetInfo.fetch();
-        if(state?.isInternetReachable===true)await flushQueuedRequests({force:true});
+        if(state?.isInternetReachable===true)await flushQueuedRequests({force:true,paths:['/my/checkin','/my/checkout']});
       }catch{}
     }
     // خروج جاری نیز باید هر load قدیمی را بی‌اعتبار کند؛ مخصوصاً loadای که
