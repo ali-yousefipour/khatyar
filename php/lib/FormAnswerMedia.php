@@ -105,6 +105,7 @@ final class FormAnswerMedia {
   private static function rewrite(string $json,array $keys,callable $transform): string {
     if(strlen($json)>self::MAX_JSON)throw new RuntimeException('form_json_too_large');
     $decoded=json_decode($json,false,64,JSON_THROW_ON_ERROR|JSON_BIGINT_AS_STRING);
+    if(is_array($decoded)&&!$decoded)return $json;
     if(!is_object($decoded))throw new RuntimeException('form_answers_not_object');
     unset($decoded);
     $i=0;$edits=[];
@@ -141,7 +142,8 @@ final class FormAnswerMedia {
 
   /** Image recognition is based on decoded bytes, not the claimed data URI MIME. */
   private static function image(string $value,?string $type): ?array {
-    if($type===null||strlen($value)<32)return null;
+    if($type===null)return null;
+    if(strlen($value)<32){if(strncasecmp($value,'data:image/',11)===0)throw new InvalidArgumentException('invalid_form_image');return null;}
     $data=$value;$claimed=false;
     if(strncasecmp($value,'data:',5)===0){
       if(!preg_match('~^data:image/[a-z0-9.+-]+;base64,~i',$value,$m))return null;
@@ -169,6 +171,7 @@ final class FormAnswerMedia {
         if($incoming)throw new InvalidArgumentException('client_media_reference_forbidden');
         return $value;
       }
+      if($incoming&&$type===null&&strncasecmp($value,'data:image/',11)===0)throw new InvalidArgumentException('unapproved_form_image_field');
       $image=self::image($value,$type);
       if(!$image)return $value;
       [$raw,$ext,$base64Bytes]=$image;
