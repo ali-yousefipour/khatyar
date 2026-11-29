@@ -12,5 +12,7 @@ const block=bootstrap.slice(gate,existing);
 for(const part of ["empty($user['is_admin'])","role_perms","in_array('seniority'","Http::error"])assert.ok(block.includes(part),'authorization includes '+part);
 for(const route of ['/api/admin/seniority/period-run','/api/admin/seniority/period-status','/api/admin/seniority/period-history'])assert.ok(routes.includes(route),'authenticated endpoint '+route);
 assert.ok(source.includes("chunkSize=8")&&source.includes('completed*100/total'),'real completed batch progress');
-assert.ok(!source.includes('Math.random()*100'),'no random progress');
+const seniorityStart=source.indexOf('function PersonnelSeniority('),seniorityEnd=source.indexOf('function offlineNationalIdWeb(',seniorityStart);
+assert.ok(seniorityStart>=0&&seniorityEnd>seniorityStart,'seniority component found');
+assert.ok(!source.slice(seniorityStart,seniorityEnd).includes('Math.random()*100'),'no random seniority progress; unrelated network retry jitter is allowed');
 console.log('PASS seniority authorization and actual user-completion progress contract');
