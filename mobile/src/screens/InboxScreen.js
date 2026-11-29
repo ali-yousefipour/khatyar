@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
-import { View, Text, FlatList, StyleSheet, TouchableOpacity, TextInput, ScrollView, Alert, Switch, Linking, Modal, useWindowDimensions } from 'react-native';
+import { View, Text, FlatList, StyleSheet, TouchableOpacity, TextInput, ScrollView, Alert, Switch, Linking, Modal, KeyboardAvoidingView, Platform, useWindowDimensions } from 'react-native';
 import { request, imageSource, cachedValue, invalidateCachedValue } from '../api';
 import { openDrawer } from '../drawerControl';
 import { C, FONT } from '../theme';
@@ -218,7 +218,7 @@ export function InboxReportsScreen({ navigation }) {
       </View>
       <View style={s.inboxTools}><View style={s.searchBox}><MaterialCommunityIcons name="magnify" size={21} color={C.muted}/><TextInput value={query} onChangeText={setQuery} placeholder="جستجو در عنوان، متن و نام فرستنده…" placeholderTextColor={C.muted} style={s.searchInput} returnKeyType="search"/>{query.length>0?<TouchableOpacity accessibilityLabel="پاک کردن جستجو" onPress={()=>setQuery('')}><MaterialCommunityIcons name="close-circle" size={20} color={C.muted}/></TouchableOpacity>:null}</View>
       <TouchableOpacity accessibilityRole="button" accessibilityLabel="فیلترهای پیشرفته" accessibilityState={{expanded:advancedOpen}} style={s.inboxFilterButton} onPress={()=>setAdvancedOpen(true)}><MaterialCommunityIcons name="filter-variant" size={23} color={C.brand}/><Text style={s.filterHeadingTitle}>فیلتر</Text>{(from||to||sender||statusF||priorityFilter!=='all'||actionOnly||sortBy!=='date'||groupBy!=='none'||!newestFirst)&&<View style={s.filterDot}/>}</TouchableOpacity></View>
-      <Modal visible={advancedOpen} transparent animationType="slide" onRequestClose={()=>setAdvancedOpen(false)}><View style={s.filterBackdrop}><View style={s.filterSheet} accessibilityViewIsModal><View style={s.filterPanel}>
+      <Modal visible={advancedOpen} transparent animationType="slide" onRequestClose={()=>setAdvancedOpen(false)}><KeyboardAvoidingView behavior={Platform.OS==='ios'?'padding':'height'} style={s.filterBackdrop}><View style={s.filterSheet} accessibilityViewIsModal><View style={s.filterPanel}>
         <TouchableOpacity accessibilityRole="button" accessibilityState={{expanded:advancedOpen}} accessibilityLabel={advancedOpen?'بستن فیلترهای پیشرفته':'باز کردن فیلترهای پیشرفته'} onPress={()=>setAdvancedOpen(v=>!v)} style={s.filterHeading}>
           <View style={s.filterTitleGroup}><MaterialCommunityIcons name="filter-variant" size={21} color={C.brand}/><Text style={s.filterHeadingTitle}>فیلترهای پیشرفته</Text></View>
           <View style={s.filterHeadingEnd}>
@@ -269,7 +269,7 @@ export function InboxReportsScreen({ navigation }) {
             <TouchableOpacity accessibilityRole="button" onPress={()=>setAdvancedOpen(false)} style={s.filterApply}><MaterialCommunityIcons name="check" size={18} color="#fff"/><Text style={s.filterApplyText}>اعمال فیلترها</Text></TouchableOpacity>
           </View>
         </View>}
-      </View></View></View>      <JDatePicker visible={!!pick} onClose={() => setPick(null)} initial={null}
+      </View></View></KeyboardAvoidingView>      <JDatePicker visible={!!pick} onClose={() => setPick(null)} initial={null}
         onSelect={(d) => { const v = { jy: d.jy, jm: d.jm, jd: d.jd }; if (pick === 'from') setFrom(v); else setTo(v); }} /></Modal>
       {undoArchive && <View style={s.undoBar}><Text style={s.undoText}>عملیات {undoArchive.label} برای {undoArchive.ids.length.toLocaleString('fa-IR')} گزارش انجام شد.</Text><TouchableOpacity disabled={undoBusy || bulkBusy} accessibilityRole="button" onPress={restoreArchive} style={s.undoButton}><MaterialCommunityIcons name="undo-variant" color="#fff" size={18}/><Text style={s.undoButtonText}>{undoBusy?'در حال بازگردانی…':'بازگرداندن'}</Text></TouchableOpacity><TouchableOpacity accessibilityLabel="بستن پیام" onPress={()=>setUndoArchive(null)}><MaterialCommunityIcons name="close" color={C.muted} size={19}/></TouchableOpacity></View>}
       <View style={s.listSummary}><Text style={s.listSummaryTitle}>{(rows || []).length.toLocaleString('fa-IR')} گزارش</Text><Text style={s.listSummaryHint}>فهرست گزارش‌ها · انتخاب چندتایی</Text></View>

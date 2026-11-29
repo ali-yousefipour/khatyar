@@ -1,6 +1,6 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import AccountFormHeader from '../components/AccountFormHeader';
-import { FieldInput,PrivateProfileAttachment,formatProfileFieldValue } from './CustomFieldsScreen';
+import { FieldInput,ProfileDropdown,PrivateProfileAttachment,formatProfileFieldValue } from './CustomFieldsScreen';
 import {profileFieldState,profileSchemaCustomFields,profileCanEdit} from '../userProfileRules';
 import { normalizeIranianDigits, validateNationalId, validateUserInput } from '../identityBankingValidation';
 import React, { useState, useEffect, useRef } from 'react';
@@ -288,7 +288,8 @@ export function EditProfileScreen({ navigation, vehicleAction }) {
   const toggleInspector = (id) => { if(profileReadOnly)return; setInspectors((cur) => cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]); };
   const notFoundMsg = () => Alert.alert('بازرس پیدا نشد', 'اگر بازرس شما در فهرست نیست، لطفاً با بازرس خود تماس بگیرید و با ایشان هماهنگ کنید که ابتدا منطقه و مسئول بالادستی خود را در برنامه انتخاب کند تا نامش به فهرست بازرسین این منطقه اضافه شود. سپس این صفحه را دوباره بررسی کنید.');
   async function save() {
-    if(profileReadOnly||busy){Alert.alert('فقط مشاهده','مدیر سامانه امکان ویرایش اطلاعات پرسنلی را غیرفعال کرده است.');return;}
+    if(busy)return;
+    if(profileReadOnly){Alert.alert('فقط مشاهده','مدیر سامانه امکان ویرایش اطلاعات پرسنلی را غیرفعال کرده است.');return;}
     const national=normalizeIranianDigits(p?.national_code||'');
     const validation=validateUserInput({national_code:national});
     if(national && !validation.valid){
@@ -354,7 +355,7 @@ export function EditProfileScreen({ navigation, vehicleAction }) {
       {systemFieldState('mobile').visible&&<TextInput editable={systemCanEdit('mobile')} style={s.input} value={p.mobile || ''} onChangeText={(v) => set('mobile', v)} keyboardType="phone-pad" />}
       {systemFieldState('national_code').visible&&<Text style={s.label}>کد ملی</Text>}
       {systemFieldState('national_code').visible&&<TextInput editable={systemCanEdit('national_code')} style={[s.input, s.nationalInput]} value={p.national_code || ''} onChangeText={(v) => {setNationalTouched(false);set('national_code', normalizeIranianDigits(v));}} onBlur={() => setNationalTouched(true)} keyboardType="number-pad" maxLength={32} placeholder="کد ملی ۱۰ رقمی" placeholderTextColor={CC.muted} />}
-      {nationalTouched && !!p.national_code && <Text accessibilityRole="alert" style={{color:validateNationalId(p.national_code).valid?CC.muted:'#b91c1c',textAlign:'right',marginTop:4}}>{validateNationalId(p.national_code).valid?'✓ ساختار کد ملی معتبر است؛ هویت صاحب آن تأیید نشده است.':validateNationalId(p.national_code).errors[0]}</Text>}
+      {systemFieldState('national_code').visible&&nationalTouched && !!p.national_code && <Text accessibilityRole="alert" style={{color:validateNationalId(p.national_code).valid?CC.muted:'#b91c1c',textAlign:'right',marginTop:4}}>{validateNationalId(p.national_code).valid?'✓ ساختار کد ملی معتبر است؛ هویت صاحب آن تأیید نشده است.':validateNationalId(p.national_code).errors[0]}</Text>}
       {systemFieldState("birth_date").visible&&<Text style={s.label}>تاریخ تولد</Text>}
       {systemFieldState('birth_date').visible&&<TouchableOpacity accessibilityRole="button" style={[s.input, s.dateInput]} disabled={!systemCanEdit("birth_date")} onPress={() => setBirthPickerOpen(true)}>
         <Text style={p.birth_date ? s.dateTxt : s.datePlaceholder}>{p.birth_date ? cleanJDateLabel(p.birth_date) : 'انتخاب تاریخ تولد'}</Text>
@@ -363,9 +364,7 @@ export function EditProfileScreen({ navigation, vehicleAction }) {
       {systemFieldState('address').visible&&<Text style={s.label}>آدرس</Text>}
       {systemFieldState('address').visible&&<TextInput editable={systemCanEdit('address')} style={[s.input, { height: 70, textAlignVertical: 'top' }]} multiline value={p.address || ''} onChangeText={(v) => set('address', v)} />}
       {systemFieldState("marital_status").visible&&<Text style={s.label}>وضعیت تأهل</Text>}
-      {systemFieldState("marital_status").visible&&<View style={{ flexDirection: 'row-reverse', gap: 8 }}>
-        {['مجرد', 'متأهل'].map((m) => <TouchableOpacity key={m} style={[s.chip, p.marital_status === m && s.chipOn]} disabled={!systemCanEdit("marital_status")} onPress={() => set('marital_status', m)}><Text style={[s.chipTxt, p.marital_status === m && { color: '#fff' }]}>{m}</Text></TouchableOpacity>)}
-      </View>}
+      {systemFieldState("marital_status").visible&&(systemCanEdit("marital_status")?<ProfileDropdown label="وضعیت تأهل" options={['مجرد','متأهل']} value={p.marital_status} onChange={v=>set('marital_status',v)}/>:<Text style={[s.input,s.ro]}>{p.marital_status||'—'}</Text>)}
       {systemFieldState('children_count').visible&&<Text style={s.label}>تعداد فرزند</Text>}
       {systemFieldState('children_count').visible&&<TextInput editable={systemCanEdit('children_count')} style={s.input} value={String(p.children_count || '')} onChangeText={(v) => set('children_count', v.replace(/[^0-9]/g, ''))} keyboardType="numeric" />}
       </View><View style={s.formSection}>

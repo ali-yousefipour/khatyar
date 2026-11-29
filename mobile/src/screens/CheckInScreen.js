@@ -1409,7 +1409,7 @@ function CheckInPerformanceTab(){
       <Text style={s.perfDate}>{data?.weekday||''} {'('}{faNum(data?.date||'')}{')'}</Text>
       <TouchableOpacity style={s.perfNavBtn} onPress={()=>shiftDate(-1)} disabled={busy}><Text style={[s.perfNavTxt,busy&&{opacity:.5}]}>‹ روز قبل</Text></TouchableOpacity>
     </View>
-    <View style={s.perfHero}><Text style={s.perfTitle}>عملکرد روزانه</Text><Text style={s.perfShift}>{data?.shift_title||'شیفت کاری'}</Text></View>
+    <View style={s.perfHero}><Text style={s.perfTitle}>عملکرد روزانه</Text><Text style={s.perfShift}>{shiftDisplayTitle(data?.shift_title,data?.shift_type)}</Text></View>
     <View style={s.perfGrid}>{cards.map(([l,v])=><View key={l} style={[s.perfCard,(l==='کسری کار'||l.startsWith('کسر کار'))&&s.perfDangerCard]}><Text style={[s.perfValue,(l==='کسری کار'||l.startsWith('کسر کار'))&&{color:C.danger}]}>{v===null?'—':fmtMinFa(v)}</Text><Text style={s.perfLabel}>{l}</Text></View>)}</View>
     <View style={s.dailySessionsPanel}>
       <View style={s.dailySessionsHeader}><MaterialCommunityIcons name="clock-check-outline" size={23} color={C.brand}/><Text style={s.dailySessionsTitle}>ریز ترددهای روز</Text><Text style={s.dailySessionsCount}>{faNum(sessions.length)} نوبت</Text></View>
@@ -1612,11 +1612,11 @@ function CheckInShiftTab(){
       const summary=summaries[index];
       const active=expanded[d.date]??!!d.is_today;
       const overtimeCap=d.overtime_cap_min??d.max_overtime_min??d.day_config?.overtime_cap_min??data?.shift?.overtime_cap_min;
-      const ownKind=d.is_off?'روز استراحت':shiftDisplayTitle(d.shift_title,d.shift_type,data?.shift?.title);
-      const kind=coverCaption?([d.primary_segments?.length?d.primary_shift_title:null,...confirmedCovers.map(v=>shiftDisplayTitle(v.shift?.title,v.shift?.type))].filter(Boolean).join('، ')||'شیفت جایگزینی؛ جزئیات نامشخص'):ownKind;
+      const ownKind=d.is_no_shift?'بدون شیفت':shiftDisplayTitle(d.shift_title,d.shift_type|| (d.is_substitute_shift?'substitute':null));
+      const kind=coverCaption?([d.primary_segments?.length?shiftDisplayTitle(d.primary_shift_title,null,'شیفت اصلی'):null,...confirmedCovers.map(v=>shiftDisplayTitle(v.shift?.title,v.shift?.type||'substitute'))].filter(Boolean).join('، ')||'شیفت جایگزینی؛ جزئیات نامشخص'):ownKind;
       return <View key={String(d.date??index)} style={[s.shiftModernCard,d.is_today&&s.shiftTodayCard,leaveCaption&&s.shiftLeaveCard,coverCaption&&s.shiftCoverCard]}>
         <TouchableOpacity accessibilityRole="button" accessibilityLabel={`${d.weekday}، ${shiftJalaliFa(d.date)}، ${leaveCaption||coverCaption||kind}`} accessibilityState={{expanded:active}} activeOpacity={0.8} onPress={()=>setExpanded(prev=>({...prev,[d.date]:!active}))} style={s.shiftModernHead}>
-          <View style={{flex:1,alignItems:'flex-end'}}><Text style={s.shiftModernDate}>{d.weekday} • {shiftJalaliFa(d.date)} {d.is_today?'  ● امروز':''}</Text><Text style={s.shiftModernMeta}>{leaveCaption||coverCaption||(d.is_holiday?'تعطیل: '+(d.holiday_title||'رسمی'):kind)}</Text></View>
+          <View style={{flex:1,alignItems:'flex-end'}}><Text style={s.shiftModernDate}>{d.weekday} • {shiftJalaliFa(d.date)} {d.is_today?'  ● امروز':''}</Text><Text style={s.shiftModernMeta}>{leaveCaption||coverCaption||(d.is_holiday?'تعطیل: '+(d.holiday_title||'رسمی'):d.is_no_shift?'بدون شیفت':d.is_off?'روز استراحت · '+kind:kind)}</Text></View>
           <View style={s.shiftModernPill}><Text style={s.shiftModernPillText}>{fullDayLeave?'مرخصی':coverCaption?'جایگزینی':d.is_off?'استراحت':fmtMinFa(d.minutes)}</Text></View>
           <MaterialCommunityIcons name={active?'chevron-up':'chevron-down'} size={22} color={C.brand}/>
         </TouchableOpacity>
@@ -1624,7 +1624,7 @@ function CheckInShiftTab(){
           {leaveCaption?<View style={s.shiftLeaveNotice}><Text style={s.shiftLeaveNoticeTitle}>{leaveCaption}</Text><Text style={s.shiftLeaveNoticeText}>درخواست مرخصی برای این تاریخ تأیید شده است.</Text>{(coverageDay.leave||[]).filter(v=>v.unit==='hourly').map((v,i)=><Text key={'hourly-'+i} style={s.shiftLeaveNoticeText}>بازه مرخصی: {shiftTimeFa(v.from_time)} تا {shiftTimeFa(v.to_time)}</Text>)}</View>:null}
           {(coverageDay.cover||[]).map(cover=><View key={'cover-'+cover.request_id} style={s.shiftCoverNotice}>
             <Text style={s.shiftCoverNoticeTitle}>حضور به‌جای: {cover.absent_name||'نام نیروی اصلی نامشخص'}</Text>
-            <Text style={s.shiftCoverNoticeText}>{shiftDisplayTitle(cover.shift?.title,cover.shift?.type)}</Text>
+            <Text style={s.shiftCoverNoticeText}>{shiftDisplayTitle(cover.shift?.title,cover.shift?.type||'substitute')}</Text>
             {shiftIntervals(cover.shift).length?shiftIntervals(cover.shift).map((interval,i)=><View key={i}>
               <Text style={s.shiftCoverNoticeText}>ورود {shiftTimeFa(interval.start)} تا خروج {shiftTimeFa(interval.end)}</Text>
               {cover.shift?.segments?.[i]?.allowed_entry_from&&cover.shift?.segments?.[i]?.allowed_entry_until

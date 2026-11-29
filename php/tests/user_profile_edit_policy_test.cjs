@@ -25,7 +25,7 @@ const customGet=routeBlock('GET','/api/my/custom-fields');
 assert.match(customGet,/\$editAllowed/,'custom field GET applies live edit policy');
 assert.match(account,/profileReadOnly/,'Android renders view-only profile');
 assert.match(account,/editable=\{systemCanEdit\('/,'Android disables conditional and readonly inputs');
-assert.match(account,/!profileReadOnly&&<TouchableOpacity[^\n]+onPress=\{save\}/,'Android hides save');
+assert.match(account,/!profileReadOnly&&<View style=\{s\.saveFooter\}><TouchableOpacity[^\n]+onPress=\{save\}/,'Android hides save');
 assert.match(custom,/editable = visible\.filter/,'custom fields only allow visible and permitted fields');
 assert.match(custom,/request\('\/me\/complete-profile'/,'custom fields use versioned unified profile writes');
 assert.match(custom,/form_version:formVersion/,'custom fields bind writes to published version');
