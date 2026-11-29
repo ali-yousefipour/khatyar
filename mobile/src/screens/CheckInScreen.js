@@ -892,13 +892,19 @@ function CheckInCore({ viewportHeight }) {
 
       }
       // A local schedule is created at check-in, even when the attendance write is queued.
-      try {
-        const policy=await currentPresencePolicy(Number(user?.id),request);
-        if(policy?.enabled&&policy?.random_enabled&&policy?.assigned!==false) {
-          const local=await localAttendanceSession(Number(user?.id));
-          if(local)await ensureLocalRandomSchedule(Number(user?.id),local,policy.window_minutes);
-        }
-      } catch(error) { console.warn('presence local schedule:',error?.message||error); }
+      // Keep the accepted attendance UI responsive: shift/policy fetch and
+      // local notification scheduling may take seconds and must not block it.
+      Promise.resolve().then(async()=>{
+        const uid=Number(user?.id||0);
+        const policy=await currentPresencePolicy(uid,request);
+        if(!policy?.enabled||!policy?.random_enabled||policy?.assigned===false)return;
+        // The existing shift API is read-only. Cache its duty segments for
+        // device-side scheduling; the server creates no random challenges.
+        const shiftKey='/my/shift-schedule?scope=current-month';
+        if(!(await cachedValue(shiftKey)))await request(shiftKey,{timeoutMs:8000}).catch(()=>null);
+        const local=await localAttendanceSession(uid);
+        if(local)await ensureLocalRandomSchedule(uid,local,policy.window_minutes);
+      }).catch(error=>console.warn('presence local schedule:',error?.message||error));
       if (appCfg?.gps_work_required && !isSecurityExempt()) {
         Alert.alert(
           'الزام GPS و شیفت کاری',
