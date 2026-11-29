@@ -68,7 +68,7 @@ function capacityError(now=Date.now()){
 async function fetchTimeout(url,opts={},ms=25000){
   const ctrl=new AbortController(),epoch=userCacheEpoch;
   const gate=fetchTimeout._gate||(fetchTimeout._gate={active:0,normal:0,queue:[]});
-  const urgent=/\/(?:session\/[^/?]+|auth\/[^/?]+|my\/(?:checkin|checkout|presence-check))(?:[/?]|$)/.test(String(url));
+  const urgent=/\/(?:session\/[^/?]+|auth\/[^/?]+|my\/(?:checkin|checkout|presence-check|app-items))(?:[/?]|$)/.test(String(url));
   let id,release=null;
   // Keep one of four central HTTP slots available for attendance or auth.
   // Native radio transport is separate; this is not a server-wide limit.
