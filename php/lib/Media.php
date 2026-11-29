@@ -474,3 +474,142 @@ final class MediaRetention {
     return $out;
   }
 }
+
+
+/** Bounded migration of historical image columns. No schema changes or data deletion
+ * until a complete, verified JPEG exists and a compare-and-swap UPDATE succeeds. */
+final class LegacyImageMigration {
+  private const MAP=[
+    'reports'=>['reports','attachment_data','attachment_path','reports','created_at','attachment_retention_days'],
+    'notices'=>['notices','attachment_data','attachment_path','notices','created_at','attachment_retention_days'],
+    'messages'=>['messages','attachment_data','attachment_path','messages','created_at','attachment_retention_days'],
+    'checklists'=>['checklist_submissions','photo_data','photo_path','checklists','created_at','form_attachment_retention_days'],
+    'visits'=>['official_visits','photo_data','photo_path','visits','created_at','official_visit_retention_days'],
+    'covert'=>['covert_selfies','photo_data','photo_path','covert','created_at','covert_selfie_retention_days'],
+    'users'=>['users','photo','photo_path','users','created_at',null],
+    'presence_selfie'=>['presence_checks','selfie','selfie_path','presence','captured_at','presence_retention_days'],
+    'presence_vehicle'=>['presence_checks','vehicles_photo','vehicles_photo_path','presence','captured_at','presence_retention_days'],
+  ];
+  private static function query(PDO $db,string $sql,array $args=[]): PDOStatement {
+    $st=$db->prepare($sql);$st->execute($args);return $st;
+  }
+  private static function q(string $name): string { return chr(96).$name.chr(96); }
+  public static function jpeg(string $value,int $maxW,int $maxH,int $quality,int $maxBytes): ?string {
+    if(strlen($value)>18*1024*1024||!function_exists('imagecreatefromstring'))return null;
+    $body=$value;
+    if(str_starts_with(strtolower($value),'data:')){
+      if(!preg_match('~^data:image/(?:jpeg|jpg|png|webp|gif);base64,~i',$value,$match))return null;
+      $body=substr($value,strlen($match[0]));
+    }
+    $raw=base64_decode($body,true);
+    if(!is_string($raw)||strlen($raw)>Media::MAX_IMAGE_BYTES)return null;
+    $dim=@getimagesizefromstring($raw);
+    if(!$dim||!in_array($dim[2],[IMAGETYPE_JPEG,IMAGETYPE_PNG,IMAGETYPE_WEBP,IMAGETYPE_GIF],true)||$dim[0]<1||$dim[1]<1||$dim[0]*$dim[1]>16000000)return null;
+    // Animated formats are not a safe lossy migration target.
+    if($dim[2]===IMAGETYPE_GIF)return null;
+    $src=@imagecreatefromstring($raw);
+    if(!$src)return null;
+    try{
+      $scale=min(1,$maxW/$dim[0],$maxH/$dim[1]);
+      if($dim[2]===IMAGETYPE_JPEG&&$scale===1&&strlen($raw)<=$maxBytes)return $raw;
+      for($i=0;$i<6;$i++){
+        $w=max(1,(int)floor($dim[0]*$scale));$h=max(1,(int)floor($dim[1]*$scale));
+        $canvas=imagecreatetruecolor($w,$h);
+        if(!$canvas)return null;
+        $white=imagecolorallocate($canvas,255,255,255);imagefilledrectangle($canvas,0,0,$w,$h,$white);
+        imagecopyresampled($canvas,$src,0,0,0,0,$w,$h,$dim[0],$dim[1]);
+        ob_start();$ok=imagejpeg($canvas,null,$quality);$encoded=ob_get_clean();imagedestroy($canvas);
+        if($ok&&is_string($encoded)&&strlen($encoded)>0&&strlen($encoded)<=$maxBytes)return $encoded;
+        $quality=max(15,(int)floor($quality*.8));$scale*=.85;
+      }
+      return null;
+    }finally{imagedestroy($src);}
+  }
+  private static function persist(string $root,string $folder,string $jpeg,string $identity): ?string {
+    $root=realpath($root);if(!$root||!is_dir($root))return null;
+    $parts=[$folder,date('Y'),date('m')];$dir=$root;
+    foreach($parts as $part){
+      $dir.='/'.$part;
+      if(is_link($dir)||(!is_dir($dir)&&!@mkdir($dir,0755)&&!is_dir($dir))||realpath($dir)!==$dir)return null;
+    }
+    $name=substr(hash('sha256',$identity),0,24).'.jpg';
+    $full=$dir.'/'.$name;$hash=hash('sha256',$jpeg);
+    $verify=static function(string $p)use($hash,$jpeg):bool{
+      if(is_link($p)||!is_file($p)||filesize($p)!==strlen($jpeg)||!hash_equals($hash,(string)hash_file('sha256',$p)))return false;
+      $d=@getimagesize($p);if(!$d||$d[2]!==IMAGETYPE_JPEG)return false;
+      $im=@imagecreatefromjpeg($p);if(!$im)return false;imagedestroy($im);return true;
+    };
+    // Reuse only byte-identical output after interrupted migration.
+    if(file_exists($full)||is_link($full))return $verify($full)?'uploads/'.implode('/',$parts).'/'.$name:null;
+    $tmp=$dir.'/.migration-'.bin2hex(random_bytes(12)).'.tmp';
+    $fp=@fopen($tmp,'xb');if(!$fp)return null;
+    try{
+      $written=fwrite($fp,$jpeg);
+      if($written!==strlen($jpeg)||!fflush($fp))return null;
+      if(function_exists('fsync')&&!fsync($fp))return null;
+    }finally{fclose($fp);if(isset($written)&&$written!==strlen($jpeg))@unlink($tmp);}
+    try{
+      if(!$verify($tmp)||file_exists($full)||is_link($full)||!@rename($tmp,$full))return null;
+      @chmod($full,0644);
+      return $verify($full)?'uploads/'.implode('/',$parts).'/'.$name:null;
+    }finally{if(is_file($tmp))@unlink($tmp);}
+  }
+  public static function run(PDO $db,string $root,bool $apply=false,array $cursors=[],int $limit=10,?string $only=null): array {
+    $limit=max(1,min(20,$limit));$deadline=microtime(true)+12;
+    $out=['ok'=>true,'dry_run'=>!$apply,'report'=>[],'cursors'=>$cursors,'more'=>false,'migrated'=>0,'source_bytes_cleared'=>0,'jpeg_bytes_written'=>0,'errors'=>[]];
+    $lock=false;
+    try{
+      if($only!==null&&!isset(self::MAP[$only]))throw new RuntimeException('invalid_section');
+      $lock=(int)self::query($db,"SELECT GET_LOCK('khatyar.retention.v2',0)")->fetchColumn()===1;
+      if(!$lock)throw new RuntimeException('maintenance_busy');
+      $schema=[];
+      foreach(self::query($db,"SELECT TABLE_NAME,COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()")->fetchAll(PDO::FETCH_ASSOC) as $row)$schema[$row['TABLE_NAME']][$row['COLUMN_NAME']]=true;
+      $settings=[];
+      foreach(self::query($db,"SELECT ".self::q('key').",value FROM app_settings WHERE ".self::q('key')." IN ('image_quality','image_max_width','image_max_height','image_max_bytes','attachment_retention_days','form_attachment_retention_days','official_visit_retention_days','presence_retention_days','covert_selfie_retention_days')")->fetchAll(PDO::FETCH_ASSOC) as $r){
+        $v=json_decode($r['value'],true);if(is_numeric($v))$settings[$r['key']]=(int)$v;
+      }
+      $w=max(240,min(4096,$settings['image_max_width']??1024));$h=max(240,min(4096,$settings['image_max_height']??1920));$q=max(10,min(95,$settings['image_quality']??45));$bytes=max(1,min(3145728,($settings['image_max_bytes']??0)>0?$settings['image_max_bytes']:3145728));
+      foreach(self::MAP as $section=>[$table,$data,$path,$folder,$date,$policy]){
+        if($only!==null&&$only!==$section)continue;
+        if(($cursors[$section]??null)==='done')continue;
+        if(microtime(true)>$deadline||$limit<=0){$out['more']=true;break;}
+        $stat=['migrated'=>0,'eligible'=>0,'failed'=>0,'skipped'=>0,'more'=>false,'source_bytes'=>0,'jpeg_bytes'=>0];
+        if(!isset($schema[$table]['id'],$schema[$table][$data],$schema[$table][$path],$schema[$table][$date])){
+          $stat['schema_unavailable']=true;$out['report'][$section]=$stat;$out['cursors'][$section]='done';continue;
+        }
+        $d=self::q($data);$p=self::q($path);$dt=self::q($date);$tb=self::q($table);
+        $days=$policy===null?0:($settings[$policy]??($policy==='official_visit_retention_days'?($settings['form_attachment_retention_days']??0):0));
+        $after=max(0,(int)($cursors[$section]??0));$batch=min(5,$limit);
+        // Read only metadata first, never fetch a batch of large base64 blobs.
+        $where="$d IS NOT NULL AND $d<>'' AND ($p IS NULL OR $p='')";
+        if($days>0)$where.=" AND $dt>=DATE_SUB(NOW(), INTERVAL ".(int)$days." DAY)";
+        $rows=self::query($db,"SELECT id,OCTET_LENGTH($d) n FROM $tb WHERE id>? AND $where ORDER BY id LIMIT ".($batch+1),[$after])->fetchAll(PDO::FETCH_ASSOC);
+        $stat['more']=count($rows)>$batch;
+        foreach(array_slice($rows,0,$batch) as $row){
+          if(microtime(true)>$deadline||$limit<=0){$stat['more']=true;break;}
+          $id=(int)$row['id'];$out['cursors'][$section]=$id;$limit--;
+          if((int)$row['n']>18*1024*1024){$stat['skipped']++;continue;}
+          $value=self::query($db,"SELECT $d FROM $tb WHERE id=? AND $where",[$id])->fetchColumn();
+          if(!is_string($value)||$value===''){$stat['skipped']++;continue;}
+          $jpg=self::jpeg($value,$w,$h,$q,$bytes);
+          if($jpg===null){$stat['failed']++;continue;}
+          $stat['eligible']++;$stat['source_bytes']+=strlen($value);$stat['jpeg_bytes']+=strlen($jpg);
+          if(!$apply)continue;
+          $hash=hash('sha256',$value);
+          $rel=self::persist($root,$folder,$jpg,$table.':'.$id.':'.$data.':'.$hash);
+          if(!$rel){$stat['failed']++;continue;}
+          // Exact source identity, current retention condition and empty path must still match.
+          $changed=self::query($db,"UPDATE $tb SET $p=?, $d=NULL WHERE id=? AND $where AND SHA2(BINARY $d,256)=?",[$rel,$id,$hash])->rowCount();
+          if($changed!==1){$stat['skipped']++;continue;} // preserve file on ambiguous DB outcomes
+          $stat['migrated']++;$out['migrated']++;$out['source_bytes_cleared']+=strlen($value);$out['jpeg_bytes_written']+=strlen($jpg);
+        }
+        if(!$stat['more'])$out['cursors'][$section]='done';
+        else $out['more']=true;
+        $out['report'][$section]=$stat;
+      }
+    }catch(Throwable $e){
+      $out['ok']=false;$out['errors'][]=['type'=>get_class($e),'code'=>$e instanceof PDOException?(string)$e->getCode():($e instanceof RuntimeException&&in_array($e->getMessage(),['invalid_section','maintenance_busy'],true)?$e->getMessage():'migration_failed')];
+    }finally{if($lock){try{self::query($db,"SELECT RELEASE_LOCK('khatyar.retention.v2')");}catch(Throwable $ignored){}}}
+    return $out;
+  }
+}
