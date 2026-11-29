@@ -56,9 +56,12 @@ class Http {
 
   public static function body() {
     $len = (int)($_SERVER['CONTENT_LENGTH'] ?? 0);
-    $max = 5 * 1024 * 1024;
-    if ($len > $max) self::error('حجم درخواست بیش از حد مجاز است', 413);
     $contentType = strtolower((string)($_SERVER['CONTENT_TYPE'] ?? ''));
+    // Multi-image reports contain multiple compressed JPG parts; retain the
+    // tighter JSON limit and a separate bounded multipart request limit.
+    $max = strpos($contentType,'multipart/form-data')!==false
+      ? 16 * 1024 * 1024 : 5 * 1024 * 1024;
+    if ($len > $max) self::error('حجم درخواست بیش از حد مجاز است', 413);
     // Presence photographs arrive as binary multipart JPEGs. Translate the
     // two validated temporary uploads into the existing Media::saveBase64
     // contract, without sending base64 over the network or recompressing it.
