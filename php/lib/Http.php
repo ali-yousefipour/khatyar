@@ -30,16 +30,28 @@ class Http {
         Db::run("DELETE FROM api_client_requests_v2 WHERE id=?",[$row['id']]);
       }
       try { Db::run("INSERT INTO api_client_requests_v2(request_hash,client_uuid,method,path,status_code) VALUES(?,?,?,?,102)",[$requestHash,$uuid,$method,$path]); }
-      catch (Throwable $e) {
+      catch (PDOException $e) {
+        // A concurrent insert may win after the initial SELECT. Only the
+        // successful INSERT owns the reservation and may execute the handler.
+        // Do not allow the loser to overwrite or delete the winner's receipt.
+        if ((int)($e->errorInfo[1] ?? 0) !== 1062) throw $e;
         $row = Db::one("SELECT id,status_code,response_json FROM api_client_requests_v2 WHERE request_hash=? LIMIT 1",[$requestHash]);
         if ($row && (int)$row['status_code'] >= 200 && (int)$row['status_code'] < 300 && !empty($row['response_json'])) {
           $data = json_decode($row['response_json'], true);
           if (json_last_error() === JSON_ERROR_NONE) self::json($data,(int)$row['status_code']);
         }
+        if (!headers_sent()) header('Retry-After: 3');
+        self::error('این عملیات هم‌زمان در حال پردازش است. لطفاً کمی بعد دوباره تلاش کنید.',409);
       }
       self::$clientRequest = [$requestHash,$uuid,$method,$path];
     } catch (Throwable $e) {
       self::$clientRequest = null;
+      // Fail closed: an unavailable receipt store is not permission to replay
+      // an offline mutation without its idempotency guarantee.
+      error_log('client request reservation unavailable type='.get_class($e).' driver_code='.(int)($e instanceof PDOException ? ($e->errorInfo[1] ?? 0) : 0));
+      if (method_exists('Db','capacityResponse')) Db::capacityResponse($e);
+      else if (!headers_sent()) header('Retry-After: 3');
+      self::error('ثبت امن درخواست موقتاً در دسترس نیست؛ درخواست را با همان شناسه دوباره ارسال کنید.',503);
     }
   }
   private static function finishClientRequest($data,$code) {
@@ -54,7 +66,9 @@ class Http {
     } catch (Throwable $e) {}
   }
 
-  public static function body() {
+  public static function reserveClientRequest($body) { self::beginClientRequest($body); }
+
+  public static function body(bool $reserve = true) {
     $len = (int)($_SERVER['CONTENT_LENGTH'] ?? 0);
     $contentType = strtolower((string)($_SERVER['CONTENT_TYPE'] ?? ''));
     // Multi-image reports contain multiple compressed JPG parts; retain the
@@ -99,7 +113,7 @@ class Http {
           return $value;
         };
         $body=$restore($decoded);
-        self::beginClientRequest($body);
+        if ($reserve) self::beginClientRequest($body);
         return $body;
       }
       if ($path === '/api/my/presence-check') {
@@ -119,20 +133,20 @@ class Http {
           $body[$field] = 'data:image/jpeg;base64,';
         }
       }
-      self::beginClientRequest($body);
+      if ($reserve) self::beginClientRequest($body);
       return $body;
     }
     if (strpos($contentType, 'application/x-www-form-urlencoded') !== false) {
       $body = is_array($_POST) ? $_POST : [];
-      self::beginClientRequest($body);
+      if ($reserve) self::beginClientRequest($body);
       return $body;
     }
     $raw = file_get_contents('php://input');
-    if ($raw === '' || $raw === false) { self::beginClientRequest([]); return []; }
+    if ($raw === '' || $raw === false) { if ($reserve) self::beginClientRequest([]); return []; }
     $j = json_decode($raw, true);
     if (json_last_error() !== JSON_ERROR_NONE) self::error('فرمت JSON نامعتبر است', 400);
     $body = is_array($j) ? $j : [];
-    self::beginClientRequest($body);
+    if ($reserve) self::beginClientRequest($body);
     return $body;
   }
   private static function stampMediaUrls($data) {

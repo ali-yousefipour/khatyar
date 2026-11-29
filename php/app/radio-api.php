@@ -9,6 +9,8 @@ require "$ROOT/lib/RadioShiftGate.php";
 require "$ROOT/lib/Jwt.php";
 require "$ROOT/lib/Http.php";
 $CONFIG = require "$ROOT/config.php";
+if (method_exists('Db', 'installApiExceptionHandler')) Db::installApiExceptionHandler(($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET');
+
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, max-age=0');
 header('X-Content-Type-Options: nosniff');

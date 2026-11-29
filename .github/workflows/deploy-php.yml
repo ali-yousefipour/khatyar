@@ -76,6 +76,8 @@ jobs:
           node tests/panel_deploy_asset_coverage_test.cjs
           grep -q 'schoolcomplaints' app/assets/panel.bundle.js
           php -l lib/Db.php
+          php tests/db_connection_capacity_test.php
+          for scenario in race completed unavailable owner; do php tests/http_receipt_concurrency_test.php "$scenario"; done
           php -l lib/Jwt.php
           for cron_file in app/cron*.php app/radio-cleanup.php; do php -l "$cron_file" || exit 1; done
           php tests/cron_background_test.php

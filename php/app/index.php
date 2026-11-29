@@ -19,6 +19,7 @@ require "$ROOT/lib/ShiftCalc.php"; require "$ROOT/lib/Media.php"; require "$ROOT
 if (is_file("$ROOT/lib/DeliveryQueue.php")) require "$ROOT/lib/DeliveryQueue.php";
 if (is_file("$ROOT/lib/SubstituteShift.php")) require "$ROOT/lib/SubstituteShift.php";
 $CONFIG = require "$ROOT/config.php";
+if (method_exists('Db', 'installApiExceptionHandler') && strpos($_SERVER['REQUEST_URI'] ?? '', '/api') === 0) Db::installApiExceptionHandler();
 // A reused hosting .env may still point at the previous virtual host.
 // The new application's canonical URL must follow the verified HTTP host.
 if (strtolower((string)($_SERVER['HTTP_HOST'] ?? '')) === 'khat-yar.ir') $CONFIG['public_url'] = 'https://khat-yar.ir';
@@ -43,7 +44,13 @@ register_shutdown_function(static function() use (&$apiRequestStart) {
 });
 
 if ($path === '/health' || $path === '/api/health') {
-  $db_ok = false; try { Db::pdo()->query('SELECT 1'); $db_ok = true; } catch (Throwable $e) { error_log('health db: ' . $e->getMessage()); }
+  header('Cache-Control: no-store, max-age=0');
+  $db_ok = false;
+  try { Db::pdo(false)->query('SELECT 1'); $db_ok = true; }
+  catch (Throwable $e) {
+    if (method_exists('Db', 'capacityResponse')) Db::capacityResponse($e);
+    error_log('health db unavailable type='.get_class($e).' driver_code='.(int)($e instanceof PDOException ? ($e->errorInfo[1] ?? 0) : 0));
+  } finally { Db::releaseIdle(); }
   $siteV = '2.0.19'; $appV = '2.0.19';
   $releaseNotes = [
     'version' => '2.0.19',
@@ -310,7 +317,7 @@ $routes[] = [
     return $record;
   }
 ];
-$body = Http::body();
+$body = Http::body(false);
 // Extend existing authenticated user routes without altering their authorization checks.
 foreach ($routes as &$employmentRoute) {
   $routePath = (string)($employmentRoute['p'] ?? '');
@@ -565,6 +572,9 @@ foreach ($routes as $r) {
        && !in_array('workcontracts',is_array($permConfig[$rid])?$permConfig[$rid]:[],true))
       Http::error('دسترسی ایجاد و پرینت قرارداد برای سمت شما فعال نیست',403);
   }
+  // Reserve the request only after the matched route's authorization succeeds.
+  // Older Http.php versions reserve inside body(), so keep rolling FTP compatibility.
+  if (method_exists('Http','reserveClientRequest')) Http::reserveClientRequest($body);
   // Audit authenticated mutations across both web and Android. Never store request
   // bodies, query strings, tokens or user-agent strings in the audit trail.
   if ($user && empty($user['sc_only']) && in_array($method, ['POST','PUT','PATCH','DELETE'], true)
@@ -591,9 +601,9 @@ foreach ($routes as $r) {
      // A rejected MySQL connection is transient capacity pressure, not a
      // user/session failure. Preserve the request idempotency key for safe retry.
      $mysqlCode = $e instanceof PDOException ? (int)($e->errorInfo[1] ?? 0) : 0;
-     if ($mysqlCode === 1203 || ($e instanceof PDOException && stripos($e->getMessage(), 'max_user_connections') !== false)) {
+     if ((method_exists('Db', 'capacityResponse') && Db::capacityResponse($e)) || $mysqlCode === 1203 || ($e instanceof PDOException && stripos($e->getMessage(), 'max_user_connections') !== false)) {
        error_log('API database connection capacity reached method=' . $method . ' route=' . $path);
-       if (!headers_sent()) header('Retry-After: 3');
+       if (!headers_sent() && !method_exists('Db', 'capacityResponse')) header('Retry-After: 3');
        Http::error('سرور به‌دلیل تعداد زیاد درخواست‌های هم‌زمان موقتاً در دسترس نیست. درخواست خود را با همان شناسه دوباره ارسال کنید.', 503);
      }
      error_log('API error [' . $method . ' ' . $path . '] ' . get_class($e) . ': ' . $e->getMessage() . ' at ' . basename($e->getFile()) . ':' . $e->getLine());
