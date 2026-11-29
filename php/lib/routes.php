@@ -3097,6 +3097,11 @@ route('POST', '/api/my/checkout', function($p,$b,$u){
     Http::error('جلسه هدف خروج با حضور جاری یکسان نیست. وضعیت حضور را تازه‌سازی کنید.',409);
   // جلسه‌ای که به‌دلیل عبور از سقف ۱۴ ساعت همین لحظه بسته شده، خطای ثبت خروج نیست.
   if (!$open && $autoClosed) {
+    // A delayed checkout for an older attendance must not be misattributed
+    // to a different session that happened to auto-close in this request.
+    if(($target && (int)$target['id']!==(int)$autoClosed['id']) ||
+       (!empty($b['client_time']) && strtotime($eventAt)<strtotime((string)$autoClosed['check_in'])))
+      Http::error('خروج ارسالی به جلسه‌ای پیش از آخرین حضور مربوط است و نیازمند تطبیق است.',409);
     $reply=['ok'=>true,'auto_closed'=>true,'check_out'=>$autoClosed['check_out'] ?? null,'attendance_id'=>(int)($autoClosed['id'] ?? 0),'auto_close_reason'=>$autoClosed['reason'] ?? '14_hour_limit'];
     // Store an acknowledgement for an automatically closed session as well;
     // repeated offline delivery must return the original success response.
