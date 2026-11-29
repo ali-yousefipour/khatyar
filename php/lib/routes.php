@@ -7994,7 +7994,7 @@ route('POST', '/api/admin/plate-training/samples/{id}/review', function($p,$b,$u
 /* ---------------- جستجو ---------------- */
 // Photo records live outside drivers to keep old imports and legacy schemas intact.
 function _driver_photo_ensure_table(){
-  if (_db_table_exists_safe('driver_profile_photos')) return;
+  if (_khatyar_hotpath_schema_ready(['driver_profile_photos'])) return;
   Db::run("CREATE TABLE IF NOT EXISTS driver_profile_photos (
     driver_id INT NOT NULL PRIMARY KEY,
     photo_path VARCHAR(255) NOT NULL,
@@ -8374,9 +8374,29 @@ route('GET', '/api/temp-drivers/history', function($p,$b,$u){
 /* ---------------- حضور ---------------- */
 // اطمینان از وجود ستون/ایندکس‌های لازم روی جدول attendances (سازگاری با پایگاه‌داده‌های قدیمی‌تر
 // که ممکن است پیش از افزودن ستون created_at ساخته شده باشند و باعث خطای «ثبت حضور» می‌شدند)
+// The present-driver list is a hot read-only endpoint. Keep legacy additive
+// migration available, but don't issue three SHOW/DDL probes on every GET.
+function _khatyar_attendance_schema_ready(): bool {
+  $key='khatyar.attendance.schema.'.hash('sha256',__DIR__);
+  if(function_exists('apcu_fetch')){
+    $found=false; $cached=apcu_fetch($key,$found);
+    if($found && $cached===true)return true;
+  }
+  $row=Db::one("SELECT
+    (SELECT COUNT(DISTINCT column_name) FROM information_schema.columns
+      WHERE table_schema=DATABASE() AND table_name='attendances'
+        AND column_name IN ('created_at','exit_at')) AS present_columns,
+    (SELECT COUNT(*) FROM information_schema.statistics
+      WHERE table_schema=DATABASE() AND table_name='attendances'
+        AND index_name='idx_att') AS present_index");
+  if((int)($row['present_columns']??0)!==2 || (int)($row['present_index']??0)<1)return false;
+  if(function_exists('apcu_store'))@apcu_store($key,true,120);
+  return true;
+}
 function _ensure_attendances_schema(){
   static $done = false; if ($done) return; $done = true;
   try {
+    if(_khatyar_attendance_schema_ready())return;
     if (!Db::one("SHOW COLUMNS FROM attendances WHERE Field='created_at'")) {
       Db::run("ALTER TABLE attendances ADD COLUMN created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP");
     }
