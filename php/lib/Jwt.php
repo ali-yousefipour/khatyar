@@ -1,5 +1,47 @@
 <?php
 class Jwt {
+  public const WEB_IDLE_SECONDS=300;
+  // Store one lease per signed browser/device identity outside the document root.
+  // No SQL or request-time schema changes. Failure to read/write is fail-closed.
+  private static function webIdleFile(array $p,string $secret): ?string {
+    $uid=(int)($p['sub']??0);$dev=$p['device_id']??null;
+    if($uid<1||!is_string($dev)||$dev===''||strlen($dev)>512)return null;
+    $dir=dirname(__DIR__).'/.web-idle-sessions';
+    if(!is_dir($dir)&&!@mkdir($dir,0700,true)&&!is_dir($dir))return null;
+    if(is_link($dir))return null;
+    return $dir.'/'.hash_hmac('sha256',json_encode([$uid,$dev]),$secret).'.lease';
+  }
+  private static function webIdleRecord(array $p,string $secret,string $action,int $now): bool {
+    $id=$p['web_idle']??null;
+    if(!is_string($id)||!preg_match('/^[a-f0-9]{32}$/D',$id))return false;
+    $file=self::webIdleFile($p,$secret);
+    if(!$file||is_link($file))return false;
+    $handle=@fopen($file,$action==='start'?'c+':($action==='check'?'r':'r+'));
+    if(!$handle)return false;
+    try {
+      if(!flock($handle,$action==='check'?LOCK_SH:LOCK_EX))return false;
+      $raw=stream_get_contents($handle,256);
+      $record=json_decode((string)$raw,true);
+      $valid=is_array($record)&&is_string($record['id']??null)&&hash_equals($record['id'],$id)&&is_int($record['at']??null)&&$record['at']<=$now&&$now-$record['at']<self::WEB_IDLE_SECONDS;
+      if($action==='check')return $valid;
+      if($action!=='start'&&!$valid)return false;
+      $next=json_encode(['id'=>$id,'at'=>$action==='end'?0:$now]);
+      rewind($handle);
+      if(!ftruncate($handle,0)||fwrite($handle,$next)!==strlen($next)||!fflush($handle))return false;
+      @chmod($file,0600);
+      return true;
+    }finally{flock($handle,LOCK_UN);fclose($handle);}
+  }
+  public static function webIdleStart(int $uid,string $device,string $secret): ?string {
+    $id=bin2hex(random_bytes(16));
+    return self::webIdleRecord(['sub'=>$uid,'device_id'=>$device,'web_idle'=>$id],$secret,'start',time())?$id:null;
+  }
+  public static function webIdleTouch(array $p,string $secret): bool {
+    return ($p['dt']??'')==='web'&&self::isAccessPayload($p)&&self::webIdleRecord($p,$secret,'touch',time());
+  }
+  public static function webIdleEnd(array $p,string $secret): bool {
+    return ($p['dt']??'')==='web'&&self::webIdleRecord($p,$secret,'end',time());
+  }
   private static function b64($d){ return rtrim(strtr(base64_encode($d), '+/', '-_'), '='); }
   private static function b64d($d){ return base64_decode(strtr($d, '-_', '+/')); }
   public static function sign($payload, $secret, $ttl) {
@@ -31,6 +73,9 @@ class Jwt {
       && strlen($payload['device_id']) >= 6
       && (int)($payload['sub'] ?? 0) > 0;
     if (!$androidRefresh && ($payload['exp'] ?? 0) < time()) return null;
+    // Passive polling, media reads and token renewal never renew the idle lease.
+    if (($payload['dt'] ?? 'web')==='web' && in_array($payload['t']??'a',['a','r','media','presence-image'],true)
+        && !self::webIdleRecord($payload,$secret,'check',time())) return null;
     return $payload;
   }
   // Legacy access tokens have no type claim. Refresh tokens must never authorize API reads.
