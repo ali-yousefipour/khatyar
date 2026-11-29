@@ -828,7 +828,7 @@ function CheckInCore({ viewportHeight }) {
           // Keep historical queued checkout intact for manual reconciliation;
           // the backend will independently validate no active attendance exists.
           if(historicalCheckoutPending) invalidateCachedValue('/my/work-timer').catch(()=>{});
-        } else if (historicalCheckoutPending) {
+        } else if (attendanceOnline) {
           throw new Error('وضعیت جلسه حضور از سرور دریافت نشد؛ پیش از ورود مجدد وضعیت را تازه‌سازی کنید.');
         }
       } catch (e) {
