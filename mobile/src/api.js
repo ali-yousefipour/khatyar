@@ -221,14 +221,32 @@ async function sendPresenceJpegMultipart(path,body,headers,timeoutMs){
   const form=new FormData();
   try{
     for(const [key,value] of Object.entries(body||{})){
-      if((key==='selfie'||key==='vehicles_photo')&&typeof value==='string'&&value.startsWith('data:image/')){
-        const match=/^data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/=]+)$/i.exec(value);
-        if(!match)throw new Error('فرمت تصویر صحت‌سنجی معتبر نیست.');
-        const uri=FileSystem.cacheDirectory+'presence_'+Date.now()+'_'+Math.random().toString(36).slice(2)+'.img';
-        await FileSystem.writeAsStringAsync(uri,match[2],{encoding:FileSystem.EncodingType.Base64});
-        temp.push(uri);
-        const photo=await prepareJpegUpload(uri,match[1],key+'.jpg',{alreadyCompressed:match[1].toLowerCase()==='image/jpeg'});
-        if(photo.uri!==uri)temp.push(photo.uri);
+      if(key==='selfie'||key==='vehicles_photo'){
+        let sourceUri='',sourceMime='image/jpeg';
+        if(value&&typeof value==='object'&&typeof value.__khatyar_offline_asset==='string'){
+          // Stream a queued JPG directly from durable storage instead of
+          // inflating and rewriting its bytes through JS base64 on each retry.
+          sourceUri=value.__khatyar_offline_asset;
+          sourceMime=String(value.mime||'image/jpeg').toLowerCase();
+          if(!sourceMime.startsWith('image/')||
+            !FileSystem.documentDirectory||
+            !sourceUri.startsWith(FileSystem.documentDirectory)||
+            !sourceUri.includes('offline-asset-'))
+            throw new Error('مسیر تصویر ذخیره‌شده صحت‌سنجی نامعتبر است.');
+          const info=await FileSystem.getInfoAsync(sourceUri);
+          if(!info?.exists)throw new Error('تصویر صحت‌سنجی ذخیره‌شده در صف یافت نشد.');
+        }else if(typeof value==='string'){
+          const match=/^data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/=]+)$/i.exec(value);
+          if(!match)throw new Error('فرمت تصویر صحت‌سنجی معتبر نیست.');
+          sourceMime=match[1].toLowerCase();
+          sourceUri=FileSystem.cacheDirectory+'presence_'+Date.now()+'_'+Math.random().toString(36).slice(2)+'.img';
+          await FileSystem.writeAsStringAsync(sourceUri,match[2],{encoding:FileSystem.EncodingType.Base64});
+          temp.push(sourceUri);
+        }else throw new Error('تصویر صحت‌سنجی در صف یا درخواست موجود نیست.');
+        const photo=await prepareJpegUpload(sourceUri,sourceMime,key+'.jpg',{
+          alreadyCompressed:sourceMime==='image/jpeg'
+        });
+        if(photo.uri!==sourceUri)temp.push(photo.uri);
         form.append(key,{uri:photo.uri,name:key+'.jpg',type:'image/jpeg'});
       }else if(value!==null&&value!==undefined){
         form.append(key,typeof value==='object'?JSON.stringify(value):String(value));
@@ -383,7 +401,10 @@ async function sendPersistedQueueItem(item,forceNetwork=true) {
   if(item.kind==='multipart')return uploadFile(item.path,item.fields||{},item.fileField||'file',
     item.fileUri||null,item.fileName||'upload.bin',item.mimeType||'application/octet-stream',
     {queueIfOffline:false,clientUuid:item.client_uuid});
-  let body=await restoreEmbeddedQueueAssets(item.body||{});
+  // Queued two-photo presence evidence is transmitted directly from the
+  // durable files until the server returns the verified database receipt.
+  let body=item.path==='/my/presence-check'
+    ?(item.body||{}):await restoreEmbeddedQueueAssets(item.body||{});
   if(body?.photo_file_uri){
     // A queued visit keeps the photo in a permanent file, never in the
     // Android AsyncStorage database (large base64 values exceed its limits).
