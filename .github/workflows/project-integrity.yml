@@ -96,6 +96,7 @@ jobs:
           php php/tests/api_startup_performance_test.php
           node --check php/app/assets/work-contracts-admin.js
           php php/tests/radio_transport_test.php
+          php php/tests/radio_auth_security_test.php
           php php/tests/db_release_idle_test.php
           php php/tests/radio_live_test.php
           php php/tests/radio_shift_gate_test.php

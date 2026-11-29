@@ -10,10 +10,12 @@ class Jwt {
     return "$h.$p.$sig";
   }
   public static function verify($token, $secret, $allowExpiredAndroidRefresh = false) {
+    if (!is_string($token) || $token === '' || strlen($token)>8192) return null;
     $parts = explode('.', $token);
     if (count($parts) !== 3) return null;
     [$h, $p, $sig] = $parts;
     $header = json_decode(self::b64d($h), true);
+    if (!is_array($header)) return null;
     if (($header['alg'] ?? '') !== 'HS256' || ($header['typ'] ?? 'JWT') !== 'JWT') return null;
     $expected = self::b64(hash_hmac('sha256', "$h.$p", $secret, true));
     if (!hash_equals($expected, $sig)) return null;

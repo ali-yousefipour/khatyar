@@ -22,12 +22,14 @@ function radio_error($m,$s=400){ radio_json(['ok'=>false,'error'=>$m],$s); }
 // Radio schema and initial channels are installed by migrations.
 function radio_user(){
   global $CONFIG;
-  $tok=Http::bearer(); $payload=$tok?Jwt::verify($tok,$CONFIG['jwt_secret']):null; if(!$payload) radio_error('توکن منقضی یا نامعتبر است',401);
-  $u=Db::one("SELECT u.id,u.first_name,u.last_name,u.username,u.is_active,r.title AS role_title,r.level,r.is_admin FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=?",[$payload['sub']]);
+  $tok=Http::bearer(); $payload=$tok?Jwt::verify($tok,$CONFIG['jwt_secret']):null; if(!Jwt::isAccessPayload($payload)||empty($payload['sub'])) radio_error('توکن منقضی یا نامعتبر است',401);
+  $u=Db::one("SELECT u.id,u.first_name,u.last_name,u.username,u.is_active,u.allow_web,u.allow_android,u.must_change_pw,r.title AS role_title,r.level,r.is_admin FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=?",[$payload['sub']]);
   if(!$u||!$u['is_active']) radio_error('کاربر نامعتبر است',401);
-  $dt=$payload['dt']??'web'; $sess=Db::one("SELECT device_id,revoked_at FROM user_sessions WHERE user_id=? AND device_type=?",[$u['id'],$dt]);
-  $unlimited=in_array($u['role_title'],['مدیر کل','رییس اداره بازرسی','نیروی اداری ارشد'],true);
-  if(!$sess||$sess['revoked_at']||(!$unlimited&&$sess['device_id']!==($payload['device_id']??''))) radio_error('نشست منقضی یا باطل شده است',401);
+  $dt=$payload['dt']??'web';$device=(string)($payload['device_id']??'');
+  if(!in_array($dt,['web','android'],true)||$device==='')radio_error('نشست نامعتبر است',401);
+  if(empty($u['allow_'.$dt])||!empty($u['must_change_pw']))radio_error('دسترسی این دستگاه مجاز نیست',403);
+  $sess=Db::one("SELECT device_id,revoked_at FROM user_sessions WHERE user_id=? AND device_type=? AND device_id=? LIMIT 1",[$u['id'],$dt,$device]);
+  if(!$sess||$sess['revoked_at']) radio_error('نشست منقضی یا باطل شده است',401);
   $u['display_name']=trim(($u['first_name']??'').' '.($u['last_name']??''))?:($u['username']??'کاربر'); return $u;
 }
 function radio_body(){ $raw=file_get_contents('php://input'); $j=json_decode($raw,true); return is_array($j)?$j:$_POST; }

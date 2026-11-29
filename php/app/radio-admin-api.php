@@ -4,7 +4,19 @@ if (method_exists('Db', 'installApiExceptionHandler')) Db::installApiExceptionHa
 header('Content-Type: application/json; charset=utf-8');header('Cache-Control:no-store,max-age=0');
 function j($v,$s=200){http_response_code($s);echo json_encode($v,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);exit;}function e($m,$s=400){j(['ok'=>false,'error'=>$m],$s);}function b(){ $x=json_decode(file_get_contents('php://input'),true);return is_array($x)?$x:$_POST;}
 function te($t){$r=Db::one("SELECT COUNT(*) c FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?",[$t]);return(int)($r['c']??0)>0;}function ce($t,$c){$r=Db::one("SELECT COUNT(*) c FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?",[$t,$c]);return(int)($r['c']??0)>0;}
-function load_user(){global$CONFIG;$p=($t=Http::bearer())?Jwt::verify($t,$CONFIG['jwt_secret']):null;if(!$p||empty($p['sub']))e('توکن منقضی یا نامعتبر است',401);$u=Db::one("SELECT u.*,r.title role_title,r.level,r.is_admin FROM users u LEFT JOIN roles r ON r.id=u.role_id WHERE u.id=? LIMIT 1",[$p['sub']]);if(!$u||!(int)$u['is_active'])e('کاربر نامعتبر است',401);return$u;}
+function load_user(){
+ global $CONFIG;
+ $p=($t=Http::bearer())?Jwt::verify($t,$CONFIG['jwt_secret']):null;
+ if(!Jwt::isAccessPayload($p)||empty($p['sub']))e('توکن منقضی یا نامعتبر است',401);
+ $dt=$p['dt']??'web';$device=(string)($p['device_id']??'');
+ if(!in_array($dt,['web','android'],true)||$device==='')e('نشست نامعتبر است',401);
+ $u=Db::one("SELECT u.*,r.title role_title,r.level,r.is_admin FROM users u LEFT JOIN roles r ON r.id=u.role_id WHERE u.id=? LIMIT 1",[$p['sub']]);
+ if(!$u||!(int)$u['is_active'])e('کاربر نامعتبر است',401);
+ if(empty($u['allow_'.$dt])||!empty($u['must_change_pw']))e('دسترسی این دستگاه مجاز نیست',403);
+ $session=Db::one("SELECT device_id,revoked_at FROM user_sessions WHERE user_id=? AND device_type=? AND device_id=? LIMIT 1",[$u['id'],$dt,$device]);
+ if(!$session||$session['revoked_at'])e('نشست منقضی یا باطل شده است',401);
+ return $u;
+}
 function is_super_admin($u){return!empty($u['is_admin'])||in_array((string)$u['role_title'],['مدیر کل','رییس اداره بازرسی','نیروی اداری ارشد','admin','superadmin'],true);}
 function has_radio_permission($u){if(is_super_admin($u))return true;try{$r=Db::one("SELECT value FROM app_settings WHERE `key`='role_perms' LIMIT 1");$cfg=$r?json_decode((string)$r['value'],true):[];$rid=(string)($u['role_id']??'');if(!is_array($cfg)||!array_key_exists($rid,$cfg))return false;$items=is_array($cfg[$rid])?$cfg[$rid]:[];return in_array('radiocenter',$items,true)||in_array('radio',$items,true);}catch(Throwable$e){if(method_exists('Db','isCapacityError')&&Db::isCapacityError($e))throw $e;return false;}}
 function has_radio_listen_permission($u){return has_radio_permission($u);}
