@@ -470,7 +470,7 @@ async function requestImpl(path,{method='GET',body,auth=true,retry=true,noStore=
 // Avoid sending duplicate concurrent presence GETs from dashboard, check-in
 // and foreground refresh. Never merge writes or requests across auth sessions.
 const attendanceGetInflight = new Map();
-const sharedReadPaths = new Set(['/my/checkin-config','/my/work-timer','/me/full-profile','/my/app-items','/my/lines','/my/app-config','/school-service/access','/school-service/bootstrap','/weather.php','/my/inbox-sync']);
+const sharedReadPaths = new Set(['/my/checkin-config','/my/work-timer','/me/full-profile','/my/app-items','/my/lines','/my/app-config','/school-service/access','/school-service/bootstrap','/weather.php','/my/inbox-sync','/my/inbox-reports','/my/inbox-reports/archived','/my/forwarded-reports','/my/cc-reports']);
 export function request(path, options = {}) {
   const verb = String(options.method || 'GET').toUpperCase();
   // Merge only requests with identical freshness/auth semantics. A forced or
