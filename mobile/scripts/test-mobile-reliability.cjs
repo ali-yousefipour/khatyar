@@ -196,7 +196,36 @@ async function testMultipartQueueDuplicateSafety() {
   assert.ok(deleted.length>=2,'duplicate and failed uploads must clean up copied files');
 }
 
+async function testCapacityBackpressure() {
+  let calls=0;
+  const ctx={Date,Math,AbortController,setTimeout,clearTimeout,fetch:async()=>{
+    calls++;
+    return {ok:false,status:503,headers:{get:key=>key==='retry-after'?'10':null},text:async()=>'<html>capacity</html>'};
+  }};
+  vm.createContext(ctx);
+  const source=api.slice(api.indexOf('let capacityPauseUntil='),api.indexOf('async function decodeApiResponse'));
+  vm.runInContext('let userCacheEpoch=0;'+source+'\nthis.transport={fetchTimeout,capacityError,observeCapacity,reset:()=>{capacityPauseUntil=0}};',ctx);
+  const transport=ctx.transport;
+  const first=await transport.fetchTimeout('https://example.test/api/activity/telemetry',{},1000);
+  assert.equal(first.status,503);
+  const paused=transport.capacityError();
+  assert.equal(paused.status,503);
+  assert.ok(paused.retryAfterMs>=9000);
+  await assert.rejects(transport.fetchTimeout('https://example.test/api/my/checkin',{},1000),e=>e.status===503&&e.capacityPaused&&e.retryAfterMs>0);
+  await assert.rejects(transport.fetchTimeout('https://example.test/api/session/renew',{},1000),e=>e.status===503);
+  assert.equal(calls,1,'all independent requests honor shared host backpressure');
+  transport.reset();
+  transport.observeCapacity({status:429,headers:{get:()=> '2'}});
+  assert.equal(transport.capacityError().status,429);
+  transport.reset();
+  transport.observeCapacity({status:409,headers:{get:()=> '3'}});
+  assert.equal(transport.capacityError(),null,'individual request conflicts do not pause API');
+  await transport.fetchTimeout('https://example.test/api/my/checkin',{},1000);
+  assert.equal(calls,2,'admission resumes once the capacity window expires');
+}
+
 (async () => {
+  await testCapacityBackpressure();
   await testPermissionRevocation();
   await testOfflineReplayConcurrency();
   await testMultipartQueueDuplicateSafety();
