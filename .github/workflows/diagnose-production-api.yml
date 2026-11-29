@@ -59,6 +59,40 @@ jobs:
                   }
               }
           } catch (Throwable $e) { $out['checks']['database']=['ok'=>false,'error'=>check_error($e)]; }
+          // Presence/attendance deployment dependencies, without reading user records.
+          $out['checks']['runtime_upload_limits'] = [
+              'upload_max_filesize'=>ini_get('upload_max_filesize'),
+              'post_max_size'=>ini_get('post_max_size'),
+              'memory_limit'=>ini_get('memory_limit'),
+              'max_execution_time'=>ini_get('max_execution_time'),
+              'opcache_enabled'=>function_exists('opcache_get_status') && (bool)@opcache_get_status(false),
+              'fileinfo_enabled'=>extension_loaded('fileinfo'),
+              'gd_enabled'=>extension_loaded('gd'),
+          ];
+          $out['checks']['presence_modules']=[
+              'challenge_guard'=>is_file(dirname(__DIR__,2).'/lib/PresenceChallengeGuard.php'),
+              'media_handler'=>is_file(dirname(__DIR__,2).'/lib/Media.php'),
+              'routes'=>is_file(dirname(__DIR__,2).'/lib/routes.php'),
+          ];
+          try {
+              $required=[
+                  'presence_checks'=>['id','request_id','selfie_path','vehicles_photo_path'],
+                  'attendance_action_receipts'=>['user_id','action_name','client_uuid','attendance_id','response_json'],
+                  'staff_attendance'=>['id','user_id','check_in','check_out']
+              ];
+              $stmt=$db->prepare('SELECT TABLE_NAME,COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN (?,?,?)');
+              $stmt->execute(array_keys($required));
+              $actual=[];
+              foreach($stmt->fetchAll(PDO::FETCH_ASSOC) as $column)$actual[$column['TABLE_NAME']][]=$column['COLUMN_NAME'];
+              $status=[];
+              foreach($required as $table=>$columns){
+                  $missing=array_values(array_diff($columns,$actual[$table]??[]));
+                  $status[$table]=['ok'=>count($missing)===0,'missing_columns'=>$missing];
+              }
+              $out['checks']['presence_attendance_schema']=$status;
+          }catch(Throwable $e){
+              $out['checks']['presence_attendance_schema']=['ok'=>false,'error'=>check_error($e)];
+          }
           $out['checks']['discipline_module_present']=is_file(dirname(__DIR__,2).'/lib/DashboardDiscipline.php');
           try {
               $db->query("SELECT u.id,u.presence_required,u.photo_path,u.photo,r.level FROM users u JOIN roles r ON r.id=u.role_id LIMIT 1")->fetch();
