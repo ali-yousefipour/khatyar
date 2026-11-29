@@ -46,11 +46,11 @@ export async function stopPresenceAlarm({dismissNotifications=false}={}) {
   // No due challenge during initial JS hydration is not proof that the
   // notification-started native alarm is obsolete. Only a wizard readiness,
   // completion, expiration or explicit account reset can dismiss it.
-  if(dismissNotifications)try{await NativeModules?.KhatyarRadio?.stopPresenceAlarm?.();}catch(_){} 
   alarmActive = false;
   activeDeadlineMs = 0;
   ++generation;
   if (deadlineTimer) { clearTimeout(deadlineTimer); deadlineTimer = null; }
+  if(dismissNotifications)try{await NativeModules?.KhatyarRadio?.stopPresenceAlarm?.();}catch(_){}
   try { Vibration.cancel(); } catch (e) {}
   if (soundObj) {
     const s = soundObj;

@@ -23,6 +23,7 @@ export default function PersonalPhotoCapture({
   autoConfirm = false,
   manualSystemCamera = false,
   compressOnConfirm = false,
+  active = true,
 }) {
   const [permission, requestPermission] = useCameraPermissions();
   const cameraRef = useRef(null);
@@ -36,7 +37,8 @@ export default function PersonalPhotoCapture({
   const [systemCameraOpen, setSystemCameraOpen] = useState(false);
   const captureGeneration = useRef(0);
   const autoCameraStarted = useRef(false);
-  const { cameraActive, cameraKey, restartCamera } = useCameraSession(!!permission?.granted && !preview && useInlineCamera && !systemCameraOpen);
+  const permissionPromptStarted=useRef(false);
+  const { cameraActive, cameraKey, restartCamera } = useCameraSession(active && !!permission?.granted && !preview && useInlineCamera && !systemCameraOpen);
   const previewRetryRef=useRef(0);
   const cameraGenerationRef=useRef(cameraKey);
   cameraGenerationRef.current=cameraKey;
@@ -57,8 +59,8 @@ export default function PersonalPhotoCapture({
   useEffect(() => () => { captureGeneration.current += 1; }, []);
 
   useEffect(() => {
-    if (permission && !permission.granted && permission.canAskAgain) requestPermission().catch(() => setMessage('دسترسی دوربین برقرار نشد.'));
-  }, [permission?.granted]);
+    if (active&&permission&&!permission.granted&&permission.canAskAgain&&!permissionPromptStarted.current){permissionPromptStarted.current=true;requestPermission().catch(() => setMessage('دسترسی دوربین برقرار نشد.'));}
+  }, [active,permission?.granted,permission?.canAskAgain]);
 
   async function takePhoto() {
     if (!cameraRef.current || !cameraActive || !ready || busy) return;

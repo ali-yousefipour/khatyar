@@ -10,7 +10,7 @@ import{useAuth}from'./auth';
 import{startPresenceAlarm,stopPresenceAlarm}from'./presenceAlarm';
 import*as Notifications from'expo-notifications';
 import{tehranGregorianParts}from'./jdate';
-import {currentPresencePolicy, localAttendanceSession, ensureLocalRandomSchedule, localPresenceCompletions, suspendLocalRandomSchedule, clearFixedPresenceNotifications} from './presenceLocalSchedule';
+import {cachedPresencePolicy,currentPresencePolicy, localAttendanceSession, ensureLocalRandomSchedule, localPresenceCompletions, suspendLocalRandomSchedule, clearFixedPresenceNotifications} from './presenceLocalSchedule';
 
 function tehranNow(){const p=tehranGregorianParts(new Date());if(!p){const d=new Date();return{day:d.toISOString().slice(0,10),minutes:d.getHours()*60+d.getMinutes()};}return{day:`${p.year}-${String(p.month).padStart(2,'0')}-${String(p.day).padStart(2,'0')}`,minutes:p.hour*60+p.minute};}
 function slotToMinutes(s){const m=/^(\d{2}):(\d{2})$/.exec(s);return m?(+m[1])*60+(+m[2]):-1;}
@@ -98,13 +98,16 @@ export default function PresenceGate({navigationRef}){
  useEffect(()=>{
   if(!userId)return;
   let alive=true;
+  let lastPolicyRefresh=0,policyRefresh=null;
+  const refreshPolicy=()=>{if(policyRefresh||Date.now()-lastPolicyRefresh<60000)return policyRefresh;lastPolicyRefresh=Date.now();policyRefresh=currentPresencePolicy(userId,request).then(async cfg=>{if(!alive)return;cfgRef.current=cfg||{};for(const item of cfg?.immediate_requests||[]){await openNotificationRef.current?.(item);if(!alive||dueRef.current)break;}return cfg;}).catch(()=>null).finally(()=>{policyRefresh=null;});return policyRefresh;};
   const check=async()=>{
    if(!alive||dueRef.current||checkingRef.current)return;
    checkingRef.current=true;
    try{
-    const cfg=await currentPresencePolicy(userId,request);
+    let cfg=cfgRef.current||await cachedPresencePolicy(userId);
+    if(cfg){cfgRef.current=cfg;refreshPolicy();}else cfg=await refreshPolicy();
     if(!alive)return;
-    cfgRef.current=cfg||{};
+    cfgRef.current=cfg||cfgRef.current||{};
     if(dueRef.current)return;
     for(const item of cfg?.immediate_requests||[]){
      await openNotificationRef.current?.(item);
@@ -129,6 +132,7 @@ export default function PresenceGate({navigationRef}){
         const key=scopedKey('presence_random_done:'+requestId);
         const expiredKey=scopedKey('presence_random_expired:'+requestId);
         if(await AsyncStorage.getItem(key)||await AsyncStorage.getItem(expiredKey)||completedForUser(await localPresenceCompletions(userId),requestId))continue;
+        if(!alive||dueRef.current)return;
         const notifKey=scopedKey('presence_random_notified:'+requestId);
         if(!await AsyncStorage.getItem(notifKey)){
           await AsyncStorage.setItem(notifKey,'1');
@@ -146,6 +150,7 @@ export default function PresenceGate({navigationRef}){
      if(sm<0||now.minutes<sm||now.minutes>=sm+win)continue;
      const key=scopedKey(`presence_done:${now.day}:${sl}`),expiredKey=scopedKey(`presence_expired:${now.day}:${sl}`);
      if(await AsyncStorage.getItem(key)||await AsyncStorage.getItem(expiredKey))continue;
+     if(!alive||dueRef.current)return;
      const notifKey=scopedKey(`presence_notified:${now.day}:${sl}`);
      if(!await AsyncStorage.getItem(notifKey)){
       await AsyncStorage.setItem(notifKey,'1');
@@ -158,7 +163,7 @@ export default function PresenceGate({navigationRef}){
    finally{checkingRef.current=false;}
   };
   check();
-  const timer=setInterval(check,20000);
+  const timer=setInterval(check,5000);
   const sub=AppState.addEventListener('change',state=>{if(state==='active')check();});
   return()=>{alive=false;clearInterval(timer);sub?.remove?.();};
  },[userId]);
@@ -170,12 +175,13 @@ export default function PresenceGate({navigationRef}){
   const openFromNotification=async(raw={})=>{
    const data=notificationData(raw);
    if(data?.type!=='presence_check'||!alive)return;
+   if(data.owner_user_id&&Number(data.owner_user_id)!==userId)return;
    if(navigationRef?.getCurrentRoute?.()?.name==='PresenceCheckWizard')return; // Route presence alone does not prove an interactive wizard.
    const immediate=data.immediate===true||data.immediate==='true'||data.immediate===1||data.immediate==='1';
    if(dueRef.current)return;
    let cfg=cfgRef.current||{};
    if(!immediate&&!cfgRef.current){
-    try{cfg=await currentPresencePolicy(userId,request);cfgRef.current=cfg||{};}catch(e){cfg={};}
+    try{cfg=await cachedPresencePolicy(userId)||await currentPresencePolicy(userId,request);cfgRef.current=cfg||{};}catch(e){cfg={};}
    }
    if(!alive||dueRef.current)return;
    const now=tehranNow();

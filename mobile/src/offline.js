@@ -3,6 +3,9 @@ import * as Network from 'expo-network';
 import * as FileSystem from 'expo-file-system/legacy';
 import { readVerifiedUser } from './offlineSession';
 const KEY='offline_queue_v2';let flushPromise=null;let lastAutomaticFlushAt=0;let storageLock=Promise.resolve();const retryLocks=new Map();
+const queueListeners=new Set();
+export function subscribeOfflineQueueChanges(listener){queueListeners.add(listener);return()=>queueListeners.delete(listener);}
+function emitQueueChanges(items,receipt=null){for(const listener of queueListeners){try{listener(items,receipt);}catch(_){}}}
 function withStorageLock(fn){const run=storageLock.then(fn,fn);storageLock=run.catch(()=>{});return run;}
 function uuid(){return'q_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10)}
 async function preserveQueuedPhoto(item, clientUuid) {
@@ -98,6 +101,7 @@ export async function enqueue(item={}) {
       type:item.type||item.path||'unknown',queued_at:Number(item.queued_at||Date.now()),attempts:Number(item.attempts||0),delivery_status:'pending'};
     try{await AsyncStorage.setItem(KEY,JSON.stringify([...queue,record]));}
     catch(error){await deleteQueuedPhoto(stored);throw new Error('فضای ذخیره‌سازی صف آفلاین کافی نیست. ثبت انجام نشد.');}
+    emitQueueChanges([...queue,record]);
     return clientUuid;
   });
 }
@@ -106,10 +110,11 @@ export async function clearQueue(){
   return withStorageLock(async()=>{
     const queue=await pending();
     await AsyncStorage.removeItem(KEY);
+    emitQueueChanges([]);
     for(const item of queue)await deleteQueuedPhoto(item);
   });
 }
-export async function removeSynced(ids=[]){return withStorageLock(async()=>{const idSet=new Set((ids||[]).map(String));const queue=await pending();const remaining=queue.filter(item=>!idSet.has(String(item.client_uuid||'')));await AsyncStorage.setItem(KEY,JSON.stringify(remaining));
+export async function removeSynced(ids=[],receipt=null){return withStorageLock(async()=>{const idSet=new Set((ids||[]).map(String));const queue=await pending();const remaining=queue.filter(item=>!idSet.has(String(item.client_uuid||'')));await AsyncStorage.setItem(KEY,JSON.stringify(remaining));emitQueueChanges(remaining,receipt);
     for(const item of queue.filter(x=>idSet.has(String(x.client_uuid||''))))await deleteQueuedPhoto(item);
     return queue.length-remaining.length;});}
 async function updateItem(item,patch){return withStorageLock(async()=>{const queue=await pending();const i=queue.findIndex(x=>String(x.client_uuid||'')===String(item.client_uuid||''));if(i<0)return;queue[i]={...queue[i],...patch};await AsyncStorage.setItem(KEY,JSON.stringify(queue));});}
@@ -176,7 +181,7 @@ export async function flush(send,{force=false,paths=null}={}){if(flushPromise)re
         const res=await send(item);
         if(res?.queued){await updateItem(item,{delivery_status:'pending'});continue;}
         if(res?.ok===false)throw Object.assign(new Error(res.error||res.message||'سرور عملیات را تأیید نکرد'),{status:422});
-        await removeSynced([item.client_uuid]);synced++;
+        await removeSynced([item.client_uuid],{item,result:res});synced++;
       }catch(e){
         await updateItem(item,{delivery_status:deliveryStatus(e),attempts:attempts+1,last_attempt_at:Date.now(),last_error:String(e?.message||e).slice(0,500)});
         // A disputed checkout/check-in boundary needs authoritative
@@ -212,7 +217,7 @@ export async function retryOne(clientUuid,send){
       const res=await send(item);
       if(res?.queued)throw new Error('هنوز ارتباط با سرور برقرار نیست.');
       if(res?.ok===false)throw Object.assign(new Error(res.error||res.message||'سرور عملیات را تأیید نکرد'),{status:422});
-      await removeSynced([item.client_uuid]);return res;
+      await removeSynced([item.client_uuid],{item,result:res});return res;
     }catch(e){
       await updateItem(item,{delivery_status:deliveryStatus(e),attempts:Number(item.attempts||0)+1,last_attempt_at:Date.now(),last_error:String(e?.message||e).slice(0,500)});
       throw e;

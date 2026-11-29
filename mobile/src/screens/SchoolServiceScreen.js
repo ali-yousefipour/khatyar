@@ -4,7 +4,8 @@ import { WebView } from 'react-native-webview';
 import ModalKeyboardView from '../components/ModalKeyboardView';
 import * as Location from 'expo-location';
 import * as ImagePicker from 'expo-image-picker';
-import { launchCamera, requestCameraAccess } from '../cameraLock';
+import { launchCamera, launchLibrary, requestCameraAccess } from '../cameraLock';
+import {waitForCameraRelease} from '../cameraSession';
 import { getAppConfig } from '../appconfig';
 import { compressToFile } from '../img';
 import { C, FONT } from '../theme';
@@ -84,6 +85,9 @@ function IranianPlateInput({value,onChange,onEdit}){
 export default function SchoolServiceScreen(){
 const [selectedSchoolRecord,setSelectedSchoolRecord]=React.useState(null);
 const submitInFlight=React.useRef(false);
+const photoInFlight=React.useRef(false);
+const photoMounted=React.useRef(true);
+React.useEffect(()=>{photoMounted.current=true;return()=>{photoMounted.current=false;}},[]);
  const [vehicleLookup,setVehicleLookup]=React.useState(null);const [vehicleLookupBusy,setVehicleLookupBusy]=React.useState(false);
 const [access,setAccess]=React.useState(null),[meta,setMeta]=React.useState(null),[companies,setCompanies]=React.useState([]),[schools,setSchools]=React.useState([]),[recent,setRecent]=React.useState([]),[search,setSearch]=React.useState(''),[mode,setMode]=React.useState('menu'),[editingId,setEditingId]=React.useState(null),[editingLoading,setEditingLoading]=React.useState(false),[inspectionSearch,setInspectionSearch]=React.useState(''),[existingPhoto,setExistingPhoto]=React.useState(null),[customVehicleType,setCustomVehicleType]=React.useState(''),[customVehicleColor,setCustomVehicleColor]=React.useState(''),[schoolRegisterOpen,setSchoolRegisterOpen]=React.useState(false),[schoolNameDraft,setSchoolNameDraft]=React.useState(''),[schoolCodeDraft,setSchoolCodeDraft]=React.useState(''),[schoolRegistering,setSchoolRegistering]=React.useState(false),[saving,setSaving]=React.useState(false),[locating,setLocating]=React.useState(false),[reviewOpen,setReviewOpen]=React.useState(false),[photo,setPhoto]=React.useState(null),[photoBusy,setPhotoBusy]=React.useState(false),[photoSettings,setPhotoSettings]=React.useState({}),[schoolLocation,setSchoolLocation]=React.useState({latitude:null,longitude:null}),[useSchoolLocation,setUseSchoolLocation]=React.useState(false),[schoolLocationDirty,setSchoolLocationDirty]=React.useState(false),[step,setStep]=React.useState(1);
 const jalaliNow=()=>{const d=new Date();const date=new Intl.DateTimeFormat('fa-IR-u-ca-persian',{year:'numeric',month:'2-digit',day:'2-digit'}).format(d);const time=en(new Intl.DateTimeFormat('fa-IR',{hour:'2-digit',minute:'2-digit',hour12:false}).format(d));return {date,time}};const now=jalaliNow();
@@ -135,8 +139,27 @@ const onSchoolMapMessage=React.useCallback(e=>{try{const d=JSON.parse(e.nativeEv
 const getSchoolLocationFromDevice=async()=>{setLocating(true);try{const p=await Location.requestForegroundPermissionsAsync();if(p.status!=='granted'){Alert.alert('مجوز موقعیت','دسترسی موقعیت مکانی فعال نیست.');return}const pos=await Location.getCurrentPositionAsync({accuracy:Location.Accuracy.High});const lat=Number(pos.coords.latitude),lng=Number(pos.coords.longitude);setSchoolLocation({latitude:lat,longitude:lng});setSchoolLocationDirty(true);setUseSchoolLocation(false);}catch(e){Alert.alert('خطای موقعیت',e.message||'دریافت موقعیت ممکن نشد.')}finally{setLocating(false)}};
 const saveSchoolLocation=async()=>{if(!selectedSchool)return;const lat=Number(schoolLocation.latitude),lng=Number(schoolLocation.longitude);if(!Number.isFinite(lat)||!Number.isFinite(lng)){Alert.alert('موقعیت مدرسه','ابتدا نقطه مدرسه را روی نقشه مشخص کنید.');return}try{await request('/school-service/schools/'+selectedSchool.id+'/location',{method:'POST',body:{latitude:lat,longitude:lng}});setSchools(prev=>prev.map(x=>Number(x.id)===Number(selectedSchool.id)?{...x,latitude:lat,longitude:lng}:x));setF(v=>({...v,latitude:lat,longitude:lng,location:selectedSchool.address||'مکان مدرسه'}));setSchoolLocationDirty(false);setUseSchoolLocation(false);Alert.alert('ثبت شد','موقعیت مدرسه ذخیره شد و برای بازدیدهای بعدی قابل استفاده است.');}catch(e){Alert.alert('خطا','ذخیره موقعیت مدرسه ناموفق بود: '+(e.message||'خطای سرور'))}};
 
-const takeVehiclePhoto=async()=>{if(photo||photoBusy)return;setPhotoBusy(true);try{const p=await requestCameraAccess();if(!p.granted){Alert.alert('مجوز دوربین','برای ثبت تصویر خودروی بازدیدشده، دسترسی دوربین را فعال کنید.');return}const r=await launchCamera({mediaTypes:['images'],cameraType:ImagePicker.CameraType.back,allowsEditing:false,quality:Math.max(.1,Math.min(1,(Number(photoSettings.image_quality)||45)/100))});if(r.canceled||!r.assets?.[0])return;const a=r.assets[0];const uri=await compressToFile(a.uri);if(!uri)throw new Error('فشرده‌سازی عکس دوربین ممکن نشد.');setPhoto({uri,name:'vehicle_'+Date.now()+'.jpg',type:'image/jpeg',width:a.width,height:a.height})}catch(e){Alert.alert('خطای دوربین',e.message||'ثبت تصویر ممکن نشد.')}finally{setPhotoBusy(false)}};
-const pickVehiclePhoto=async()=>{if(photo||photoBusy)return;setPhotoBusy(true);try{const r=await ImagePicker.launchImageLibraryAsync({mediaTypes:['images'],allowsEditing:false,quality:Math.max(.1,Math.min(1,(Number(photoSettings.image_quality)||45)/100))});if(r.canceled||!r.assets?.[0])return;const a=r.assets[0];const uri=await compressToFile(a.uri);if(!uri)throw new Error('فشرده‌سازی تصویر انتخابی ممکن نشد.');setPhoto({uri,name:'vehicle_'+Date.now()+'.jpg',type:'image/jpeg',width:a.width,height:a.height})}catch(e){Alert.alert('خطای گالری',e.message||'انتخاب تصویر ممکن نشد.')}finally{setPhotoBusy(false)}};
+const selectVehiclePhoto=async(source)=>{
+  if(photo||photoInFlight.current)return;
+  photoInFlight.current=true;setPhotoBusy(true);
+  try{
+    const quality=Math.max(.1,Math.min(1,(Number(photoSettings.image_quality)||45)/100));
+    if(source==='camera'){
+      const p=await requestCameraAccess();
+      if(!p.granted){Alert.alert('مجوز دوربین','برای ثبت تصویر خودروی بازدیدشده، دسترسی دوربین را فعال کنید.');return;}
+      if(!await waitForCameraRelease())throw new Error('دوربین در حال استفاده است. چند لحظه دیگر تلاش کنید.');
+    }
+    const options={mediaTypes:['images'],allowsEditing:false,quality};
+    const r=source==='camera'?await launchCamera({...options,cameraType:ImagePicker.CameraType?.back||'back'}):await launchLibrary(options);
+    if(r?.canceled||!r?.assets?.[0]?.uri||!photoMounted.current)return;
+    const a=r.assets[0],uri=await compressToFile(a.uri);
+    if(!uri)throw new Error('فشرده‌سازی تصویر ممکن نشد.');
+    if(photoMounted.current)setPhoto({uri,name:'vehicle_'+Date.now()+'.jpg',type:'image/jpeg',width:a.width,height:a.height});
+  }catch(e){if(photoMounted.current)Alert.alert(source==='camera'?'خطای دوربین':'خطای گالری',e.message||'انتخاب تصویر ممکن نشد.');}
+  finally{photoInFlight.current=false;if(photoMounted.current)setPhotoBusy(false);}
+};
+const takeVehiclePhoto=()=>selectVehiclePhoto('camera');
+const pickVehiclePhoto=()=>selectVehiclePhoto('gallery');
 const removeVehiclePhoto=()=>setPhoto(null);
 const getLocation=async()=>{setLocating(true);try{const p=await Location.requestForegroundPermissionsAsync();if(p.status!=='granted'){Alert.alert('مجوز موقعیت','برای ثبت مختصات، دسترسی موقعیت مکانی را فعال کنید.');return}const pos=await Location.getCurrentPositionAsync({accuracy:Location.Accuracy.High});const lat=Number(pos.coords.latitude),lng=Number(pos.coords.longitude);setF(x=>({...x,latitude:lat,longitude:lng,location:x.location||'موقعیت ثبت‌شده با GPS'}));}catch(e){Alert.alert('خطای موقعیت',e.message||'دریافت موقعیت ممکن نشد.')}finally{setLocating(false)}};
 const emptyForm=()=>{const n=jalaliNow();return {district:'',company_id:0,school_id:0,school_gender:'',plate_three:'',plate_letter:'',plate_two:'',plate_region_code:'',vehicle_type:'',vehicle_color:'',violations:[],passenger_front_count:'0',passenger_rear_count:'0',driver_gender:'',certificate_status:'ارائه نشد',date:n.date,time:n.time,location:'',latitude:null,longitude:null,description:''};};

@@ -31,7 +31,7 @@ async function scheduleFixedAlerts(policy){
     try{
       const notification_id=await Notifications.scheduleNotificationAsync({
         content:{title:'صحت‌سنجی حضور',body:'زمان ثبت سلفی و تصویر ایستگاه فرا رسیده است.',sound:'presence_validation_alert.mp3',channelId:PRESENCE_ALARM_CHANNEL,priority:Notifications.AndroidNotificationPriority.MAX,
-          data:{type:'presence_check',slot,request_id:policy.day+'_'+slot,ts:Math.floor(ts/1000),window_minutes:policy.window_minutes}},
+          data:{type:'presence_check',owner_user_id:policy.user_id,slot,request_id:policy.day+'_'+slot,ts:Math.floor(ts/1000),window_minutes:policy.window_minutes}},
         trigger:{type:Notifications.SchedulableTriggerInputTypes.DATE,date:new Date(ts)}
       });
       items.push({slot,notification_id});
@@ -56,7 +56,8 @@ export async function currentPresencePolicy(userId,request) {
     const remote=await request('/my/presence-config',{auth:true,noStore:true,timeoutMs:8000});
     if(!remote?.enabled||!remote?.assigned||!remote?.random_enabled)
       await suspendLocalRandomSchedule().catch(()=>{});
-    return await storePresencePolicy(userId,remote);
+    const stored=await storePresencePolicy(userId,remote);
+    return {...stored,immediate_requests:Array.isArray(remote?.immediate_requests)?remote.immediate_requests:[]};
   }
   catch {
     if(cached?.day!==policyDay()&&cached){
@@ -155,10 +156,10 @@ async function installLocalAlerts(schedule) {
   await ensurePresenceChannel();
   const now=Date.now();
   for(const item of schedule.items) {
-    if(item.ts*1000<=now+1000||item.ts*1000>now+24*60*60*1000)continue;
+    if(item.notification_id||item.ts*1000<=now+1000||item.ts*1000>now+24*60*60*1000)continue;
     try {
       const identifier=await Notifications.scheduleNotificationAsync({
-        content:{title:'صحت‌سنجی حضور',body:'لطفاً عکس سلفی و تصویر ایستگاه را ثبت کنید.',sound:'presence_validation_alert.mp3',channelId:PRESENCE_ALARM_CHANNEL,priority:Notifications.AndroidNotificationPriority.MAX,data:{type:'presence_check',random:true,local:true,slot:item.slot,request_id:item.request_id,ts:item.ts,window_minutes:item.window_minutes}},
+        content:{title:'صحت‌سنجی حضور',body:'لطفاً عکس سلفی و تصویر ایستگاه را ثبت کنید.',sound:'presence_validation_alert.mp3',channelId:PRESENCE_ALARM_CHANNEL,priority:Notifications.AndroidNotificationPriority.MAX,data:{type:'presence_check',owner_user_id:schedule.user_id,random:true,local:true,slot:item.slot,request_id:item.request_id,ts:item.ts,window_minutes:item.window_minutes}},
         trigger:{type:Notifications.SchedulableTriggerInputTypes.DATE,date:new Date(item.ts*1000)}
       });
       item.notification_id=identifier;
@@ -174,7 +175,10 @@ export async function ensureLocalRandomSchedule(userId,open,windowMinutes=DEFAUL
   const id=String(Math.floor(open.start/1000));
   if(Number(existing?.user_id)===Number(userId)&&existing?.attendance_id===id&&existing?.items?.length&&existing.notification_channel_version===4){
     const nextWindow=Math.min(10,Math.max(3,Number(windowMinutes)||DEFAULT_WINDOW_MINUTES));
-    if(!existing.suspended&&existing.notification_channel_version===4&&existing.items.every(item=>item.window_minutes===nextWindow))return existing;
+    if(!existing.suspended&&existing.notification_channel_version===4&&existing.items.every(item=>item.window_minutes===nextWindow)){
+      if(existing.items.some(item=>!item.notification_id&&item.ts*1000>Date.now()+1000)){await installLocalAlerts(existing);await AsyncStorage.setItem(PRESENCE_LOCAL_SCHEDULE_KEY,JSON.stringify(existing));}
+      return existing;
+    }
     for(const item of existing.items)item.window_minutes=nextWindow;
     // Refresh pending notifications when the channel or policy window changes.
     for(const item of existing.items)if(item.notification_id){await Notifications.cancelScheduledNotificationAsync(item.notification_id).catch(()=>{});delete item.notification_id;}

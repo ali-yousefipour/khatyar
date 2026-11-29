@@ -1,7 +1,9 @@
-import {attendanceMutationEpoch,retainQueuedOpen,subscribeAttendanceChanges,publishAttendanceChange} from '../attendanceState';
+import {attendanceMutationEpoch,retainQueuedOpen,subscribeAttendanceChanges,publishAttendanceChange,acquireAttendanceAction,attendanceQueueState,attendanceActionMode} from '../attendanceState';
 import {mergePresenceRows} from '../presencePresentation';
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { useNavigation, useFocusEffect } from '@react-navigation/native';
+import {pending as pendingOfflineItems,subscribeOfflineQueueChanges,enqueue as enqueueOfflineItem} from '../offline';
+import {useCameraSession} from '../cameraSession';
+import { useNavigation, useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { faNum } from '../num';
 import { tehranTimeToEpochMs } from '../jdate';
 import { View, Text, StyleSheet, TouchableOpacity, Alert, ScrollView, PanResponder, Animated, TextInput, Modal, Platform, PermissionsAndroid, Linking } from 'react-native';
@@ -92,6 +94,13 @@ function pointInPolygon(lat, lng, poly) {
 
 function CheckInCore({ viewportHeight }) {
   const { user } = useAuth();
+  const navigation=useNavigation();
+  const screenFocused=useIsFocused();
+  const [attendanceQueue,setAttendanceQueue]=useState(null);
+  const queueStateRef=useRef(null);
+  const queueReadEpoch=useRef(0);
+  const updateQueueState=items=>{const next=attendanceQueueState(items,user?.id);queueStateRef.current=next;setAttendanceQueue(next);return next;};
+  const refreshAttendanceQueue=async()=>{const epoch=++queueReadEpoch.current;try{const items=await pendingOfflineItems();return epoch===queueReadEpoch.current?updateQueueState(items):queueStateRef.current;}catch{if(epoch===queueReadEpoch.current){queueStateRef.current=null;setAttendanceQueue(null);}return null;}};
   const [cfg, setCfg] = useState(null);
   const [appCfg, setAppCfg] = useState({ map_provider: 'osm' });
   const [mapRuntime,setMapRuntime]=useState({mode:'smart',provider:'osm',offline:false,tiles:{}});
@@ -101,6 +110,7 @@ function CheckInCore({ viewportHeight }) {
   const [lineId, setLineId] = useState(null);
   const [method, setMethod] = useState('gps');
   const [open, setOpen] = useState(null);          // جلسهٔ باز
+  const openRef=useRef(open);openRef.current=open;
   const [loadError, setLoadError] = useState(null);
   const [timerInfo, setTimerInfo] = useState(null);
   const [handover, setHandover] = useState(null);
@@ -118,6 +128,8 @@ function CheckInCore({ viewportHeight }) {
   const exitReminderIdRef = useRef(null);
   const exitReminderAlertRef = useRef(false);
   const [perm, requestPerm] = useCameraPermissions();
+  const {cameraActive:qrCameraActive,cameraKey:qrCameraKey}=useCameraSession(screenFocused&&scanOpen&&!!perm?.granted);
+  useEffect(()=>{if(!screenFocused)setScanOpen(false);},[screenFocused]);
   const timerRef = useRef(null);
   const timerSyncRef = useRef(null);
   const surplusAlertShownRef = useRef(false);
@@ -499,6 +511,23 @@ function CheckInCore({ viewportHeight }) {
   };
   useEffect(() => {
     load();
+    queueStateRef.current=null;setAttendanceQueue(null);refreshAttendanceQueue();
+    const unsubscribeQueue=subscribeOfflineQueueChanges((items,receipt)=>{
+      const previous=queueStateRef.current;queueReadEpoch.current++;
+      const next=attendanceQueueState(items,user?.id);
+      if(previous?.count&&!next.count&&Number(receipt?.item?.owner_user_id)===Number(user?.id)){
+        const item=receipt.item,result=receipt.result;
+        if(item.path==='/my/checkin'&&result?.ok===true&&Number(result.id)>0){
+          const confirmed={...(result.open||{}),id:Number(result.id),line_id:result.open?.line_id||result.line_id||item.body?.line_id,check_in:result.open?.check_in||result.check_in||item.body?.client_time,check_out:null,client_uuid:item.client_uuid};
+          openRef.current=confirmed;setOpen(confirmed);
+        }else if(item.path==='/my/checkout'&&result?.ok===true){
+          const current=openRef.current;
+          if(!current||Number(item.body?.attendance_id||0)===Number(current.id)||item.body?.checkin_client_uuid&&item.body.checkin_client_uuid===current.client_uuid){openRef.current=null;setOpen(null);}
+        }
+      }
+      updateQueueState(items);
+      if(previous?.count&&!next.count)load({refreshLocation:false}).catch(()=>{});
+    });
     const unsubscribeAttendance=subscribeAttendanceChanges(()=>{load({refreshLocation:false}).catch(()=>{});});
     let alive = true;
     let netSub = null;
@@ -517,10 +546,11 @@ function CheckInCore({ viewportHeight }) {
     AsyncStorage.getItem('attendance_exit_reminder_8h').then(v => setExitReminder(v === '1')).catch(() => {});
     getAppConfig().then((c) => c && setAppCfg(c)).catch(() => {});
     return () => {
-      alive = false;unsubscribeAttendance();try { netSub?.(); } catch {};
+      alive = false;queueReadEpoch.current++;unsubscribeQueue();unsubscribeAttendance();try { netSub?.(); } catch {};
       if (exitReminderIdRef.current) Notifications.cancelScheduledNotificationAsync(exitReminderIdRef.current).catch(() => {});
     };
-  }, []);
+  }, [user?.id]);
+  useFocusEffect(useCallback(()=>{refreshAttendanceQueue();},[user?.id]));
   useEffect(()=>{ let alive=true; (async()=>{ const mode=await AsyncStorage.getItem('map_offline_mode')||'smart'; const provider=await AsyncStorage.getItem('map_offline_provider')||'osm'; const net=await NetInfo.fetch(); const cached=await isTileCached(provider); const offline=mode==='offline'||(mode==='smart'&&!net.isConnected); let tiles={}; if(offline&&cached){ const c=pos||{lat:36.297,lng:59.606}; tiles=await loadLocalTilesAround(c.lat,c.lng,15,3); } if(alive)setMapRuntime({mode,provider,offline:offline&&cached,tiles}); })().catch(()=>{}); return()=>{alive=false}; },[pos?.lat,pos?.lng]);
 
 
@@ -799,6 +829,7 @@ function CheckInCore({ viewportHeight }) {
   };
 
   async function doCheckin(proof) {
+    const release=acquireAttendanceAction(user?.id);if(!release)return;
     // هر ورود جدید نسل وضعیت را عوض می‌کند تا load قبلی نتواند جلسهٔ جدید را overwrite کند.
     attendanceStateEpochRef.current += 1;
     setBusy(true);
@@ -809,6 +840,9 @@ function CheckInCore({ viewportHeight }) {
       let attendanceOnline=false;
       try {const state=await NetInfo.fetch();attendanceOnline=state?.isConnected===true&&state?.isInternetReachable!==false;}catch{}
       if(attendanceOnline)try { if(await hasPendingAttendanceCheckout(user?.id)||await hasPendingAttendanceCheckin(user?.id))await flushQueuedRequests({force:true,paths:['/my/checkin','/my/checkout']}); } catch {}
+      const outstanding=await refreshAttendanceQueue();
+      if(!outstanding||outstanding.count){navigation.navigate('SendQueue');return;}
+      if(openRef.current||(!attendanceOnline&&await readLocalOpen())){Alert.alert('جلسه باز','ابتدا خروج حضور جاری را ثبت کنید.');return;}
       const previousQueuedOpen=retainQueuedOpen(await readLocalOpen(),await hasPendingAttendanceCheckin(user?.id),user?.id);
       if(previousQueuedOpen){setOpen(previousQueuedOpen);throw new Error('ورود قبلی در صف ارسال است؛ نیازی به ثبت ورود مجدد نیست.');}
       try {
@@ -885,6 +919,7 @@ function CheckInCore({ viewportHeight }) {
       }
       if(!r?.queued&&(!r?.ok||!Number.isSafeInteger(Number(r?.id))||Number(r.id)<=0))throw new Error('تأیید ثبت ورود از سرور دریافت نشد؛ وضعیت حضور را به‌روزرسانی کنید.');
       if (r.queued) {
+        await refreshAttendanceQueue();
         const localWorked = await readLocalWorked();
         const todayKey = String(body.client_time || '').slice(0,10);
         const completedSec = localWorked?.gdate === todayKey
@@ -894,7 +929,7 @@ function CheckInCore({ viewportHeight }) {
         // A load started while the check-in request was in flight must not replace
         // this newly-created local session with its older server snapshot.
         attendanceStateEpochRef.current += 1;
-        setOpen(localOpen);
+        openRef.current=localOpen;setOpen(localOpen);
         await persistLocalOpen(localOpen);
         publishAttendanceChange();
         setTimerInfo({ completed_sec: completedSec, elapsed_sec: completedSec });
@@ -907,7 +942,7 @@ function CheckInCore({ viewportHeight }) {
         attendanceStateEpochRef.current += 1;
         await invalidateCachedValue('/my/checkin-config');
         await invalidateCachedValue('/my/work-timer');
-        setOpen(confirmedOpen);
+        openRef.current=confirmedOpen;setOpen(confirmedOpen);
         await persistLocalOpen(confirmedOpen);
         publishAttendanceChange();
 
@@ -975,11 +1010,13 @@ function CheckInCore({ viewportHeight }) {
       if (e?.wifiSettingsAction) showWifiPrerequisiteAlert(e);
       else Alert.alert('خطا', e.message || 'ثبت ورود ناموفق');
     }
-    finally { setBusy(false); }
+    finally { release();setBusy(false); }
   }
-  async function doCheckout() {
+  async function doCheckout({allowQueuedEntry=false}={}) {
+    const release=acquireAttendanceAction(user?.id);if(!release)return;
+    setBusy(true);
     // The queue is ordered; avoid a forced network upload during true offline use.
-    if(open?.provisional){
+    if(!allowQueuedEntry&&open?.provisional){
       try{
         const state=await NetInfo.fetch();
         if(state?.isInternetReachable===true)await flushQueuedRequests({force:true,paths:['/my/checkin','/my/checkout']});
@@ -990,6 +1027,10 @@ function CheckInCore({ viewportHeight }) {
     attendanceStateEpochRef.current += 1;
     setBusy(true);
     try {
+      const outstanding=await refreshAttendanceQueue();
+      const queuedEntry=allowQueuedEntry&&outstanding?.entry&&!outstanding?.exit&&open?.client_uuid===outstanding.entry.client_uuid;
+      if(!outstanding||outstanding.count&&!queuedEntry){navigation.navigate('SendQueue');return;}
+      if(!open)return;
       // موقعیت نمایش‌داده‌شده روی نقشه قبلاً توسط load() به‌روز شده است.
       // منتظر ماندن برای ۵ نمونه GPS و timeout دوازده‌ثانیه‌ای هنگام خروج باعث تأخیر محسوس می‌شد.
       // ابتدا همان موقعیت معتبر فعلی را ارسال می‌کنیم؛ فقط اگر موقعیت نداریم یک GPS کوتاه می‌گیریم.
@@ -1014,15 +1055,22 @@ function CheckInCore({ viewportHeight }) {
       // provisional local UUID as a numeric server attendance identifier.
       const sessionId=Number(open?.id);
       const sessionUuid=String(open?.client_uuid||'');
-      const r = await postOrQueue('/my/checkout', {
+      const checkoutBody = {
         lat, lng, accuracy,
         client_time: checkoutClientTime,
         ...(checkoutLineId ? { local_line_id: checkoutLineId } : {}),
         ...(Number.isSafeInteger(sessionId)&&sessionId>0 ? { attendance_id:sessionId } : {}),
         ...(!(Number.isSafeInteger(sessionId)&&sessionId>0) && sessionUuid && /^[A-Za-z0-9_-]{12,120}$/.test(sessionUuid) ? { checkin_client_uuid:sessionUuid } : {}),
         client_uuid: 'checkout_' + Date.now() + '_' + Math.random().toString(36).slice(2,8)
-      }, 'checkout');
+      };
+      // A deliberate offline exit is valid even if the original entry is queued.
+      // It must never overtake the entry on the network.
+      let r;
+      if(queuedEntry){await enqueueOfflineItem({path:'/my/checkout',method:'POST',body:checkoutBody,type:'checkout',client_uuid:checkoutBody.client_uuid});r={ok:true,queued:true};}
+      else r=await postOrQueue('/my/checkout',checkoutBody,'checkout');
 
+      if(!r?.queued&&!r?.ok&&!r?.auto_closed&&!r?.already_closed)throw new Error('رسید معتبر ثبت خروج دریافت نشد.');
+      if(r?.queued)await refreshAttendanceQueue();
       // اگر سرور هنگام درخواست خروج، جلسهٔ قدیمی را به‌دلیل عبور از ۱۴ ساعت
       // خودکار بسته باشد، این یک موفقیت است و نباید به خطای «جلسه باز وجود ندارد»
       // تبدیل شود. همچنین زمان را با checkoutClientTime دوباره محاسبه نمی‌کنیم تا
@@ -1086,6 +1134,7 @@ function CheckInCore({ viewportHeight }) {
       await invalidateCachedValue('/my/checkin-config');
       setOpen(null);
       await persistLocalOpen(null);
+      publishAttendanceChange();
       try { await clearLocalRandomSchedule(); } catch {}
       setElapsed(0);
       if (!r.queued) {
@@ -1122,7 +1171,7 @@ function CheckInCore({ viewportHeight }) {
       }
       Alert.alert('خطا',message||'ثبت خروج ناموفق');
     }
-    finally { setBusy(false); }
+    finally { release();setBusy(false); }
   }
 
   // خواندن خودکار BSSID شبکهٔ WiFi متصل (نیازمند مجوز موقعیت و روشن‌بودن GPS در اندروید)
@@ -1148,7 +1197,10 @@ function CheckInCore({ viewportHeight }) {
   }
 
   // وقتی اسلایدر کامل کشیده شد
+  const actionMode=attendanceActionMode(attendanceQueue,open);
   const onSlideComplete = () => {
+    if(busy||!queueStateRef.current)return;
+    if(queueStateRef.current.count){navigation.navigate('SendQueue');return;}
     if (open) { doCheckout(); return; }
     if (method === 'wifi') { doCheckin(); return; }
     if (method === 'gps') {
@@ -1229,9 +1281,12 @@ function CheckInCore({ viewportHeight }) {
             </TouchableOpacity>)}
           </View>
           <TouchableOpacity accessibilityRole="checkbox" accessibilityLabel="یادآور خروج پس از هشت ساعت" accessibilityState={{checked:!!exitReminder}} onPress={()=>setExitReminderEnabled(!exitReminder)} style={[s.mapToolButton,exitReminder&&s.mapToolSelected]}><MaterialCommunityIcons name={exitReminder?'clock-check-outline':'clock-outline'} size={20} color={C.brand}/><Text style={s.mapToolLabel}>یادآور</Text></TouchableOpacity>
-          <TouchableOpacity accessibilityRole="button" accessibilityLabel={open?'تحویل شیفت با QR':'اسکن کد تحویل شیفت'} disabled={busy} onPress={open?startHandover:()=>{if(!perm?.granted)requestPerm().then(r=>{if(r.granted)setScanOpen(true);});else setScanOpen(true);}} style={s.mapToolButton}><MaterialCommunityIcons name="qrcode-scan" size={20} color={C.brand}/><Text style={s.mapToolLabel}>تحویل</Text></TouchableOpacity>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel={open?'تحویل شیفت با QR':'اسکن کد تحویل شیفت'} disabled={busy||actionMode==='send'||actionMode==='loading'} onPress={open?startHandover:()=>{if(!perm?.granted)requestPerm().then(r=>{if(r.granted)setScanOpen(true);});else setScanOpen(true);}} style={s.mapToolButton}><MaterialCommunityIcons name="qrcode-scan" size={20} color={C.brand}/><Text style={s.mapToolLabel}>تحویل</Text></TouchableOpacity>
           </View>
-          <View style={s.mapSliderGlass}><View style={s.mapSliderHeading}><MaterialCommunityIcons name={open?'logout':'login'} size={18} color={open?C.danger:C.brand}/><Text style={s.mapSliderTitle}>{open?'ثبت خروج':'ثبت ورود'}</Text></View><SlideButton mode={open?'out':'in'} disabled={busy} onComplete={onSlideComplete}/></View>
+          <View style={s.mapSliderGlass}>
+            <View style={s.mapSliderHeading}><MaterialCommunityIcons name={actionMode==='send'?'cloud-upload-outline':open?'logout':'login'} size={18} color={actionMode==='send'?'#a16207':open?C.danger:C.brand}/><Text style={s.mapSliderTitle}>{actionMode==='send'?'در انتظار ارسال':open?'ثبت خروج':'ثبت ورود'}</Text></View>
+            {actionMode==='send'?<><Text style={{fontFamily:FONT.regular,color:'#8a6100',textAlign:'center',marginBottom:8}}> {attendanceQueue?.exit?'خروج':'ورود'} در گوشی ذخیره شده است. تا دریافت رسید سرور، درخواست تکراری ثبت نکنید.</Text><TouchableOpacity accessibilityRole="button" accessibilityLabel="ارسال درخواست حضور ذخیره شده" disabled={busy} onPress={()=>navigation.navigate('SendQueue')} style={{minHeight:50,borderRadius:14,backgroundColor:'#a16207',alignItems:'center',justifyContent:'center'}}><Text style={{fontFamily:FONT.bold,color:'#fff',fontSize:16}}>ارسال</Text></TouchableOpacity>{attendanceQueue?.entry&&!attendanceQueue?.exit&&open?.client_uuid===attendanceQueue.entry.client_uuid?<TouchableOpacity disabled={busy} accessibilityRole="button" onPress={()=>Alert.alert('ثبت خروج آفلاین','درخواست خروج پس از ارسال ورود قبلی ثبت می‌شود.',[{text:'انصراف',style:'cancel'},{text:'ثبت خروج',onPress:()=>doCheckout({allowQueuedEntry:true})}])} style={{padding:12,alignItems:'center'}}><Text style={{color:C.danger,fontFamily:FONT.bold}}>ثبت خروج آفلاین</Text></TouchableOpacity>:null}</>:actionMode==='loading'?<TouchableOpacity accessibilityRole="button" onPress={refreshAttendanceQueue} style={{padding:16,alignItems:'center'}}><Text style={{fontFamily:FONT.bold,color:C.brand}}>بررسی وضعیت صف حضور</Text></TouchableOpacity>:<SlideButton mode={open?'out':'in'} disabled={busy} onComplete={onSlideComplete}/>}
+          </View>
           <View style={s.mapRefreshRow}>
           <TouchableOpacity accessibilityRole="button" accessibilityLabel="به‌روزرسانی بی‌صدای نقشه و اطلاعات برنامه" accessibilityHint="دریافت دوباره موقعیت، شیفت، خطوط و اطلاعات کش‌شده برنامه بدون نمایش پیام" accessibilityState={{disabled:refreshingPos}} style={s.mapRefreshButton} onPress={refreshMyLocation} disabled={refreshingPos}>
             <MaterialCommunityIcons name={refreshingPos?'progress-clock':'refresh'} size={23} color={C.brand}/>
@@ -1265,8 +1320,8 @@ function CheckInCore({ viewportHeight }) {
       <Modal visible={scanOpen} animationType="slide" onRequestClose={() => setScanOpen(false)}>
         <View style={{ flex: 1, backgroundColor: '#000' }}>
           {perm?.granted ? (
-            <CameraView style={{ flex: 1 }} barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-              onBarcodeScanned={({ data }) => { if (String(data||'').startsWith('SHIFT_HANDOVER:')) acceptHandover(data); else { setScanOpen(false); doCheckin(data); } }} />
+            qrCameraActive?<CameraView key={qrCameraKey} style={{ flex: 1 }} barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+              onBarcodeScanned={({ data }) => { if (String(data||'').startsWith('SHIFT_HANDOVER:')) acceptHandover(data); else { setScanOpen(false); doCheckin(data); } }} />:<ActivityIndicator color={C.brand}/>
           ) : <View style={s.center}><Text style={{ color: '#fff' }}>دسترسی دوربین لازم است</Text></View>}
           <TouchableOpacity style={s.scanClose} onPress={() => setScanOpen(false)}><Text style={s.scanCloseTxt}>بستن</Text></TouchableOpacity>
         </View>
@@ -1601,25 +1656,28 @@ function SlideButton({ mode, onComplete, disabled }) {
   const widthRef = useRef(0);
   const disabledRef = useRef(disabled);
   disabledRef.current = disabled;
+  const completeRef=useRef(onComplete);completeRef.current=onComplete;
+  const animatingRef=useRef(false);
   const THUMB = 58;
   const pan = useRef(PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
     onPanResponderMove: (_, g) => {
-      if (disabledRef.current) return;
+      if (disabledRef.current||animatingRef.current) return;
       const max = Math.max(0, widthRef.current - THUMB - 6);
       // در RTL کاربر به چپ می‌کشد (dx منفی) و در LTR به راست؛ هر دو را بپذیر
       const prog = Math.min(Math.max(0, Math.abs(g.dx)), max);
       x.setValue(prog);
     },
     onPanResponderRelease: (_, g) => {
-      if (disabledRef.current) { Animated.spring(x, { toValue: 0, useNativeDriver: false }).start(); return; }
+      if (disabledRef.current||animatingRef.current) { Animated.spring(x, { toValue: 0, useNativeDriver: false }).start(); return; }
       const max = Math.max(0, widthRef.current - THUMB - 6);
       const prog = Math.min(Math.abs(g.dx), max);
-      if (prog >= max * 0.75) {
+      if (max>0 && prog >= max * 0.75) {
+        animatingRef.current=true;
         Animated.timing(x, { toValue: max, duration: 120, useNativeDriver: false }).start(() => {
-          onComplete && onComplete();
-          setTimeout(() => Animated.timing(x, { toValue: 0, duration: 200, useNativeDriver: false }).start(), 400);
+          if(!disabledRef.current)completeRef.current?.();
+          setTimeout(() => Animated.timing(x, { toValue: 0, duration: 200, useNativeDriver: false }).start(()=>{animatingRef.current=false;}), 400);
         });
       } else {
         Animated.spring(x, { toValue: 0, useNativeDriver: false }).start();
