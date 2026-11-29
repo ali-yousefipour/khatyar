@@ -16,6 +16,8 @@ on:
       - 'php/tests/radio_rule_query_test.php'
       - 'php/tests/mysql_hotpath_schema_guard_test.php'
       - 'php/tests/attendance_read_ddl_guard_test.php'
+      - 'php/tests/api_periodic_audit_filter_test.php'
+      - 'php/app/index.php'
       - 'php/migrations/20261121_attendance_action_receipts.sql'
       - '.github/workflows/php-attendance-radio-qa.yml'
   workflow_dispatch:
@@ -42,6 +44,7 @@ jobs:
           php -l php/tests/radio_rule_query_test.php
           php -l php/tests/mysql_hotpath_schema_guard_test.php
           php -l php/tests/attendance_read_ddl_guard_test.php
+          php -l php/tests/api_periodic_audit_filter_test.php
       - name: Attendance replay regression
         run: php php/tests/attendance_replay_receipts_test.php
       - name: Radio global restriction regression
@@ -52,3 +55,4 @@ jobs:
           php php/tests/radio_rule_query_test.php
           php php/tests/mysql_hotpath_schema_guard_test.php
           php php/tests/attendance_read_ddl_guard_test.php
+          php php/tests/api_periodic_audit_filter_test.php
