@@ -89,7 +89,7 @@ export default function StartupGate({ children }) {
     // ارسال صف ممکن است برای هر مورد تا پایان timeout شبکه یا بارگذاری تصویر طول بکشد.
     // شروع برنامه نباید منتظر تمام‌شدن صف بماند؛ فقط پاسخ تأییدشده سرور
     // در offline.flush از صف حذف می‌شود و سرویس App نیز ارسال را پیگیری می‌کند.
-    flushQueuedRequests().catch(() => {});
+    // The centralized offline scheduler owns automatic replay.
     setProgress(90);
 
     setPhase('در حال آماده‌سازی برنامه…');

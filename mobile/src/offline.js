@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Network from 'expo-network';
 import * as FileSystem from 'expo-file-system/legacy';
 import { readVerifiedUser } from './offlineSession';
-const KEY='offline_queue_v2';let flushPromise=null;let storageLock=Promise.resolve();const retryLocks=new Map();
+const KEY='offline_queue_v2';let flushPromise=null;let lastAutomaticFlushAt=0;let storageLock=Promise.resolve();const retryLocks=new Map();
 function withStorageLock(fn){const run=storageLock.then(fn,fn);storageLock=run.catch(()=>{});return run;}
 function uuid(){return'q_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10)}
 async function preserveQueuedPhoto(item, clientUuid) {
@@ -153,9 +153,10 @@ function orderedReplayItems(queue){
   }
   return [...attendance,
     ...queue.filter(item=>item?.path==='/my/presence-check'),
-    ...queue.filter(item=>item?.path!=='/my/checkin'&&item?.path!=='/my/checkout'&&item?.path!=='/my/presence-check')];
+    ...queue.filter(item=>item?.path!=='/my/checkin'&&item?.path!=='/my/checkout'&&item?.path!=='/my/presence-check'&&!/^\/(?:locations|activity\/)/.test(item.path)),
+    ...queue.filter(item=>/^\/(?:locations|activity\/)/.test(item.path))];
 }
-export async function flush(send,{force=false,paths=null}={}){if(flushPromise)return flushPromise;flushPromise=(async()=>{let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isInternetReachable:true}}if(!force&&net.isConnected===false)return 0;const queue=await pending();if(!queue.length)return 0;let synced=0,attempted=0;const selected=Array.isArray(paths)?new Set(paths.map(String)):null;for(const item of orderedReplayItems(queue)){if(selected&&!selected.has(String(item.path||'')))continue;
+export async function flush(send,{force=false,paths=null}={}){if(flushPromise)return flushPromise;if(!force&&Date.now()-lastAutomaticFlushAt<20000)return 0;if(!force)lastAutomaticFlushAt=Date.now();flushPromise=(async()=>{let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isInternetReachable:true}}if(!force&&net.isConnected===false)return 0;const queue=await pending();if(!queue.length)return 0;let synced=0,attempted=0;const selected=Array.isArray(paths)?new Set(paths.map(String)):null;for(const item of orderedReplayItems(queue)){if(selected&&!selected.has(String(item.path||'')))continue;
       const owner=await readVerifiedUser().catch(()=>null);
       if(!owner?.id || !item.owner_user_id || String(item.owner_user_id)!==String(owner.id))continue;
       if(retryLocks.has(String(item.client_uuid)))continue;

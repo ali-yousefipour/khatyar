@@ -7,7 +7,7 @@ import {readVerifiedUser} from './offlineSession';
 import {readExpiryPreferences,expiryNoticeEnabled} from './expiryDisplayPreferences';
 
 let timer = null;
-let tickRunning=false, lastCommandCheckAt=0;
+let tickRunning=false, lastCommandCheckAt=0,lastInboxCheckAt=0,notifyOwner=null;
 let seenIds = new Set();
 let seenAlerts = new Set();
 let seenMsgs = new Set();
@@ -56,6 +56,10 @@ export async function notify(title, body, data = {}) {
 
 async function tick() {
   if(tickRunning)return;tickRunning=true;
+  const owner=await readVerifiedUser().catch(()=>null);
+  if(!owner?.id){tickRunning=false;return;}
+  if(notifyOwner!==owner.id){notifyOwner=owner.id;lastCommandCheckAt=0;lastInboxCheckAt=0;primed=false;primedMsg=false;seenIds=new Set();seenAlerts=new Set();seenMsgs=new Set();}
+  if(Date.now()-lastInboxCheckAt<120000){tickRunning=false;return;}lastInboxCheckAt=Date.now();
   try {
     const inbox=await request('/my/inbox-sync',{noStore:true});
     applyUnreadCounts(inbox.unread_counts);
@@ -98,7 +102,7 @@ async function tick() {
 
 export function startNotifyPolling() {
   if (timer) return;
-  primed = false; primedMsg = false; seenIds = new Set(); seenAlerts = new Set(); seenMsgs = new Set();
+  // Keep per-account seen state during foreground transitions.
   ensurePresenceChannel().catch(() => {});
   tick();
   timer = setInterval(tick, 120000);

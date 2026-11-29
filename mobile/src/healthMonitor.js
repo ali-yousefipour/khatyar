@@ -82,13 +82,11 @@ export async function sendHealthSnapshot(reason = 'periodic', force = false) {
   try {
     const payload = await collectSnapshot(reason);
     try {
-      await flushHealthQueue();
       const response = await request('/activity/device-health', { method: 'POST', body: payload, noStore: true });
       lastSentAt = Date.now();
       await AsyncStorage.setItem(STATE_KEY, JSON.stringify({ last_sent_at: payload.captured_at, last_payload: payload }));
       return response;
     } catch (_) {
-      await enqueue(payload);
       return null;
     }
   } finally { running = false; }
