@@ -9,14 +9,16 @@ assert.ok(begin>0&&end>begin,'multipart helper must exist');
 const code=source.slice(begin,end);
 const appended=[];
 const saved=[];
+const deleted=[];
 class FormDataMock{
   constructor(){this.entries=[];}
   append(k,v){this.entries.push([k,v]);}
 }
 const FileSystem={
-  cacheDirectory:'file:///cache/',EncodingType:{Base64:'base64'},
+  cacheDirectory:'file:///cache/',documentDirectory:'file:///documents/',EncodingType:{Base64:'base64'},
+  getInfoAsync:async uri=>({exists:uri.startsWith('file:///documents/offline-asset-')}),
   writeAsStringAsync:async(uri,data)=>{saved.push(uri);assert.ok(data.length);},
-  deleteAsync:async()=>{}
+  deleteAsync:async uri=>{deleted.push(uri);}
 };
 let sent=null;
 const ctx={FormData:FormDataMock,FileSystem,
@@ -35,6 +37,18 @@ vm.runInContext(code+'\nthis.multipart={containsEmbeddedImage,sendImagePayloadMu
   assert.equal(sent.init.body.entries.filter(([k])=>k==='selfie'||k==='vehicles_photo').length,2);
   assert.equal(sent.init.headers['content-type'],undefined);
   assert.equal(sent.init.body.entries.find(([k])=>k==='client_uuid')[1],'stable');
+  const beforeReplay=saved.length;
+  const queued={...post,
+    selfie:{__khatyar_offline_asset:'file:///documents/offline-asset-stable-1.jpg',mime:'image/jpeg'},
+    vehicles_photo:{__khatyar_offline_asset:'file:///documents/offline-asset-stable-2.jpg',mime:'image/jpeg'}
+  };
+  await ctx.multipart.sendPresenceJpegMultipart('/my/presence-check',queued,
+    {'content-type':'application/json',Authorization:'Bearer test'},45000);
+  assert.equal(saved.length,beforeReplay,'offline JPG replay must not rewrite photos via base64');
+  assert.equal(sent.init.body.entries.find(([key])=>key==='selfie')[1].uri,
+    queued.selfie.__khatyar_offline_asset+'.jpg');
+  assert.equal(deleted.some(uri=>uri===queued.selfie.__khatyar_offline_asset),false,
+    'queued original image must survive until a confirmed server receipt');
   const payload={name:'report',items:[{photo_data:jpg,amount:100}],meta:{mode:'final'}};
   assert.equal(ctx.multipart.containsEmbeddedImage(payload),true);
   await ctx.multipart.sendImagePayloadMultipart('/my/reports','POST',payload,
