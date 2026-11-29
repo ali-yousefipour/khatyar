@@ -20,6 +20,12 @@ on:
       - 'php/app/index.php'
       - 'php/migrations/20261121_attendance_action_receipts.sql'
       - '.github/workflows/php-attendance-radio-qa.yml'
+  pull_request:
+    paths:
+      - 'php/app/radio*.php'
+      - 'php/lib/RadioShiftGate.php'
+      - 'php/tests/radio*.php'
+      - '.github/workflows/php-attendance-radio-qa.yml'
   workflow_dispatch:
 
 permissions:
@@ -53,6 +59,8 @@ jobs:
         run: |
           php php/tests/radio_poll_connection_pressure_test.php
           php php/tests/radio_rule_query_test.php
+          php php/tests/radio_live_test.php
+          php php/tests/radio_startup_test.php
           php php/tests/mysql_hotpath_schema_guard_test.php
           php php/tests/attendance_read_ddl_guard_test.php
           php php/tests/api_periodic_audit_filter_test.php

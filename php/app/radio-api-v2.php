@@ -102,13 +102,13 @@ function radio_audio_signed_user(){global $CONFIG;$id=(int)($_GET['id']??0);$exp
 $op=$_GET['op']??$_POST['op']??'state';$method=$_SERVER['REQUEST_METHOD']??'GET';
 // MediaPlayer uses the scoped signed URL, without a bearer header.
 $u=($op==='audio'&&$method==='GET'&&isset($_GET['sig']))?radio_audio_signed_user():au();
-// A phone polls every ~2 seconds. Never run CREATE/ALTER TABLE or repeated
+// A phone polls frequently. Never run schema DDL or repeated
 // INFORMATION_SCHEMA probes on that hot path: they can exhaust shared-host DB
 // connections under concurrent clients. Tables are installed by migrations.
 // Schema changes are migration-only; settings and bootstrap are DML only.
 function radio_listen_all_column(): bool {
   try { return ce('radio_user_settings','listen_all'); }
-  catch(Throwable $e) { error_log('radio listen_all column check failed: '.$e->getMessage()); return false; }
+  catch(Throwable $e) { if(method_exists('Db','isCapacityError')&&Db::isCapacityError($e))throw $e; throw $e; }
 }
 // Operators at levels 1–4 change exactly the same global setting as the website.
 // Do not persist a per-user radio gate or override the role's own exemption.
