@@ -43,9 +43,12 @@ function radio_channel($id){ $c=Db::one('SELECT * FROM radio_channels WHERE id=?
 function radio_cleanup_locks(){ try{Db::run('UPDATE radio_channels SET current_speaker_id=NULL,lock_until=NULL WHERE lock_until IS NOT NULL AND lock_until<DATE_SUB(NOW(),INTERVAL 30 SECOND)');}catch(Throwable $e){} }
 function radio_audio_path($id){ return __DIR__.'/uploads/radio/'.((int)$id).'.m4a'; }
 
-radio_setup();
-$u=radio_user(); radio_cleanup_locks();
 $method=$_SERVER['REQUEST_METHOD']; $op=$_GET['op']??$_POST['op']??'state';
+$u=radio_user();
+// Legacy live/read-only endpoints must never perform DDL, channel reseeding
+// or cleanup writes on every poll; schema bootstrap is an admin-only mutation.
+if($method==='POST'&&$op==='create-channel'&&((int)$u['level']<=3||!empty($u['is_admin'])))radio_setup();
+if($method==='POST'&&$op==='take')radio_cleanup_locks();
 if(in_array($op,['take','send','poll','audio'],true)) kh_radio_shift_require($u);
 if($op==='channels'&&$method==='GET'){
   $rows=Db::all('SELECT id,name,code,description,current_speaker_id,lock_until FROM radio_channels WHERE is_active=1 ORDER BY id');
@@ -73,7 +76,7 @@ if($op==='poll'&&$method==='GET'){
   $cid=(int)($_GET['channel_id']??0);$after=(int)($_GET['after']??0);radio_channel($cid);$rows=Db::all('SELECT id,channel_id,sender_id,sender_name,duration_ms,bytes_size,created_at FROM radio_messages WHERE channel_id=? AND id>? ORDER BY id ASC LIMIT 10',[$cid,$after]);foreach($rows as &$r)$r['audio_url']='/api/radio-api.php?op=audio&id='.(int)$r['id'];unset($r);$c=radio_channel($cid);radio_json(['ok'=>true,'messages'=>$rows,'busy'=>!empty($c['current_speaker_id'])&&strtotime((string)$c['lock_until'])>time(),'speaker_id'=>$c['current_speaker_id'],'speaker_name'=>((int)($c['current_speaker_id']??0)===(int)$u['id'])?$u['display_name']:(($c['current_speaker_id']??0)?'کاربر در حال صحبت':'')]);
 }
 if($op==='audio'&&$method==='GET'){
-  $id=(int)($_GET['id']??0);$m=Db::one('SELECT * FROM radio_messages WHERE id=?',[$id]);if(!$m)radio_error('پیام صوتی یافت نشد',404);$p=__DIR__.'/'.$m['audio_path'];if(!is_file($p))radio_error('فایل صوتی یافت نشد',404);header('Content-Type: '.($m['mime_type']?:'audio/mp4'));header('Content-Length: '.filesize($p));header('Content-Disposition: inline; filename="radio-'.$id.'.m4a"');readfile($p);exit;
+  $id=(int)($_GET['id']??0);$m=Db::one('SELECT * FROM radio_messages WHERE id=?',[$id]);if(!$m)radio_error('پیام صوتی یافت نشد',404);$p=__DIR__.'/'.$m['audio_path'];if(!is_file($p))radio_error('فایل صوتی یافت نشد',404);header('Content-Type: '.($m['mime_type']?:'audio/mp4'));header('Content-Length: '.filesize($p));header('Content-Disposition: inline; filename="radio-'.$id.'.m4a"');Db::releaseIdle();readfile($p);exit;
 }
 if($op==='create-channel'&&$method==='POST'){
   if((int)$u['level']>3&&!$u['is_admin'])radio_error('دسترسی مدیریتی لازم است',403);$b=radio_body();$name=trim((string)($b['name']??''));$code=preg_replace('/[^a-z0-9_-]/i','',strtolower((string)($b['code']??'')));if($name===''||$code==='')radio_error('نام و کد کانال الزامی است');Db::run('INSERT INTO radio_channels(name,code,description) VALUES(?,?,?)',[$name,$code,trim((string)($b['description']??''))]);radio_json(['ok'=>true,'id'=>(int)Db::pdo()->lastInsertId()]);
