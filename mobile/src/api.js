@@ -402,6 +402,8 @@ async function sendPersistedQueueItem(item,forceNetwork=true) {
     throw new Error('رسید معتبر ثبت ورود از سرور دریافت نشد؛ درخواست در صف حفظ شد.');
   if(item.path==='/my/checkout' && !(result?.ok===true && typeof result?.check_out==='string' && result.check_out.length>=10))
     throw new Error('رسید معتبر ثبت خروج از سرور دریافت نشد؛ درخواست در صف حفظ شد.');
+  if(item.path==='/my/presence-check' && !(result?.ok===true && Number.isSafeInteger(Number(result?.id)) && Number(result.id)>0))
+    throw new Error('رسید معتبر صحت‌سنجی از سرور دریافت نشد؛ دو تصویر و درخواست در صف محفوظ ماندند.');
   if((item.path==='/my/checkin'||item.path==='/my/checkout')&&result?.ok&&!result?.queued){
     const acknowledgementEpoch=++attendanceMutationEpoch.current;
     await invalidateCachedValue('/my/checkin-config');
