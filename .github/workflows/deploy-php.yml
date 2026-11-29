@@ -1023,6 +1023,26 @@ jobs:
               }
 
 
+              // Avoid runtime SHOW/CREATE TABLE on every inbox read once
+              // the complete legacy report schema is verified. Older installs
+              // continue their existing schema fallback until verified.
+              $stage = 'report_schema_verification';
+              try{
+                foreach([
+                  'reports'=>'id,sender_id,deleted_at,deleted_by,updated_at,priority,read_at,read_by,rejected_at,rejected_by,reject_reason,confidential_history',
+                  'report_deletions'=>'report_id,user_id,reason,created_at',
+                  'report_edits'=>'id,report_id,editor_id,old_subject,old_body,new_subject,new_body,created_at',
+                  'report_attachments'=>'id,report_id,file_name,file_path,thumbnail_path,mime_type,created_at',
+                  'report_audit'=>'id,report_id,actor_id,action,note,meta,created_at',
+                  'report_reads'=>'report_id,user_id,created_at',
+                  'report_cc'=>'id,report_id,to_user_id,added_by,note,created_at',
+                  'report_archives'=>'report_id,user_id'
+                ] as $table=>$columns)$pdo->query("SELECT ".$columns." FROM ".$table." LIMIT 0");
+                $pdo->exec("INSERT INTO app_settings (`key`,value) VALUES ('report_schema_verified_v1','true') ON DUPLICATE KEY UPDATE value=VALUES(value)");
+              }catch(Throwable $e){
+                $pdo->exec("DELETE FROM app_settings WHERE `key`='report_schema_verified_v1'");
+                error_log('Report schema verification deferred: '.get_class($e));
+              }
               if(!is_file(dirname(__DIR__,2).'/lib/school_complaint_accounts.php'))throw new RuntimeException('Scoped operator authorization module missing');
               $stage = 'employment_columns';
               foreach (['employment_start_date','employment_end_date'] as $column) {
