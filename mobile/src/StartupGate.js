@@ -76,9 +76,8 @@ export default function StartupGate({ children }) {
       // تازه‌سازی به‌صورت پس‌زمینه؛ صفحهٔ شروع منتظر دانلود فایل‌ها نیست.
       const net=await Network.getNetworkStateAsync().catch(()=>null);
       if(net?.isConnected!==false&&net?.isInternetReachable!==false){
-        getAppConfig(true).catch(()=>null);
-        refreshSearchCache(true).catch(()=>null);
-        request('/auth/me',{noStore:true,timeoutMs:5000}).catch(()=>null);
+        // AuthProvider verifies the session, then requests the versioned bootstrap.
+        // Do not duplicate those calls before its authenticated lifecycle.
       }
       setProgress(55);
       setProgress(65);
@@ -89,7 +88,7 @@ export default function StartupGate({ children }) {
     // ارسال صف ممکن است برای هر مورد تا پایان timeout شبکه یا بارگذاری تصویر طول بکشد.
     // شروع برنامه نباید منتظر تمام‌شدن صف بماند؛ فقط پاسخ تأییدشده سرور
     // در offline.flush از صف حذف می‌شود و سرویس App نیز ارسال را پیگیری می‌کند.
-    flushQueuedRequests().catch(() => {});
+    // The centralized offline scheduler owns automatic replay.
     setProgress(90);
 
     setPhase('در حال آماده‌سازی برنامه…');

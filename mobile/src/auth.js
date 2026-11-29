@@ -3,27 +3,27 @@ import{AppState}from'react-native';
 import * as Network from 'expo-network';
 import{afterUiReady}from'./androidCompat';
 import*as SecureStore from'expo-secure-store';
-import{request,loginRequest,requestLoginOtp,verifyLoginOtp,getAppLoginConfig,requestAppLoginOtp,verifyAppLoginOtp,setTokens,loadTokens,clearTokens,clearUserScopedApiCache,flushQueuedRequests,onSessionRevoked}from'./api';
+import{request,loginRequest,requestLoginOtp,verifyLoginOtp,getAppLoginConfig,requestAppLoginOtp,verifyAppLoginOtp,setTokens,loadTokens,clearTokens,clearUserScopedApiCache,flushQueuedRequests,onSessionRevoked,loadMobileBootstrap}from'./api';
 import{getDeviceId,getDeviceModel,setSecurityExempt,isSecurityExempt}from'./device';
 import{startTracking,stopTracking}from'./location';
 import{startTelemetry,stopTelemetry,sendTelemetry}from'./telemetry';
 import{startVpnMonitor,stopVpnMonitor}from'./vpnMonitor';
 import{startHealthMonitor,stopHealthMonitor,flushHealthQueue}from'./healthMonitor';
-import{getAppConfig}from'./appconfig';
+import{getAppConfig,clearAppConfigCache,applyBootstrapConfig}from'./appconfig';
 import{startNotifyPolling,stopNotifyPolling}from'./notify';
 import{registerPush}from'./push';
 import{saveVerifiedUser,readVerifiedUser,clearVerifiedUser}from'./offlineSession';
 import{clearAccessCache}from'./accessCache';
 import { invalidateAppItems } from './appItemPermissions';
 import{clearSchoolServiceCache}from'./schoolServiceCache';
-async function resetAccountCaches(userId){await clearUserScopedApiCache();await clearAccessCache();await clearSchoolServiceCache();if(userId)await invalidateAppItems(userId);}
+async function resetAccountCaches(userId){await clearUserScopedApiCache();await clearAppConfigCache();await clearAccessCache();await clearSchoolServiceCache();if(userId)await invalidateAppItems(userId);}
 
 const AuthCtx=createContext(null);export const useAuth=()=>useContext(AuthCtx);
 function roleStars(user={}){const role=String(user.role??user.role_name??user.role_title??user.position??user.position_name??user.job_title??user.job??user.post??user.title??user.rank_name??user.degree??user.semat??'').trim();if(!role)return 0;if(role.includes('سربازرس'))return 4;if(role.includes('بازرس'))return 2;if(role.includes('سرپرست خط')||role.includes('ناظر خط')||role.includes('اپراتور')||role.includes('مسئول خط'))return 1;return 0;}
 function normalizeUser(user){if(!user||typeof user!=='object')return user;const explicit=[user.rank_stars,user.role_stars,user.degree_stars,user.stars].find(v=>v!==null&&v!==undefined&&v!=='');const explicitStars=Number(explicit);const stars=Number.isFinite(explicitStars)&&explicitStars>0?Math.max(0,Math.min(5,Math.trunc(explicitStars))):roleStars(user);return{...user,rank_stars:stars};}
 function applySecurityExemption(user){const exempt=!!user&&(Number(user.security_exempt||0)===1||user.security_exempt===true);setSecurityExempt(exempt);if(exempt)stopVpnMonitor();}
 let activityStartPromise=null;
-async function beginActivityNow(){if(activityStartPromise)return activityStartPromise;activityStartPromise=(async()=>{try{await registerPush()}catch{}try{sendTelemetry('session_start')}catch{}try{flushQueuedRequests().catch(()=>{})}catch{}let gpsCheckSeconds=60,vpnCheckSeconds=60,stationCheckSeconds=60;try{const cfg=await getAppConfig();if(cfg){gpsCheckSeconds=cfg.gps_check_seconds||60;vpnCheckSeconds=cfg.vpn_check_seconds||60;stationCheckSeconds=cfg.station_check_seconds||60}}catch{}try{startTelemetry({gpsCheckSeconds,vpnCheckSeconds,stationCheckSeconds,securityExempt:isSecurityExempt()})}catch{}if(!isSecurityExempt())try{startVpnMonitor({intervalSeconds:vpnCheckSeconds,initialDelayMs:60000})}catch{}try{startHealthMonitor({intervalSeconds:300});flushHealthQueue().catch(()=>{})}catch{}try{await startTracking()}catch{}try{startNotifyPolling()}catch{}})();try{return await activityStartPromise}finally{activityStartPromise=null}}
+async function beginActivityNow(){if(activityStartPromise)return activityStartPromise;activityStartPromise=(async()=>{try{const owner=await readVerifiedUser();if(owner?.id){const boot=await loadMobileBootstrap(owner.id);applyBootstrapConfig(boot.app_config);}}catch{}try{await registerPush()}catch{}try{sendTelemetry('session_start')}catch{}let gpsCheckSeconds=60,vpnCheckSeconds=60,stationCheckSeconds=60;try{const cfg=await getAppConfig();if(cfg){gpsCheckSeconds=cfg.gps_check_seconds||60;vpnCheckSeconds=cfg.vpn_check_seconds||60;stationCheckSeconds=cfg.station_check_seconds||60}}catch{}try{startTelemetry({gpsCheckSeconds,vpnCheckSeconds,stationCheckSeconds,securityExempt:isSecurityExempt()})}catch{}if(!isSecurityExempt())try{startVpnMonitor({intervalSeconds:vpnCheckSeconds,initialDelayMs:60000})}catch{}try{startHealthMonitor({intervalSeconds:1800})}catch{}try{await startTracking()}catch{}try{startNotifyPolling()}catch{}})();try{return await activityStartPromise}finally{activityStartPromise=null}}
 function beginActivity(){return afterUiReady(()=>beginActivityNow(),1200)}
 
 export function AuthProvider({children}){const[user,setUser]=useState(null),[loading,setLoading]=useState(true),[offlineSession,setOfflineSession]=useState(false);useEffect(()=>{(async()=>{try{const token=await loadTokens();if(token){try{const net=await Network.getNetworkStateAsync().catch(()=>null);if(net?.isConnected===false||net?.isInternetReachable===false)throw new Error('اتصال به سرور ممکن نشد.');const me=await request('/auth/me',{noStore:true,timeoutMs:4500});const normalized=normalizeUser(me.user);applySecurityExemption(normalized);setUser(normalized);setOfflineSession(false);await saveVerifiedUser(normalized);beginActivity()}catch(e){// A transient 500, timeout or JSON/proxy error is not proof of a revoked
@@ -42,7 +42,7 @@ else {setSecurityExempt(false);setOfflineSession(true);}}}}catch{}finally{setLoa
       try{stopTelemetry();stopVpnMonitor();stopHealthMonitor();stopNotifyPolling()}catch{}
       try{await stopTracking()}catch{}
       const previousUser = await readVerifiedUser().catch(()=>null);
-      await clearTokens().catch(()=>{});
+      await clearTokens().catch(()=>{});await clearAppConfigCache();
       await clearVerifiedUser().catch(()=>{});
       await clearAccessCache().catch(()=>{});
       await clearSchoolServiceCache().catch(()=>{});
@@ -58,7 +58,7 @@ useEffect(()=>{
   let alive=true;
   let latest=0;
   const validate=async()=>{
-    if(!alive||Date.now()-latest<60000)return;
+    if(!alive||Date.now()-latest<15*60*1000)return;
     latest=Date.now();
     try{
       const net=await Network.getNetworkStateAsync();
@@ -73,6 +73,7 @@ useEffect(()=>{
           ||String(user.role_title)!==String(fresh.role_title);
         if(permissionsChanged){
           await invalidateAppItems(user.id);
+          await clearUserScopedApiCache();await clearAppConfigCache();
           if(!alive)return;
           await clearAccessCache();
           if(!alive)return;
@@ -85,17 +86,18 @@ useEffect(()=>{
         }
       }
       if(alive)setOfflineSession(false);
+      if(alive)loadMobileBootstrap(user.id).then(boot=>{if(alive)applyBootstrapConfig(boot.app_config);}).catch(()=>{});
     }catch(_){
       // Network and server failures are NOT revocation.
       // The API renew handler is the only source of confirmed revocation.
     }
   };
   const sub=AppState.addEventListener('change',state=>{if(state==='active')validate().catch(()=>{})});
-  const interval=setInterval(()=>{validate().catch(()=>{})},120000);
+  const interval=setInterval(()=>{validate().catch(()=>{})},15*60*1000);
   validate().catch(()=>{});
   return()=>{alive=false;clearInterval(interval);sub.remove()};
 },[user?.id]);
-async function login(username,password,remember){const device_id=await getDeviceId();const d=await loginRequest({username,password,device_id,device_type:'android',device_model:getDeviceModel()});await resetAccountCaches(d.user?.id);await setTokens(d.access,d.refresh);await SecureStore.setItemAsync('remember','1');const normalized=normalizeUser(d.user);applySecurityExemption(normalized);setUser(normalized);setOfflineSession(false);await saveVerifiedUser(normalized);beginActivity();return d.user;}async function loginOtpRequest(mobile){await requestLoginOtp(mobile)}async function loginOtpVerify(mobile,code){const device_id=await getDeviceId();const d=await verifyLoginOtp({mobile,code,device_id,device_type:'android',device_model:getDeviceModel()});await resetAccountCaches(d.user?.id);await setTokens(d.access,d.refresh);await SecureStore.setItemAsync('remember','1');const normalized=normalizeUser(d.user);applySecurityExemption(normalized);setUser(normalized);beginActivity();return d.user;}
+async function login(username,password,remember){const device_id=await getDeviceId();const d=await loginRequest({username,password,device_id,device_type:'android',device_model:getDeviceModel()});await resetAccountCaches(d.user?.id);await setTokens(d.access,d.refresh);await SecureStore.setItemAsync('remember','1');const normalized=normalizeUser(d.user);applySecurityExemption(normalized);setUser(normalized);setOfflineSession(false);await saveVerifiedUser(normalized);beginActivity();return d.user;}async function loginOtpRequest(mobile){await requestLoginOtp(mobile)}async function loginOtpVerify(mobile,code){const device_id=await getDeviceId();const d=await verifyLoginOtp({mobile,code,device_id,device_type:'android',device_model:getDeviceModel()});await resetAccountCaches(d.user?.id);await setTokens(d.access,d.refresh);await SecureStore.setItemAsync('remember','1');const normalized=normalizeUser(d.user);applySecurityExemption(normalized);setUser(normalized);setOfflineSession(false);await saveVerifiedUser(normalized);beginActivity();return d.user;}
 async function appLoginConfig(){return getAppLoginConfig()}
 async function appLoginOtpRequest(username){return requestAppLoginOtp(username,await getDeviceId())}
 async function appLoginOtpVerify(username,code){const device_id=await getDeviceId();const d=await verifyAppLoginOtp({username,code,device_id,device_type:'android',device_model:getDeviceModel()});await resetAccountCaches(d.user?.id);await setTokens(d.access,d.refresh);await SecureStore.setItemAsync('remember','1');const normalized=normalizeUser(d.user);applySecurityExemption(normalized);setUser(normalized);setOfflineSession(false);await saveVerifiedUser(normalized);beginActivity();return d.user;}async function logout(){
@@ -106,6 +108,7 @@ async function appLoginOtpVerify(username,code){const device_id=await getDeviceI
   try{await stopTracking()}catch{}
   setSecurityExempt(false);
   try{await clearTokens()}finally{
+    await clearAppConfigCache();
     await clearVerifiedUser().catch(()=>{});
     await clearAccessCache().catch(()=>{});
     await clearSchoolServiceCache().catch(()=>{});

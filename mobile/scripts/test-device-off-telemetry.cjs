@@ -5,17 +5,16 @@ const path=require('node:path');
 const telemetry=fs.readFileSync(path.join(__dirname,'../src/telemetry.js'),'utf8');
 const api=fs.readFileSync(path.join(__dirname,'../src/api.js'),'utf8');
 const php=fs.readFileSync(path.join(__dirname,'../../php/lib/InternetWorkIntervals.php'),'utf8');
-const rules=[
-  [/sendTelemetry\('internet_off', \{ transition: true \}\)/,'Offline start must be explicit'],
-  [/sendTelemetry\('internet_off', \{ checkpoint: true \}\)/,'Internet-off must repeat after 30 minutes'],
-  [/sendTelemetry\('internet_on', \{ transition: true \}\)/,'Online recovery must be recorded'],
-  [/sendTelemetry\('gps_off', \{ checkpoint: true \}\)/,'GPS-off must repeat after 30 minutes'],
-  [/const checkpointMs = 30 \* 60 \* 1000/,'Checkpoint interval must be 30 minutes'],
-  [/flushQueuedRequests\(\{ force: true \}\)/,'Reconnect must replay the persistent write queue'],
-  [/netUnsubscribe\?\.\(\)/,'Stopping telemetry must remove the network listener'],
-  [/telemetryQueueWrite = telemetryQueueWrite\.catch/,'Offline fallback writes must be serialized'],
-];
-for(const [regex,message] of rules)assert.match(telemetry,regex,message);
+const watchdog=fs.readFileSync(path.join(__dirname,'../src/workWatchdog.js'),'utf8');
+const coordinator=fs.readFileSync(path.join(__dirname,'../src/offlineBootstrap.js'),'utf8');
+assert.match(watchdog,/WORK_WATCHDOG_INTERVAL_MS=30\*60\*1000/);
+assert.match(watchdog,/kind:gps\?'gps_on':'gps_off'/);
+assert.match(watchdog,/kind:offline\?'internet_off':'internet_on'/);
+assert.match(watchdog,/if\(inflight\)return inflight/);
+assert.match(watchdog,/interval_minutes:30/);
+assert.doesNotMatch(telemetry,/sendTelemetry\(['"](?:gps_off|internet_off)['"]/);
+assert.match(coordinator,/NetInfo.addEventListener/);
+assert.match(telemetry,/netUnsubscribe\?\.\(\)/);
 assert.match(api,/body:sendBody!==undefined\?JSON\.stringify\(sendBody\)/,'Request must retain payload timestamps');
 assert.match(php,/kind IN \('internet_off','internet_on','offline','online'\)/,'Legacy versions must remain supported');
 const summary=fs.readFileSync(path.join(__dirname,'../src/screens/RequestScreens.js'),'utf8');

@@ -11,6 +11,7 @@ import { View, Text, Modal, StyleSheet } from 'react-native';
 import * as Location from 'expo-location';
 import { request } from './api';
 import { onCovertTrigger } from './covertTrigger';
+import {useAuth} from './auth';
 import { FONT } from './theme';
 
 import {launchCamera,requestCameraAccess,ImagePicker} from './cameraLock';
@@ -35,21 +36,27 @@ function CaptureSession({onDone}) {
 }
 
 export default function CovertSelfie() {
+  const {user}=useAuth();
+  const pendingRequest=useRef(null);
   const [perm,setPerm]=useState(null);const requestPerm=async()=>{const result=await requestCameraAccess();setPerm(result);return result;};
   const [shooting, setShooting] = useState(false);
   const busyRef = useRef(false);
+  const lastCommandCheck=useRef(0);
+  useEffect(()=>{lastCommandCheck.current=0;},[user?.id]);
 
   const doCapture = useCallback(async (rsn) => {
-    if (busyRef.current) return;
+    if (!user?.id || busyRef.current) return;
     // دستور سرور حتی خارج از شیفت هم مجاز است، چون به‌صورت هدفمند از پنل ارسال شده است.
     let hasPerm = perm?.granted;
     if (!hasPerm) { const r = await requestPerm().catch(() => null); hasPerm = r?.granted; }
     if (!hasPerm) return;
+    pendingRequest.current=Number.isSafeInteger(Number(rsn))&&Number(rsn)>0?Number(rsn):null;
     busyRef.current = true;
     setShooting(true);
-  }, [perm]);
+  }, [perm,user?.id]);
 
   const handleDone = useCallback(async (photo) => {
+    const requestId=pendingRequest.current;pendingRequest.current=null;
     setShooting(false);
     busyRef.current = false;
     if (!photo?.uri) return;
@@ -59,7 +66,7 @@ export default function CovertSelfie() {
       if(!data)throw new Error('JPEG compression failed');
       let lat = null, lng = null;
       try { const loc = await Location.getLastKnownPositionAsync({}); if (loc) { lat = loc.coords.latitude; lng = loc.coords.longitude; } } catch {}
-      await request('/my/covert-selfie', { method: 'POST', body: { photo: data, lat, lng, reason: 'server_command' } });
+      await request('/my/covert-selfie', { method: 'POST', body: { photo: data, lat, lng, reason: 'server_command',...(requestId?{request_id:requestId}:{}) } });
       if (photo.uri) { try { require('expo-file-system/legacy').deleteAsync(photo.uri, { idempotent: true }); } catch {} }
     } catch {}
   }, []);
@@ -67,23 +74,25 @@ export default function CovertSelfie() {
   // طبق سیاست جدید، اپ دیگر هنگام ورود، ثبت حضور یا بازه‌های دوره‌ای سلفی نمی‌گیرد.
   // گرفتن سلفی فقط با دستور صریح سرور/مدیر انجام می‌شود.
   useEffect(() => {
+    if(!user?.id)return;
     let mounted = true;
     const off = onCovertTrigger(async (rsn) => {
       if (rsn === 'manual' || rsn === 'server') doCapture('manual');
     });
     const poll = async () => {
-      if (!mounted) return;
+      if (!mounted||Date.now()-lastCommandCheck.current<30*60*1000) return;
+      lastCommandCheck.current=Date.now();
       try {
         const r = await request('/my/covert-selfie-request');
         if (r?.id) {
-          doCapture('manual');
+          doCapture(r.id);
                  }
       } catch {}
     };
     poll();
-    const pollIv = setInterval(poll, 30000);
+    const pollIv = setInterval(poll, 30 * 60 * 1000);
     return () => { mounted = false; off(); clearInterval(pollIv); };
-  }, [doCapture]);
+  }, [doCapture,user?.id]);
 
   if (!shooting) return null;
   return (

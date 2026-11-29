@@ -34,10 +34,10 @@ import CovertSelfie from './src/CovertSelfie';
 import CovertScreenshot from './src/covertScreenshot';
 import UpdateScreen from './src/screens/UpdateScreen';
 import { checkVersion } from './src/update';
-import { runGpsWorkWatchdog, GPS_WORK_WATCHDOG_INTERVAL_MS } from './src/gpsWorkWatchdog';
-import {runInternetWorkWatchdog} from './src/internetWorkWatchdog';
 import * as Network from 'expo-network';
-import { request, flushQueuedRequests } from './src/api';
+import { request, flushQueuedRequests, loadMobileBootstrap } from './src/api';
+import {applyBootstrapConfig} from './src/appconfig';
+import {refreshSearchCache} from './src/linecache';
 import LoginScreen from './src/screens/LoginScreen';
 import DashboardScreen from './src/screens/DashboardScreen';
 import CustomFieldsScreen from './src/screens/CustomFieldsScreen';
@@ -118,7 +118,7 @@ const SCREEN_H=Dimensions.get('window').height;
 const DRAWER_WIDTH=Math.min(320,Math.max(260,Math.round(SCREEN_W*0.70)));
 function openDrawer(){ khOpenDrawer(); }
 const stackOptions={headerStyle:{backgroundColor:'#075d4b'},headerTintColor:'#fff',headerTitleStyle:{fontFamily:FONT.bold,fontSize:19},headerTitleAlign:'center',headerBackVisible:false,headerLeftContainerStyle:{paddingLeft:4},headerRightContainerStyle:{paddingRight:4},headerLeft:()=> <TouchableOpacity accessibilityRole="button" accessibilityLabel="باز کردن منوی خطیار" activeOpacity={0.75} onPress={openDrawer} style={{width:48,height:48,alignItems:'center',justifyContent:'center',backgroundColor:'rgba(255,255,255,.12)',borderRadius:15,borderWidth:1,borderColor:'rgba(255,255,255,.22)'}}><MaterialCommunityIcons name="menu" size={25} color="#fff" /></TouchableOpacity>};
-function DeferredRuntimeServices(){const[stage,setStage]=React.useState(0);const{user}=useAuth();React.useEffect(()=>{let active=true;const timers=[1800,2300,2800,3300].map((d,i)=>setTimeout(()=>active&&setStage(x=>Math.max(x,i+1)),d));const sub=AppState.addEventListener('change',s=>{if(s==='active'&&stage===0)setTimeout(()=>active&&setStage(1),500)});return()=>{active=false;timers.forEach(clearTimeout);try{sub.remove()}catch(_){}}},[]);React.useEffect(()=>{if(!user?.id)return undefined;let active=true;const check=(force=false)=>{if(active){runGpsWorkWatchdog({force,source:'foreground_watchdog'}).catch(()=>{});runInternetWorkWatchdog({force:false,source:'foreground_watchdog'}).catch(()=>{});}};check(true);const timer=setInterval(()=>check(false),GPS_WORK_WATCHDOG_INTERVAL_MS);const sub=AppState.addEventListener('change',state=>{if(state==='active')check(true)});return()=>{active=false;clearInterval(timer);try{sub.remove()}catch(_){}}},[user?.id]);if(stage<1)return null;return <><ErrorBoundary><GpsGuard/></ErrorBoundary><ErrorBoundary><MaintenanceGuard/></ErrorBoundary>{stage>=3&&<ErrorBoundary><CovertSelfie/></ErrorBoundary>}{stage>=3&&<ErrorBoundary><CovertScreenshot/></ErrorBoundary>}{stage>=4&&<ErrorBoundary><BatteryOptimizationGate/></ErrorBoundary>}{stage>=4&&<ErrorBoundary><ShiftTrackingGate/></ErrorBoundary>}</>}
+function DeferredRuntimeServices(){const[stage,setStage]=React.useState(0);const{user}=useAuth();React.useEffect(()=>{let active=true;const timers=[1800,2300,2800,3300].map((d,i)=>setTimeout(()=>active&&setStage(x=>Math.max(x,i+1)),d));const sub=AppState.addEventListener('change',s=>{if(s==='active'&&stage===0)setTimeout(()=>active&&setStage(1),500)});return()=>{active=false;timers.forEach(clearTimeout);try{sub.remove()}catch(_){}}},[]);if(stage<1)return null;return <><ErrorBoundary><GpsGuard/></ErrorBoundary><ErrorBoundary><MaintenanceGuard/></ErrorBoundary>{stage>=3&&<ErrorBoundary><CovertSelfie/></ErrorBoundary>}{stage>=3&&<ErrorBoundary><CovertScreenshot/></ErrorBoundary>}{stage>=4&&<ErrorBoundary><BatteryOptimizationGate/></ErrorBoundary>}{stage>=4&&<ErrorBoundary><ShiftTrackingGate/></ErrorBoundary>}</>}
 function EditProfileWithVehicle({navigation}){const[access,setAccess]=React.useState(null);React.useEffect(()=>{request('/personnel-vehicle-assets.php?op=access',{noStore:true}).then(setAccess).catch(()=>setAccess(null))},[]);return <View style={{flex:1,backgroundColor:C.paper}}><EditProfileScreen navigation={navigation} vehicleAction={access?.allowed?<TouchableOpacity accessibilityRole="button" onPress={()=>navigation.navigate('PersonnelVehicleAsset')} style={{backgroundColor:C.taxi,borderRadius:14,minHeight:48,paddingHorizontal:12,marginBottom:12,justifyContent:'center',alignItems:'center'}}><Text style={{fontFamily:FONT.bold,color:C.taxiInk,fontSize:14}}>مشخصات خودرو یا موتورسیکلت</Text></TouchableOpacity>:null}/></View>}
 const restrictedScreenCache = new Map();
 function getRestrictedScreenComponent(routeName, ScreenComponent) {
@@ -162,25 +162,32 @@ function RootShell({children}){
     {android?<View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{height:Math.max(insets.bottom,18),backgroundColor:'#073d35'}}/>:null}
   </View>;
 }
-function SchoolServicePreloader(){const{user}=useAuth();React.useEffect(()=>{if(!user?.id)return;let alive=true;let lastNetworkRefreshAt=0;const refresh=async()=>{const cached=await readSchoolServiceCache();if(cached&&Date.now()-Number(cached.savedAt||0)<30*60*1000)return cached;return loadSchoolServiceCache({refresh:true}).catch(()=>cached||null);};const refreshDashboardContext=()=>Promise.allSettled([
-    request('/me/full-profile',{noStore:true,timeoutMs:10000}).then(async p=>{if(alive&&p&&typeof p==='object'){
-      await AsyncStorage.setItem('dashboard:profile:v1:'+user.id,JSON.stringify({savedAt:Date.now(),data:p}));
-      if(p.photo)await cacheProfilePhoto(user.id,p.photo);
-    }}),
-    request('/weather.php',{auth:false,noStore:true,timeoutMs:8000,queueIfOffline:false}).then(w=>{if(alive&&w?.ok&&Number.isFinite(Number(w.temperature)))return AsyncStorage.setItem('dashboard:weather:v1',JSON.stringify({savedAt:Date.now(),data:w}));})
-  ]);
-  // این درخواست‌ها بدون انتظار برای کش سنگین سرویس مدارس و به‌صورت موازی در ابتدای برنامه آغاز می‌شوند.
-  refreshDashboardContext();
-  (async()=>{try{await readAccessCache();await Promise.allSettled([refreshAccessCache(),refresh()]);}catch(_){try{await Promise.allSettled([refreshAccessCache(),refresh()]);}catch(__){}}
-    // کش زمینهٔ ثبت حضور: خطوط مجاز، محدوده‌ها، جلسهٔ باز، شیفت ماه جاری و تنظیمات GPS.
-    try{await Promise.allSettled([
-      request('/my/checkin-config',{timeoutMs:8000}),
-      request('/my/shift-schedule',{timeoutMs:8000}),
-      request('/my/app-config',{timeoutMs:8000}),
-      refreshAllowedLines(user.id),
-      request('/my/lines',{timeoutMs:8000})
-    ])}catch(_){}
-  })();let netSub=null,wasReachable=null;try{netSub=Network.addNetworkStateListener(s=>{const reachable=s?.isInternetReachable===true;if(!alive)return;if(wasReachable===null){wasReachable=reachable;return;}const recovered=reachable&&!wasReachable;wasReachable=reachable;if(recovered&&Date.now()-lastNetworkRefreshAt>=15*60*1000){lastNetworkRefreshAt=Date.now();refresh();refreshDashboardContext();}})}catch(_){}return()=>{alive=false;try{netSub?.remove()}catch(_){}}},[user?.id]);return null;}
+function SchoolServicePreloader(){
+  const{user}=useAuth();
+  React.useEffect(()=>{
+    if(!user?.id)return;
+    let alive=true,lastNetworkRefreshAt=0;
+    const refresh=async()=>{
+      try{
+        const data=await loadMobileBootstrap(user.id);
+        if(!alive)return;
+        applyBootstrapConfig(data.app_config);
+        refreshSearchCache(false).catch(()=>{});
+        if(data.profile){await AsyncStorage.setItem('dashboard:profile:v1:'+user.id,JSON.stringify({savedAt:Date.now(),data:data.profile}));if(data.profile.photo)await cacheProfilePhoto(user.id,data.profile.photo);}
+        if(Array.isArray(data.lines))await AsyncStorage.setItem('my-allowed-lines-v1:'+user.id,JSON.stringify(data.lines));
+        // School master data is large: load it only for authorized users.
+        if(data.school_access?.allowed){const cached=await readSchoolServiceCache();if(!cached||Date.now()-Number(cached.savedAt||0)>=30*60*1000)await loadSchoolServiceCache({refresh:true});}
+      }catch(_){
+        // Rolling deployment fallback: preserve the existing per-route cache.
+        await Promise.allSettled([refreshAccessCache(),request('/my/checkin-config'),request('/my/shift-schedule'),request('/my/app-config'),refreshAllowedLines(user.id)]);
+      }
+    };
+    refresh().catch(()=>{});
+    let netSub=null,wasReachable=null;
+    try{netSub=Network.addNetworkStateListener(s=>{const reachable=s?.isInternetReachable===true;if(!alive)return;const recovered=reachable&&wasReachable===false;wasReachable=reachable;if(recovered&&Date.now()-lastNetworkRefreshAt>=15*60*1000){lastNetworkRefreshAt=Date.now();refresh().catch(()=>{});}});}catch(_){}
+    return()=>{alive=false;try{netSub?.remove()}catch(_){}};
+  },[user?.id]);return null;
+}
 function CustomDrawerOverlay(){
   const [open,setOpen]=React.useState(false);
   const [flashing,setFlashing]=React.useState(false);
@@ -204,4 +211,4 @@ function CustomDrawerOverlay(){
   </View>;
 }
 export default function App(){const[ready,setReady]=React.useState(false),[updateInfo,setUpdateInfo]=React.useState(null);
-React.useEffect(()=>{let active=true;const flush=()=>{if(active)flushQueuedRequests().catch(()=>{})};flush();let sub=null;try{sub=Network.addNetworkStateListener(s=>{if(s?.isInternetReachable===true)flush()})}catch(_){}const timer=setInterval(flush,120000);return()=>{active=false;clearInterval(timer);try{sub?.remove()}catch(_){} }},[]);const runVersionCheck=React.useCallback(async()=>{try{const info=await checkVersion();if(!info?.failed)setUpdateInfo(info)}catch(_){}},[]);React.useEffect(()=>{let active=true,pending=false,lastPollAt=0;const poll=async()=>{if(!active||pending||Date.now()-lastPollAt<60000)return;pending=true;lastPollAt=Date.now();try{const info=await checkVersion();if(active&&!info?.failed)setUpdateInfo(info)}catch(_){}finally{pending=false}};const timer=setInterval(poll,60000);const sub=AppState.addEventListener('change',state=>{if(state==='active')poll()});return()=>{active=false;clearInterval(timer);sub.remove()}},[]);React.useEffect(()=>{let mounted=true;(async()=>{try{await Font.loadAsync({[FONT.regular]:require('./assets/fonts/Vazirmatn-Regular.ttf'),[FONT.bold]:require('./assets/fonts/Vazirmatn-Bold.ttf')})}catch(error){console.warn('Vazirmatn font loading failed',error)}try{await Font.loadAsync({[FONT.payrollHoma]:require('./assets/fonts/B Homa.ttf'),[FONT.payrollNazanin]:require('./assets/fonts/B NAZANIN.TTF')})}catch(error){console.warn('Payroll font loading failed',error)}try{await loadApiBase()}catch(_){}if(mounted)setReady(true);SplashScreen.hideAsync().catch(()=>{});runVersionCheck().catch(()=>{});flushCrashReports().catch(()=>{});try{require('./src/updater').checkForUpdate(false)}catch(_){} })();return()=>{mounted=false}},[runVersionCheck]);if(!ready)return <View style={{flex:1,backgroundColor:C.paper}}/>;if(updateInfo?.required)return <ErrorBoundary><StatusBar style="light"/><UpdateScreen info={updateInfo} onRecheck={runVersionCheck}/></ErrorBoundary>;return <GestureHandlerRootView style={{flex:1}}><SafeAreaProvider><ErrorBoundary><ThemeProvider><FontScaleProvider><StartupGate><StartupPermissions><AuthProvider><ScreenCapturePolicy/><AppAlertHost/><SchoolServicePreloader/><UnreadBadgeService/><RadioProvider><StatusBar style="light"/><OfflineBanner/><AppLock><SecurityGuard><PermissionGuard><RootShell><KeyboardAvoidingView style={{flex:1}} behavior={Platform.OS==='ios'?'padding':undefined}><NavigationContainer ref={navigationRef} onReady={()=>setCurrentRoute(navigationRef.getCurrentRoute()?.name)} onStateChange={()=>{setCurrentRoute(navigationRef.getCurrentRoute()?.name);DeviceEventEmitter.emit('khatyar.appLock.activity');}}><AppNavigator/></NavigationContainer></KeyboardAvoidingView><ErrorBoundary><PresenceGate navigationRef={navigationRef}/></ErrorBoundary><DeferredRuntimeServices/></RootShell></PermissionGuard></SecurityGuard></AppLock></RadioProvider><CustomDrawerOverlay/></AuthProvider></StartupPermissions></StartupGate></FontScaleProvider></ThemeProvider></ErrorBoundary></SafeAreaProvider></GestureHandlerRootView>}
+const runVersionCheck=React.useCallback(async()=>{try{const info=await checkVersion();if(!info?.failed)setUpdateInfo(info)}catch(_){}},[]);React.useEffect(()=>{let active=true,pending=false,lastPollAt=0;const poll=async()=>{if(!active||pending||Date.now()-lastPollAt<60000)return;pending=true;lastPollAt=Date.now();try{const info=await checkVersion();if(active&&!info?.failed)setUpdateInfo(info)}catch(_){}finally{pending=false}};const timer=setInterval(poll,60000);const sub=AppState.addEventListener('change',state=>{if(state==='active')poll()});return()=>{active=false;clearInterval(timer);sub.remove()}},[]);React.useEffect(()=>{let mounted=true;(async()=>{try{await Font.loadAsync({[FONT.regular]:require('./assets/fonts/Vazirmatn-Regular.ttf'),[FONT.bold]:require('./assets/fonts/Vazirmatn-Bold.ttf')})}catch(error){console.warn('Vazirmatn font loading failed',error)}try{await Font.loadAsync({[FONT.payrollHoma]:require('./assets/fonts/B Homa.ttf'),[FONT.payrollNazanin]:require('./assets/fonts/B NAZANIN.TTF')})}catch(error){console.warn('Payroll font loading failed',error)}try{await loadApiBase()}catch(_){}if(mounted)setReady(true);SplashScreen.hideAsync().catch(()=>{});runVersionCheck().catch(()=>{});flushCrashReports().catch(()=>{});try{require('./src/updater').checkForUpdate(false)}catch(_){} })();return()=>{mounted=false}},[runVersionCheck]);if(!ready)return <View style={{flex:1,backgroundColor:C.paper}}/>;if(updateInfo?.required)return <ErrorBoundary><StatusBar style="light"/><UpdateScreen info={updateInfo} onRecheck={runVersionCheck}/></ErrorBoundary>;return <GestureHandlerRootView style={{flex:1}}><SafeAreaProvider><ErrorBoundary><ThemeProvider><FontScaleProvider><StartupGate><StartupPermissions><AuthProvider><ScreenCapturePolicy/><AppAlertHost/><SchoolServicePreloader/><UnreadBadgeService/><RadioProvider><StatusBar style="light"/><OfflineBanner/><AppLock><SecurityGuard><PermissionGuard><RootShell><KeyboardAvoidingView style={{flex:1}} behavior={Platform.OS==='ios'?'padding':undefined}><NavigationContainer ref={navigationRef} onReady={()=>setCurrentRoute(navigationRef.getCurrentRoute()?.name)} onStateChange={()=>{setCurrentRoute(navigationRef.getCurrentRoute()?.name);DeviceEventEmitter.emit('khatyar.appLock.activity');}}><AppNavigator/></NavigationContainer></KeyboardAvoidingView><ErrorBoundary><PresenceGate navigationRef={navigationRef}/></ErrorBoundary><DeferredRuntimeServices/></RootShell></PermissionGuard></SecurityGuard></AppLock></RadioProvider><CustomDrawerOverlay/></AuthProvider></StartupPermissions></StartupGate></FontScaleProvider></ThemeProvider></ErrorBoundary></SafeAreaProvider></GestureHandlerRootView>}

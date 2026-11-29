@@ -51,7 +51,7 @@ public final class KhatyarRadioService extends Service {
   private static final String CHANNEL = "khatyar_radio_service";
   private static final int NOTIFICATION_ID = 7841;
   private static final int REQUEST_PTT = 7842;
-  private static final long POLL_MS = 2700L;
+  private static final long POLL_MS = 3000L;
   private static final long NOTIFICATION_REFRESH_MS = 60000L;
   private static final int DEFAULT_GAIN_MB = 600;
   private static final int MAX_GAIN_MB = 1000;
@@ -419,6 +419,8 @@ public final class KhatyarRadioService extends Service {
       String body = get(endpoint, token);
       if ("__RADIO_FORBIDDEN__".equals(body)) {
         synchronized(this) { revokeRadioAccess(); }
+        p.edit().putBoolean("enabled",false).putLong("sessionVersion",sessionVersion+1L).apply();
+        handler.post(this::stopSelf);
         return;
       }
       if (body == null || body.isEmpty()) return;

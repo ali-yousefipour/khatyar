@@ -20,7 +20,7 @@ let telemetryQueueWrite = Promise.resolve();
 export function sendTelemetry(kind, meta) {
   const at = new Date().toISOString();
   request('/activity/telemetry', { method: 'POST', body: { kind, meta, at } })
-    .catch(() => queueTelemetry({ kind, meta, at }));
+    .catch(() => {});
 }
 
 async function queueTelemetry(ev) {
@@ -55,77 +55,14 @@ export async function flushTelemetry() {
 export function startTelemetry(opts = {}) {
   // Restart-safe: login/session transitions must not accumulate listeners.
   stopTelemetry();
-  const gpsCheckMs = Math.max(15000, (opts.gpsCheckSeconds || 60) * 1000);
-  const checkpointMs = 30 * 60 * 1000;
-  try {
-    if (NetInfo && typeof NetInfo.addEventListener === 'function') {
-      netUnsubscribe = NetInfo.addEventListener((state) => {
-        // Unknown network state is not evidence of Internet shutdown.
-        if (state.isConnected !== true && state.isConnected !== false) return;
-        // A connected Wi-Fi network without Internet is still offline.
-        const on = state.isConnected === true && state.isInternetReachable !== false;
-        if (on !== lastOnline) {
-          lastOnline = on;
-          sendTelemetry(on ? 'online' : 'offline');
-          if (!on) {
-            lastInternetOffCheckpoint = Date.now();
-            sendTelemetry('internet_off', { transition: true });
-          } else {
-            sendTelemetry('internet_on', { transition: true });
-            lastInternetOffCheckpoint = 0;
-            flushTelemetry();
-            // request() stores failed writes in its own persistent offline
-            // queue. Replay that queue as well, preserving original at times.
-            flushQueuedRequests({ force: true }).catch(() => {});
-          }
-        }
-      });
-    }
-  } catch (e) {}
-
-  internetTimer = setInterval(() => {
-    if (lastOnline === false && Date.now() - lastInternetOffCheckpoint >= checkpointMs) {
-      lastInternetOffCheckpoint = Date.now();
-      sendTelemetry('internet_off', { checkpoint: true });
-    }
-  }, 60000);
-
-  // پیش‌زمینه/پس‌زمینه شدن اپ (برای محاسبهٔ زمان فعالِ واقعی داخل برنامه)
-  try {
-    appStateSub = AppState.addEventListener('change', (st) => {
-      if (st === 'active') { sendTelemetry('app_foreground'); flushTelemetry(); }
-      else if (st === 'background' || st === 'inactive') { sendTelemetry('app_background'); }
-    });
-  } catch (e) {}
-  sendTelemetry('app_foreground'); // شروع: اپ در پیش‌زمینه است
-
-  // وضعیت GPS با فاصلهٔ تنظیم‌شده (روشن/خاموش بودن سرویس موقعیت)
-  let lastGps = null;
-  let lastGpsOffCheckpoint = 0;
-  let lastHeartbeatAt = 0;
-  const checkGps = async () => {
-    try {
-      const enabled = await Location.hasServicesEnabledAsync();
-      if (enabled !== lastGps) {
-        lastGps = enabled;
-        lastGpsOffCheckpoint = enabled ? 0 : Date.now();
-        sendTelemetry(enabled ? 'gps_on' : 'gps_off', { transition: true });
-      } else if (!enabled && Date.now() - lastGpsOffCheckpoint >= checkpointMs) {
-        lastGpsOffCheckpoint = Date.now();
-        sendTelemetry('gps_off', { checkpoint: true });
-      }
-      if(Date.now()-lastHeartbeatAt>=5*60*1000){
-        lastHeartbeatAt=Date.now();
-        sendTelemetry('heartbeat');
-      }
-    } catch (e) {}
-  };
-  // Security-exempt accounts must never generate GPS-off warnings or penalties.
-  // Keep network/activity telemetry available but skip GPS enforcement signals.
-  if(!opts.securityExempt){
-    checkGps().catch(() => {});
-    gpsTimer = setInterval(checkGps, gpsCheckMs);
-  }
+  if(NetInfo?.addEventListener)netUnsubscribe=NetInfo.addEventListener(state=>{
+    if(typeof state?.isConnected!=='boolean')return;
+    const on=state.isConnected===true&&state.isInternetReachable!==false;
+    if(on!==lastOnline){lastOnline=on;sendTelemetry(on?'online':'offline');}
+  });
+  appStateSub=AppState.addEventListener('change',st=>sendTelemetry(st==='active'?'app_foreground':'app_background'));
+  sendTelemetry('app_foreground');
+  gpsTimer=setInterval(()=>sendTelemetry('heartbeat'),5*60*1000);
 }
 
 export function stopTelemetry() {

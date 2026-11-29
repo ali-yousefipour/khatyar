@@ -100,7 +100,7 @@ async function send(payload) {
   try {
     await request('/activity/vpn-status', { method: 'POST', body: payload });
     return true;
-  } catch (_) { await enqueue(payload); return false; }
+  } catch (_) { return false; }
 }
 
 export async function flushVpnQueue() {
@@ -135,7 +135,7 @@ export async function checkVpnNow({ force = false } = {}) {
 
     const changed = !previous || previousConfirmed !== confirmed;
     const lastSentAt = Number(previous?.last_sent_at || 0);
-    const heartbeatDue = Date.now() - lastSentAt >= 5 * 60 * 1000;
+    const heartbeatDue = Date.now() - lastSentAt >= 20 * 60 * 1000;
     const state = { ...snapshot, positive_count: positiveCount, negative_count: negativeCount };
     if (force || changed || heartbeatDue) {
       const payload = { ...state, event: changed ? (confirmed ? 'vpn_on' : 'vpn_off') : 'vpn_heartbeat' };
@@ -155,7 +155,7 @@ export function startVpnMonitor({ intervalSeconds = 60, initialDelayMs = 60000 }
   startupTimer = setTimeout(() => {
     startupTimer = null;
     if (!running) return;
-    flushVpnQueue().catch(() => {});
+    // New VPN reports use the central durable queue.
     checkVpnNow({ force: true }).catch(() => {});
     timer = setInterval(() => checkVpnNow().catch(() => {}), ms);
   }, Math.max(60000, Number(initialDelayMs || 60000)));

@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { request } from './api';
+import { request, loadMobileBootstrap } from './api';
+import {readVerifiedUser} from './offlineSession';
 
 const KEY='app_access_cache_v1';
 const memory={data:null};
@@ -31,7 +32,9 @@ export async function refreshAccessCache(){
   if(refreshPromise)return refreshPromise;
   const epoch=cacheEpoch;
   const task=(async()=>{
-    const [app,school]=await Promise.all([
+    const owner=await readVerifiedUser().catch(()=>null);
+    const boot=owner?.id?await loadMobileBootstrap(owner.id).catch(()=>null):null;
+    const [app,school]=boot?[boot.app_items,boot.school_access]:await Promise.all([
       request('/my/app-items',{noStore:true,timeoutMs:10000}).catch(()=>null),
       request('/school-service/access',{noStore:true,timeoutMs:10000}).catch(()=>null)
     ]);

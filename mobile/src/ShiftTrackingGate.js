@@ -30,7 +30,7 @@ export default function ShiftTrackingGate() {
     const check = async () => {
       if (!alive) return;
       try {
-        const cfg = await getAppConfig(true).catch(() => null);
+        const cfg = await getAppConfig(false).catch(() => null);
         // فقط برای حالت «فقط در ساعت شیفت» این منطق اعمال می‌شود؛ در غیر این صورت
         // رفتار قبلی (ردیابیِ همیشه فعال از زمان ورود تا خروج) دست‌نخورده می‌ماند.
         if (!cfg || (cfg.activity_mode || 'always') !== 'shift_only') return;

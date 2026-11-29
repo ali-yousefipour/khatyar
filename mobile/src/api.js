@@ -8,11 +8,13 @@ import { enqueue, pending as pendingOfflineItems, flush as flushOfflineQueue, ha
 import {markManualRequestSynced} from './manualAttendance';
 import {prepareJpegUpload} from './photoUpload';
 import { setLastApi } from './crashReporter';
+let latestApiObservation=null;
+export function getLatestApiObservation(){return latestApiObservation;}
 let accessToken=null;const memCache={};const CACHE_MAX_AGE_MS=10*60*1000;const pendingCacheWrites=new Set();
 let userCacheEpoch=0;
 const isAttendanceRead=path=>path==='/my/checkin-config'||path==='/my/work-timer';
 export async function clearUserScopedApiCache(){
-  userCacheEpoch++;
+  userCacheEpoch++;latestApiObservation=null;
   for(const key of Object.keys(memCache))delete memCache[key];
   // Complete writes issued by the previous session before removing its keys.
   // Otherwise a late AsyncStorage.setItem may restore private cached data.
@@ -316,7 +318,9 @@ function isTransientPresenceDeliveryFailure(path,method,queueable,forceNetwork,s
 function isQueueableWrite(path,method){if(!['POST','PUT','PATCH','DELETE'].includes(String(method).toUpperCase()))return false;const p=String(path||'');if(/^\/session\//.test(p)||/^\/auth\//.test(p)||p.includes('radio-api-v2.php'))return false;return true}
 function eventBody(body){const now=Date.now();if(body&&typeof body==='object'&&!Array.isArray(body))return{...body,client_uuid:body.client_uuid||`q_${now.toString(36)}_${Math.random().toString(36).slice(2,10)}`,client_time:body.client_time||now,client_timestamp_ms:body.client_timestamp_ms||now};return body}
 async function queueWrite(path,body,method){const b=eventBody(body);await enqueue({path,body:b,method,type:path,client_uuid:b?.client_uuid,client_time:b?.client_time});return{queued:true,ok:true,id:b?.client_uuid||`queued_${Date.now()}`,client_uuid:b?.client_uuid,client_time:b?.client_time}}
-async function requestImpl(path,{method='GET',body,auth=true,retry=true,noStore=false,timeoutMs,queueIfOffline=true,forceNetwork=false}={}){const readEpoch=userCacheEpoch,readAttendanceEpoch=attendanceMutationEpoch.current,upper=String(method||'GET').toUpperCase(),headers={'content-type':'application/json',...(noStore?{'cache-control':'no-store, no-cache'}:{})};setLastApi({path,method:upper,started_at:new Date().toISOString()});if(auth&&accessToken){headers.Authorization=`Bearer ${accessToken}`;headers['X-Access-Token']=accessToken;}const cachePath=String(path)==='/my/shift-schedule'?'/my/shift-schedule?scope=current-month':'cache:'+path;const cacheKey=cachePath.startsWith('cache:')?cachePath:'cache:'+cachePath,hasImagePayload=typeof body==='object'&&body&&!Array.isArray(body)&&Object.values(body).some(v=>typeof v==='string'&&v.length>100000),effectiveTimeout=timeoutMs||(hasImagePayload?45000:undefined),queueable=queueIfOffline&&isQueueableWrite(path,upper),sendBody=queueable?eventBody(body):body;let responseReceived=false,responseStatus=0;try{if(queueable&&!forceNetwork){let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isConnected:true}}if(net.isConnected===false||net.isInternetReachable===false)return queueWrite(path,sendBody,upper)}const res=path==='/my/presence-check'&&upper==='POST'&&sendBody?.selfie&&sendBody?.vehicles_photo ? await sendPresenceJpegMultipart(path,sendBody,headers,effectiveTimeout||45000) : sendBody!==undefined&&containsEmbeddedImage(sendBody) ? await sendImagePayloadMultipart(path,upper,sendBody,headers,effectiveTimeout||45000) : await fetchTimeout(`${apiBase()}${path}`,{method:upper,headers,body:sendBody!==undefined?JSON.stringify(sendBody):undefined},effectiveTimeout);responseReceived=true;responseStatus=res.status;if(res.status===401&&auth&&retry&&await refreshAccess())return request(path,{method:upper,body:sendBody,auth,retry:false,noStore,timeoutMs,queueIfOffline,forceNetwork});const text=await res.text();let data={};try{data=text?JSON.parse(text):{}}catch(_){throw Object.assign(new Error(res.ok?'نوع پاسخ سرور نامعتبر است.':'خطای داخلی سرور؛ پاسخ JSON دریافت نشد.'),{status:res.status})}if(!res.ok)throw Object.assign(new Error(data.error||data.message||'خطای سرور'),{status:res.status});if(upper==='GET'&&!noStore&&readEpoch===userCacheEpoch&&(!isAttendanceRead(path)||readAttendanceEpoch===attendanceMutationEpoch.current)){memCache[cacheKey]=data;const write=AsyncStorage.setItem(cacheKey,JSON.stringify({t:Date.now(),data})).catch(()=>{});pendingCacheWrites.add(write);write.finally(()=>pendingCacheWrites.delete(write)).catch(()=>{})}return data}catch(e){
+async function requestImpl(path,{method='GET',body,auth=true,retry=true,noStore=false,timeoutMs,queueIfOffline=true,forceNetwork=false}={}){const readEpoch=userCacheEpoch,readAttendanceEpoch=attendanceMutationEpoch.current,upper=String(method||'GET').toUpperCase(),headers={'content-type':'application/json',...(noStore?{'cache-control':'no-store, no-cache'}:{})};setLastApi({path,method:upper,started_at:new Date().toISOString()});if(auth&&accessToken){headers.Authorization=`Bearer ${accessToken}`;headers['X-Access-Token']=accessToken;}const cachePath=String(path)==='/my/shift-schedule'?'/my/shift-schedule?scope=current-month':'cache:'+path;const cacheKey=cachePath.startsWith('cache:')?cachePath:'cache:'+cachePath,hasImagePayload=typeof body==='object'&&body&&!Array.isArray(body)&&Object.values(body).some(v=>typeof v==='string'&&v.length>100000),effectiveTimeout=timeoutMs||(hasImagePayload?45000:undefined),queueable=queueIfOffline&&isQueueableWrite(path,upper),sendBody=queueable?eventBody(body):body;let responseReceived=false,responseStatus=0;const startedMs=Date.now();try{if(queueable&&!forceNetwork){let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isConnected:true}}if(net.isConnected===false||net.isInternetReachable===false)return queueWrite(path,sendBody,upper)}const res=path==='/my/presence-check'&&upper==='POST'&&sendBody?.selfie&&sendBody?.vehicles_photo ? await sendPresenceJpegMultipart(path,sendBody,headers,effectiveTimeout||45000) : sendBody!==undefined&&containsEmbeddedImage(sendBody) ? await sendImagePayloadMultipart(path,upper,sendBody,headers,effectiveTimeout||45000) : await fetchTimeout(`${apiBase()}${path}`,{method:upper,headers,body:sendBody!==undefined?JSON.stringify(sendBody):undefined},effectiveTimeout);responseReceived=true;responseStatus=res.status;if(readEpoch===userCacheEpoch)latestApiObservation={ok:res.ok,latency_ms:Date.now()-startedMs,status:res.status,observed_at:Date.now()};if(res.status===401&&auth&&retry&&await refreshAccess())return request(path,{method:upper,body:sendBody,auth,retry:false,noStore,timeoutMs,queueIfOffline,forceNetwork});const text=await res.text();let data={};try{data=text?JSON.parse(text):{}}catch(_){throw Object.assign(new Error(res.ok?'نوع پاسخ سرور نامعتبر است.':'خطای داخلی سرور؛ پاسخ JSON دریافت نشد.'),{status:res.status})}if(!res.ok)throw Object.assign(new Error(data.error||data.message||'خطای سرور'),{status:res.status});if(upper==='GET'&&!noStore&&readEpoch===userCacheEpoch&&(!isAttendanceRead(path)||readAttendanceEpoch===attendanceMutationEpoch.current)){memCache[cacheKey]=data;const write=AsyncStorage.setItem(cacheKey,JSON.stringify({t:Date.now(),data})).catch(()=>{});pendingCacheWrites.add(write);write.finally(()=>pendingCacheWrites.delete(write)).catch(()=>{})}return data}catch(e){
+    if(readEpoch===userCacheEpoch&&(!responseReceived||responseStatus>=200&&responseStatus<300))latestApiObservation={ok:false,latency_ms:Date.now()-startedMs,status:responseStatus||0,observed_at:Date.now()};
+    if(queueable&&!forceNetwork&&['/locations','/activity/telemetry','/activity/vpn-status','/activity/device-health'].includes(path)&&(!responseReceived||responseStatus===408||responseStatus===429||responseStatus>=500))return await queueWrite(path,sendBody,upper);
     if(isTransientPresenceDeliveryFailure(path,upper,queueable,forceNetwork,responseStatus,responseReceived,e)){
       // enqueue() writes image data URIs as app-owned files. Only acknowledge
       // queued=true after that durable write succeeds.
@@ -334,7 +338,7 @@ async function requestImpl(path,{method='GET',body,auth=true,retry=true,noStore=
 // Avoid sending duplicate concurrent presence GETs from dashboard, check-in
 // and foreground refresh. Never merge writes or requests across auth sessions.
 const attendanceGetInflight = new Map();
-const sharedReadPaths = new Set(['/my/checkin-config','/my/work-timer','/me/full-profile','/my/app-items','/my/lines','/my/app-config','/school-service/access','/school-service/bootstrap','/weather.php']);
+const sharedReadPaths = new Set(['/my/checkin-config','/my/work-timer','/me/full-profile','/my/app-items','/my/lines','/my/app-config','/school-service/access','/school-service/bootstrap','/weather.php','/my/inbox-sync']);
 export function request(path, options = {}) {
   const verb = String(options.method || 'GET').toUpperCase();
   // Merge only requests with identical freshness/auth semantics. A forced or
@@ -353,6 +357,50 @@ export function request(path, options = {}) {
   return call;
 }
 // Remove a stale GET snapshot after a successful attendance mutation.
+const BOOTSTRAP_TTL_MS=15*60*1000;
+const bootstrapInflight=new Map();
+export async function loadMobileBootstrap(userId,{force=false}={}){
+  const uid=Number(userId),epoch=userCacheEpoch,attendanceEpoch=attendanceMutationEpoch.current;
+  if(!uid||!accessToken)throw new Error('حساب کاربری معتبر نیست');
+  const key='cache:mobile-bootstrap:v1:'+uid;
+  const inFlightKey=epoch+':'+uid;
+  if(bootstrapInflight.has(inFlightKey))return bootstrapInflight.get(inFlightKey);
+  const task=(async()=>{
+    const valid=x=>x?.schema_version===1&&Number(x.user_id)===uid&&x?.data&&typeof x.revision==='string';
+    let cached=null;
+    try{cached=JSON.parse(await AsyncStorage.getItem(key)||'null');}catch{}
+    if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
+    let value=null;
+    if(!force&&valid(cached)&&Date.now()>=Number(cached.savedAt)&&Date.now()-Number(cached.savedAt)<BOOTSTRAP_TTL_MS)value=cached;
+    if(!value){
+      try{
+        const response=await request('/my/mobile-bootstrap',{noStore:true,timeoutMs:20000});
+        if(!valid(response))throw new Error('پاسخ bootstrap معتبر نیست');
+        value={...response,savedAt:Date.now()};
+      }catch(e){
+        if(!valid(cached)||Date.now()-Number(cached.savedAt)>CACHE_MAX_AGE_MS)throw e;
+        value=cached;
+      }
+    }
+    if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
+    const data=value.data;
+    const sections={'/my/app-config':data.app_config,'/my/app-items':data.app_items,'/school-service/access':data.school_access,'/my/lines':data.lines,'/my/shift-schedule?scope=current-month':data.shift_schedule,'/me/full-profile':data.profile};
+    // Never seed the active attendance session from a cached bootstrap; an
+    // explicit fresh check-in/work-timer read remains authoritative.
+    if(value!==cached&&attendanceEpoch===attendanceMutationEpoch.current&&data.checkin_config)sections['/my/checkin-config']=data.checkin_config;
+    const entries=Object.entries(sections).filter(([,v])=>v!==undefined&&v!==null);
+    for(const [path,v] of entries)memCache['cache:'+path]=v;
+    const writes=entries.map(([path,v])=>['cache:'+path,JSON.stringify({t:value.savedAt,data:v})]);
+    writes.push([key,JSON.stringify(value)]);
+    const write=AsyncStorage.multiSet(writes);
+    pendingCacheWrites.add(write);
+    try{await write;}finally{pendingCacheWrites.delete(write);}
+    if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
+    return data;
+  })();
+  bootstrapInflight.set(inFlightKey,task);
+  try{return await task;}finally{if(bootstrapInflight.get(inFlightKey)===task)bootstrapInflight.delete(inFlightKey);}
+}
 export async function invalidateCachedValue(path){
   const key='cache:'+String(path);
   delete memCache[key];

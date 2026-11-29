@@ -6,8 +6,8 @@ require_once __DIR__.'/SeniorityPeriods.php';
 const ADMIN = 3; // سطح ۳ و بالاتر = مدیریتی
 // از این نسخه به بعد، به‌درخواست کارفرما، شمارهٔ نسخهٔ سایت و اپ اندروید و نام فایل زیپ پروژه
 // همیشه یکسان و هماهنگ نگه داشته می‌شوند (به‌جای دو شمارندهٔ جداگانه مثل قبل).
-const SITE_VERSION = '2.0.19';   // نسخهٔ سایت — همیشه با نسخهٔ اپ و نام فایل پروژه یکی است
-const APP_VERSION = '2.0.19'; // نسخهٔ اپ اندروید — با هر تغییر افزایش می‌یابد
+const SITE_VERSION = '2.0.20';   // نسخهٔ سایت — همیشه با نسخهٔ اپ و نام فایل پروژه یکی است
+const APP_VERSION = '2.0.20'; // نسخهٔ اپ اندروید — با هر تغییر افزایش می‌یابد
 
 
 /* Phase 7.8 — زمان واقعی ثبت کلاینت برای عملیات آفلاین/آنلاین */
@@ -2725,7 +2725,11 @@ route('GET', '/api/app/screenshot-policy', function($p,$b,$u){
   return ['block_screenshots'=>filter_var($value,FILTER_VALIDATE_BOOLEAN)];
 }, true);
 route('GET', '/api/my/app-config', function($p,$b,$u){
-  $g = function($k,$d=null){ $r=Db::one("SELECT value FROM app_settings WHERE `key`=?",[$k]); if(!$r)return $d; $v=json_decode($r['value'],true); return ($v===null||$v==='')?$d:$v; };
+  // Fetch all known config keys in one query instead of a round-trip per field.
+  $configKeys=['notice_require_photo','notice_camera_only','notice_sms_enabled','bill_bot_enabled','notice_bot_enabled','checklist_bot_enabled','block_vpn','block_dev_options','block_mock_location','block_app_screenshots','bill_sms_enabled','checklist_require_photo','map_provider','neshan_api_key','neshan_service_key','balad_api_key','outage_reasons','covert_selfie_enabled','covert_selfie_on_login','covert_selfie_on_checkin','covert_selfie_hours','covert_selfie_interval_min','covert_screenshot_enabled','covert_screenshot_on_login','covert_screenshot_on_checkin','covert_screenshot_hours','covert_screenshot_interval_min','location_interval_sec','checkin_error_radius_m','station_exit_notify','station_enter_notify','vpn_on_notify','gps_off_notify','internet_off_notify','attendance_checkin_notify','attendance_checkout_notify','image_quality','image_max_width','image_max_height','image_max_bytes','forget_checkin_monthly_limit','logout_monthly_limit','allow_logout','sms_cost_fa','sms_cost_en','gsm_tracking_enabled','gsm_ping_minutes','gps_work_required','internet_work_required','gps_check_seconds','vpn_check_seconds','station_check_seconds','activity_mode'];
+  $marks=implode(',',array_fill(0,count($configKeys),'?'));
+  $settingValues=array_column(Db::all("SELECT `key`,value FROM app_settings WHERE `key` IN ($marks)",$configKeys),'value','key');
+  $g = function($k,$d=null) use ($settingValues){ if(!array_key_exists($k,$settingValues))return $d; $v=json_decode($settingValues[$k],true); return ($v===null||$v==='')?$d:$v; };
   $gb = function($k,$d=false) use ($g){
     $v=$g($k,$d);
     if(is_bool($v)) return $v;
@@ -9200,10 +9204,8 @@ function _notify_attendance_action($kind,$userId,$lineId,$method,$station,$event
 /* ---------------- موقعیت ---------------- */
 route('POST', '/api/locations', function($p, $b, $u) {
   $n = 0; $lineIds = user_line_ids($u); $lastLat=null; $lastLng=null; $lastAt=null; $lastAccuracy=null; $lastViaGsm=false;
-  // اطمینان از وجود ستون‌های تشخیصی موقعیت (یک‌بار)
-  try { Db::run("ALTER TABLE location_pings ADD COLUMN via_gsm TINYINT(1) NOT NULL DEFAULT 0"); } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
-  try { Db::run("ALTER TABLE location_pings ADD COLUMN accuracy_m DECIMAL(10,2) NULL"); } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
-  try { Db::run("ALTER TABLE location_pings ADD COLUMN provider VARCHAR(20) NULL"); } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
+  // Never execute blind ALTER TABLE on every location report. The compatibility
+  // fallback below is used only for an old schema with missing diagnostics.
   foreach (($b['pings'] ?? []) as $pg) {
     [$lat, $lng] = validGeo($pg['lat'] ?? null, $pg['lng'] ?? null);
     if ($lat === null) continue;
@@ -9211,8 +9213,10 @@ route('POST', '/api/locations', function($p, $b, $u) {
       Db::run("INSERT INTO location_pings(user_id,lat,lng,captured_at,mocked,via_gsm,accuracy_m,provider) VALUES(?,?,?,?,?,?,?,?)",
         [$u['id'], $lat, $lng, date('Y-m-d H:i:s', strtotime($pg['captured_at'])), !empty($pg['mocked'])?1:0, !empty($pg['via_gsm'])?1:0,
          isset($pg['accuracy'])?(float)$pg['accuracy']:null, substr((string)($pg['provider'] ?? (!empty($pg['via_gsm'])?'network':'gps')),0,20)]);
-    } catch (\Throwable $e) {
-      // fallback اگر ستون via_gsm نبود
+    } catch (PDOException $e) {
+      // Only unknown-column errors prove that no INSERT was executed. Never
+      // repeat an ambiguous write after a timeout, capacity error or disconnect.
+      if((int)($e->errorInfo[1]??0)!==1054)throw $e;
       Db::run("INSERT INTO location_pings(user_id,lat,lng,captured_at,mocked) VALUES(?,?,?,?,?)",
         [$u['id'], $lat, $lng, date('Y-m-d H:i:s', strtotime($pg['captured_at'])), !empty($pg['mocked'])?1:0]);
     }
@@ -9226,8 +9230,16 @@ route('POST', '/api/locations', function($p, $b, $u) {
       $accBuffer = $lastAccuracy !== null ? (int)ceil(min(100, max(0, $lastAccuracy)) * 0.75) : 0;
       $effectiveBuffer = $baseBuffer + $accBuffer;
       $st = station_at_point($lastLat, $lastLng, $lineIds, $effectiveBuffer);
-      try { Db::run("ALTER TABLE user_station_state ADD COLUMN outside_count INT NOT NULL DEFAULT 0"); } catch (\Throwable $e) {}
-      try { Db::run("ALTER TABLE user_station_state ADD COLUMN last_outside_at DATETIME NULL"); } catch (\Throwable $e) {}
+      // Read schema only on a cold cache; legacy installations may add these
+      // columns once, never repeatedly acquire metadata locks on an existing column.
+      $stationSchemaKey='khatyar.station.columns.v1.'.hash('sha256',__DIR__);
+      $stationSchemaReady=function_exists('apcu_fetch')&&apcu_fetch($stationSchemaKey)===true;
+      if(!$stationSchemaReady){
+        $stationCols=array_column(Db::all("SHOW COLUMNS FROM user_station_state"),'Field');
+        if(!in_array('outside_count',$stationCols,true))Db::run("ALTER TABLE user_station_state ADD COLUMN outside_count INT NOT NULL DEFAULT 0");
+        if(!in_array('last_outside_at',$stationCols,true))Db::run("ALTER TABLE user_station_state ADD COLUMN last_outside_at DATETIME NULL");
+        if(function_exists('apcu_store'))@apcu_store($stationSchemaKey,true,3600);
+      }
       $cur = Db::one("SELECT geofence_id,outside_count,last_outside_at FROM user_station_state WHERE user_id=?", [$u['id']]);
       $insideId = $st ? (int)$st['id'] : null;
       $prevId = $cur ? ($cur['geofence_id']!==null?(int)$cur['geofence_id']:null) : null;
@@ -9272,8 +9284,9 @@ route('POST', '/api/locations', function($p, $b, $u) {
       else Db::run("INSERT INTO user_station_state(user_id,geofence_id,line_id,outside_count,last_outside_at,updated_at) VALUES(?,?,?,?,?,NOW())", [$u['id'], $insideId, $st['line_id']??null, 0, null]);
     } catch (\Throwable $e) { /* جداول پایش ممکن است هنوز ساخته نشده باشند */ }
   }
-  // پایش روشن/خاموش‌شدن VPN (فیلترشکن) — مبنا: گزارش اپ یا تغییر IP کاربر
-  try {
+  // New mobile clients report VPN separately at transitions/20-minute cadence.
+  // Old clients that explicitly include vpn_on remain supported.
+  if (array_key_exists('vpn_on',$b)||array_key_exists('vpn_country',$b)) try {
     $ip = $_SERVER['HTTP_X_FORWARDED_FOR'] ?? $_SERVER['REMOTE_ADDR'] ?? null;
     if ($ip && strpos($ip, ',') !== false) $ip = trim(explode(',', $ip)[0]);
     $vpnReported = array_key_exists('vpn_on', $b) ? (!empty($b['vpn_on']) ? 1 : 0) : null;
@@ -10175,7 +10188,7 @@ route('DELETE', '/api/admin/covert-selfies/{id}', function($p,$b,$u){
 // ==================== درخواست سلفی نامحسوس از پنل ====================
 // ادمین درخواست می‌فرستد؛ اپ هر چند دقیقه poll می‌کند
 route('POST', '/api/admin/covert-selfie-request', function($p,$b,$u){
-  $expire = date('Y-m-d H:i:s', time() + 30 * 60); // ۳۰ دقیقه مهلت
+  $expire = date('Y-m-d H:i:s', time() + 35 * 60); // ۳۰ دقیقه polling + ۵ دقیقه مهلت ثبت تصویر
   $id = Db::insert("INSERT INTO covert_selfie_requests(target_user_id,target_role_id,target_zone_id,requested_by,expires_at,note) VALUES(?,?,?,?,?,?)",
     [$b['user_id'] ?? null, $b['role_id'] ?? null, $b['zone_id'] ?? null, $u['id'], $expire, $b['note'] ?? null]);
   return ['ok'=>true, 'id'=>$id, 'expires_at'=>$expire];

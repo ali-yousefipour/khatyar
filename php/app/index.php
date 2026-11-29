@@ -51,11 +51,17 @@ if ($path === '/health' || $path === '/api/health') {
     if (method_exists('Db', 'capacityResponse')) Db::capacityResponse($e);
     error_log('health db unavailable type='.get_class($e).' driver_code='.(int)($e instanceof PDOException ? ($e->errorInfo[1] ?? 0) : 0));
   } finally { Db::releaseIdle(); }
-  $siteV = '2.0.19'; $appV = '2.0.19';
+  $siteV = '2.0.20'; $appV = '2.0.20';
   $releaseNotes = [
-    'version' => '2.0.19',
-    'title' => 'تغییرات نسخه ۲.۰.۱۹',
+    'version' => '2.0.20',
+    'title' => 'تغییرات نسخه ۲.۰.۲۰',
     'items' => [
+      'بی‌سیم با فعال‌سازی دستی و فاصله دریافت سه ثانیه؛ توقف خودکار پس از رد مجوز شیفت',
+      'ادغام پیام، اعلان و شمارنده‌ها در API دو دقیقه‌ای و کاهش استعلام فرمان تصویر به سی دقیقه',
+      'ارسال موقعیت از یک مسیر هر ده دقیقه و پایش مشترک GPS و اینترنت هر سی دقیقه',
+      'گزارش سلامت دستگاه هر سی دقیقه بدون درخواست مستقل سلامت API',
+      'اعتبارسنجی نشست هر پانزده دقیقه و گزارش VPN هنگام تغییر یا هر بیست دقیقه',
+      'کش Bootstrap نسخه‌دار و صف آفلاین با اولویت حضور و حداکثر ده عملیات در هر نوبت',
       'اصلاح ارتباط API، ارسال JPG به جای Base64، زمان‌بندی محلی شش صحت‌سنجی بر اساس شیفت و بهینه‌سازی صف آفلاین',
       'اصلاح محاسبه محلی کارکرد هنگام دریافت تأیید خروج از جلسه‌ای که قبلاً بسته شده است',
       'اصلاح تطبیق خروج‌های آفلاین با جلسه اصلی حضور و حفظ رسیدهای تکراری بدون تغییر کارکرد',
@@ -500,6 +506,36 @@ if (is_file("$ROOT/lib/LeaveSubstituteCoverage.php")) {
   require_once "$ROOT/lib/LeaveSubstituteCoverage.php";
   LeaveSubstituteCoverage::register($routes);
 }
+$inboxHandlers=[];
+foreach ($routes as $candidate) {
+  if ($candidate['m']==='GET' && !$candidate['public'] && (int)$candidate['minLevel']===99 && in_array($candidate['p'], ['/api/my/notifications','/api/my/messages','/api/my/unread-counts'], true)) $inboxHandlers[$candidate['p']]=$candidate['fn'];
+}
+if (count($inboxHandlers)===3) route('GET','/api/my/inbox-sync',static function($p,$b,$u)use($inboxHandlers){
+  $notifications=$inboxHandlers['/api/my/notifications']($p,$b,$u);
+  $messages=Db::all('SELECT m.id,m.title,m.created_at,mr.read_at FROM message_recipients mr JOIN messages m ON m.id=mr.message_id WHERE mr.user_id=? ORDER BY m.created_at DESC LIMIT 100',[(int)$u['id']]);
+  $counts=$inboxHandlers['/api/my/unread-counts']($p,$b,$u);
+  $counts['notifications']=(int)($notifications['unread']??0);
+  return ['notifications'=>$notifications,'messages'=>$messages,'unread_counts'=>$counts];
+});
+// The mobile bootstrap uses only explicitly whitelisted, user-scoped GET handlers.
+$mobileBootstrapMap=['app_config'=>'/api/my/app-config','app_items'=>'/api/my/app-items','school_access'=>'/api/school-service/access','lines'=>'/api/my/lines','shift_schedule'=>'/api/my/shift-schedule','checkin_config'=>'/api/my/checkin-config','profile'=>'/api/me/full-profile'];
+$mobileBootstrapHandlers=[];
+foreach ($routes as $candidate) {
+  if ($candidate['m']!=='GET'||$candidate['public']||(int)$candidate['minLevel']!==99)continue;
+  $key=array_search($candidate['p'],$mobileBootstrapMap,true);
+  if($key!==false)$mobileBootstrapHandlers[$key]=$candidate['fn'];
+}
+if(count($mobileBootstrapHandlers)===count($mobileBootstrapMap))route('GET','/api/my/mobile-bootstrap',static function($p,$b,$u)use($mobileBootstrapHandlers){
+  $data=[];$oldGet=$_GET;
+  try{
+    foreach($mobileBootstrapHandlers as $key=>$handler){
+      $_GET=$oldGet;
+      if($key==='shift_schedule')$_GET['scope']='current-month';
+      $data[$key]=$handler([],[],$u);
+    }
+  }finally{$_GET=$oldGet;}
+  return ['schema_version'=>1,'user_id'=>(int)$u['id'],'revision'=>hash('sha256',json_encode($data,JSON_INVALID_UTF8_SUBSTITUTE)),'generated_at'=>time(),'data'=>$data];
+});
 foreach ($routes as $r) {
   if ($r['m'] !== $method) continue; $regex = '#^' . preg_replace('#\{(\w+)\}#', '(?P<$1>[^/]+)', $r['p']) . '$#'; if (!preg_match($regex, $path, $mm)) continue; $params = array_filter($mm, 'is_string', ARRAY_FILTER_USE_KEY); $user = null;
   try {

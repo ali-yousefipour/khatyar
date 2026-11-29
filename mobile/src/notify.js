@@ -1,11 +1,13 @@
 import * as Notifications from 'expo-notifications';
 import { request } from './api';
+import { applyUnreadCounts } from './unread';
 import { captureAndSendScreenshot } from './covertScreenshot';
 import { playSound, soundKeyByNotification, notificationSoundNameByType } from './soundFx';
 import {readVerifiedUser} from './offlineSession';
 import {readExpiryPreferences,expiryNoticeEnabled} from './expiryDisplayPreferences';
 
 let timer = null;
+let tickRunning=false, lastCommandCheckAt=0,lastInboxCheckAt=0,notifyOwner=null;
 let seenIds = new Set();
 let seenAlerts = new Set();
 let seenMsgs = new Set();
@@ -53,8 +55,15 @@ export async function notify(title, body, data = {}) {
 }
 
 async function tick() {
+  if(tickRunning)return;tickRunning=true;
+  const owner=await readVerifiedUser().catch(()=>null);
+  if(!owner?.id){tickRunning=false;return;}
+  if(notifyOwner!==owner.id){notifyOwner=owner.id;lastCommandCheckAt=0;lastInboxCheckAt=0;primed=false;primedMsg=false;seenIds=new Set();seenAlerts=new Set();seenMsgs=new Set();}
+  if(Date.now()-lastInboxCheckAt<120000){tickRunning=false;return;}lastInboxCheckAt=Date.now();
   try {
-    const d = await request('/my/notifications');
+    const inbox=await request('/my/inbox-sync',{noStore:true});
+    applyUnreadCounts(inbox.unread_counts);
+    const d=inbox.notifications;
     const items = (d && d.items) || [];
     const owner=await readVerifiedUser().catch(()=>null);
     const preferences=await readExpiryPreferences(owner?.id);
@@ -68,10 +77,7 @@ async function tick() {
     if (!primed) primed = true;
     else for (const n of fresh.slice(0, 5))
       await notify(n.type === 'alert' ? '⚠ ' + (n.title || 'هشدار') : (n.title || 'اعلان جدید'), n.body || '', n.data || {});
-  } catch (e) {}
-
-  try {
-    const rows = await request('/my/messages');
+    const rows = inbox.messages;
     const freshMsgs = [];
     for (const m of (rows || [])) {
       if (!seenMsgs.has(m.id)) { seenMsgs.add(m.id); if (!m.read_at) freshMsgs.push(m); }
@@ -82,6 +88,8 @@ async function tick() {
   } catch (e) {}
 
   try {
+    if(Date.now()-lastCommandCheckAt<30*60*1000)return;
+    lastCommandCheckAt=Date.now();
     const sscmds = await request('/my/screenshot-commands');
     for (const cmd of (sscmds || [])) {
       if (!seenIds.has('ss:'+cmd.id)) {
@@ -89,15 +97,15 @@ async function tick() {
         if (primed) captureAndSendScreenshot('manual');
       }
     }
-  } catch (e) {}
+  } catch (e) {} finally {tickRunning=false;}
 }
 
 export function startNotifyPolling() {
   if (timer) return;
-  primed = false; primedMsg = false; seenIds = new Set(); seenAlerts = new Set(); seenMsgs = new Set();
+  // Keep per-account seen state during foreground transitions.
   ensurePresenceChannel().catch(() => {});
   tick();
-  timer = setInterval(tick, 30000);
+  timer = setInterval(tick, 120000);
 }
 
 export function stopNotifyPolling() {

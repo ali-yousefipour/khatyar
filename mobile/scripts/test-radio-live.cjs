@@ -12,7 +12,7 @@ function harness(){
   const modules={react:React,'react-native':{Alert:{alert(){}},AppState:{currentState:'active',addEventListener:()=>({remove(){}})},DeviceEventEmitter:{addListener:()=>({remove(){}})},NativeModules:{}},'@react-native-async-storage/async-storage':{getItem:async()=>null,setItem:async()=>{}},'expo-secure-store':{getItemAsync:async()=>'test-token'},'expo-file-system/legacy':{cacheDirectory:'cache/',downloadAsync:async()=>({status:200}),deleteAsync:async()=>{}},'expo-audio':{useAudioPlayer:player,useAudioRecorder:()=>({stop(){}}),setAudioModeAsync:async()=>{},createAudioPlayer:target=>{played.push(target);return player();}},'expo-notifications':{},'../api':{request:async(endpoint,options)=>{calls.push({endpoint,options});return requestImpl(endpoint,options);}},'../config':{apiBase:()=>'https://example.test/api'},'../auth':{useAuth:()=>({user:{id:9}})},'react/jsx-runtime':{jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})}};
   const exports={};
   vm.runInNewContext(compiled,{exports,require:name=>{if(name.startsWith('@babel/runtime/'))return require(name);if(name.endsWith('.wav'))return name;assert.ok(name in modules,'Unknown import '+name);return modules[name];},setTimeout:(callback,delay)=>setTimeout(callback,Math.min(delay||0,1)),clearTimeout,setInterval:(callback,delay)=>{const id=++timerId;intervals.set(id,{callback,delay});return id;},clearInterval:id=>intervals.delete(id)});
-  return{calls,played,respond:callback=>{requestImpl=callback;},render(){index=0;pending=[];const tree=exports.RadioProvider({children:null});pending.forEach(callback=>callback());return tree.props.value;},async tick(){for(const value of [...intervals.values()])if(value.delay===2700)value.callback();await settle();},unmount(){effects.forEach(effect=>effect?.cleanup?.());}};
+  return{calls,played,respond:callback=>{requestImpl=callback;},render(){index=0;pending=[];const tree=exports.RadioProvider({children:null});pending.forEach(callback=>callback());return tree.props.value;},async tick(){for(const value of [...intervals.values()])if(value.delay===3000)value.callback();await settle();},unmount(){effects.forEach(effect=>effect?.cleanup?.());}};
 }
 (async()=>{
   const app=harness();const baseline=new Map([[1,10],[2,100]]);const held=new Map();let pendingPoll=null;let nextMessages=[];
@@ -25,7 +25,10 @@ function harness(){
     return{ok:true};
   });
   app.render();await settle();let value=app.render();await settle();
-  assert.ok(app.calls.some(call=>call.endpoint.includes('initialize=1')),'initial entry must establish a live boundary');
+  assert.equal(app.calls.length,0,'disabled radio must not contact server at startup');
+  assert.equal(value.enabled,false);
+  await value.setEnabled(true);value=app.render();await settle();
+  assert.ok(app.calls.some(call=>call.endpoint.includes('initialize=1')),'manual enable must establish a live boundary');
   const switchGate=deferred();held.set(2,switchGate);const changing=value.setChannel(2);value=app.render();await app.tick();
   assert.ok(!app.calls.some(call=>call.endpoint.includes('op=poll&channel_id=2&after=')),'no poll before new-channel initialization');
   switchGate.resolve({last_message_id:100,messages:[]});await changing;held.delete(2);value=app.render();await settle();assert.equal(app.played.length,0,'history is not autoplayed on channel entry');
@@ -38,5 +41,6 @@ function harness(){
   const stale=deferred();pendingPoll=stale;const polling=app.tick();await new Promise(resolve=>setTimeout(resolve,2));value=app.render();baseline.set(1,500);await value.setChannel(1);value=app.render();baseline.set(2,600);await value.setChannel(2);value=app.render();stale.resolve({messages:[{id:250,channel_id:2,sender_id:8,audio_url:'/stale',duration_ms:10}]});await polling;await settle();assert.equal(app.played.length,2,'stale response from earlier session cannot play after A-B-A');
   const failure=deferred();held.set(1,failure);const failing=value.setChannel(1);failure.reject(Error('offline'));await failing;held.delete(1);value=app.render();const count=app.calls.length;await app.tick();assert.equal(app.calls.filter(call=>call.endpoint.includes('op=poll&')&&!call.endpoint.includes('initialize')).length,app.calls.slice(0,count).filter(call=>call.endpoint.includes('op=poll&')&&!call.endpoint.includes('initialize')).length,'failed initialization stays paused');assert.equal(value.loadError,'offline');
   await value.setChannel(2);value=app.render();await value.setListenAll(true);value=app.render();await app.tick();assert.ok(app.calls.some(call=>call.endpoint.includes('op=poll-all&after=900')),'all-channel listening has a fresh global boundary');
+  await value.setEnabled(false);value=app.render();const offCalls=app.calls.length;await app.tick();await value.reloadChannels();assert.equal(app.calls.length,offCalls,'disabled radio cannot poll or refresh channels');
   app.unmount();console.log('Radio live: initial boundary, channel-switch race, manual history, rapid switching, stale replies, failed initialization and listen-all passed');
 })().catch(error=>{console.error(error);process.exitCode=1;});

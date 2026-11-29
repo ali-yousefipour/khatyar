@@ -40,4 +40,6 @@ jobs:
           php php/tests/presence_photo_storage_test.php
           php php/tests/attendance_replay_receipts_test.php
       - name: Mobile API, offline queue, images and shift scheduling
-        run: npm --prefix mobile run test:reliability
+        run: |
+          npm --prefix mobile run test:reliability
+          node mobile/scripts/test-mobile-traffic-budget.cjs
