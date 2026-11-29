@@ -48,7 +48,9 @@ register_shutdown_function(static function() use (&$apiRequestStart) {
 if ($path === '/api/session/web-activity' && $method==='POST') {
   $token=Http::bearer();
   $payload=$token?Jwt::verify($token,$CONFIG['jwt_secret']):null;
-  if(!is_array($payload)||!Jwt::webIdleTouch($payload,$CONFIG['jwt_secret']))Http::error('نشست مرورگر منقضی شده است؛ دوباره وارد شوید.',401);
+  $activity=json_decode((string)file_get_contents('php://input',false,null,0,256),true);
+  $age=is_array($activity)&&is_int($activity['age_seconds']??null)?$activity['age_seconds']:0;
+  if(!is_array($payload)||!Jwt::webIdleTouch($payload,$CONFIG['jwt_secret'],$age))Http::error('نشست مرورگر منقضی شده است؛ دوباره وارد شوید.',401);
   Http::json(['ok'=>true,'idle_timeout_seconds'=>Jwt::WEB_IDLE_SECONDS]);
 }
 // Liveness is PHP-only; readiness remains a real database check at /api/health.
