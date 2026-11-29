@@ -161,8 +161,9 @@ async function _readJsonResponse(r) {
         return text ? JSON.parse(text) : {};
     }
     catch (e) {
-        const clean = String(text || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 260);
-        throw new Error('پاسخ JSON معتبر از سرور دریافت نشد' + (clean ? ' — ' + clean : ''));
+        if ([429, 502, 503, 504].includes(r.status))
+            throw Object.assign(new Error('سرور موقتاً در دسترس نیست؛ کمی بعد دوباره تلاش کنید.'), { status: r.status });
+        throw Object.assign(new Error('پاسخ JSON معتبر از سرور دریافت نشد.'), { status: r.status });
     }
 }
 let _browserRenewalInFlight = null;
@@ -234,14 +235,14 @@ let _readEpoch = 0;
 async function GET(p, opts) {
     const ttl = opts && Object.prototype.hasOwnProperty.call(opts, 'ttl') ? opts.ttl : _cacheTtlFor(p);
     const key = p, token = localStorage.token || '', epoch = _readEpoch;
-    const shared = !(opts && opts.timeoutMs);
+    const shared = true;
+    const timeoutMs = (opts === null || opts === void 0 ? void 0 : opts.timeoutMs) || (/(?:report|export|download|backup)/i.test(p) ? 120000 : 20000);
     if (ttl && _cache[key] && _cache[key].token === token && Date.now() - _cache[key].t < ttl)
         return _cache[key].v;
-    const flightKey = epoch + '|' + token + '|' + key;
+    const flightKey = epoch + '|' + token + '|' + key + '|' + timeoutMs + '|' + ttl;
     if (shared && _pendingReads.has(flightKey))
         return _pendingReads.get(flightKey);
     const load = async () => {
-        const timeoutMs = (opts === null || opts === void 0 ? void 0 : opts.timeoutMs) || (/(?:report|export|download|backup)/i.test(p) ? 120000 : 20000);
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), timeoutMs);
         try {
@@ -1675,10 +1676,34 @@ function WorkerPop({ x, onClose }) {
                         React.createElement("b", null, fa(n || 0))))))),
             React.createElement("button", { className: "btn g", style: { marginTop: 14, width: "100%" }, onClick: onClose }, "\u0628\u0633\u062A\u0646"))));
 }
+// Only one outstanding poll per mounted view. Hidden tabs do not consume DB slots.
+function startVisiblePolling(load, intervalMs = 15000) {
+    let stopped = false, running = false, timer = null;
+    const schedule = () => { if (!stopped && !document.hidden && timer === null)
+        timer = setTimeout(() => { timer = null; run(); }, intervalMs); };
+    const run = async () => { if (stopped || document.hidden || running)
+        return; running = true; try {
+        await load();
+    }
+    catch (_) { }
+    finally {
+        running = false;
+        schedule();
+    } };
+    const visibility = () => { if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+    } if (!document.hidden)
+        run(); };
+    document.addEventListener('visibilitychange', visibility);
+    run();
+    return () => { stopped = true; if (timer !== null)
+        clearTimeout(timer); document.removeEventListener('visibilitychange', visibility); };
+}
 function StationExits() {
     const [rows, setRows] = useState([]);
     const load = () => db.stationExits().then(r => setRows(r || [])).catch(() => { });
-    useEffect(() => { load(); const iv = setInterval(load, 15000); return () => clearInterval(iv); }, []);
+    useEffect(() => startVisiblePolling(load, 15000), []);
     return (React.createElement("div", { className: "panel", style: { marginTop: 14 } },
         React.createElement("h3", { style: { display: "flex", justifyContent: "space-between" } },
             React.createElement("span", null, "\uD83D\uDEB6 \u062E\u0631\u0648\u062C \u0646\u06CC\u0631\u0648 \u0627\u0632 \u0645\u062D\u062F\u0648\u062F\u0647\u0654 \u0627\u06CC\u0633\u062A\u06AF\u0627\u0647 (\u0627\u0645\u0631\u0648\u0632)"),
@@ -1707,7 +1732,7 @@ function StationExits() {
 function PresenceLists() {
     const [d, setD] = useState({ online: [], offline: [], inactive: [] });
     const load = () => db.presence().then(setD).catch(() => { });
-    useEffect(() => { load(); const iv = setInterval(load, 15000); return () => clearInterval(iv); }, []);
+    useEffect(() => startVisiblePolling(load, 15000), []);
     const Col = ({ title, items, color }) => (React.createElement("div", { className: "panel", style: { margin: 0 } },
         React.createElement("h3", { style: { display: "flex", justifyContent: "space-between" } },
             React.createElement("span", null,
@@ -9394,7 +9419,7 @@ function Settings() {
     const [settingsSaving, setSettingsSaving] = useState(false);
     const settingsLock = useRef(false);
     const [settingsAttempt, setSettingsAttempt] = useState(0);
-    useEffect(() => { let active = true; setSettingsError(''); db.settings(settingsAttempt ? { ttl: 0 } : undefined).then(value => { if (!active)
+    useEffect(() => { let active = true; setSettingsError(''); db.settings(settingsAttempt ? { ttl: 0, timeoutMs: 15000 } : { timeoutMs: 15000 }).then(value => { if (!active)
         return; if (!value || typeof value !== 'object' || Array.isArray(value))
         throw new Error('پاسخ تنظیمات معتبر نیست.'); setV(value); }).catch(error => { if (active)
         setSettingsError(error.message || 'دریافت تنظیمات ناموفق بود'); }); return () => { active = false; }; }, [settingsAttempt]);
@@ -20633,7 +20658,7 @@ function UserActivity() {
 function PresentChart() {
     const [data, setData] = useState(null);
     const load = () => db.presentStats().then(setData).catch(() => setData({ lines: [], total_present: 0 }));
-    useEffect(() => { load(); const iv = setInterval(load, 15000); return () => clearInterval(iv); }, []);
+    useEffect(() => startVisiblePolling(load, 15000), []);
     if (!data)
         return React.createElement("div", { className: "panel" },
             React.createElement("h3", null, "\u0646\u0645\u0648\u062F\u0627\u0631 \u0632\u0646\u062F\u0647\u0654 \u0631\u0627\u0646\u0646\u062F\u06AF\u0627\u0646 \u062D\u0627\u0636\u0631"),
@@ -20688,7 +20713,7 @@ function PresentStats() {
     const [data, setData] = useState(null);
     const [q, setQ] = useState("");
     const load = () => db.presentStats().then(setData).catch(() => setData({ lines: [], total_present: 0 }));
-    useEffect(() => { load(); const iv = setInterval(load, 15000); return () => clearInterval(iv); }, []);
+    useEffect(() => startVisiblePolling(load, 15000), []);
     const chartRef = useRef();
     // فقط خطوطی که حداقل ۱ نفر حاضر دارند (برای سرعت و وضوح)
     const present1 = React.useMemo(() => ((data === null || data === void 0 ? void 0 : data.lines) || []).filter(l => (l.present || 0) >= 1).sort((a, b) => b.present - a.present), [data]);
