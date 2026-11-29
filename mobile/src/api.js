@@ -6,6 +6,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { apiBase } from './config';
 import { enqueue, pending as pendingOfflineItems, flush as flushOfflineQueue, hasPendingPath, retryOne as retryOfflineItem } from './offline';
 import {markManualRequestSynced} from './manualAttendance';
+import {prepareJpegUpload} from './photoUpload';
 import { setLastApi } from './crashReporter';
 let accessToken=null;const memCache={};const CACHE_MAX_AGE_MS=10*60*1000;const pendingCacheWrites=new Set();
 let userCacheEpoch=0;
@@ -167,6 +168,10 @@ export async function uploadFile(path,fields={},fileField='file',fileUri=null,fi
   const definitelyOffline=net.isConnected===false||net.isInternetReachable===false;
   if(opts.queueIfOffline!==false&&definitelyOffline)return queueMultipart(path,sendFields,fileField,fileUri,fileName,mimeType);
   const timeout=opts.timeoutMs||60000;
+  // All image-bearing multipart endpoints upload a compressed JPG file, not
+  // a JSON/base64 payload. Preserve the request UUID across auth renewal.
+  const prepared=await prepareJpegUpload(fileUri,mimeType,fileName,opts);
+  fileUri=prepared.uri; mimeType=prepared.mime; fileName=prepared.name;
   let receivedHttpResponse=false;
   const doFetch=async()=>{
     const fd=new FormData();
