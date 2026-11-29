@@ -832,7 +832,13 @@ function CheckInCore({ viewportHeight }) {
           throw new Error('وضعیت جلسه حضور از سرور دریافت نشد؛ پیش از ورود مجدد وضعیت را تازه‌سازی کنید.');
         }
       } catch (e) {
-        if (String(e?.message || '').includes('جلسهٔ ورودِ باز') || String(e?.message || '').includes('وضعیت جلسه حضور از سرور')) throw e;
+        const message=String(e?.message||'');
+        if (message.includes('جلسهٔ ورودِ باز') || message.includes('وضعیت جلسه حضور از سرور')) throw e;
+        // The server is authoritative for a new check-in. A failed read
+        // while the network reports online must not be interpreted as
+        // "no open session" and lead to a duplicate attendance record.
+        if(attendanceOnline)
+          throw new Error('وضعیت جلسه باز از سرور تأیید نشد. اتصال را بررسی و وضعیت حضور را تازه‌سازی کنید.');
       }
       if (appCfg?.gps_work_required && !isSecurityExempt()) {
         let gpsEnabled = true;
@@ -1081,7 +1087,35 @@ function CheckInCore({ viewportHeight }) {
       }
       setTimerInfo(null);
       load().catch(() => {});
-    } catch (e) { Alert.alert('خطا', e.message || 'ثبت خروج ناموفق'); }
+    } catch (e) {
+      const message=String(e?.message||'');
+      const missingOrStaleSession=Number(e?.status)===409||
+        /جلسه.*باز.*وجود ندارد|GPS|موقعیت مکانی|موقعیت دقیق/.test(message);
+      if(missingOrStaleSession){
+        try{
+          const snapshot=await request('/my/checkin-config',{
+            noStore:true,forceNetwork:true,queueIfOffline:false,timeoutMs:8000
+          });
+          // A positively confirmed closed session is a successful
+          // reconciliation, even when its old checkout can no longer be
+          // accepted. Never infer closure from a failed/empty HTTP response.
+          if(snapshot&&Object.prototype.hasOwnProperty.call(snapshot,'open')&&
+            !snapshot.open&&!await hasPendingAttendanceCheckin(user?.id)&&
+            !await hasPendingAttendanceCheckout(user?.id)){
+            attendanceStateEpochRef.current+=1;
+            await persistLocalOpen(null);
+            setOpen(null);
+            await clearLocalRandomSchedule().catch(()=>{});
+            setTimerInfo(null);
+            setElapsed(0);
+            Alert.alert('جلسه حضور بسته شده است',
+              'سرور تأیید کرد که جلسه باز ندارید؛ وضعیت قدیمی گوشی پاک شد و ثبت خروج تکراری انجام نشد.');
+            return;
+          }
+        }catch(_){}
+      }
+      Alert.alert('خطا',message||'ثبت خروج ناموفق');
+    }
     finally { setBusy(false); }
   }
 
