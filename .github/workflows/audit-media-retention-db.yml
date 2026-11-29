@@ -95,7 +95,18 @@ jobs:
           try {
             $root=dirname(__DIR__,2);
             require_once "$root/lib/Db.php";
-            $pdo=Db::pdo();
+            $pdo=Db::pdo(false);
+            // Metadata only: no full-table BLOB reads or OPTIMIZE TABLE.
+            // These are estimates of allocated database pages, not file-system
+            // bytes reclaimed; preserve a comparable snapshot on every audit.
+            $sizeRows=$pdo->query("SELECT TABLE_NAME,ENGINE,COALESCE(TABLE_ROWS,0) AS estimated_rows,COALESCE(DATA_LENGTH,0) AS data_bytes,COALESCE(INDEX_LENGTH,0) AS index_bytes,COALESCE(DATA_FREE,0) AS reported_free_bytes FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE' ORDER BY COALESCE(DATA_LENGTH,0)+COALESCE(INDEX_LENGTH,0) DESC,TABLE_NAME")->fetchAll(PDO::FETCH_ASSOC);
+            $dbSize=['table_count'=>count($sizeRows),'allocated_bytes'=>0,'data_bytes'=>0,'index_bytes'=>0,'reported_free_bytes'=>0,'approximate'=>true,'physical_space_reclaimed'=>null,'tables'=>[]];
+            foreach($sizeRows as $row){
+              $table=['table'=>$row['TABLE_NAME'],'engine'=>$row['ENGINE'],'estimated_rows'=>(int)$row['estimated_rows'],'data_bytes'=>(int)$row['data_bytes'],'index_bytes'=>(int)$row['index_bytes'],'reported_free_bytes'=>(int)$row['reported_free_bytes']];
+              $table['allocated_bytes']=$table['data_bytes']+$table['index_bytes'];
+              foreach(['allocated_bytes','data_bytes','index_bytes','reported_free_bytes'] as $k)$dbSize[$k]+=$table[$k];
+              $dbSize['tables'][]=$table;
+            }
             $keys=['attachment_retention_days','form_attachment_retention_days','presence_retention_days','official_visit_retention_days','covert_selfie_retention_days'];
             $settings=[];
             foreach($keys as $key){
@@ -281,7 +292,7 @@ jobs:
             usort($largeFiles,fn($a,$b)=>$b['bytes']<=>$a['bytes']);
             $deletedManifestCount=['app'=>0,'lib'=>0];
             foreach($deleted as $path=>$_){if(str_starts_with($path,'php/app/'))$deletedManifestCount['app']++;elseif(str_starts_with($path,'php/lib/'))$deletedManifestCount['lib']++;}
-            $response=['ok'=>true,'settings'=>$settings,'media'=>$results,'cron'=>$crons,'host_inventory'=>$inventory,'static_candidate_evidence'=>$staticEvidence,'static_quarantine'=>$quarantine,'large_untracked_files'=>array_slice($largeFiles,0,20),'untracked_extension_summary'=>$extensionStats,'historical_deleted_manifest'=>$deletedManifestCount,'historical_deleted_still_present'=>$knownDeleted,'historical_deleted_images_still_present'=>$knownDeletedImages,'limits'=>'Modification time is not record creation time. Untracked files may be legitimate runtime assets. No orphan status inferred; no user files deleted. History is limited to main-branch ancestry deletions in the last 90 days. Roots are prioritized so static file checks cannot be starved by media volume.'];
+            $response=['ok'=>true,'database_size'=>$dbSize,'settings'=>$settings,'media'=>$results,'cron'=>$crons,'host_inventory'=>$inventory,'static_candidate_evidence'=>$staticEvidence,'static_quarantine'=>$quarantine,'large_untracked_files'=>array_slice($largeFiles,0,20),'untracked_extension_summary'=>$extensionStats,'historical_deleted_manifest'=>$deletedManifestCount,'historical_deleted_still_present'=>$knownDeleted,'historical_deleted_images_still_present'=>$knownDeletedImages,'limits'=>'Modification time is not record creation time. Untracked files may be legitimate runtime assets. No orphan status inferred; no user files deleted. History is limited to main-branch ancestry deletions in the last 90 days. Roots are prioritized so static file checks cannot be starved by media volume.'];
           }catch(Throwable $e){
             $response=['ok'=>false,'error_type'=>get_class($e)];
             error_log('Read-only retention audit failed: '.get_class($e));

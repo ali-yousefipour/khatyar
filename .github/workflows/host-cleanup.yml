@@ -7,7 +7,7 @@ on:
     branches: [main]
     types: [completed]
   schedule:
-    - cron: '17 */2 * * *'
+    - cron: '17,47 * * * *'
   workflow_dispatch:
     inputs:
       apply:
@@ -147,7 +147,7 @@ jobs:
             }
             $result=MediaRetention::run($db,$root.'/public/uploads',$mode==='dry',__BATCH__,$section==='all'?null:$section,$mode==='stage');
             if(in_array($mode,['apply','stage'],true)){
-              $summary=json_encode(['rows'=>$result['cleared_rows'],'files'=>$result['deleted_files'],'bytes'=>$result['deleted_bytes'],'pending'=>$result['pending_queue'],'errors'=>count($result['errors']),'details'=>$result['error_details']??[]]);
+              $summary=json_encode(['rows'=>$result['cleared_rows'],'files'=>$result['deleted_files'],'bytes'=>$result['deleted_bytes'],'cleared_legacy_payload_bytes'=>$result['cleared_legacy_payload_bytes']??0,'pending'=>$result['pending_queue'],'due'=>$result['due_queue']??null,'errors'=>count($result['errors']),'details'=>$result['error_details']??[]]);
               $st=$db->prepare("INSERT INTO cron_run_log(cron_key,last_run_at,last_status,last_message,run_count,last_source) VALUES('cleanup',NOW(),?,?,1,'http') ON DUPLICATE KEY UPDATE last_run_at=NOW(),last_status=VALUES(last_status),last_message=VALUES(last_message),run_count=run_count+1,last_source=VALUES(last_source)");
               $st->execute([$result['ok']?'ok':'error',$summary]);
             }
@@ -163,6 +163,7 @@ jobs:
             echo "$mode $section"
             printf '%s\n' "$response" | python3 -m json.tool
             printf '%s\n' "$response" | python3 -c 'import json,sys; assert json.load(sys.stdin).get("ok") is True'
+            LAST_RESPONSE="$response"
           }
           # Always preview first. Only configured DB records are eligible; no arbitrary rm of media.
           run_one status queue 1
@@ -173,13 +174,18 @@ jobs:
             run_one indexes queue 1
             # Drain previously committed work first. Never retry a timed-out mutation blindly.
             # First drain the existing queue; if any reference scan fails, stop before staging more.
-            run_one apply queue 20
+            run_one apply queue 100
+            # Stage at most 50 records per section per run. Use the same cursor
+            # for the read-only preview and the mutation. Bound the due queue
+            # to avoid adding work faster than it can safely be drained.
             for section in reports report_attachments notices messages checklist_submissions official_visits presence_checks covert_selfies form_submissions user_salary_slips company_request_files; do
-              run_one dry "$section" 10
-              run_one stage "$section" 10
+              due="$(printf '%s' "$LAST_RESPONSE" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("due_queue") or 0)')"
+              if [ "$due" -ge 350 ]; then echo "Due queue cap reached; further staging deferred"; break; fi
+              run_one dry "$section" 50
+              run_one stage "$section" 50
               sleep 2
             done
-            run_one apply queue 40
+            run_one apply queue 125
             run_one status queue 1
             run_one dry all 10
           fi
