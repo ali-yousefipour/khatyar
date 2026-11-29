@@ -1,7 +1,7 @@
 name: Khatyar Host Cleanup
 on:
   pull_request:
-    paths: [php/lib/Media.php, php/lib/routes.php, php/app/cron.php, php/app/legacy_image_audit.php, php/app/migrate_images.php, php/tests/media_retention_safety_test.php, php/tests/media_retention_mysql_test.php, php/tests/legacy_image_migration_test.php, .github/workflows/host-cleanup.yml]
+    paths: [php/lib/Media.php, php/lib/FormAnswerMedia.php, php/lib/routes.php, php/app/cron.php, php/app/legacy_image_audit.php, php/app/migrate_images.php, php/tests/media_retention_safety_test.php, php/tests/media_retention_mysql_test.php, php/tests/legacy_image_migration_test.php, php/tests/form_answer_media_test.php, .github/workflows/host-cleanup.yml]
   workflow_run:
     workflows: [Upload to Khatyar Host]
     branches: [main]
@@ -47,6 +47,7 @@ jobs:
           RETENTION_TEST_PASS: retention-test
         run: |
           php -l php/lib/Media.php
+          php -l php/lib/FormAnswerMedia.php
           php -l php/lib/routes.php
           php -l php/app/cron.php
           php -l php/app/legacy_image_audit.php
@@ -55,6 +56,7 @@ jobs:
           php php/tests/media_retention_safety_test.php
           php php/tests/media_retention_mysql_test.php
           php php/tests/legacy_image_migration_test.php
+          php php/tests/form_answer_media_test.php
           node php/tests/official_visit_retention_contract.cjs
   host:
     needs: test
