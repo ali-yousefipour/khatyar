@@ -49,6 +49,7 @@ jobs:
           php php/tests/web_idle_session_test.php
           php php/tests/token_access_policy_test.php
           php php/tests/media_scoped_token_test.php
+          php php/tests/media_retention_safety_test.php
           php php/tests/presence_image_security_test.php
           php php/tests/android_permanent_session_test.php
           php php/tests/radio_auth_security_test.php

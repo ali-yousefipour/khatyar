@@ -179,6 +179,8 @@ function cron_cleanup(&$log) {
     'ok' => !empty($result['ok']),
     'cleared' => (int)($result['cleared_rows'] ?? 0),
     'deleted_files' => (int)($result['deleted_files'] ?? 0),
+    'deleted_bytes' => (int)($result['deleted_bytes'] ?? 0),
+    'pending_queue' => $result['pending_queue'] ?? null,
     'sections' => $result['sections'] ?? [],
     'error_count' => count($result['errors'] ?? []),
   ];
@@ -333,6 +335,7 @@ $out = ['ok' => $cronOk, 'task' => $task, 'at' => date('c'), 'result' => $log];
 if (!$cronOk) $out['error'] = $cronErr;
 if ($isCli) {
   fwrite(STDOUT, json_encode($out, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT) . "\n");
+  if (!$cronOk) exit(1);
 } else {
   echo json_encode($out, JSON_UNESCAPED_UNICODE);
 }

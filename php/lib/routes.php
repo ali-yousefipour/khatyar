@@ -12460,92 +12460,21 @@ route('GET', '/api/settings/public', function($p,$b,$u){
 // حذف خودکار پیوست‌های قدیمی‌تر از N روز (از طریق Cron یا دکمهٔ مدیر)
 // حذف خودکار تصاویر/پیوست‌ها بر اساس مدت نگهداری (هر بخش جداگانه)
 function _run_retention_cleanup() {
-  $get = function($k){ $r=Db::one("SELECT value FROM app_settings WHERE `key`=?",[$k]); $v=$r?json_decode($r['value'],true):0; return is_numeric($v)?max(0,(int)$v):0; };
-  $report=['deleted_files'=>0,'cleared_rows'=>0,'errors'=>[],'sections'=>[]];
-  $deletePath=function($path) use (&$report){ if(!$path)return; try{$full=Media::fullPath($path); if($full&&is_file($full)){Media::delete($path);$report['deleted_files']++;}}catch(\Throwable $e){$report['errors'][]=$e->getMessage();} };
-  $cleanTable=function($table,$dateCol,$days,$pathCols=[],$dataCols=[],$deleteRows=false) use (&$report,$deletePath){
-    if($days<=0)return;
-    $cut=date('Y-m-d H:i:s',time()-$days*86400); $section=['days'=>$days,'files'=>0,'rows'=>0];
-    try{
-      $cols=array_values(array_unique(array_merge(['id'],$pathCols)));
-      $rows=Db::all("SELECT `".implode('`,`',$cols)."` FROM `$table` WHERE `$dateCol` < ?",[$cut]);
-      $before=$report['deleted_files'];
-      foreach($rows as $r)foreach($pathCols as $c)if(!empty($r[$c]))$deletePath($r[$c]);
-      $section['files']=$report['deleted_files']-$before;
-      if($deleteRows){ $section['rows']=(int)Db::run("DELETE FROM `$table` WHERE `$dateCol` < ?",[$cut]); }
-      else {
-        $sets=[]; foreach(array_merge($pathCols,$dataCols) as $c)$sets[]="`$c`=NULL";
-        if($sets)$section['rows']=(int)Db::run("UPDATE `$table` SET ".implode(',',$sets)." WHERE `$dateCol` < ?",[$cut]);
-      }
-      $report['cleared_rows']+=$section['rows']; $report['sections'][$table]=$section;
-    }catch(\Throwable $e){$report['errors'][]=$table.': '.$e->getMessage();}
-  };
-  $att=$get('attachment_retention_days');
-  $cleanTable('reports','created_at',$att,['attachment_path'],['attachment_data']);
-  $cleanTable('report_attachments','created_at',$att,['file_path','thumbnail_path'],[],true);
-  $cleanTable('notices','created_at',$att,['attachment_path'],['attachment_data']);
-  $cleanTable('messages','created_at',$att,['attachment_path'],['attachment_data']);
-  $form=$get('form_attachment_retention_days');
-  $cleanTable('checklist_submissions','created_at',$form,['photo_path'],['photo_data']);
-  $report['sections']['official_visits']=_cleanup_official_visit_photos();
-  $report['deleted_files']+=$report['sections']['official_visits']['files'];
-  $report['cleared_rows']+=$report['sections']['official_visits']['rows'];
-  if (!empty($report['sections']['official_visits']['errors'])) $report['errors']=array_merge($report['errors'],$report['sections']['official_visits']['errors']);
-  $cleanTable('form_submissions','created_at',$form,['attachment_path'],['attachment_data']);
-  $pres=$get('presence_retention_days');
-  $cleanTable('presence_checks','captured_at',$pres,['selfie_path','vehicles_photo_path'],['selfie','vehicles_photo']);
-  $cov=$get('covert_selfie_retention_days'); if($cov<=0)$cov=$pres;
-  $cleanTable('covert_selfies','created_at',$cov,['photo_path'],['photo_data'],true);
-  $salary=$get('salary_slip_retention_days');
-  $cleanTable('user_salary_slips','created_at',$salary,['file_path'],[],true);
-  $company=$get('company_request_retention_days');
-  if($company>0){
-    $cut=date('Y-m-d H:i:s',time()-$company*86400);
-    try{
-      $rows=Db::all("SELECT f.id,f.file_path,f.original_path,f.processed_path,f.thumbnail_path FROM company_request_files f JOIN company_requests r ON r.id=f.request_id WHERE r.created_at < ?",[$cut]);
-      $before=$report['deleted_files']; foreach($rows as $r)foreach(['file_path','original_path','processed_path','thumbnail_path'] as $c)if(!empty($r[$c]))$deletePath($r[$c]);
-      if($rows){$ids=array_column($rows,'id');$in=implode(',',array_fill(0,count($ids),'?'));$n=(int)Db::run("DELETE FROM company_request_files WHERE id IN ($in)",$ids);}else$n=0;
-      $report['sections']['company_request_files']=['days'=>$company,'files'=>$report['deleted_files']-$before,'rows'=>$n];$report['cleared_rows']+=$n;
-    }catch(\Throwable $e){$report['errors'][]='company_request_files: '.$e->getMessage();}
-  }
-  $report['ok']=count($report['errors'])===0;
-  return $report;
+  require_once __DIR__.'/Media.php';
+  return MediaRetention::run(Db::pdo(), __DIR__.'/../public/uploads');
 }
 
-// A tombstone preserves the distinction between "never uploaded" and "removed by retention".
-// Both the web cleanup endpoint and the scheduled cron use this same routine.
+// Preserve the dedicated helper and tombstone semantics for existing callers.
 function _cleanup_official_visit_photos() {
-  $setting=Db::one("SELECT value FROM app_settings WHERE `key`='official_visit_retention_days'");
-  $fallback=Db::one("SELECT value FROM app_settings WHERE `key`='form_attachment_retention_days'");
-  $raw=$setting ? json_decode($setting['value'],true) : ($fallback ? json_decode($fallback['value'],true) : 0);
-  $days=is_numeric($raw)?max(0,(int)$raw):0;
-  $result=['days'=>$days,'files'=>0,'rows'=>0,'errors'=>[]];
-  if (!$days) return $result;
-  $cut=date('Y-m-d H:i:s',time()-$days*86400);
-  // Bound each run; next scheduled run continues where this one stopped.
-  try {
-    $rows=Db::all("SELECT id,photo_path,photo_data FROM official_visits WHERE created_at < ? AND
-      (photo_path IS NOT NULL AND photo_path<>'' AND photo_path<>'expired:retention' OR photo_data IS NOT NULL AND photo_data<>'') ORDER BY id LIMIT 2000",[$cut]);
-    foreach ($rows as $r) {
-      $path=(string)($r['photo_path']??'');
-      if ($path && $path!=='expired:retention') {
-        $full=Media::fullPath($path);
-        if (!$full) { $result['errors'][]='مسیر تصویر نامعتبر است؛ شناسه '.$r['id']; continue; }
-        if (is_file($full)) {
-          Media::delete($path);
-          if (is_file($full)) { $result['errors'][]='حذف فایل ناموفق بود؛ شناسه '.$r['id']; continue; }
-          $result['files']++;
-        }
-      }
-      $result['rows']+=(int)Db::run("UPDATE official_visits SET photo_path='expired:retention',photo_data=NULL WHERE id=?",[$r['id']]);
-    }
-  } catch (\Throwable $e) { $result['errors'][]=$e->getMessage(); }
-  return $result;
+  require_once __DIR__.'/Media.php';
+  $rep=MediaRetention::run(Db::pdo(),__DIR__.'/../public/uploads',false,100,'official_visits');
+  $section=$rep['sections']['official_visits']??[];
+  return ['days'=>$section['days']??0,'rows'=>$section['rows']??0,'files'=>$rep['deleted_files'],'errors'=>$rep['errors']];
 }
 
 route('POST', '/api/admin/cleanup-attachments', function($p,$b,$u){
   $rep = _run_retention_cleanup();
-  return ['ok'=>true, 'applied'=>$rep];
+  return ['ok'=>!empty($rep['ok']), 'applied'=>$rep];
 }, false, ADMIN);
 
 // اجرای خودکار از طریق Cron:  wget -qO- "https://app.yousefipour.ir/api/cron/cleanup?key=КЛЮЧ"
@@ -12553,7 +12482,8 @@ route('GET', '/api/cron/cleanup', function($p,$b,$u){
   $cfg = Db::one("SELECT value FROM app_settings WHERE `key`='cron_key'");
   $key = $cfg ? json_decode($cfg['value'], true) : null;
   if (!$key || ($_GET['key'] ?? '') !== $key) Http::error('forbidden', 403);
-  return ['ok'=>true, 'applied'=>_run_retention_cleanup()];
+  $rep=_run_retention_cleanup();
+  return ['ok'=>!empty($rep['ok']), 'applied'=>$rep];
 }, true);
 route('GET', '/api/admin/report', function($p,$b,$u){
   $type = $_GET['type'] ?? ''; $from=$_GET['from']??null; $to=$_GET['to']??null;
