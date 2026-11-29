@@ -14455,6 +14455,18 @@ route('POST', '/api/mobile/offline-sync', function($p,$b,$u){
     if (!is_array($it)) { $failed++; continue; }
     $uuid = (string)($it['client_uuid'] ?? $it['uuid'] ?? md5(json_encode($it,JSON_UNESCAPED_UNICODE)));
     $path = (string)($it['path'] ?? $it['type'] ?? 'unknown');
+    // Old periodic location items are terminally acknowledged before a new
+    // offline receipt is created. Business operations never use this policy.
+    if(in_array($path,['/locations','/api/locations'],true)&&method_exists('Http','telemetryExpiry')){
+      $raw=_phase7p4_item_body($it);
+      $policyBody=['client_uuid'=>$uuid,'pings'=>[]];
+      if(is_array($raw['pings']??null))foreach($raw['pings'] as $point){
+        if(!is_array($point))continue;
+        $policyBody['pings'][]=['captured_at'=>$point['captured_at']??$point['ts']??$it['queued_at']??time()];
+      }
+      $policy=Http::telemetryExpiry('/api/locations',$policyBody);
+      if($policy['response']!==null){$duplicates++;$synced[]=$uuid;continue;}
+    }
     $payload = json_encode($it,JSON_UNESCAPED_UNICODE);
     $logId = null;
     try {
