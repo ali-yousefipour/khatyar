@@ -3013,13 +3013,74 @@ route('POST', '/api/my/checkin', function($p,$b,$u){
 });
 
 // ثبت خروج
+/**
+ * Resolve a replayed checkout to a provably owned attendance session.
+ * Never guess the last closed session: legacy submissions need a unique
+ * timestamp match; explicit IDs / check-in receipts are preferred.
+ */
+function _attendance_checkout_target(int $uid,array $body): ?array {
+  $requestedId=(int)($body['attendance_id']??0);
+  $checkinUuid=trim((string)($body['checkin_client_uuid']??''));
+  if($requestedId<0) Http::error('شناسه جلسه حضور نامعتبر است.',422);
+  if($checkinUuid!=='' && !preg_match('/^[A-Za-z0-9_-]{12,120}$/D',$checkinUuid))
+    Http::error('شناسه ورود مرتبط نامعتبر است.',422);
+  if($checkinUuid!=='') {
+    if(!_attendance_receipts_ready()) Http::error('رسید ورود برای تطبیق جلسه در دسترس نیست.',409);
+    $receipt=Db::one("SELECT attendance_id FROM attendance_action_receipts WHERE user_id=? AND action_name='checkin' AND client_uuid=?",[$uid,$checkinUuid]);
+    if(!$receipt) Http::error('ورود مرتبط هنوز همگام نشده است؛ ابتدا ورود را ارسال کنید.',409);
+    $linkedId=(int)$receipt['attendance_id'];
+    if($requestedId>0 && $linkedId!==$requestedId) Http::error('شناسه جلسه و رسید ورود یکسان نیستند.',409);
+    $requestedId=$linkedId;
+  }
+  if($requestedId>0) {
+    $row=Db::one('SELECT id,user_id,check_in,check_out,line_id,method FROM staff_attendance WHERE id=?',[$requestedId]);
+    if(!$row) Http::error('جلسه حضور موردنظر یافت نشد.',404);
+    if((int)$row['user_id']!==$uid) Http::error('این جلسه حضور متعلق به حساب شما نیست.',403);
+    return $row;
+  }
+  // Old app versions have no session ID. A precise event timestamp and a
+  // unique closed session are essential to acknowledge without false success.
+  $raw=$body['client_time']??$body['client_timestamp_ms']??null;
+  if($raw===null||$raw==='')return null;
+  if(is_numeric($raw)) { $n=(float)$raw;$at=(int)($n>200000000000?$n/1000:$n); }
+  else $at=strtotime(_app_en_digits((string)$raw));
+  if(!$at || $at>time()+600 || $at<time()-14*86400)return null;
+  $candidates=Db::all('SELECT id,user_id,check_in,check_out,line_id,method FROM staff_attendance WHERE user_id=? AND check_out IS NOT NULL AND check_in<=? AND check_out>=? ORDER BY id DESC LIMIT 3',[$uid,date('Y-m-d H:i:s',$at),date('Y-m-d H:i:s',$at-900)]);
+  return count($candidates)===1 ? $candidates[0] : null;
+}
+function _attendance_closed_checkout_reply(int $uid,string $uuid,array $target): array {
+  if(empty($target['check_out'])) Http::error('جلسه حضور هنوز باز است.',409);
+  $answer=['ok'=>true,'already_closed'=>true,'attendance_id'=>(int)$target['id'],'check_out'=>$target['check_out']];
+  if($uuid!=='' && _attendance_receipts_ready()) {
+    // Serialized with checkin/checkout by the same user row lock.
+    $pdo=Db::pdo();$pdo->beginTransaction();
+    try {
+      Db::one('SELECT id FROM users WHERE id=? FOR UPDATE',[$uid]);
+      if($replay=_attendance_saved_reply($uid,'checkout',$uuid)){$pdo->commit();return $replay;}
+      $current=Db::one('SELECT id,user_id,check_out FROM staff_attendance WHERE id=?',[(int)$target['id']]);
+      if(!$current || (int)$current['user_id']!==$uid || empty($current['check_out']))
+        Http::error('جلسه خروج قابل تأیید نیست.',409);
+      $answer['check_out']=$current['check_out'];
+      _attendance_save_reply($uid,'checkout',$uuid,(int)$target['id'],$answer);
+      $pdo->commit();
+    } catch(Throwable $e) {if($pdo->inTransaction())$pdo->rollBack();throw $e;}
+  }
+  return $answer;
+}
+
 route('POST', '/api/my/checkout', function($p,$b,$u){
   $clientUuid=_attendance_request_uuid($b);
   if($replay=_attendance_saved_reply((int)$u['id'],'checkout',$clientUuid))return $replay;
   _ensure_attendance_phase1_schema();
   $eventAt = _app_client_time($b);
   $autoClosed = _attendance_auto_close_stale((int)$u['id']);
+  $target=_attendance_checkout_target((int)$u['id'],$b);
+  if($target && !empty($target['check_out']))
+    return _attendance_closed_checkout_reply((int)$u['id'],$clientUuid,$target);
   $open = Db::one("SELECT id, check_in, line_id, method FROM staff_attendance WHERE user_id=? AND check_out IS NULL ORDER BY id DESC LIMIT 1", [$u['id']]);
+  // A stale explicit checkout must never close a newer open session.
+  if($target && empty($target['check_out']) && (!$open || (int)$target['id']!==(int)$open['id']))
+    Http::error('جلسه هدف خروج با حضور جاری یکسان نیست. وضعیت حضور را تازه‌سازی کنید.',409);
   // جلسه‌ای که به‌دلیل عبور از سقف ۱۴ ساعت همین لحظه بسته شده، خطای ثبت خروج نیست.
   if (!$open && $autoClosed) {
     $reply=['ok'=>true,'auto_closed'=>true,'check_out'=>$autoClosed['check_out'] ?? null,'attendance_id'=>(int)($autoClosed['id'] ?? 0),'auto_close_reason'=>$autoClosed['reason'] ?? '14_hour_limit'];
@@ -3035,7 +3096,7 @@ route('POST', '/api/my/checkout', function($p,$b,$u){
     }
     return $reply;
   }
-  if (!$open) Http::error('جلسهٔ ورودِ باز برای شما وجود ندارد.', 400);
+  if (!$open) Http::error('جلسهٔ ورودِ باز برای شما وجود ندارد؛ اگر خروج قبلاً ثبت شده، برای تطبیق رسید به صف ارسال مراجعه کنید.', 409);
 
   // خروج نیز باید با GPS کنترل شود، اما برخلاف ورود، خط خروج الزاماً همان خط ورود نیست.
   // کاربر می‌تواند در هرکدام از خطوط مجاز خودش که اکنون داخل محدوده آن قرار دارد خروج بزند.
@@ -3062,23 +3123,33 @@ route('POST', '/api/my/checkout', function($p,$b,$u){
   $outStation = $outFence['name'] ?? _station_name_at($lat, $lng, $lineIds);
   $now = $eventAt;
   if (strtotime($now) <= strtotime($open['check_in'])) $now = date('Y-m-d H:i:s', strtotime($open['check_in']) + 60);
-  if (_gps_work_required()) {
-    try { _gps_work_record_event((int)$u['id'], 'gps_on', $now, ['source'=>'attendance_checkout','attendance_id'=>(int)$open['id'],'interval_minutes'=>30]); }
-    catch (Throwable $e) { error_log('GPS checkout verification event failed: '.$e->getMessage()); }
-  }
-
   $outLineCode = $outLineId ? (Db::one("SELECT code FROM `lines` WHERE id=?",[$outLineId])['code'] ?? null) : null;
-  $checkoutReply=['ok'=>true,'check_out'=>$now,'checkout_line_id'=>$outLineId ?: null,'checkout_line_code'=>$outLineCode,'checkout_station'=>$outStation];
+  $checkoutReply=['ok'=>true,'attendance_id'=>(int)$open['id'],'check_out'=>$now,'checkout_line_id'=>$outLineId ?: null,'checkout_line_code'=>$outLineCode,'checkout_station'=>$outStation];
   $pdo=Db::pdo();$pdo->beginTransaction();
   try {
     Db::one("SELECT id FROM users WHERE id=? FOR UPDATE",[(int)$u['id']]);
     if($replay=_attendance_saved_reply((int)$u['id'],'checkout',$clientUuid)){$pdo->commit();return $replay;}
     $changed=Db::exec("UPDATE staff_attendance SET check_out=?, out_lat=?, out_lng=?, out_station=?, out_line_id=?, client_check_out=? WHERE id=? AND check_out IS NULL",
       [$now,$lat,$lng,$outStation,$outLineId ?: null,$now,$open['id']]);
-    if($changed!==1)Http::error('این تردد قبلاً بسته شده است؛ اطلاعات حضور را بروزرسانی کنید.',409);
+    if($changed!==1) {
+      $closed=Db::one('SELECT id,user_id,check_out FROM staff_attendance WHERE id=?',[(int)$open['id']]);
+      if($closed && (int)$closed['user_id']===(int)$u['id'] && !empty($closed['check_out'])){
+        $reconciled=['ok'=>true,'already_closed'=>true,'attendance_id'=>(int)$open['id'],'check_out'=>$closed['check_out']];
+        _attendance_save_reply((int)$u['id'],'checkout',$clientUuid,(int)$open['id'],$reconciled);
+        $pdo->commit();return $reconciled;
+      }
+      Http::error('جلسه خروج قابل تطبیق نیست.',409);
+    }
     _attendance_save_reply((int)$u['id'],'checkout',$clientUuid,(int)$open['id'],$checkoutReply);
     $pdo->commit();
   }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
+  // Only the winning checkout creates a GPS work event. Replay/closed
+  // acknowledgements return earlier and do not change calculated attendance.
+  if (_gps_work_required()) {
+    try { _gps_work_record_event((int)$u['id'], 'gps_on', $now, ['source'=>'attendance_checkout','attendance_id'=>(int)$open['id'],'interval_minutes'=>30]); }
+    catch (Throwable $e) { error_log('GPS checkout verification event failed: '.$e->getMessage()); }
+  }
+
   try {
     [$jy,$jm,$jd] = gregorian_to_jalali((int)date('Y',strtotime($open['check_in'])),(int)date('n',strtotime($open['check_in'])),(int)date('j',strtotime($open['check_in'])));
     $jdate = sprintf('%04d-%02d-%02d',$jy,$jm,$jd);
