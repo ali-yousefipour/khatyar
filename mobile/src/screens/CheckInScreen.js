@@ -992,7 +992,7 @@ function CheckInCore({ viewportHeight }) {
         client_time: checkoutClientTime,
         ...(checkoutLineId ? { local_line_id: checkoutLineId } : {}),
         ...(Number.isSafeInteger(sessionId)&&sessionId>0 ? { attendance_id:sessionId } : {}),
-        ...(sessionUuid && /^[A-Za-z0-9_-]{12,120}$/.test(sessionUuid) ? { checkin_client_uuid:sessionUuid } : {}),
+        ...(!(Number.isSafeInteger(sessionId)&&sessionId>0) && sessionUuid && /^[A-Za-z0-9_-]{12,120}$/.test(sessionUuid) ? { checkin_client_uuid:sessionUuid } : {}),
         client_uuid: 'checkout_' + Date.now() + '_' + Math.random().toString(36).slice(2,8)
       }, 'checkout');
 
