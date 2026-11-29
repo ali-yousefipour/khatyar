@@ -143,6 +143,15 @@ async function testOfflineReplayConcurrency() {
   assert.equal(pending[0].attempts,1,'failed delivery must track attempts');
   await ctx.queue.retryOne('checkout-reconcile-23',async()=>({ok:true,attendance_id:78,check_out:'2026-11-29 07:30:00'}));
   assert.equal((await ctx.queue.pending()).length,0,'a confirmed closed attendance may finally leave the queue');
+  await ctx.queue.enqueue({path:'/my/reports',client_uuid:'large-report-23',body:{type:'photo'}});
+  await ctx.queue.enqueue({path:'/my/checkin',client_uuid:'checkin-priority-23',body:{line_id:1}});
+  const scoped=[];
+  await ctx.queue.flush(async item=>{scoped.push(item.path);return {ok:true};},
+    {force:true,paths:['/my/checkin','/my/checkout']});
+  assert.deepEqual(scoped,['/my/checkin'],'attendance replay must not block on a report upload');
+  assert.equal((await ctx.queue.pending()).length,1,'report remains queued after scoped attendance sync');
+  assert.equal((await ctx.queue.pending())[0].path,'/my/reports');
+
 
 }
 
