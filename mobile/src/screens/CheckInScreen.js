@@ -11,7 +11,7 @@ import * as IntentLauncher from 'expo-intent-launcher';
 import { getAccuratePosition, getGsmPosition } from '../location';
 import { isSecurityExempt } from '../device';
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import { request, postOrQueue, cachedValue, flushQueuedRequests, hasPendingAttendanceCheckout, hasPendingAttendanceCheckin, invalidateCachedValue } from '../api';
+import { request, postOrQueue, cachedValue, flushQueuedRequests, hasPendingAttendanceCheckout, hasPendingCheckoutForSession, hasPendingAttendanceCheckin, invalidateCachedValue } from '../api';
 import { getAppConfig } from '../appconfig';
 import { useAuth } from '../auth';
 import { refreshAccessCache } from '../accessCache';
@@ -416,14 +416,21 @@ function CheckInCore({ viewportHeight }) {
       // وقتی API آنلاین با موفقیت پاسخ داده، وضعیت جلسهٔ سرور مرجع قطعی است.
       // نباید جلسهٔ قدیمیِ کش‌شده بعد از Auto-close دوباره به‌عنوان جلسهٔ باز نمایش داده شود.
       const serverOpen=fresh.open||null;
+      // A server snapshot may predate a durable checkout receipt. Do not
+      // resurrect that exact session on the screen while its original
+      // offline checkout is still in the queue. Unrelated/newer sessions
+      // remain visible and authoritative.
+      const checkoutForOpen=serverOpen
+        ?await hasPendingCheckoutForSession(user?.id,serverOpen):false;
       const pendingManualState=currentManual&&['pending','queued'].includes(currentManual.status);
       const serverStart=serverOpen?.check_in?tehranTimeToEpochMs(serverOpen.check_in):null;
       const manualEnded=pendingManualState&&!!currentManual.end_ms&&(!serverStart||serverStart<=Number(currentManual.end_ms));
       const fallback=provisionalOpen(currentManual);
       const queuedOpen=retainQueuedOpen(await readLocalOpen(),await hasPendingAttendanceCheckin(user?.id),user?.id);
       if(loadEpoch!==attendanceStateEpochRef.current)return;
-      if(manualEnded){
-        // Pending manual exit closes the displayed attendance immediately, including offline.
+      if(manualEnded||checkoutForOpen){
+        // Preserve the user's local checkout until its receipt is reconciled.
+        // Never discard the queued operation or repopulate a closed local open.
         setOpen(null);
       } else if(serverOpen){
         const samePendingSession=pendingManualState&&currentManual.start_ms&&serverStart!=null&&
