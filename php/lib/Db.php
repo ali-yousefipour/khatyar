@@ -4,6 +4,59 @@ class Db {
   private static $capacityFailure = null;
   private static $allowConnectionRetry = true;
 
+  // Uniform sampling: no extra SQL, no request body, raw URL, token, or raw IP.
+  // The hosting error log must remain private. Disable with KHATYAR_API_AUDIT_SAMPLE=0.
+  private static $auditStarted = false;
+  private static $audit = null;
+  public static function auditFamily(string $uri): string {
+    $path = strtolower((string)(parse_url($uri, PHP_URL_PATH) ?: ''));
+    if (preg_match('~^/(?:api/)?radio(?:[-/.]|$)~',$path)) return 'radio';
+    if (preg_match('~^/api/(?:auth|session)(?:/|$)~',$path)) return 'auth_session';
+    if (in_array($path,['/health','/api/health','/api/settings/public'],true)) return 'health_settings';
+    if (preg_match('~^/api/(?:my/)?(?:attendance|presence|checkin|checkout|check-in|check-out)~',$path)) return 'attendance_presence';
+    if (preg_match('~^/api/(?:my/)?(?:notifications|messages|unread-counts|inbox)~',$path)) return 'messages_notifications';
+    if (str_starts_with($path,'/api/admin/')) return 'admin_api';
+    if (str_starts_with($path,'/api/')) return 'other_api';
+    return 'other';
+  }
+  public static function auditSource(string $address, string $secret, string $day): string {
+    $packed = @inet_pton($address);
+    if ($packed === false || strlen($secret)<16) return '-';
+    return substr(hash_hmac('sha256',"khatyar-api-audit\n".$day."\n".$packed,$secret),0,24);
+  }
+  private static function startApiAudit(): void {
+    if (self::$auditStarted) return;
+    self::$auditStarted = true;
+    if (PHP_SAPI === 'cli' && !isset($_SERVER['REQUEST_METHOD'])) return;
+    $uri=(string)($_SERVER['REQUEST_URI']??'');
+    $family=self::auditFamily($uri);
+    if ($family==='other') return;
+    $setting=getenv('KHATYAR_API_AUDIT_SAMPLE');
+    $oneIn=$setting===false?10:max(0,min(1000,(int)$setting));
+    if (!$oneIn || random_int(1,$oneIn)!==1) return;
+    $method=strtoupper((string)($_SERVER['REQUEST_METHOD']??'GET'));
+    if (!in_array($method,['GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS'],true)) $method='OTHER';
+    self::$audit=['family'=>$family,'method'=>$method,'one_in'=>$oneIn,'started'=>microtime(true),
+      'connect_attempts'=>0,'capacity_errors'=>0,'connect_ms'=>0,'query_count'=>0,'query_ms'=>0,'max_query_ms'=>0,
+      'held_since'=>null,'held_ms'=>0];
+    register_shutdown_function(static function(): void {
+      try {
+        $a=self::$audit;
+        if (!$a) return;
+        $now=microtime(true);
+        $held=$a['held_ms']+($a['held_since']===null?0:($now-$a['held_since'])*1000);
+        // REMOTE_ADDR only; forwarded headers are attacker-controlled unless the host sanitizes them.
+        $config=$GLOBALS['CONFIG']??[];
+        $source=self::auditSource((string)($_SERVER['REMOTE_ADDR']??''),(string)($config['jwt_secret']??''),gmdate('Y-m-d'));
+        $status=(int)(http_response_code()?:200);
+        error_log(sprintf('kh_api_audit_v1 minute=%s family=%s method=%s status=%d source=%s one_in=%d elapsed_ms=%d connects=%d capacity=%d connect_ms=%d queries=%d query_ms=%d max_query_ms=%d held_ms=%d',
+          gmdate('YmdHi'),$a['family'],$a['method'],$status,$source,$a['one_in'],(int)round(($now-$a['started'])*1000),
+          $a['connect_attempts'],$a['capacity_errors'],(int)round($a['connect_ms']),$a['query_count'],(int)round($a['query_ms']),
+          (int)round($a['max_query_ms']),(int)round($held)));
+      } catch(Throwable $ignored) { /* diagnostics must never break a response */ }
+    });
+  }
+
   // Only connection-capacity failures are eligible for reconnect backoff.
   // Do not confuse hourly quotas, lock timeouts or lost writes with capacity.
   public static function isCapacityError(Throwable $e): bool {
@@ -26,6 +79,7 @@ class Db {
 
   // Standalone API entry points do not share the main router's catch block.
   public static function installApiExceptionHandler(bool $retryConnections = true): void {
+    self::startApiAudit();
     self::$allowConnectionRetry = $retryConnections;
     set_exception_handler(static function(Throwable $e): void {
       $capacity = self::capacityResponse($e);
@@ -44,10 +98,15 @@ class Db {
   // Never disconnect an active transaction (that would roll it back).
   public static function releaseIdle() {
     if (self::$pdo && self::$pdo->inTransaction()) return false;
+    if (self::$audit && self::$audit['held_since'] !== null) {
+      self::$audit['held_ms'] += (microtime(true)-self::$audit['held_since'])*1000;
+      self::$audit['held_since']=null;
+    }
     self::$pdo = null;
     return true;
   }
   public static function pdo(bool $retry = true) {
+    self::startApiAudit();
     if (self::$pdo) return self::$pdo;
     // A failed connection must not be retried again by optional queries, audit
     // logging or fallback code within the same PHP request.
@@ -69,11 +128,19 @@ class Db {
     // bounded backoff can bridge transient spikes without retrying SQL writes.
     // Never retry arbitrary SQL after execution (it could have committed).
     for ($attempt = 0; ; ++$attempt) {
+      $connectionStarted=microtime(true);
+      if (self::$audit) self::$audit['connect_attempts']++;
       try {
         $pdo = new PDO($dsn, $c['db_user'], $c['db_pass'], $options);
+        if (self::$audit) {
+          self::$audit['connect_ms']+=(microtime(true)-$connectionStarted)*1000;
+          self::$audit['held_since']=microtime(true);
+        }
         break;
       } catch (PDOException $e) {
+        if (self::$audit) self::$audit['connect_ms']+=(microtime(true)-$connectionStarted)*1000;
         if (!self::isCapacityError($e)) throw $e;
+        if (self::$audit) self::$audit['capacity_errors']++;
         if (!$retry || !self::$allowConnectionRetry || $attempt >= 1) {
           self::$capacityFailure = $e;
           error_log('db connection capacity reached; connection attempts exhausted');
@@ -100,6 +167,11 @@ class Db {
   }
   private static function queryTiming($sql, $start) {
     $ms = (int)round((microtime(true) - $start) * 1000);
+    if (self::$audit) {
+      self::$audit['query_count']++;
+      self::$audit['query_ms']+=$ms;
+      self::$audit['max_query_ms']=max(self::$audit['max_query_ms'],$ms);
+    }
     $threshold = max(100, (int)(getenv('KHATYAR_SLOW_SQL_MS') ?: 350));
     if ($ms < $threshold) return;
     // Never log SQL parameters, personal data or raw dynamic query text.
