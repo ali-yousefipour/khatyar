@@ -803,9 +803,9 @@ function CheckInCore({ viewportHeight }) {
       const previousQueuedOpen=retainQueuedOpen(await readLocalOpen(),await hasPendingAttendanceCheckin(user?.id),user?.id);
       if(previousQueuedOpen){setOpen(previousQueuedOpen);throw new Error('ورود قبلی در صف ارسال است؛ نیازی به ثبت ورود مجدد نیست.');}
       try {
-        if (attendanceOnline && await hasPendingAttendanceCheckout(user?.id)) {
-          throw new Error('خروج قبلی هنوز با سرور همگام نشده است؛ لطفاً اتصال اینترنت را بررسی کنید و چند ثانیه بعد دوباره تلاش کنید.');
-        }
+        // A historical checkout awaiting reconciliation must not lock the user
+        // out forever when the server confirms there is no current open session.
+        const historicalCheckoutPending=attendanceOnline && await hasPendingAttendanceCheckout(user?.id);
         const freshCfg = attendanceOnline ? await request('/my/checkin-config', { noStore: true, timeoutMs: 8000 }) : null;
         if (attendanceOnline && freshCfg && Object.prototype.hasOwnProperty.call(freshCfg, 'open')) {
           const serverOpen = freshCfg.open || null;
@@ -816,9 +816,14 @@ function CheckInCore({ viewportHeight }) {
           }
           await persistLocalOpen(null);
           setOpen(null);
+          // Keep historical queued checkout intact for manual reconciliation;
+          // the backend will independently validate no active attendance exists.
+          if(historicalCheckoutPending) invalidateCachedValue('/my/work-timer').catch(()=>{});
+        } else if (historicalCheckoutPending) {
+          throw new Error('وضعیت جلسه حضور از سرور دریافت نشد؛ پیش از ورود مجدد وضعیت را تازه‌سازی کنید.');
         }
       } catch (e) {
-        if (String(e?.message || '').includes('جلسهٔ ورودِ باز') || String(e?.message || '').includes('خروج قبلی هنوز')) throw e;
+        if (String(e?.message || '').includes('جلسهٔ ورودِ باز') || String(e?.message || '').includes('وضعیت جلسه حضور از سرور')) throw e;
       }
       if (appCfg?.gps_work_required && !isSecurityExempt()) {
         let gpsEnabled = true;
@@ -978,10 +983,16 @@ function CheckInCore({ viewportHeight }) {
       const lat = current.lat, lng = current.lng, accuracy = current.acc;
       const checkoutLineId = localLine?.line?.id || Number(open?.line_id || 0) || undefined;
       const checkoutClientTime = new Date().toISOString();
+      // Bind the queued checkout to its original check-in. Never serialize a
+      // provisional local UUID as a numeric server attendance identifier.
+      const sessionId=Number(open?.id);
+      const sessionUuid=String(open?.client_uuid||'');
       const r = await postOrQueue('/my/checkout', {
         lat, lng, accuracy,
         client_time: checkoutClientTime,
         ...(checkoutLineId ? { local_line_id: checkoutLineId } : {}),
+        ...(Number.isSafeInteger(sessionId)&&sessionId>0 ? { attendance_id:sessionId } : {}),
+        ...(sessionUuid && /^[A-Za-z0-9_-]{12,120}$/.test(sessionUuid) ? { checkin_client_uuid:sessionUuid } : {}),
         client_uuid: 'checkout_' + Date.now() + '_' + Math.random().toString(36).slice(2,8)
       }, 'checkout');
 
@@ -990,14 +1001,14 @@ function CheckInCore({ viewportHeight }) {
       // تبدیل شود. همچنین زمان را با checkoutClientTime دوباره محاسبه نمی‌کنیم تا
       // کارکرد محلی از سقف ۱۴ ساعت عبور نکند.
       if (r?.auto_closed) {
-        await markManualOrdinaryCheckout(user?.id,tehranTimeToEpochMs(r.auto_closed_at)||Date.now()).catch(()=>{});
+        await markManualOrdinaryCheckout(user?.id,tehranTimeToEpochMs(r.check_out||r.auto_closed_at)||Date.now()).catch(()=>{});
         attendanceStateEpochRef.current += 1;
         setOpen(null);
         await persistLocalOpen(null);
         try { await clearLocalRandomSchedule(); } catch {}
         setElapsed(0);
         setTimerInfo(null);
-        Alert.alert('ثبت حضور بسته شد', 'این جلسه به‌دلیل عبور از ۱۴ ساعت به‌صورت خودکار بسته شد. اکنون می‌توانید حضور جدید ثبت کنید.');
+        Alert.alert('ثبت حضور بسته شد', 'جلسه حضور طبق تنظیمات سامانه به‌صورت خودکار بسته شده است. زمان ثبت‌شده در سرور حفظ شد.');
         load().catch(() => {});
         return;
       }
@@ -1038,7 +1049,9 @@ function CheckInCore({ viewportHeight }) {
         r.queued ? 'آفلاین' : 'ثبت شد',
         r.queued
           ? 'خروج ذخیره شد و بعد از اتصال، موقعیت شما در تمام خطوط مجاز بررسی و ثبت می‌شود.'
-          : `خروج شما${lineText} ثبت شد.`
+          : r?.already_closed
+            ? 'جلسه حضور شما قبلاً بسته شده است. زمان ثبت‌شده حفظ شد و وضعیت حضور به‌روزرسانی گردید.'
+            : `خروج شما${lineText} ثبت شد.`
       );
       // پاسخ موفق سرور کافی است؛ صفحه را بلافاصله از حالت «حضور باز» خارج کن.
       // بارگذاری مجدد وضعیت/موقعیت در پس‌زمینه انجام می‌شود تا دکمه خروج معطل GPS نشود.
