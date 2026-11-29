@@ -146,7 +146,7 @@ export default function RadioScreen() {
       <View style={s.header}>
         <View style={s.headerText}>
           <Text style={s.heading}>بی‌سیم خطیار</Text>
-          <Text style={s.headerSub}>{enabled && !ready ? 'در حال برقراری ارتباط…' : enabled && !loadError ? 'آماده دریافت پیام‌های کانال' : 'برای دریافت و ارسال، بی‌سیم را روشن کنید'}</Text>
+          <Text style={s.headerSub}>{enabled && !ready ? (loadError ? 'در انتظار اتصال مجدد' : 'در حال برقراری ارتباط…') : enabled && !loadError ? 'آماده دریافت پیام‌های کانال' : 'برای دریافت و ارسال، بی‌سیم را روشن کنید'}</Text>
         </View>
         <TouchableOpacity
           accessibilityRole="switch"

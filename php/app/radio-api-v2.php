@@ -57,7 +57,7 @@ function rules($id){
  }catch(Throwable $e){error_log('radio channel rules unavailable: '.$e->getMessage());re('تنظیمات دسترسی کانال بی‌سیم در دسترس نیست',503);}
  return $a;
 }
-function uregion($u){foreach(['region_id','area_id','zone_id','district_id']as$c)if(array_key_exists($c,$u)&&!empty($u[$c]))return(int)$u[$c];foreach(['user_regions','user_region']as$t)if(te($t)&&ce($t,'user_id'))foreach(['region_id','area_id','zone_id']as$c)if(ce($t,$c)){$r=Db::one("SELECT $c v FROM $t WHERE user_id=? LIMIT 1",[$u['id']]);if($r&&$r['v']!==null)return(int)$r['v'];}return 0;}
+function uregion($u){static $resolved=[];$uid=(int)$u['id'];if(array_key_exists($uid,$resolved))return $resolved[$uid];foreach(['region_id','area_id','zone_id','district_id']as$c)if(array_key_exists($c,$u)&&!empty($u[$c]))return $resolved[$uid]=(int)$u[$c];foreach(['user_regions','user_region']as$t)if(te($t)&&ce($t,'user_id'))foreach(['region_id','area_id','zone_id']as$c)if(ce($t,$c)){$r=Db::one("SELECT $c v FROM $t WHERE user_id=? LIMIT 1",[$u['id']]);if($r&&$r['v']!==null)return $resolved[$uid]=(int)$r['v'];}return $resolved[$uid]=0;}
 function okch($c,$u){$r=rules($c['id']);$g=[];if($r['regions'])$g[]=in_array(uregion($u),$r['regions'],true);if($r['roles'])$g[]=in_array((int)$u['role_id'],$r['roles'],true);if($r['users'])$g[]=in_array((int)$u['id'],$r['users'],true);if(!$g)return true;return($c['match_mode']??'OR')==='AND'?!in_array(false,$g,true):in_array(true,$g,true);}
 function ec($id,$u){$c=ch($id);if(!okch($c,$u))re('شما عضو این کانال نیستید',403);return$c;}function logx($cid,$uid,$ev,$m=[]){if(te('radio_logs'))try{Db::run('INSERT INTO radio_logs(channel_id,user_id,event_type,meta_json) VALUES(?,?,?,?)',[$cid,$uid,$ev,json_encode($m,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)]);}catch(Throwable$e){}}
 function canListenAll($u){$level=(int)($u['level']??0);return $level>=1&&$level<=4;}
@@ -107,8 +107,7 @@ $u=($op==='audio'&&$method==='GET'&&isset($_GET['sig']))?radio_audio_signed_user
 // connections under concurrent clients. Tables are installed by migrations.
 // Schema changes are migration-only; settings and bootstrap are DML only.
 function radio_listen_all_column(): bool {
-  try { return ce('radio_user_settings','listen_all'); }
-  catch(Throwable $e) { if(method_exists('Db','isCapacityError')&&Db::isCapacityError($e))throw $e; throw $e; }
+  return ce('radio_user_settings','listen_all');
 }
 // Operators at levels 1–4 change exactly the same global setting as the website.
 // Do not persist a per-user radio gate or override the role's own exemption.
