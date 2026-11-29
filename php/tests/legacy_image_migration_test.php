@@ -27,4 +27,11 @@ ok($db->query('SELECT attachment_data FROM reports WHERE id=3')->fetchColumn()==
 ok($db->query('SELECT attachment_data FROM reports WHERE id=4')->fetchColumn()===$png,'existing path conflict preserved');
 $again=LegacyImageMigration::run($db,$root,true,[],10,'reports');
 ok($again['ok']&&$again['migrated']===0,'idempotent');
+// Matching existing file is reusable; mismatches remain untouched.
+$jpeg=LegacyImageMigration::jpeg($png,240,240,45,100000);
+ok(is_string($jpeg),'fixture JPEG');
+file_put_contents($root.'/reports/existing.jpg',$jpeg);
+$duplicate=LegacyImageMigration::run($db,$root,true,[],10,'reports');
+ok($duplicate['ok']&&$duplicate['migrated']===1&&$duplicate['jpeg_bytes_written']===0,'verified duplicate reconciled');
+ok($db->query('SELECT attachment_data FROM reports WHERE id=4')->fetchColumn()===null,'duplicate source cleared');
 echo "PASS legacy JPEG migration preview, compression, CAS persistence, preservation and repeat\n";
