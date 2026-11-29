@@ -640,7 +640,14 @@ foreach ($routes as $r) {
   }
   // Reserve the request only after the matched route's authorization succeeds.
   // Older Http.php versions reserve inside body(), so keep rolling FTP compatibility.
+  $telemetryPolicy=null;
+  if($method==='POST'&&$user&&empty($user['sc_only'])&&method_exists('Http','telemetryExpiry')){
+    $telemetryPolicy=Http::telemetryExpiry($path,$body);
+    if($telemetryPolicy['invalid'])Http::error('زمان رخداد پایش نامعتبر است.',422);
+    if($telemetryPolicy['response']!==null)Http::json($telemetryPolicy['response']);
+  }
   if (method_exists('Http','reserveClientRequest')) Http::reserveClientRequest($body,$user);
+  if($telemetryPolicy!==null)$body=$telemetryPolicy['body'];
   // Audit authenticated mutations across both web and Android. Never store request
   // bodies, query strings, tokens or user-agent strings in the audit trail.
   if ($user && empty($user['sc_only']) && in_array($method, ['POST','PUT','PATCH','DELETE'], true)
