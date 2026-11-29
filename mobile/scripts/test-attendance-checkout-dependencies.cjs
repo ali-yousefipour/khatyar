@@ -1,0 +1,50 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const vm=require('node:vm');
+const source=fs.readFileSync(path.join(__dirname,'../src/offline.js'),'utf8')
+  .replace(/^import .*;\s*$/gm,'').replace(/^export /gm,'');
+const store=new Map(),record=[];
+const ctx={
+  Date,Math,JSON,Array,Set,Map,Promise,String,Number,
+  AsyncStorage:{
+    getItem:async key=>store.get(key)||null,
+    setItem:async(key,value)=>{store.set(key,value);},
+    removeItem:async key=>store.delete(key)
+  },
+  Network:{getNetworkStateAsync:async()=>({isConnected:true,isInternetReachable:true})},
+  FileSystem:{documentDirectory:'file:///documents/',EncodingType:{Base64:'base64'},
+    getInfoAsync:async()=>({exists:true}),
+    writeAsStringAsync:async()=>{},deleteAsync:async()=>{}},
+  readVerifiedUser:async()=>({id:7})
+};
+vm.createContext(ctx);
+vm.runInContext(source+'\nthis.queue={enqueue,pending,flush,retryOne};',ctx);
+(async()=>{
+  const queue=ctx.queue;
+  await queue.enqueue({path:'/my/checkout',client_uuid:'exitA',body:{checkin_client_uuid:'entryA'}});
+  await queue.enqueue({path:'/my/checkin',client_uuid:'entryA',body:{client_uuid:'entryA'}});
+  const first=await queue.flush(async item=>{
+    record.push(item.path);
+    if(item.path==='/my/checkin')throw Object.assign(Error('transient'),{status:503});
+    return {ok:true,check_out:'2026-11-29 11:00:00'};
+  },{force:true});
+  assert.equal(first,0);
+  assert.deepEqual(record,['/my/checkin'],'checkout must not follow failed check-in');
+  assert.equal((await queue.pending()).length,2);
+  await assert.rejects(queue.retryOne('exitA',async()=>{throw Error('must not send');}),/رسید ثبت ورود مرتبط/);
+  assert.equal((await queue.pending()).length,2);
+  record.length=0;
+  const second=await queue.flush(async item=>{
+    record.push(item.path);
+    return item.path==='/my/checkin'?{ok:true,id:91}:{ok:true,check_out:'2026-11-29 11:00:00'};
+  },{force:true});
+  assert.equal(second,2);
+  assert.deepEqual(record,['/my/checkin','/my/checkout']);
+  assert.equal((await queue.pending()).length,0);
+  await queue.enqueue({path:'/my/checkout',client_uuid:'unrelated',body:{attendance_id:123}});
+  const third=await queue.flush(async item=>{record.push(item.client_uuid);return {ok:true,check_out:'2026-11-29 13:00:00'};},{force:true});
+  assert.equal(third,1,'independent historic checkout must remain replayable');
+  assert.equal((await queue.pending()).length,0);
+  console.log('PASS offline check-in/checkout: ordered ACK dependency, blocked 409 cascade, manual retry, independent closed session');
+})().catch(err=>{console.error(err);process.exitCode=1;});
