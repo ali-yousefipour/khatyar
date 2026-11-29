@@ -135,6 +135,10 @@ jobs:
               if(in_array('media_retention_cursor',$tables,true))$result['cursors']=$db->query("SELECT section_name,last_id FROM media_retention_cursor ORDER BY section_name")->fetchAll(PDO::FETCH_ASSOC);
               echo json_encode($result,JSON_UNESCAPED_SLASHES);exit;
             }
+            if($mode==='indexes'){
+              $result=MediaRetention::ensureReferenceIndexes($db);
+              echo json_encode($result,JSON_UNESCAPED_SLASHES);exit;
+            }
             $result=MediaRetention::run($db,$root.'/public/uploads',$mode==='dry',__BATCH__,$section==='all'?null:$section,$mode==='stage');
             if(in_array($mode,['apply','stage'],true)){
               $summary=json_encode(['rows'=>$result['cleared_rows'],'files'=>$result['deleted_files'],'bytes'=>$result['deleted_bytes'],'pending'=>$result['pending_queue'],'errors'=>count($result['errors']),'details'=>$result['error_details']??[]]);
@@ -158,6 +162,9 @@ jobs:
           run_one status queue 1
           run_one dry all 10
           if [ "$APPLY" = true ]; then
+            # Online additive index maintenance is isolated from file deletion.
+            # If DDL is blocked or unsupported, stop without unlinking files.
+            run_one indexes queue 1
             # Drain previously committed work first. Never retry a timed-out mutation blindly.
             # First drain the existing queue; if any reference scan fails, stop before staging more.
             run_one apply queue 20

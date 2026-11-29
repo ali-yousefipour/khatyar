@@ -325,6 +325,38 @@ final class MediaRetention {
     return $out;
   }
 
+  // Explicit maintenance-only, online additive indexes for the two financial
+  // receipt ownership checks. Never create indexes from an ordinary API or
+  // inside a retention transaction. Fail closed if the host cannot add them
+  // online; existing receipt rows and their file references are untouched.
+  public static function ensureReferenceIndexes(PDO $db): array {
+    $out=['ok'=>true,'indexes'=>[],'error_details'=>[]];
+    $stage='reference_index_lock';$locked=false;
+    try{
+      if($db->inTransaction())throw new RuntimeException('maintenance_transaction_active');
+      $locked=(int)(self::rows($db,"SELECT GET_LOCK('khatyar.retention.v2',0) AS acquired")[0]['acquired']??0)===1;
+      if(!$locked)throw new RuntimeException('maintenance_busy');
+      foreach(['company_card_payments','company_request_payments'] as $table){
+        $field='receipt_file_path';$stage='reference_index:'.$table.'.'.$field;
+        $meta=self::rows($db,"SELECT c.DATA_TYPE,c.CHARACTER_MAXIMUM_LENGTH,t.ENGINE FROM information_schema.COLUMNS c JOIN information_schema.TABLES t ON t.TABLE_SCHEMA=c.TABLE_SCHEMA AND t.TABLE_NAME=c.TABLE_NAME WHERE c.TABLE_SCHEMA=DATABASE() AND c.TABLE_NAME=? AND c.COLUMN_NAME=? AND t.TABLE_TYPE='BASE TABLE'",[$table,$field]);
+        if(!$meta){$out['indexes'][$table]='absent';continue;}
+        $col=$meta[0];
+        if(strtolower((string)$col['ENGINE'])!=='innodb'||!in_array($col['DATA_TYPE'],['varchar','char','text','tinytext','mediumtext','longtext'],true))throw new RuntimeException('unsupported_reference_index_schema');
+        $prefix=min(191,(int)$col['CHARACTER_MAXIMUM_LENGTH']);
+        if($prefix<1)throw new RuntimeException('invalid_reference_index_length');
+        $hasIndex=static function() use($db,$table,$field,$prefix){
+          return (bool)self::rows($db,"SELECT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=? AND SEQ_IN_INDEX=1 AND INDEX_TYPE='BTREE' AND (SUB_PART IS NULL OR SUB_PART>=?) LIMIT 1",[$table,$field,$prefix]);
+        };
+        if($hasIndex()){$out['indexes'][$table]='existing';continue;}
+        $db->exec('ALTER TABLE '.self::qi($table).' ADD INDEX idx_kh_retention_receipt_path ('.self::qi($field).'('.$prefix.')), ALGORITHM=INPLACE, LOCK=NONE');
+        if(!$hasIndex())throw new RuntimeException('reference_index_not_verified');
+        $out['indexes'][$table]='created';
+      }
+    }catch(Throwable $e){$out['ok']=false;$out['error_details'][]=self::errorDetail($e,$stage);}
+    finally{if($locked){try{self::rows($db,"SELECT RELEASE_LOCK('khatyar.retention.v2')");}catch(Throwable $ignored){}}}
+    return $out;
+  }
+
   // One read per table for the bounded candidate set. No file content or base64 is fetched.
   // Exact paths in any conventional path/URL column protect a shared file.
   private static function referenced(PDO $db,array $schema,array $paths,float $deadline,string &$stage): array {
