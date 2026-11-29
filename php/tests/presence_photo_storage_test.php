@@ -8,12 +8,14 @@ class Db {
   static $failWrite = false;
   static $sessionActive = true;
   static $randomDailyCount = 0;
+  static $randomEnabled = false;
   static $locks = 0;
   static function one($query, $params=[]) {
     if(str_contains($query,'information_schema.COLUMNS'))return ['COLUMN_NAME'=>$params[0]??'selfie_path'];
+    if(str_contains($query,'SELECT presence_required FROM users'))return ['presence_required'=>1];
     if(str_contains($query,'GET_LOCK(')){self::$locks++;return ['acquired'=>1];}
     if(str_contains($query,'RELEASE_LOCK(')){self::$locks=max(0,self::$locks-1);return ['released'=>1];}
-    if(str_contains($query,'FROM app_settings'))return ['value'=>json_encode(['enabled'=>true,'random_enabled'=>false,'slots'=>[$GLOBALS['testSlot']],'window_minutes'=>3])];
+    if(str_contains($query,'FROM app_settings'))return ['value'=>json_encode(['enabled'=>true,'random_enabled'=>self::$randomEnabled,'slots'=>[$GLOBALS['testSlot']],'window_minutes'=>3])];
     if(str_contains($query,'LEFT(request_id,6)'))return ['n'=>self::$randomDailyCount];
     if(str_contains($query,'FROM staff_attendance'))return self::$sessionActive
       ?['id'=>31,'check_in'=>isset($GLOBALS['randomSessionStart'])?(new DateTimeImmutable('@'.$GLOBALS['randomSessionStart']))->setTimezone(new DateTimeZone('Asia/Tehran'))->format('Y-m-d H:i:s'):null,'check_out'=>null]:null;
@@ -124,6 +126,7 @@ $randomAt=time()-95;
 $GLOBALS['randomSessionStart']=$randomStart;
 $randomTime=(new DateTimeImmutable('@'.$randomAt))->setTimezone(new DateTimeZone('Asia/Tehran'))->format('H:i');
 $randomBody=[...$body,'slot'=>$randomTime,'request_id'=>'local_1_'.$randomStart.'_'.$randomAt,'random'=>true];
+Db::$randomEnabled=true;
 Db::$randomDailyCount=6;Db::$writes=[];Media::$deleted=[];Media::$results=['random-1.jpg','random-2.jpg'];
 try{
   $handler([],$randomBody,['id'=>1]);
