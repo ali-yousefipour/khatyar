@@ -2947,7 +2947,7 @@ function _delivery_receipt(int $uid,string $kind,string $uuid): array {
     if($receipt&&$kind==='checkin'&&(int)($receipt['id']??0)<=0)$receipt=null;
     if($receipt&&$kind==='checkout'&&(empty($receipt['check_out'])||(int)($receipt['attendance_id']??0)<=0))$receipt=null;
   }elseif($kind==='presence'){
-    $row=Db::one("SELECT id FROM presence_checks WHERE user_id=? AND BINARY request_id=BINARY ? AND selfie_path IS NOT NULL AND selfie_path<>'' AND vehicles_photo_path IS NOT NULL AND vehicles_photo_path<>'' LIMIT 1",[$uid,$uuid]);
+    $row=Db::one("SELECT id FROM presence_checks WHERE user_id=? AND request_id=? AND BINARY request_id=BINARY ? AND selfie_path IS NOT NULL AND selfie_path<>'' AND vehicles_photo_path IS NOT NULL AND vehicles_photo_path<>'' LIMIT 1",[$uid,$uuid,$uuid]);
     if($row&&(int)$row['id']>0)$receipt=['ok'=>true,'id'=>(int)$row['id'],'duplicate'=>true];
   }else{
     if(!_checklist_receipts_ready())Http::error('ساختار رسید چک‌لیست آماده نیست.',503);
@@ -2955,12 +2955,11 @@ function _delivery_receipt(int $uid,string $kind,string $uuid): array {
   }
   return ['ok'=>true,'found'=>$receipt!==null,'receipt'=>$receipt];
 }
+// ثبت ورود
 route('GET','/api/my/delivery-receipt',function($p,$b,$u){
   if(!headers_sent())header('Cache-Control: no-store, private');
   return _delivery_receipt((int)$u['id'],(string)($_GET['kind']??''),(string)($_GET['uuid']??''));
 });
-
-// ثبت ورود
 route('POST', '/api/my/checkin', function($p,$b,$u){
   $clientUuid=_attendance_request_uuid($b);
   if($replay=_attendance_saved_reply((int)$u['id'],'checkin',$clientUuid))return $replay;
