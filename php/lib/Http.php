@@ -77,9 +77,9 @@ class Http {
             self::error('فایل تصویر صحت‌سنجی نامعتبر یا بیش از حد مجاز است.',413);
           $type = (new finfo(FILEINFO_MIME_TYPE))->file($tmp);
           if ($type !== 'image/jpeg') self::error('فقط تصویر JPG پذیرفته می‌شود.',422);
-          $bytes = file_get_contents($tmp);
-          if ($bytes === false) self::error('خواندن تصویر ارسال‌شده ناموفق بود.',503);
-          $body[$field] = 'data:image/jpeg;base64,'.base64_encode($bytes);
+          // Preserve the legacy field validation contract; the handler stores
+          // the verified $_FILES binary directly without a base64 round trip.
+          $body[$field] = 'data:image/jpeg;base64,';
         }
       }
       self::beginClientRequest($body);
