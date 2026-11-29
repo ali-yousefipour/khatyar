@@ -44,10 +44,10 @@ register_shutdown_function(static function() use (&$apiRequestStart) {
 
 if ($path === '/health' || $path === '/api/health') {
   $db_ok = false; try { Db::pdo()->query('SELECT 1'); $db_ok = true; } catch (Throwable $e) { error_log('health db: ' . $e->getMessage()); }
-  $siteV = '2.0.17'; $appV = '2.0.17';
+  $siteV = '2.0.19'; $appV = '2.0.19';
   $releaseNotes = [
-    'version' => '2.0.17',
-    'title' => 'تغییرات نسخه ۲.۰.۱۶',
+    'version' => '2.0.19',
+    'title' => 'تغییرات نسخه ۲.۰.۱۹',
     'items' => [
       'اصلاح ارتباط API، ارسال JPG به جای Base64، زمان‌بندی محلی شش صحت‌سنجی بر اساس شیفت و بهینه‌سازی صف آفلاین',
       'اصلاح محاسبه محلی کارکرد هنگام دریافت تأیید خروج از جلسه‌ای که قبلاً بسته شده است',
