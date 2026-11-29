@@ -45,6 +45,7 @@ class Db {
     throw new RuntimeException('Unexpected SQL in receipt test');
   }
 }
+function _app_en_digits($value){return (string)$value;}
 function insist($ok,$message){if(!$ok)throw new RuntimeException($message);}
 $source=file_get_contents(__DIR__.'/../lib/routes.php');
 $start=strpos($source,'function _attendance_receipts_ready(): bool {');
