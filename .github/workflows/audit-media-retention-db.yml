@@ -2,6 +2,15 @@ name: Audit Khatyar media retention DB and host files (read-only)
 
 on:
   workflow_dispatch:
+    inputs:
+      apply_static:
+        description: Quarantine only reviewed, byte-identical obsolete repository files
+        type: boolean
+        default: false
+  workflow_run:
+    workflows: [Upload to Khatyar Host]
+    branches: [main]
+    types: [completed]
   push:
     branches: [main]
     paths:
@@ -16,12 +25,14 @@ concurrency:
 
 jobs:
   audit:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          ref: main
       - name: Install FTP client
         run: |
           command -v lftp >/dev/null || sudo apt-get install -y -qq lftp
@@ -31,6 +42,7 @@ jobs:
           FTP_HOST: 2870352177.cloudylink.com
           FTP_USER: ${{ secrets.FTP_USERNAME }}
           FTP_PASS: ${{ secrets.FTP_PASSWORD }}
+          APPLY_STATIC: ${{ (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success') || inputs.apply_static == true }}
         run: |
           set -euo pipefail
           TOKEN="$(openssl rand -hex 32)"
@@ -60,9 +72,10 @@ jobs:
               prior=subprocess.run(["git","show",commit+"^:"+p],capture_output=True)
               if prior.returncode: continue
               name=pathlib.PurePosixPath(p).name
-              matches=subprocess.run(["git","grep","-l","-F","-e",name,"HEAD","--","php/app","php/lib","php/tools",".github"],capture_output=True,text=True)
+              matches=subprocess.run(["git","grep","-l","-F","-e",name,"-e",pathlib.PurePosixPath(name).stem,"HEAD","--","php/app","php/lib","php/tools","mobile/src"],capture_output=True,text=True)
               evidence[p]={"previous_sha256":hashlib.sha256(prior.stdout).hexdigest(),"literal_reference_count":len(matches.stdout.splitlines()),"reference_scan_ok":matches.returncode in (0,1)}
-          print(base64.b64encode(json.dumps({"current":sorted(cur),"deleted":sorted(old),"evidence":evidence},ensure_ascii=True).encode()).decode())
+          deployed={p:hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest() for p in ("php/lib/Media.php","php/lib/routes.php")}
+          print(base64.b64encode(json.dumps({"current":sorted(cur),"deleted":sorted(old),"evidence":evidence,"deployed":deployed},ensure_ascii=True).encode()).decode())
           PY
           cleanup() {
             ftp_secure "rm -f $DEST" >/dev/null 2>&1 || true
@@ -133,7 +146,7 @@ jobs:
             $now=time();$deadline=microtime(true)+18;
             $imageExt=['jpg','jpeg','png','gif','webp','avif','heic','bmp','tif','tiff','svg'];
             $retentionByDir=['reports'=>$settings['attachment_retention_days'],'checklists'=>$settings['form_attachment_retention_days'],'presence'=>$settings['presence_retention_days'],'selfies'=>$settings['presence_retention_days'],'visits'=>$settings['official_visit_retention_days']??$settings['form_attachment_retention_days'],'covert'=>$settings['covert_selfie_retention_days']];
-            $staticEvidence=[];$extensionStats=[];$seen=[];$inventory=[];$knownDeleted=['app'=>0,'lib'=>0];$knownDeletedImages=['app'=>0,'lib'=>0];
+            $staticEvidence=[];$extensionStats=[];$largeFiles=[];$staticPaths=[];$seen=[];$inventory=[];$knownDeleted=['app'=>0,'lib'=>0];$knownDeletedImages=['app'=>0,'lib'=>0];
             function aggregateFile(&$stats,$size,$age,$image,$days=null){
               if(!isset($stats['files']))$stats=['files'=>0,'bytes'=>0,'images'=>0,'image_bytes'=>0,'older_30d'=>0,'older_90d'=>0,'older_180d'=>0,'images_older_90d'=>0,'over_retention_by_mtime'=>null,'unknown_mtime'=>0];
               $stats['files']++;$stats['bytes']+=$size;
@@ -180,12 +193,17 @@ jobs:
                     else $group='untracked_other';
                   }
                   if(!$isMedia&&$group!=='tracked'){
+                    if($size!==false&&$size>=10485760){
+                      $kind= preg_match('/^(?:error_log|php_error(?:s)?\.log|access_log)(?:[.\-][0-9.\-]+)?$/iD',$name)?'server_log':(preg_match('/\.log(?:\.\d+)?$/iD',$name)?'log':($ext==='apk'?'android_package':(preg_match('/\.(?:sql|zip|gz|tar|bak|orig)$/iD',$name)?'archive_or_backup':'unknown')));
+                      $largeFiles[]=['root'=>$label,'kind'=>$kind,'bytes'=>$size,'mtime_age_days'=>$age===null?null:(int)$age,'name'=>$kind==='server_log'&&preg_match('/^[a-zA-Z0-9._\/-]+$/D',$relative)?$relative:null];
+                    }
                     $extKey=preg_match('/^[a-z0-9]{1,12}$/D',$ext)?$ext:'other';
                     if(!isset($extensionStats[$label][$group][$extKey]))$extensionStats[$label][$group][$extKey]=['files'=>0,'bytes'=>0,'older_90d'=>0];
                     $es=&$extensionStats[$label][$group][$extKey];$es['files']++;$es['bytes']+=$size===false?0:$size;if($age!==null&&$age>90)$es['older_90d']++;unset($es);
                     if($group==='historically_deleted_from_repo'){
                       $ev=$manifest['evidence'][$repoPath]??[];
                       $actual=($size!==false&&$size<=10485760)?@hash_file('sha256',$item->getPathname()):false;
+                      $staticPaths[$repoPath]=$item->getPathname();
                       $staticEvidence[]=['repo_path'=>$repoPath,'bytes'=>$size===false?null:$size,'exact_previous_blob'=>$actual!==false&&isset($ev['previous_sha256'])&&hash_equals($ev['previous_sha256'],$actual),'literal_reference_count'=>$ev['literal_reference_count']??null,'reference_scan_ok'=>$ev['reference_scan_ok']??false];
                     }
                   }
@@ -194,9 +212,76 @@ jobs:
               }
               $inventory[$label]=['available'=>true,'visited_files'=>$visited,'unreadable_dirs'=>$unreadable,'symlinks_skipped'=>$skippedSymlinks,'truncated'=>$truncated,'groups'=>$groups];
             }
+            // These six exact paths were reviewed from the main-branch deletion audit.
+            // Nothing outside this allowlist is moved; uploads and unknown large files are never changed here.
+            $reviewed=['php/app/api/admin-users-export.php','php/app/assets/attendance-report-endpoint-fix.js','php/app/assets/radio-admin-menu-fix.js','php/app/assets/attendance-clock-ui-fix.js','php/app/assets/persian-date-picker-unifier.js','php/lib/CloudOcr.php'];
+            $staticApply='AUDIT_STATIC_APPLY'==='true';
+            $quarantine=['requested'=>$staticApply,'moved'=>[],'moved_bytes'=>0,'skipped'=>[],'deployment_verified'=>false];
+            if($staticApply){
+              $deploymentOk=true;
+              foreach(['php/lib/Media.php'=>'Media.php','php/lib/routes.php'=>'routes.php'] as $repo=>$file){
+                $actual=@hash_file('sha256',"$root/lib/$file");
+                if(!$actual||!isset($manifest['deployed'][$repo])||!hash_equals($manifest['deployed'][$repo],$actual))$deploymentOk=false;
+              }
+              $quarantine['deployment_verified']=$deploymentOk;
+              // Check host runtime files as well, including untracked legacy scripts.
+              $candidates=[];
+              foreach($staticEvidence as $ev){
+                $p=$ev['repo_path'];
+                if(!in_array($p,$reviewed,true))continue;
+                if(!$deploymentOk||!$ev['exact_previous_blob']||!$ev['reference_scan_ok']||$ev['literal_reference_count']!==0){$quarantine['skipped'][$p]='deployment_or_evidence_not_verified';continue;}
+                $candidates[$p]=basename($p);
+              }
+              if($candidates){
+                $scanOk=true;$hostRefs=[];
+                foreach([dirname(__DIR__),"$root/lib"] as $runtime){
+                  try{
+                    $stack=[$runtime];$scanned=0;
+                    while($stack){
+                      $dir=array_pop($stack);
+                      foreach(new FilesystemIterator($dir,FilesystemIterator::SKIP_DOTS) as $f){
+                        if(++$scanned>5000){$scanOk=false;break 2;}
+                        if($f->isLink()){$scanOk=false;continue;}
+                        if($f->isDir()){if(!in_array($f->getFilename(),['uploads','.git','node_modules'],true))$stack[]=$f->getPathname();continue;}
+                        if(!$f->isFile()||!in_array(strtolower($f->getExtension()),['php','js','html','htm','css','json'],true)||in_array($f->getPathname(),$staticPaths,true))continue;
+                        if($f->getSize()>10485760){$scanOk=false;continue;}
+                        $code=@file_get_contents($f->getPathname());
+                        if($code===false){$scanOk=false;continue;}
+                        foreach($candidates as $p=>$name)if(stripos($code,pathinfo($name,PATHINFO_FILENAME))!==false)$hostRefs[$p]=true;
+                      }
+                    }
+                  }catch(Throwable $e){$scanOk=false;}
+                }
+                // Private, non-public quarantine preserves rollback and does not claim disk space was reclaimed.
+                $qroot=$root.'/.khatyar-static-quarantine';
+                foreach($candidates as $p=>$name){
+                  if(!$scanOk||isset($hostRefs[$p])){$quarantine['skipped'][$p]='host_reference_or_incomplete_scan';continue;}
+                  $src=$staticPaths[$p]??'';
+                  $expected=$manifest['evidence'][$p]['previous_sha256']??'';
+                  $base=str_starts_with($p,'php/app/')?realpath(dirname(__DIR__)):realpath("$root/lib");
+                  $real=realpath($src);
+                  if(!$base||!$real||is_link($src)||!str_starts_with($real,$base.'/')||!is_file($real)||!$expected||!hash_equals($expected,(string)@hash_file('sha256',$real))){$quarantine['skipped'][$p]='changed_since_scan';continue;}
+                  if(is_link($qroot)||(!is_dir($qroot)&&!@mkdir($qroot,0700))){$quarantine['skipped'][$p]='quarantine_unavailable';continue;}
+                  @chmod($qroot,0700);
+                  if(!is_file($qroot.'/.htaccess')&&!@file_put_contents($qroot.'/.htaccess',"Require all denied\nDeny from all\n")){$quarantine['skipped'][$p]='quarantine_protection_failed';continue;}
+                  $dst=$qroot.'/'.hash('sha256',$p).'-'.$expected.'.quarantine';
+                  if(file_exists($dst)||is_link($dst)){$quarantine['skipped'][$p]='quarantine_destination_exists';continue;}
+                  $bytes=filesize($real);
+                  if(!@rename($real,$dst)){$quarantine['skipped'][$p]='rename_failed';continue;}
+                  clearstatcache(true,$real);
+                  if(file_exists($real)||!hash_equals($expected,(string)@hash_file('sha256',$dst))){
+                    @rename($dst,$real);$quarantine['skipped'][$p]='verification_failed';continue;
+                  }
+                  @chmod($dst,0600);
+                  if(function_exists('opcache_invalidate'))@opcache_invalidate($real,true);
+                  $quarantine['moved'][]=$p;$quarantine['moved_bytes']+=$bytes;
+                }
+              }
+            }
+            usort($largeFiles,fn($a,$b)=>$b['bytes']<=>$a['bytes']);
             $deletedManifestCount=['app'=>0,'lib'=>0];
             foreach($deleted as $path=>$_){if(str_starts_with($path,'php/app/'))$deletedManifestCount['app']++;elseif(str_starts_with($path,'php/lib/'))$deletedManifestCount['lib']++;}
-            $response=['ok'=>true,'settings'=>$settings,'media'=>$results,'cron'=>$crons,'host_inventory'=>$inventory,'static_candidate_evidence'=>$staticEvidence,'untracked_extension_summary'=>$extensionStats,'historical_deleted_manifest'=>$deletedManifestCount,'historical_deleted_still_present'=>$knownDeleted,'historical_deleted_images_still_present'=>$knownDeletedImages,'limits'=>'Modification time is not record creation time. Untracked files may be legitimate runtime assets. No orphan status inferred; no user files deleted. History is limited to main-branch ancestry deletions in the last 90 days. Roots are prioritized so static file checks cannot be starved by media volume.'];
+            $response=['ok'=>true,'settings'=>$settings,'media'=>$results,'cron'=>$crons,'host_inventory'=>$inventory,'static_candidate_evidence'=>$staticEvidence,'static_quarantine'=>$quarantine,'large_untracked_files'=>array_slice($largeFiles,0,20),'untracked_extension_summary'=>$extensionStats,'historical_deleted_manifest'=>$deletedManifestCount,'historical_deleted_still_present'=>$knownDeleted,'historical_deleted_images_still_present'=>$knownDeletedImages,'limits'=>'Modification time is not record creation time. Untracked files may be legitimate runtime assets. No orphan status inferred; no user files deleted. History is limited to main-branch ancestry deletions in the last 90 days. Roots are prioritized so static file checks cannot be starved by media volume.'];
           }catch(Throwable $e){
             $response=['ok'=>false,'error_type'=>get_class($e)];
             error_log('Read-only retention audit failed: '.get_class($e));
@@ -204,10 +289,10 @@ jobs:
           @unlink(__FILE__);
           echo json_encode($response,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
           PHP
-          python3 - "$RUNNER_TEMP/manifest.b64" "$SHA" "$(($(date +%s)+600))" <<'PY'
+          python3 - "$RUNNER_TEMP/manifest.b64" "$SHA" "$(($(date +%s)+600))" "$APPLY_STATIC" <<'PY'
           import sys,pathlib
           p=pathlib.Path("/tmp/khatyar-readonly-retention.php")
-          p.write_text(p.read_text().replace("AUDIT_SHA_PLACEHOLDER",sys.argv[2]).replace("AUDIT_EXPIRY_PLACEHOLDER",sys.argv[3]).replace("AUDIT_MANIFEST_PLACEHOLDER",pathlib.Path(sys.argv[1]).read_text().strip()))
+          p.write_text(p.read_text().replace("AUDIT_SHA_PLACEHOLDER",sys.argv[2]).replace("AUDIT_EXPIRY_PLACEHOLDER",sys.argv[3]).replace("AUDIT_MANIFEST_PLACEHOLDER",pathlib.Path(sys.argv[1]).read_text().strip()).replace("AUDIT_STATIC_APPLY","true" if sys.argv[4]=="true" else "false"))
           PY
           php -l /tmp/khatyar-readonly-retention.php
           ftp_secure "put /tmp/khatyar-readonly-retention.php -o $DEST" >/dev/null
