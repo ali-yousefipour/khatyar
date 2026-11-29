@@ -34,6 +34,16 @@ function label(item){
   if(/notice|warning|tazkor|تذکر/.test(p)) return 'ثبت تذکر';
   return 'ارسال اطلاعات';
 }
+function deliveryLabel(item){
+  switch(item?.delivery_status){
+    case 'sending':return 'در حال ارسال';
+    case 'needs_reconciliation':return 'نیازمند تطبیق حضور';
+    case 'needs_authorization':return 'نیازمند بررسی دسترسی';
+    case 'rejected':return 'ردشده؛ نیازمند رسیدگی';
+    case 'retryable':return 'خطای موقت؛ قابل تلاش مجدد';
+    default:return 'در انتظار ارسال';
+  }
+}
 function detail(item){
   const b=item?.body||item?.fields||{};
   const p=String(item?.path||'');
@@ -61,7 +71,7 @@ export default function SendQueueScreen(){
   <ScrollView refreshControl={<RefreshControl refreshing={loading} onRefresh={load}/>} contentContainerStyle={s.list}>
    {error?<View style={s.errorBox}><Text style={s.errorText}>{error}</Text><TouchableOpacity onPress={load} style={s.retry}><Text style={s.retryText}>تلاش مجدد</Text></TouchableOpacity></View>:null}
    {!loading&&!error&&!items.length?<View style={s.empty}><Text style={s.emptyIcon}>✓</Text><Text style={s.emptyTitle}>موردی برای ارسال وجود ندارد</Text><Text style={s.emptyText}>داده‌های موقعیتی که در پس‌زمینه ارسال می‌شوند در این فهرست نمایش داده نمی‌شوند.</Text></View>:items.map(item=><View key={String(item.client_uuid)} style={s.card}>
-    <View style={s.row}><View style={s.badge}><Text style={s.badgeText}>در صف</Text></View><Text style={s.cardTitle}>{label(item)}</Text></View>
+    <View style={s.row}><View style={s.badge}><Text style={s.badgeText}>{deliveryLabel(item)}</Text></View><Text style={s.cardTitle}>{label(item)}</Text></View>
     <Text style={s.detail}>{detail(item)}</Text>
     <Text style={s.time}>تلاش قبلی: {Number(item.attempts||0)} بار</Text>
     <TouchableOpacity style={s.retry} disabled={!!retrying[item.client_uuid]} onPress={()=>confirmRetry(item)}><Text style={s.retryText}>{retrying[item.client_uuid]?'در حال ارسال…':'تلاش مجدد برای ارسال'}</Text></TouchableOpacity>
