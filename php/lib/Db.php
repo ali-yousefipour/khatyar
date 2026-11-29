@@ -12,12 +12,30 @@ class Db {
     $path = strtolower((string)(parse_url($uri, PHP_URL_PATH) ?: ''));
     if (preg_match('~^/(?:api/)?radio(?:[-/.]|$)~',$path)) return 'radio';
     if (preg_match('~^/api/(?:auth|session)(?:/|$)~',$path)) return 'auth_session';
-    if (in_array($path,['/health','/api/health','/api/settings/public'],true)) return 'health_settings';
+    if (in_array($path,['/health','/api/health','/api/live','/api/settings/public'],true)) return 'health_settings';
     if (preg_match('~^/api/(?:my/)?(?:attendance|presence|checkin|checkout|check-in|check-out)~',$path)) return 'attendance_presence';
     if (preg_match('~^/api/(?:my/)?(?:notifications|messages|unread-counts|inbox)~',$path)) return 'messages_notifications';
     if (str_starts_with($path,'/api/admin/')) return 'admin_api';
     if (str_starts_with($path,'/api/')) return 'other_api';
     return 'other';
+  }
+  // Fixed operation allowlist, never log raw route fragments or query strings.
+  public static function auditOperation(string $uri, $op=null): string {
+    $path=strtolower((string)(parse_url($uri,PHP_URL_PATH)?:''));
+    if(self::auditFamily($uri)==='radio'){
+      $allowed=['poll','poll-all','channels','policy','presence','bootstrap','state','monitor','archive','audio','monitor-audio','responsible-recent','latest-three','channel-list','access','take','release','send','settings','shift-limit-get','shift-limit-set'];
+      return is_string($op)&&in_array($op,$allowed,true)?'radio_'.$op:'radio_other';
+    }
+    $map=['/api/live'=>'liveness','/api/health'=>'readiness','/health'=>'readiness',
+      '/api/session/app-login-config'=>'app_login_config','/api/session/web-login-config'=>'web_login_config',
+      '/api/admin/settings'=>'admin_settings','/api/auth/me'=>'auth_me','/api/admin/attendance-report'=>'attendance_report',
+      '/api/admin/users/full-report-export'=>'users_full_report','/api/my/mobile-bootstrap'=>'mobile_bootstrap',
+      '/api/my/inbox-sync'=>'inbox_sync','/api/my/checkin'=>'checkin','/api/my/checkout'=>'checkout',
+      '/api/my/presence-check'=>'presence_check','/api/my/shift-schedule'=>'shift_schedule',
+      '/api/my/work-timer'=>'work_timer','/api/my/app-config'=>'app_config','/api/my/lines'=>'my_lines',
+      '/api/my/app-items'=>'app_items','/api/me/full-profile'=>'full_profile','/api/locations'=>'location',
+      '/api/activity/telemetry'=>'telemetry','/api/activity/device-health'=>'device_health'];
+    return $map[$path]??'other';
   }
   public static function auditSource(string $address, string $secret, string $day): string {
     $packed = @inet_pton($address);
@@ -36,7 +54,7 @@ class Db {
     if (!$oneIn || random_int(1,$oneIn)!==1) return;
     $method=strtoupper((string)($_SERVER['REQUEST_METHOD']??'GET'));
     if (!in_array($method,['GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS'],true)) $method='OTHER';
-    self::$audit=['family'=>$family,'method'=>$method,'one_in'=>$oneIn,'started'=>microtime(true),
+    self::$audit=['family'=>$family,'operation'=>self::auditOperation($uri,$_GET['op']??null),'method'=>$method,'one_in'=>$oneIn,'started'=>microtime(true),
       'connect_attempts'=>0,'capacity_errors'=>0,'connect_ms'=>0,'query_count'=>0,'query_ms'=>0,'max_query_ms'=>0,
       'held_since'=>null,'held_ms'=>0];
     register_shutdown_function(static function(): void {
@@ -49,10 +67,10 @@ class Db {
         $config=$GLOBALS['CONFIG']??[];
         $source=self::auditSource((string)($_SERVER['REMOTE_ADDR']??''),(string)($config['jwt_secret']??''),gmdate('Y-m-d'));
         $status=(int)(http_response_code()?:200);
-        error_log(sprintf('kh_api_audit_v1 minute=%s family=%s method=%s status=%d source=%s one_in=%d elapsed_ms=%d connects=%d capacity=%d connect_ms=%d queries=%d query_ms=%d max_query_ms=%d held_ms=%d',
+        error_log(sprintf('kh_api_audit_v1 minute=%s family=%s method=%s status=%d source=%s one_in=%d elapsed_ms=%d connects=%d capacity=%d connect_ms=%d queries=%d query_ms=%d max_query_ms=%d held_ms=%d operation=%s',
           gmdate('YmdHi'),$a['family'],$a['method'],$status,$source,$a['one_in'],(int)round(($now-$a['started'])*1000),
           $a['connect_attempts'],$a['capacity_errors'],(int)round($a['connect_ms']),$a['query_count'],(int)round($a['query_ms']),
-          (int)round($a['max_query_ms']),(int)round($held)));
+          (int)round($a['max_query_ms']),(int)round($held),$a['operation']));
       } catch(Throwable $ignored) { /* diagnostics must never break a response */ }
     });
   }
