@@ -715,11 +715,20 @@ final class LegacyImageMigration {
         // Read only metadata first, never fetch a batch of large base64 blobs.
         $where="$d IS NOT NULL AND $d<>'' ";
         if($days>0)$where.=" AND $dt>=DATE_SUB(NOW(), INTERVAL ".(int)$days." DAY)";
-        $rows=self::query($db,"SELECT id,OCTET_LENGTH($d) n FROM $tb WHERE id>? AND $where ORDER BY id LIMIT ".($batch+1),[$after])->fetchAll(PDO::FETCH_ASSOC);
+        // Bound the examined primary keys, not just matching legacy blobs.
+        // Without this guard a sparse Base64 column can exhaust the host's
+        // statement timeout even when LIMIT is only five.
+        $windowSize=max(100,min(500,$batch*40));
+        $ids=self::query($db,"SELECT id FROM $tb WHERE id>? ORDER BY id LIMIT ".($windowSize+1),[$after])->fetchAll(PDO::FETCH_COLUMN);
+        $window=array_slice($ids,0,$windowSize);
+        $upper=$window?(int)end($window):$after;
+        $stat['scanned_ids']=count($window);
+        $rows=$window?self::query($db,"SELECT id,OCTET_LENGTH($d) n FROM $tb WHERE id>? AND id<=? AND $where ORDER BY id LIMIT ".($batch+1),[$after,$upper])->fetchAll(PDO::FETCH_ASSOC):[];
         $stat['more']=count($rows)>$batch;
+        $processed=0;
         foreach(array_slice($rows,0,$batch) as $row){
           if(microtime(true)>$deadline||$limit<=0){$stat['more']=true;break;}
-          $id=(int)$row['id'];$out['cursors'][$section]=$id;$limit--;
+          $id=(int)$row['id'];$out['cursors'][$section]=$id;$limit--;$processed++;
           if((int)$row['n']>18*1024*1024){$stat['skipped']++;continue;}
           // Recheck the size in SQL: a concurrent writer may have enlarged this row.
           $value=self::query($db,"SELECT $d AS source_data,$p AS source_path FROM $tb WHERE id=? AND $where AND OCTET_LENGTH($d)<=18874368",[$id])->fetch(PDO::FETCH_ASSOC);
@@ -740,6 +749,12 @@ final class LegacyImageMigration {
           $changed=self::query($db,"UPDATE $tb SET $p=?, $d=NULL WHERE id=? AND $where AND SHA2(BINARY $d,256)=? AND $p <=> ?",[$rel,$id,$hash,$oldPath])->rowCount();
           if($changed!==1){$stat['skipped']++;continue;} // preserve file on ambiguous DB outcomes
           $stat['migrated']++;$out['migrated']++;$out['source_bytes_cleared']+=strlen($value);$out['jpeg_bytes_written']+=($oldPath===null||$oldPath==='')?strlen($jpg):0;
+        }
+        // Advance over an empty or fully considered window; retain the
+        // last processed candidate when a batch or deadline interrupts it.
+        if($processed===count($rows)){
+          $out['cursors'][$section]=$upper;
+          $stat['more']=count($ids)>$windowSize;
         }
         if(!$stat['more'])$out['cursors'][$section]='done';
         else $out['more']=true;
