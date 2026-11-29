@@ -17,7 +17,24 @@ function injectPermissionOption(settings){
   const save=[...document.querySelectorAll('button')].find(b=>String(b.textContent||'').includes('ذخیرهٔ دسترسی‌ها')||String(b.textContent||'').includes('ذخیره دسترسی‌ها'));
   (save&&save.parentElement?save.parentElement:box).insertBefore(wrap,save||null);
 }
-async function ready(){const token=localStorage.token||'';if(!token)return;const h={Authorization:'Bearer '+token};try{const r=await fetch('/api/admin/settings',{headers:h,cache:'no-store'});if(!r.ok)return;const settings=await r.json();if(!isAllowed(settings))return;addSidebar();injectPermissionOption(settings)}catch(e){}}
+let settingsToken='',settingsValue=null,settingsPending=null;
+async function ready(){
+  const token=localStorage.token||'';
+  if(!token)return;
+  if(settingsToken!==token){settingsToken=token;settingsValue=null;settingsPending=null;}
+  if(!settingsValue){
+    if(!settingsPending){
+      const pending=fetch('/api/admin/settings',{headers:{Authorization:'Bearer '+token},cache:'no-store'})
+        .then(r=>r.ok?r.json():null).then(value=>{
+          if(settingsToken===token&&localStorage.token===token&&value&&typeof value==='object')settingsValue=value;
+        }).catch(()=>{}).finally(()=>{if(settingsPending===pending)settingsPending=null;});
+      settingsPending=pending;
+    }
+    await settingsPending;
+  }
+  if(settingsToken!==token||localStorage.token!==token||!settingsValue||!isAllowed(settingsValue))return;
+  addSidebar();injectPermissionOption(settingsValue);
+}
 function boot(){setTimeout(ready,1000);setTimeout(ready,2500);setTimeout(ready,5000)}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
 })();

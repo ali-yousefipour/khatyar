@@ -12,6 +12,15 @@ on:
       - 'php/tests/radio_shift_gate_test.php'
       - 'php/app/radio-admin-api.php'
       - 'php/app/radio-admin.js'
+      - 'php/app/public-stats.php'
+      - 'php/app/assets/radio-admin-entry.js'
+      - 'php/lib/GpsWorkIntervals.php'
+      - 'php/lib/Db.php'
+      - 'php/tests/remaining_load_audit_test.php'
+      - 'php/tests/public_stats_load_test.php'
+      - 'php/tests/radio_entry_settings_load_test.cjs'
+      - 'mobile/src/radio/RadioContext.js'
+      - 'mobile/scripts/test-radio-connection-recovery.cjs'
       - 'php/tests/radio_admin_load_budget_test.php'
       - 'php/tests/radio_admin_live_test.cjs'
       - 'php/app/radio-api-v2.php'
@@ -27,6 +36,15 @@ on:
     paths:
       - 'php/app/radio*.php'
       - 'php/app/radio-admin.js'
+      - 'php/app/public-stats.php'
+      - 'php/app/assets/radio-admin-entry.js'
+      - 'php/lib/GpsWorkIntervals.php'
+      - 'php/lib/Db.php'
+      - 'php/tests/remaining_load_audit_test.php'
+      - 'php/tests/public_stats_load_test.php'
+      - 'php/tests/radio_entry_settings_load_test.cjs'
+      - 'mobile/src/radio/RadioContext.js'
+      - 'mobile/scripts/test-radio-connection-recovery.cjs'
       - 'php/tests/radio_admin_live_test.cjs'
       - 'php/lib/RadioShiftGate.php'
       - 'php/tests/radio*.php'
@@ -71,3 +89,19 @@ jobs:
           php php/tests/mysql_hotpath_schema_guard_test.php
           php php/tests/attendance_read_ddl_guard_test.php
           php php/tests/api_periodic_audit_filter_test.php
+      - name: Remaining software load audit regressions
+        run: |
+          php -l php/app/index.php
+          php -l php/app/public-stats.php
+          php -l php/lib/GpsWorkIntervals.php
+          php -l php/lib/Db.php
+          php php/tests/remaining_load_audit_test.php
+          php php/tests/public_stats_load_test.php
+          php php/tests/gps_work_intervals_test.php
+          php php/tests/security_exempt_work_deduction_test.php
+          php php/tests/api_traffic_audit_test.php
+          node php/tests/radio_entry_settings_load_test.cjs
+          node php/tests/panel_read_dedup_test.cjs
+          node php/tests/panel_settings_recovery_test.cjs
+          node mobile/scripts/test-radio-connection-recovery.cjs
+          node mobile/scripts/test-radio-shift-native.cjs

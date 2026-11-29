@@ -5,12 +5,17 @@ on:
     branches: [main]
     paths: [.github/workflows/diagnose-production-api.yml]
   workflow_dispatch:
+  workflow_run:
+    workflows: [Upload to Khatyar Host]
+    branches: [main]
+    types: [completed]
 
 permissions:
   contents: read
 
 jobs:
   diagnose:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -228,8 +233,8 @@ jobs:
               return ['available'=>true,'baseline_median_samples'=>$median,'observed_interior_minutes'=>count($interior),'flags'=>array_slice($flags,0,15),'limitations'=>'Heuristic triage only. Legitimate shift starts, shared NAT, proxying and retry storms may look similar. Never attribute attacks or ban sources automatically. Missing samples are not zero traffic.'];
           }
           function khApiAuditAggregate(string $tail,int $now): array {
-              $events=0;$routes=[];$codes=[];$minutes=[];$sources=[];$minuteSources=[];$minuteAuth=[];$coverage=[];$first=null;$last=null;
-              $pattern='~kh_api_audit_v1 minute=(\d{12}) family=(radio|auth_session|health_settings|attendance_presence|messages_notifications|admin_api|other_api) method=(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|OTHER) status=(\d{3}) source=([a-f0-9]{24}|-) one_in=(\d{1,4}) elapsed_ms=(\d+) connects=(\d+) capacity=(\d+) connect_ms=(\d+) queries=(\d+) query_ms=(\d+) max_query_ms=(\d+) held_ms=(\d+)(?:\s|$)~';
+              $events=0;$routes=[];$operations=[];$codes=[];$minutes=[];$sources=[];$minuteSources=[];$minuteAuth=[];$coverage=[];$first=null;$last=null;
+              $pattern='~kh_api_audit_v1 minute=(\d{12}) family=(radio|auth_session|health_settings|attendance_presence|messages_notifications|admin_api|other_api) method=(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|OTHER) status=(\d{3}) source=([a-f0-9]{24}|-) one_in=(\d{1,4}) elapsed_ms=(\d+) connects=(\d+) capacity=(\d+) connect_ms=(\d+) queries=(\d+) query_ms=(\d+) max_query_ms=(\d+) held_ms=(\d+)(?: operation=([a-z0-9_-]{1,40}))?(?:\s|$)~';
               foreach(preg_split('/\r?\n/',$tail) as $line){
                   if(!preg_match($pattern,$line,$m))continue;
                   $date=DateTimeImmutable::createFromFormat('!YmdHi',$m[1],new DateTimeZone('UTC'));
@@ -242,6 +247,12 @@ jobs:
                   $v=&$routes[$family];$v['samples']++;$v['503']+=(int)($status===503);$v['401_403_429']+=(int)in_array($status,[401,403,429],true);
                   $v['capacity_errors']+=(int)$m[9];$v['connection_attempts']+=(int)$m[8];$v['wrapper_calls']+=(int)$m[11];$v['wrapper_ms']+=(int)$m[12];$v['connection_held_ms']+=(int)$m[14];
                   $v['max_elapsed_ms']=max($v['max_elapsed_ms'],(int)$m[7]);$v['max_wrapper_ms']=max($v['max_wrapper_ms'],(int)$m[13]);unset($v);
+                  $operation=$m[15]??'other';
+                  $allowed=['liveness','readiness','app_login_config','web_login_config','admin_settings','auth_me','attendance_report','users_full_report','mobile_bootstrap','inbox_sync','checkin','checkout','presence_check','shift_schedule','work_timer','app_config','my_lines','app_items','full_profile','location','telemetry','device_health','radio_poll','radio_poll-all','radio_channels','radio_policy','radio_presence','radio_bootstrap','radio_state','radio_monitor','radio_archive','radio_audio','radio_monitor-audio','radio_responsible-recent','radio_latest-three','radio_channel-list','radio_access','radio_take','radio_release','radio_send','radio_settings','radio_shift-limit-get','radio_shift-limit-set'];
+                  if(!in_array($operation,$allowed,true))$operation='other';
+                  $key=$family.'/'.$operation;
+                  if(!isset($operations[$key]))$operations[$key]=['samples'=>0,'503'=>0,'capacity_errors'=>0,'wrapper_calls'=>0,'connection_held_ms'=>0,'max_elapsed_ms'=>0];
+                  $v=&$operations[$key];$v['samples']++;$v['503']+=(int)($status===503);$v['capacity_errors']+=(int)$m[9];$v['wrapper_calls']+=(int)$m[11];$v['connection_held_ms']+=(int)$m[14];$v['max_elapsed_ms']=max($v['max_elapsed_ms'],(int)$m[7]);unset($v);
                   if(!isset($minutes[$minute]))$minutes[$minute]=['samples'=>0,'503'=>0,'capacity_errors'=>0];
                   $minutes[$minute]['samples']++;$minutes[$minute]['503']+=(int)($status===503);$minutes[$minute]['capacity_errors']+=(int)$m[9];
                   if($m[5]!=='-'){
@@ -255,8 +266,9 @@ jobs:
               }
               uasort($minutes,static fn($a,$b)=>$b['samples']<=>$a['samples']);
               uasort($routes,static fn($a,$b)=>$b['connection_held_ms']<=>$a['connection_held_ms']);
+              uasort($operations,static fn($a,$b)=>$b['connection_held_ms']<=>$a['connection_held_ms']);
               arsort($sources);$known=array_sum($sources);
-              return ['available'=>$events>0,'sampled_requests'=>$events,'from_utc'=>$first,'to_utc'=>$last,'one_in_sample_counts'=>$coverage,'status_counts'=>$codes,'families'=>$routes,'peak_minutes'=>array_slice($minutes,0,10,true),'anomaly_triage'=>khAuditSignals($minutes,$minuteSources,$minuteAuth,$coverage),'known_source_samples'=>$known,'distinct_daily_source_tags'=>count($sources),'top_source_share_pct'=>$known?round(100*max($sources)/$known,2):null,'limitations'=>'Uniform sampled PHP request completions in bounded log tail; source tags rotate daily, proxy/NAT may group users. Wrapper timings include connection and omit direct PDO calls. Held time estimates static PDO lifetime, not server process duration. No attack verdict from these metrics alone.'];
+              return ['available'=>$events>0,'sampled_requests'=>$events,'from_utc'=>$first,'to_utc'=>$last,'one_in_sample_counts'=>$coverage,'status_counts'=>$codes,'families'=>$routes,'operations'=>$operations,'peak_minutes'=>array_slice($minutes,0,10,true),'anomaly_triage'=>khAuditSignals($minutes,$minuteSources,$minuteAuth,$coverage),'known_source_samples'=>$known,'distinct_daily_source_tags'=>count($sources),'top_source_share_pct'=>$known?round(100*max($sources)/$known,2):null,'limitations'=>'Uniform sampled PHP request completions in bounded log tail; source tags rotate daily, proxy/NAT may group users. Wrapper timings include connection and omit direct PDO calls. Held time estimates static PDO lifetime, not server process duration. No attack verdict from these metrics alone.'];
           }
           $candidates = array_unique(array_filter([
               ini_get('error_log'), __DIR__.'/error_log', dirname(__DIR__).'/error_log',
@@ -409,7 +421,7 @@ jobs:
           src=open(sys.argv[1]).read()
           a=src.index('function khAuditSignals(')
           b=src.index('$candidates = array_unique',a)
-          test="""$t=time();$line='kh_api_audit_v1 minute='.gmdate('YmdHi',$t).' family=radio method=GET status=503 source=abcdefabcdefabcdefabcdef one_in=10 elapsed_ms=800 connects=2 capacity=1 connect_ms=100 queries=3 query_ms=200 max_query_ms=90 held_ms=500';$r=khApiAuditAggregate($line,$t);if($r['sampled_requests']!==1||$r['families']['radio']['capacity_errors']!==1||$r['families']['radio']['connection_held_ms']!==500||strpos(json_encode($r),'abcdef')!==false)exit(1);$minutes=[];$sources=[];$auth=[];for($i=0;$i<17;$i++){ $key=sprintf('%02d',$i);$minutes[$key]=['samples'=>5,'capacity_errors'=>0,'503'=>0];}$minutes['08']=['samples'=>30,'capacity_errors'=>3,'503'=>2];$sources['08']=['synthetic-source'=>30];$auth['08']=['total'=>10,'denied'=>9];$flags=khAuditSignals($minutes,$sources,$auth,[10=>110]);if(!$flags['available']||count($flags['flags'])!==2||$flags['flags'][0]['signal']!=='concentrated_source_burst'||strpos(json_encode($flags),'synthetic-source')!==false)exit(1);echo "PASS PHP audit aggregation, anomaly triage and privacy\\n";"""
+          test="""$t=time();$line='kh_api_audit_v1 minute='.gmdate('YmdHi',$t).' family=radio method=GET status=503 source=abcdefabcdefabcdefabcdef one_in=10 elapsed_ms=800 connects=2 capacity=1 connect_ms=100 queries=3 query_ms=200 max_query_ms=90 held_ms=500 operation=radio_poll';$r=khApiAuditAggregate($line,$t);if($r['sampled_requests']!==1||$r['families']['radio']['capacity_errors']!==1||$r['families']['radio']['connection_held_ms']!==500||$r['operations']['radio/radio_poll']['wrapper_calls']!==3||strpos(json_encode($r),'abcdef')!==false)exit(1);$minutes=[];$sources=[];$auth=[];for($i=0;$i<17;$i++){ $key=sprintf('%02d',$i);$minutes[$key]=['samples'=>5,'capacity_errors'=>0,'503'=>0];}$minutes['08']=['samples'=>30,'capacity_errors'=>3,'503'=>2];$sources['08']=['synthetic-source'=>30];$auth['08']=['total'=>10,'denied'=>9];$flags=khAuditSignals($minutes,$sources,$auth,[10=>110]);if(!$flags['available']||count($flags['flags'])!==2||$flags['flags'][0]['signal']!=='concentrated_source_burst'||strpos(json_encode($flags),'synthetic-source')!==false)exit(1);echo "PASS PHP audit aggregation, anomaly triage and privacy\\n";"""
           open(sys.argv[2],'w').write('<?php\n'+src[a:b]+test)
           PY
           php "$RUNNER_TEMP/php-audit-test.php"
