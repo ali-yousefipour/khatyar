@@ -1707,14 +1707,42 @@ function startVisiblePolling(load, intervalMs = 15000) {
     return () => { stopped = true; if (timer !== null)
         clearTimeout(timer); document.removeEventListener('visibilitychange', visibility); };
 }
+// Manual snapshots: one initial read, no background network traffic, no overlapping refresh.
+function useManualSnapshot(load) {
+    const busyRef = useRef(false), mounted = useRef(false);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const refresh = async () => {
+        if (busyRef.current || !mounted.current)
+            return;
+        busyRef.current = true;
+        setBusy(true);
+        setError('');
+        try {
+            await load();
+        }
+        catch (e) {
+            if (mounted.current)
+                setError(e.message || 'دریافت اطلاعات ناموفق بود');
+        }
+        finally {
+            busyRef.current = false;
+            if (mounted.current)
+                setBusy(false);
+        }
+    };
+    useEffect(() => { mounted.current = true; refresh(); return () => { mounted.current = false; }; }, []);
+    return { refresh, busy, error };
+}
 function StationExits() {
     const [rows, setRows] = useState([]);
-    const load = () => db.stationExits().then(r => setRows(r || [])).catch(() => { });
-    useEffect(() => startVisiblePolling(load, 15000), []);
+    const { refresh, busy, error } = useManualSnapshot(() => db.stationExits().then(r => setRows(r || [])));
     return (React.createElement("div", { className: "panel", style: { marginTop: 14 } },
         React.createElement("h3", { style: { display: "flex", justifyContent: "space-between" } },
             React.createElement("span", null, "\uD83D\uDEB6 \u062E\u0631\u0648\u062C \u0646\u06CC\u0631\u0648 \u0627\u0632 \u0645\u062D\u062F\u0648\u062F\u0647\u0654 \u0627\u06CC\u0633\u062A\u06AF\u0627\u0647 (\u0627\u0645\u0631\u0648\u0632)"),
             React.createElement("span", { className: "badge b-no" }, fa(rows.length))),
+        React.createElement("button", { className: "btn g", disabled: busy, onClick: refresh }, busy ? "در حال دریافت…" : "به‌روزرسانی دستی"),
+        error && React.createElement("p", { role: "alert" }, error),
         React.createElement("div", { style: { maxHeight: 240, overflow: "auto" } },
             React.createElement("table", null,
                 React.createElement("thead", null,
@@ -1738,8 +1766,7 @@ function StationExits() {
 }
 function PresenceLists() {
     const [d, setD] = useState({ online: [], offline: [], inactive: [] });
-    const load = () => db.presence().then(setD).catch(() => { });
-    useEffect(() => startVisiblePolling(load, 15000), []);
+    const { refresh, busy, error } = useManualSnapshot(() => db.presence().then(setD));
     const Col = ({ title, items, color }) => (React.createElement("div", { className: "panel", style: { margin: 0 } },
         React.createElement("h3", { style: { display: "flex", justifyContent: "space-between" } },
             React.createElement("span", null,
@@ -1753,6 +1780,8 @@ function PresenceLists() {
                 x.role,
                 x.captured_at ? (" · " + fj(x.captured_at)) : ""))) : React.createElement("p", { className: "muted", style: { fontSize: 12 } }, "\u2014"))));
     return (React.createElement("div", null,
+        React.createElement("button", { className: "btn g", disabled: busy, onClick: refresh }, busy ? "در حال دریافت…" : "به‌روزرسانی دستی وضعیت نیروها"),
+        error && React.createElement("p", { role: "alert" }, error),
         React.createElement("div", { className: "grid3", style: { marginTop: 14, gap: 12, display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(220px,1fr))" } },
             React.createElement(Col, { title: "\u0622\u0646\u0644\u0627\u06CC\u0646", items: d.online, color: "#16a06a" }),
             React.createElement(Col, { title: "\u063A\u06CC\u0631\u0641\u0639\u0627\u0644 (\u0628\u062F\u0648\u0646 \u0645\u0648\u0642\u0639\u06CC\u062A)", items: d.inactive, color: "#f6c324" }),
@@ -2156,8 +2185,7 @@ function LiveMap() {
             });
         }).catch(() => { });
         setTimeout(() => map.invalidateSize(), 200);
-        const stopLivePoll = startVisiblePolling(drawUsers, 15000);
-        return () => { liveMountedRef.current = false; stopLivePoll(); if (trkIv.current) {
+        return () => { liveMountedRef.current = false; if (trkIv.current) {
             trkIv.current();
             trkIv.current = null;
         } if (pbIvRef.current) {
@@ -2601,7 +2629,12 @@ function LiveMap() {
                 " \u2014 ",
                 item.Column_name))))),
         React.createElement("div", { className: "tabbar live-map-tabs", role: "tablist", "aria-label": "\u0628\u062E\u0634\u200C\u0647\u0627\u06CC \u0646\u0642\u0634\u0647 \u0632\u0646\u062F\u0647" }, [["main", "🗺 نقشهٔ اصلی نیروها"], ["live", "🛰 رهگیری زنده"], ["report", "📊 گزارش مسیر و پخش"], ["exits", "⛔ خروج از محدوده امروز"]].map(([k, lbl]) => React.createElement("button", { type: "button", role: "tab", "aria-selected": viewTab === k, className: viewTab === k ? "live-map-tab-active" : "", key: k, onClick: () => { setViewTab(k); if (k === "main")
-                stopTrack(); } }, lbl))),
+                stopTrack();
+            else if (k !== "live" && trkIv.current) {
+                trkIv.current();
+                trkIv.current = null;
+                setMode("live");
+            } } }, lbl))),
         showFilters && React.createElement(MapFilters, { allUsers: allUsers, roleFilter: roleFilter, setRoleFilter: setRoleFilter, personFilter: personFilter, setPersonFilter: setPersonFilter, onApply: overrides => { if (overrides) {
                 roleFilterRef.current = overrides.roles;
                 personFilterRef.current = overrides.people;
@@ -2682,7 +2715,7 @@ function LiveMap() {
             React.createElement("span", { style: { color: "#16a06a" } }, "\u25CF"),
             " \u0622\u0646\u0644\u0627\u06CC\u0646 \u00B7",
             React.createElement("span", { style: { color: "#8a93a6" } }, " \u25CF"),
-            " \u0622\u0641\u0644\u0627\u06CC\u0646 (\u0622\u062E\u0631\u06CC\u0646 \u0645\u0648\u0642\u0639\u06CC\u062A) \u00B7 \u062E\u0637 \u0633\u0628\u0632 = \u0645\u0633\u06CC\u0631 \u0637\u06CC\u200C\u0634\u062F\u0647. \u0641\u0647\u0631\u0633\u062A \u0647\u0631 \u06F1\u06F5 \u062B\u0627\u0646\u06CC\u0647 \u0628\u0647\u200C\u0631\u0648\u0632 \u0645\u06CC\u200C\u0634\u0648\u062F."),
+            " \u0622\u0641\u0644\u0627\u06CC\u0646 (\u0622\u062E\u0631\u06CC\u0646 \u0645\u0648\u0642\u0639\u06CC\u062A) \u00B7 \u062E\u0637 \u0633\u0628\u0632 = \u0645\u0633\u06CC\u0631 \u0637\u06CC\u200C\u0634\u062F\u0647. \u0641\u0647\u0631\u0633\u062A \u0628\u0627 \u062F\u06A9\u0645\u0647\u0654 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u062F\u0633\u062A\u06CC \u062A\u0627\u0632\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F."),
         viewTab === "main" && React.createElement(PresenceLists, null),
         viewTab === "exits" && React.createElement(StationExits, null)));
 }
@@ -7244,11 +7277,12 @@ function RadioCenter() {
     catch (e) {
         setErr(e.message);
     } };
-    useEffect(() => startVisiblePolling(loadChannels, 15000), []);
+    const { refresh: refreshChannels, busy: channelsBusy } = useManualSnapshot(loadChannels);
     return React.createElement("div", { className: "admin-workspace-page" },
         React.createElement("div", { className: "tabbar" },
             React.createElement("button", { className: 'tabbtn' + (tab === 'live' ? ' on' : ''), onClick: () => setTab('live') }, "\u067E\u062E\u0634 \u0632\u0646\u062F\u0647"),
-            React.createElement("button", { className: 'tabbtn' + (tab === 'archive' ? ' on' : ''), onClick: () => setTab('archive') }, "\u0622\u0631\u0634\u06CC\u0648 \u067E\u06CC\u0627\u0645\u200C\u0647\u0627")),
+            React.createElement("button", { className: 'tabbtn' + (tab === 'archive' ? ' on' : ''), onClick: () => setTab('archive') }, "\u0622\u0631\u0634\u06CC\u0648 \u067E\u06CC\u0627\u0645\u200C\u0647\u0627"),
+            React.createElement("button", { className: "btn g", disabled: channelsBusy, onClick: refreshChannels }, "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u06A9\u0627\u0646\u0627\u0644\u200C\u0647\u0627")),
         err && React.createElement("p", { className: "muted", style: { color: '#c0392b' } }, err),
         tab === 'live'
             ? React.createElement(RadioLiveTab, { api: api, channels: channels, cid: cid, setCid: setCid })
@@ -7256,6 +7290,7 @@ function RadioCenter() {
 }
 function RadioLiveTab({ api, channels, cid, setCid }) {
     const [items, setItems] = useState([]), [playingId, setPlayingId] = useState(0), [listening, setListening] = useState(false), [error, setError] = useState(''), [blocked, setBlocked] = useState(false);
+    const [enabled, setEnabled] = useState(false);
     const afterRef = useRef(0), channelRef = useRef(cid), queueRef = useRef([]), playingRef = useRef(false), audioElRef = useRef(null), pollingRef = useRef(null), sessionRef = useRef(0), readyRef = useRef(false), blockedRef = useRef(false), pollFailRef = useRef(0), pollRetryRef = useRef(0);
     const stopAudio = () => { var _a, _b; const audio = audioElRef.current; audioElRef.current = null; playingRef.current = false; if (audio) {
         audio.onended = null;
@@ -7353,7 +7388,7 @@ function RadioLiveTab({ api, channels, cid, setCid }) {
                 pollingRef.current = null;
         }
     };
-    useEffect(() => { reset(); channelRef.current = cid; afterRef.current = 0; pollFailRef.current = 0; pollRetryRef.current = 0; const stop = cid ? startVisiblePolling(poll, 1800) : () => { }; return () => { sessionRef.current++; readyRef.current = false; stop(); queueRef.current = []; stopAudio(); }; }, [cid]);
+    useEffect(() => { reset(); channelRef.current = cid; afterRef.current = 0; pollFailRef.current = 0; pollRetryRef.current = 0; const stop = cid && enabled ? startVisiblePolling(poll, 1800) : () => { }; return () => { sessionRef.current++; readyRef.current = false; stop(); queueRef.current = []; stopAudio(); }; }, [cid, enabled]);
     return React.createElement(React.Fragment, null,
         React.createElement("div", { className: "panel" },
             React.createElement("div", { className: "row", style: { gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
@@ -7363,12 +7398,13 @@ function RadioLiveTab({ api, channels, cid, setCid }) {
                     " (",
                     c.code,
                     ")"))),
-                React.createElement("span", { className: "muted" }, listening ? 'در حال شنود زنده… پیام‌های تازه خودکار پخش می‌شوند' : '—'))),
+                React.createElement("button", { className: enabled ? 'btn g' : 'btn p', disabled: !cid, onClick: () => setEnabled(v => !v) }, enabled ? 'توقف شنود زنده' : 'شروع شنود زنده'),
+                React.createElement("span", { className: "muted" }, listening ? 'در حال شنود زنده… پیام‌های تازه خودکار پخش می‌شوند' : enabled ? 'در حال اتصال…' : 'شنود متوقف است'))),
         error && React.createElement("p", { role: "alert", style: { color: "var(--danger)" } }, error),
         blocked && React.createElement("button", { className: "btn p", onClick: () => { blockedRef.current = false; setBlocked(false); setError(''); playNext(); } }, "\u0641\u0639\u0627\u0644\u200C\u06A9\u0631\u062F\u0646 \u0635\u062F\u0627 / \u062A\u0644\u0627\u0634 \u0645\u062C\u062F\u062F"),
         React.createElement("div", { className: "panel" },
             React.createElement("h3", null, "\u067E\u062E\u0634 \u0632\u0646\u062F\u0647"),
-            React.createElement("p", { className: "muted", style: { marginBottom: 8 } }, "\u067E\u06CC\u0627\u0645\u200C\u0647\u0627\u06CC\u06CC \u06A9\u0647 \u0627\u0632 \u0627\u06CC\u0646 \u0644\u062D\u0638\u0647 \u0628\u0647 \u0628\u0639\u062F \u062F\u0631 \u0627\u06CC\u0646 \u06A9\u0627\u0646\u0627\u0644 \u0627\u0631\u0633\u0627\u0644 \u0634\u0648\u0646\u062F\u060C \u0647\u0645\u06CC\u0646\u200C\u062C\u0627 \u0648 \u0628\u0647\u200C\u0635\u0648\u0631\u062A \u062E\u0648\u062F\u06A9\u0627\u0631 (\u06CC\u06A9\u06CC \u067E\u0633 \u0627\u0632 \u062F\u06CC\u06AF\u0631\u06CC) \u067E\u062E\u0634 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u067E\u06CC\u0627\u0645\u200C\u0647\u0627\u06CC \u0642\u0628\u0644\u200C\u062A\u0631 \u0631\u0627 \u062F\u0631 \u062A\u0628 \u00AB\u0622\u0631\u0634\u06CC\u0648 \u067E\u06CC\u0627\u0645\u200C\u0647\u0627\u00BB \u0628\u0628\u06CC\u0646\u06CC\u062F."),
+            React.createElement("p", { className: "muted", style: { marginBottom: 8 } }, "\u067E\u0633 \u0627\u0632 \u0634\u0631\u0648\u0639 \u0634\u0646\u0648\u062F\u060C \u067E\u06CC\u0627\u0645\u200C\u0647\u0627\u06CC \u062A\u0627\u0632\u0647\u0654 \u0627\u06CC\u0646 \u06A9\u0627\u0646\u0627\u0644 \u0647\u0645\u06CC\u0646\u200C\u062C\u0627 \u0648 \u0628\u0647\u200C\u0635\u0648\u0631\u062A \u062E\u0648\u062F\u06A9\u0627\u0631 (\u06CC\u06A9\u06CC \u067E\u0633 \u0627\u0632 \u062F\u06CC\u06AF\u0631\u06CC) \u067E\u062E\u0634 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u067E\u06CC\u0627\u0645\u200C\u0647\u0627\u06CC \u0642\u0628\u0644\u200C\u062A\u0631 \u0631\u0627 \u062F\u0631 \u062A\u0628 \u00AB\u0622\u0631\u0634\u06CC\u0648 \u067E\u06CC\u0627\u0645\u200C\u0647\u0627\u00BB \u0628\u0628\u06CC\u0646\u06CC\u062F."),
             items.length ? items.map(m => React.createElement("div", { key: m.id, className: "row", style: { justifyContent: 'space-between', gap: 10, padding: '10px 0', borderBottom: '1px solid var(--line)', alignItems: 'center' } },
                 React.createElement("div", null,
                     React.createElement("b", null, m.sender_name || 'کاربر'),
@@ -20665,12 +20701,12 @@ function UserActivity() {
 }
 function PresentChart() {
     const [data, setData] = useState(null);
-    const load = () => db.presentStats().then(setData).catch(() => setData({ lines: [], total_present: 0 }));
-    useEffect(() => startVisiblePolling(load, 15000), []);
+    const { refresh: load, busy, error } = useManualSnapshot(() => db.presentStats().then(setData));
     if (!data)
         return React.createElement("div", { className: "panel" },
             React.createElement("h3", null, "\u0646\u0645\u0648\u062F\u0627\u0631 \u0632\u0646\u062F\u0647\u0654 \u0631\u0627\u0646\u0646\u062F\u06AF\u0627\u0646 \u062D\u0627\u0636\u0631"),
-            React.createElement("p", { className: "muted" }, "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0627\u0631\u06AF\u0630\u0627\u0631\u06CC\u2026"));
+            error ? React.createElement("p", { role: "alert" }, error) : React.createElement("p", { className: "muted" }, "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0627\u0631\u06AF\u0630\u0627\u0631\u06CC\u2026"),
+            React.createElement("button", { className: "btn g", disabled: busy, onClick: load }, "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC"));
     const all = data.lines || [];
     const withDrivers = all.filter(l => l.present > 0).sort((a, b) => b.present - a.present);
     const zero = all.filter(l => !l.present || l.present === 0);
@@ -20682,7 +20718,7 @@ function PresentChart() {
                 React.createElement("span", { className: "btn g" },
                     "\u062C\u0645\u0639 \u06A9\u0644: ",
                     fa(data.total_present || 0)),
-                React.createElement("button", { className: "btn g", onClick: load }, "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC"))),
+                React.createElement("button", { className: "btn g", disabled: busy, onClick: load }, "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC"))),
         withDrivers.length ? React.createElement("div", { style: { display: "flex", flexDirection: "column", gap: 8, marginTop: 6 } }, withDrivers.map(l => {
             const pct = Math.round((l.present / max) * 100);
             return (React.createElement("div", { key: l.line_id, style: { display: "flex", alignItems: "center", gap: 10 } },
@@ -20715,13 +20751,13 @@ function PresentChart() {
                 React.createElement("span", { style: { opacity: .7 } },
                     "#",
                     fa(l.line_id)))))),
-        React.createElement("p", { style: { fontSize: 12, color: "var(--muted)", marginTop: 14 } }, "\u0646\u0645\u0648\u062F\u0627\u0631 \u0647\u0631 \u06F1\u06F5 \u062B\u0627\u0646\u06CC\u0647 \u0628\u0647\u200C\u0631\u0648\u0632 \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u062E\u0637\u0648\u0637 \u062F\u0627\u0631\u0627\u06CC \u0631\u0627\u0646\u0646\u062F\u0647 \u0628\u0647\u200C\u062A\u0631\u062A\u06CC\u0628 \u0628\u06CC\u0634\u062A\u0631\u06CC\u0646 \u0628\u0647 \u06A9\u0645\u062A\u0631\u06CC\u0646 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F \u0648 \u062E\u0637\u0648\u0637 \u0628\u062F\u0648\u0646 \u0631\u0627\u0646\u0646\u062F\u0647 \u062C\u062F\u0627\u06AF\u0627\u0646\u0647 \u0641\u0647\u0631\u0633\u062A \u0634\u062F\u0647\u200C\u0627\u0646\u062F.")));
+        React.createElement("p", { style: { fontSize: 12, color: "var(--muted)", marginTop: 14 } }, "\u0646\u0645\u0648\u062F\u0627\u0631 \u0628\u0647\u200C\u0635\u0648\u0631\u062A \u062F\u0633\u062A\u06CC \u0628\u0647\u200C\u0631\u0648\u0632 \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u062E\u0637\u0648\u0637 \u062F\u0627\u0631\u0627\u06CC \u0631\u0627\u0646\u0646\u062F\u0647 \u0628\u0647\u200C\u062A\u0631\u062A\u06CC\u0628 \u0628\u06CC\u0634\u062A\u0631\u06CC\u0646 \u0628\u0647 \u06A9\u0645\u062A\u0631\u06CC\u0646 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F \u0648 \u062E\u0637\u0648\u0637 \u0628\u062F\u0648\u0646 \u0631\u0627\u0646\u0646\u062F\u0647 \u062C\u062F\u0627\u06AF\u0627\u0646\u0647 \u0641\u0647\u0631\u0633\u062A \u0634\u062F\u0647\u200C\u0627\u0646\u062F."),
+        error && React.createElement("p", { role: "alert" }, error)));
 }
 function PresentStats() {
     const [data, setData] = useState(null);
     const [q, setQ] = useState("");
-    const load = () => db.presentStats().then(setData).catch(() => setData({ lines: [], total_present: 0 }));
-    useEffect(() => startVisiblePolling(load, 15000), []);
+    const { refresh: load, busy, error } = useManualSnapshot(() => db.presentStats().then(setData));
     const chartRef = useRef();
     // فقط خطوطی که حداقل ۱ نفر حاضر دارند (برای سرعت و وضوح)
     const present1 = React.useMemo(() => ((data === null || data === void 0 ? void 0 : data.lines) || []).filter(l => (l.present || 0) >= 1).sort((a, b) => b.present - a.present), [data]);
@@ -20736,7 +20772,8 @@ function PresentStats() {
     if (!data)
         return React.createElement("div", { className: "panel" },
             React.createElement("h3", null, "\u0622\u0645\u0627\u0631 \u0644\u062D\u0638\u0647\u200C\u0627\u06CC \u062D\u0627\u0636\u0631\u06CC\u0646 \u062F\u0631 \u062E\u0637\u0648\u0637"),
-            React.createElement("p", { className: "muted" }, "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0627\u0631\u06AF\u0630\u0627\u0631\u06CC\u2026"));
+            error ? React.createElement("p", { role: "alert" }, error) : React.createElement("p", { className: "muted" }, "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0627\u0631\u06AF\u0630\u0627\u0631\u06CC\u2026"),
+            React.createElement("button", { className: "btn g", disabled: busy, onClick: load }, "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC"));
     const term = q.trim();
     const rows = present1.filter(l => !term ||
         (l.code && String(l.code).includes(term)) ||
@@ -20751,7 +20788,7 @@ function PresentStats() {
                     fa(data.total_present || 0)))),
         React.createElement("div", { className: "row", style: { gap: 8, marginBottom: 10 } },
             React.createElement("input", { className: "input", style: { maxWidth: 260 }, placeholder: "\u0641\u06CC\u0644\u062A\u0631 \u0628\u0631 \u0627\u0633\u0627\u0633 \u0646\u0627\u0645/\u06A9\u062F \u062E\u0637 \u06CC\u0627 \u0645\u0628\u062F\u0627/\u0645\u0642\u0635\u062F", value: q, onChange: e => setQ(e.target.value) }),
-            React.createElement("button", { className: "btn g", onClick: load }, "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC")),
+            React.createElement("button", { className: "btn g", disabled: busy, onClick: load }, "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC")),
         present1.length > 0 && React.createElement("div", { style: { marginBottom: 14 } },
             React.createElement("b", { style: { fontSize: 13 } }, "\u0646\u0645\u0648\u062F\u0627\u0631 \u0644\u062D\u0638\u0647\u200C\u0627\u06CC \u062D\u0627\u0636\u0631\u06CC\u0646 (\u062E\u0637\u0648\u0637 \u0641\u0639\u0627\u0644):"),
             React.createElement("canvas", { ref: chartRef, height: "120" })),
@@ -20772,7 +20809,8 @@ function PresentStats() {
                     React.createElement("b", { style: { color: l.present > 0 ? "#0d7a5f" : "var(--muted)" } }, fa(l.present)))))
                 : React.createElement("tr", null,
                     React.createElement("td", { colSpan: 5, className: "muted", style: { textAlign: "center" } }, "\u062F\u0631 \u062D\u0627\u0644 \u062D\u0627\u0636\u0631 \u0647\u06CC\u0686 \u062E\u0637\u06CC \u0646\u06CC\u0631\u0648\u06CC \u062D\u0627\u0636\u0631 \u0646\u062F\u0627\u0631\u062F")))),
-        React.createElement("p", { style: { fontSize: 12, color: "var(--muted)", marginTop: 8 } }, "\u0641\u0642\u0637 \u062E\u0637\u0648\u0637 \u062F\u0627\u0631\u0627\u06CC \u062D\u062F\u0627\u0642\u0644 \u06CC\u06A9 \u0646\u06CC\u0631\u0648\u06CC \u062D\u0627\u0636\u0631 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u0647\u0631 \u06F1\u06F5 \u062B\u0627\u0646\u06CC\u0647 \u0628\u0647\u200C\u0631\u0648\u0632 \u0645\u06CC\u200C\u0634\u0648\u062F.")));
+        React.createElement("p", { style: { fontSize: 12, color: "var(--muted)", marginTop: 8 } }, "\u0641\u0642\u0637 \u062E\u0637\u0648\u0637 \u062F\u0627\u0631\u0627\u06CC \u062D\u062F\u0627\u0642\u0644 \u06CC\u06A9 \u0646\u06CC\u0631\u0648\u06CC \u062D\u0627\u0636\u0631 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u0628\u0627 \u062F\u06A9\u0645\u0647\u0654 \u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u062A\u0627\u0632\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F."),
+        error && React.createElement("p", { role: "alert" }, error)));
 }
 function CovertSelfieImg({ id }) {
     const [src, setSrc] = React.useState(null);
