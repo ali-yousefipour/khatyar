@@ -9,7 +9,9 @@ assert.ok(upload.includes('[ "${rel}" = "lib/'+name+'" ]'),'protected PHP file b
 assert.ok(upload.includes('[ -f deploy-payload/lib/'+name+' ]'),'installer runs for regional team changes');
 assert.ok(upload.includes("'"+name+"' => '"+name+"'"),'host-side installer includes the regional team');
 assert.ok(flow.split(/\r?\n/).some(line=>line.includes('for rel in ') && line.includes('lib/OrgChart.php') && line.includes('lib/'+name)), 'staging includes the regional team alongside its dependencies');
-assert.ok(upload.includes('for name in KhatyarFormsSchema.php WorkContracts.php '+name),'canonical checksum checked after installation');
+const verifyLoop=upload.slice(upload.indexOf('# Assert that the host-side installer actually copied each module'));
+assert.ok(verifyLoop.split(/\r?\n/).some(line=>/^\s*for name in /.test(line)&&line.split(/\s+/).includes(name)),'regional team is in canonical checksum loop');
+assert.ok(verifyLoop.includes('sha256sum "${local_path}"')&&verifyLoop.includes('hash_equals($expected')&&verifyLoop.includes('$response["files"][$name]'),'canonical checksum compared to host receipt');
 assert.ok(verify.includes('[ "${rel}" = "lib/'+name+'" ]'),'FTP cannot read protected canonical file');
 assert.ok(flow.includes('lib/'+name+' lib/EmploymentAttendance.php'),'force reconciliation includes regional team');
 console.log('PASS regional team deployment: protected host installer, staging and checksum verification');
