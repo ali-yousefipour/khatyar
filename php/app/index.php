@@ -51,11 +51,14 @@ if ($path === '/health' || $path === '/api/health') {
     if (method_exists('Db', 'capacityResponse')) Db::capacityResponse($e);
     error_log('health db unavailable type='.get_class($e).' driver_code='.(int)($e instanceof PDOException ? ($e->errorInfo[1] ?? 0) : 0));
   } finally { Db::releaseIdle(); }
-  $siteV = '2.0.22'; $appV = '2.0.22';
+  $siteV = '2.0.23'; $appV = '2.0.23';
   $releaseNotes = [
-    'version' => '2.0.22',
-    'title' => 'تغییرات نسخه ۲.۰.۲۲',
+    'version' => '2.0.23',
+    'title' => 'تغییرات نسخه ۲.۰.۲۳',
     'items' => [
+      'راه‌اندازی یکپارچه بی‌سیم با یک درخواست سرور و بازیابی خودکار اتصال',
+      'حذف عملیات ساخت و تغییر جداول از مسیرهای اجرایی بی‌سیم و کاهش کوئری‌های تکراری',
+      'تفکیک وضعیت خاموش، در حال اتصال و آماده به کار و جلوگیری از ارسال قبل از همگام‌سازی',
       'تغییر خودکار دکمه حضور به ارسال برای درخواست آفلاین و بازگشت به وضعیت صحیح پس از دریافت رسید سرور',
       'جلوگیری از ثبت ورود و خروج تکراری با قفل عملیات و اصلاح callback اسلایدر',
       'اصلاح فراخوانی مشترک دوربین و گالری سرویس مدارس و آزادسازی دوربین در جابه‌جایی صفحات',
@@ -119,7 +122,7 @@ if ($path === '/health' || $path === '/api/health') {
     'db' => $db_ok,
     'site_version' => $siteV,
     'app_version' => $appV,
-    'api_build' => '2026-11-29-v2.0.22-attendance-camera',
+    'api_build' => '2026-11-29-v2.0.23-radio-startup',
     'release_notes' => $releaseNotes,
   ], $db_ok ? 200 : 503);
 }
