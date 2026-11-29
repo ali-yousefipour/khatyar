@@ -1,0 +1,57 @@
+name: Live web asset and login integrity audit
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/live-asset-integrity-audit.yml]
+permissions:
+  contents: read
+jobs:
+  assets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check built frontend JavaScript syntax and key source assets
+        run: |
+          node --check php/app/assets/panel.bundle.js
+          node --check php/app/assets/panel-fetch-resilience.js
+          node --check php/app/assets/panel-toast.js
+          node --check php/app/assets/school-complaints-admin.js
+          test -s php/app/assets/panel.bundle.css
+      - name: Verify live JS, CSS, core vendor assets and no HTML fallback
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import subprocess, time, json
+          base='https://khat-yar.ir'
+          assets=[
+            ('/assets/panel.bundle.js?v=live-audit', 'javascript'),
+            ('/assets/panel.bundle.css?v=live-audit', 'css'),
+            ('/assets/panel-fetch-resilience.js?v=live-audit', 'javascript'),
+            ('/assets/panel-toast.js?v=live-audit', 'javascript'),
+            ('/vendor/react/react.production.min.js', 'javascript'),
+            ('/vendor/react/react-dom.production.min.js', 'javascript'),
+            ('/vendor/vazirmatn/Vazirmatn-font-face.css', 'css'),
+            ('/vendor/leaflet/leaflet.js', 'javascript'),
+            ('/vendor/xlsx/xlsx.full.min.js', 'javascript')
+          ]
+          errors=[]
+          for url,kind in assets:
+            result=subprocess.run(['curl','-sS','-L','--max-time','15',
+              '-H','Cache-Control: no-cache','--range','0-4095',
+              '-o','/tmp/kh-audit-body','-w','%{http_code} %{content_type} %{time_total} %{size_download}',
+              base+url],capture_output=True,text=True)
+            try:status,mime,seconds,bytes=result.stdout.split()
+            except ValueError:status,mime,seconds,bytes='0','unknown','0','0'
+            with open('/tmp/kh-audit-body','rb') as f: prefix=f.read(512).lower()
+            html=b'<html' in prefix or b'<!doctype html' in prefix
+            ok=result.returncode==0 and status in ('200','206') and not html and int(float(bytes))>0
+            if kind=='javascript' and ('javascript' not in mime and 'text/plain' not in mime):ok=False
+            if kind=='css' and 'css' not in mime:ok=False
+            print(json.dumps({'asset':url,'ok':ok,'status':status,'mime':mime,
+              'seconds':seconds,'bytes':bytes,'html_fallback':html},ensure_ascii=False))
+            if not ok:errors.append(url)
+            time.sleep(.2)
+          if errors:raise SystemExit('Unavailable/invalid frontend assets: '+', '.join(errors))
+          PY
