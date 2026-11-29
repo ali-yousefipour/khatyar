@@ -151,6 +151,13 @@ async function testOfflineReplayConcurrency() {
   assert.deepEqual(scoped,['/my/checkin'],'attendance replay must not block on a report upload');
   assert.equal((await ctx.queue.pending()).length,1,'report remains queued after scoped attendance sync');
   assert.equal((await ctx.queue.pending())[0].path,'/my/reports');
+  await ctx.queue.flush(async()=>{throw Object.assign(new Error('busy'),{status:429,retryAfterMs:60000});},{force:true});
+  const rateLimited=(await ctx.queue.pending())[0];
+  assert.ok(rateLimited.server_retry_at>Date.now(),'Retry-After must survive app queue storage');
+  let retried=0;
+  await ctx.queue.flush(async()=>{retried++;return {ok:true};},{force:true});
+  await assert.rejects(ctx.queue.retryOne(rateLimited.client_uuid,async()=>{retried++;return {ok:true};}),e=>e.status===429);
+  assert.equal(retried,0,'forced automatic and manual replay cannot bypass server cooldown');
 
 
 }

@@ -85,6 +85,11 @@ export async function enqueue(item={}) {
     if(existing){
       if(!existing.owner_user_id || String(existing.owner_user_id)!==String(owner.id) || existing.path!==item.path)
         throw new Error('این شناسه عملیات قبلاً برای حساب یا مسیر دیگری ثبت شده است.');
+      const serverAt=Number(item.server_retry_at||0);
+      if(Number.isSafeInteger(serverAt)&&serverAt>Number(existing.server_retry_at||0)){
+        existing.server_retry_at=serverAt;existing.next_attempt_at=Math.max(serverAt,Number(existing.next_attempt_at||0));
+        await AsyncStorage.setItem(KEY,JSON.stringify(queue));emitQueueChanges(queue);
+      }
       return clientUuid;
     }
     let stored;
@@ -123,14 +128,25 @@ export async function hasPendingPath(path){const queue=await pending();return qu
 // immediately repeats the same failing request and amplifies the incident.
 function deliveryStatus(error) {
   const status=Number(error?.status||0);
-  if(status===409)return 'needs_reconciliation';
+  if(status===409)return Number(error?.retryAfterMs||0)>0?'retryable':'needs_reconciliation';
   if(status===401||status===403)return 'needs_authorization';
-  if(status===400||status===404||status===422)return 'rejected';
+  if(status===400||status===404||status===413||status===415||status===422)return 'rejected';
   return 'retryable';
+}
+
+function deliveryRetryTimes(error,attempt,now=Date.now()){
+  const advertised=Number(error?.retryAfterMs||0);
+  const serverDelay=Number.isSafeInteger(advertised)&&advertised>0?advertised:0;
+  const exponential=Math.min(15*60*1000,30000*Math.pow(2,Math.min(5,Math.max(0,attempt-1))));
+  const jitter=Math.round(exponential*(0.5+Math.random()*0.5));
+  return {next_attempt_at:now+Math.max(jitter,serverDelay),server_retry_at:serverDelay?now+serverDelay:0};
+}
+function serverRetryPending(item,now=Date.now()){
+  return Number(item.server_retry_at||0)>now;
 }
 function isTemporaryDeliveryFailure(error){
   const status=Number(error?.status||0);
-  if(status===408||status===429||status>=500&&status<=599||status===401)return true;
+  if(status===408||status===429||status===409&&Number(error?.retryAfterMs||0)>0||status>=500&&status<=599||status===401)return true;
   if(status>=400&&status<500)return false;
   const message=String(error?.message||error||'');
   return /اتصال به سرور|ارتباط با سرور|زمان انتظار|زمان ارسال|Network request failed|Failed to fetch|خطای داخلی سرور|پاسخ JSON دریافت نشد|سرور موقتاً/.test(message);
@@ -176,14 +192,14 @@ export async function flush(send,{force=false,paths=null}={}){if(flushPromise)re
           String(other.client_uuid)===String(item.body.checkin_client_uuid)))
           continue;
       }
-      const attempts=Number(item.attempts||0),last=Number(item.last_attempt_at||0);if(!force&&last&&Date.now()-last<Math.min(15*60*1000,Math.max(30*1000,attempts*30*1000))){if(item.path==='/my/checkin'||item.path==='/my/checkout')break;continue;}if(attempted>=10)break;attempted++;try{
+      const attempts=Number(item.attempts||0),last=Number(item.last_attempt_at||0);const now=Date.now();const blocked=['rejected','needs_reconciliation'].includes(item.delivery_status);const next=Number(item.next_attempt_at||0)||(last?last+Math.min(15*60*1000,Math.max(30*1000,attempts*30*1000)):0);if(serverRetryPending(item,now)||blocked||(!force&&next>now)){if(item.path==='/my/checkin'||item.path==='/my/checkout')break;continue;}if(attempted>=10)break;attempted++;try{
         await updateItem(item,{delivery_status:'sending'});
         const res=await send(item);
         if(res?.queued){await updateItem(item,{delivery_status:'pending'});continue;}
         if(res?.ok===false)throw Object.assign(new Error(res.error||res.message||'سرور عملیات را تأیید نکرد'),{status:422});
         await removeSynced([item.client_uuid],{item,result:res});synced++;
       }catch(e){
-        await updateItem(item,{delivery_status:deliveryStatus(e),attempts:attempts+1,last_attempt_at:Date.now(),last_error:String(e?.message||e).slice(0,500)});
+        await updateItem(item,{delivery_status:deliveryStatus(e),attempts:attempts+1,last_attempt_at:Date.now(),...deliveryRetryTimes(e,attempts+1),last_error:String(e?.message||e).slice(0,500)});
         // A disputed checkout/check-in boundary needs authoritative
         // reconciliation before sending later attendance from this device.
         // Continuing would generate misleading "already open" failures.
@@ -202,6 +218,7 @@ export async function retryOne(clientUuid,send){
   const task=(async()=>{
     const queue=await pending();const item=queue.find(x=>String(x?.client_uuid||'')===key);
     if(!item)throw new Error('این مورد دیگر در صف ارسال نیست یا قبلاً ارسال شده است.');
+    if(serverRetryPending(item))throw Object.assign(new Error('سرور زمان ارسال مجدد را مشخص کرده است؛ کمی بعد دوباره تلاش کنید.'),{status:429,retryAfterMs:Number(item.server_retry_at)-Date.now()});
     const owner=await readVerifiedUser().catch(()=>null);
     if(!owner?.id || !item.owner_user_id || String(item.owner_user_id)!==String(owner.id))
       throw new Error('این مورد مربوط به حساب دیگری است یا ورود شما تأیید نشده است.');
@@ -219,7 +236,7 @@ export async function retryOne(clientUuid,send){
       if(res?.ok===false)throw Object.assign(new Error(res.error||res.message||'سرور عملیات را تأیید نکرد'),{status:422});
       await removeSynced([item.client_uuid],{item,result:res});return res;
     }catch(e){
-      await updateItem(item,{delivery_status:deliveryStatus(e),attempts:Number(item.attempts||0)+1,last_attempt_at:Date.now(),last_error:String(e?.message||e).slice(0,500)});
+      await updateItem(item,{delivery_status:deliveryStatus(e),attempts:Number(item.attempts||0)+1,last_attempt_at:Date.now(),...deliveryRetryTimes(e,Number(item.attempts||0)+1),last_error:String(e?.message||e).slice(0,500)});
       throw e;
     }
   })();

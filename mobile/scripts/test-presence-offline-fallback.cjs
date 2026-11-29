@@ -5,18 +5,19 @@ const source=fs.readFileSync(path.join(__dirname,'../src/api.js'),'utf8');
 const start=source.indexOf('function isTransientPresenceDeliveryFailure(');
 const end=source.indexOf('// Avoid sending duplicate concurrent presence GETs',start);
 assert.ok(start>0&&end>start,'presence fallback and request implementation exist');
-const code=source.slice(start,end);
+const decoder=source.slice(source.indexOf('function retryAfterMilliseconds('),source.indexOf('// Multiple polling requests'));
+const code=decoder+source.slice(start,end);
 const state={connected:true,response:null,error:null,writeFails:false,requests:[],queue:new Map(),fetches:0};
 const context={
   Date,JSON,Math,Number,String,Object,Promise,
-  attendanceMutationEpoch:{current:0},userCacheEpoch:0,accessToken:'fixture-access-token',
+  attendanceMutationEpoch:{current:0},userCacheEpoch:0,accessToken:'fixture-access-token',latestApiObservation:null,
   setLastApi:()=>{},apiBase:()=> 'https://example.invalid/api',
   CACHE_MAX_AGE_MS:600000,memCache:{},pendingCacheWrites:new Set(),
   isAttendanceRead:()=>false,refreshAccess:async()=>false,
   Network:{getNetworkStateAsync:async()=>({isConnected:state.connected,isInternetReachable:state.connected})},
   enqueue:async item=>{if(state.writeFails)throw Error('ذخیره صف آفلاین ناموفق بود');state.queue.set(item.client_uuid,item);},
   AsyncStorage:{getItem:async()=>null,setItem:async()=>{}},
-  fetchTimeout:async()=>{state.fetches++;if(state.error)throw state.error;return {status:state.response.status,ok:state.response.status<400,text:async()=>state.response.raw===undefined?JSON.stringify(state.response.body||{}):state.response.raw}},
+  fetchTimeout:async()=>{state.fetches++;if(state.error)throw state.error;return {status:state.response.status,ok:state.response.status<400,headers:{get:name=>name==='retry-after'?state.response.retryAfter??null:null},text:async()=>state.response.raw===undefined?JSON.stringify(state.response.body||{}):state.response.raw}},
   sendPresenceJpegMultipart:async(path,body,headers,timeoutMs)=>context.fetchTimeout(context.apiBase()+path,{method:'POST',headers,body},timeoutMs),
   containsEmbeddedImage:body=>!!body&&typeof body==='object'&&Object.values(body).some(v=>typeof v==='string'&&v.startsWith('data:image/')),
   sendImagePayloadMultipart:async(path,method,body,headers,timeoutMs)=>context.fetchTimeout(context.apiBase()+path,{method,headers,body},timeoutMs),
@@ -28,7 +29,7 @@ const req=(path='/my/presence-check',extra={})=>context.testApi.requestImpl(path
 async function main(){
  state.connected=false;
  let r=await req();assert.equal(r.queued,true);assert.equal(state.fetches,0,'offline request must never start network upload');assert.equal(state.queue.size,1);
- state.queue.clear();state.connected=true;state.response={status:503,body:{error:'خطای داخلی سرور'}};r=await req();assert.equal(r.queued,true,'HTTP 503 goes to queue');assert.equal(state.queue.size,1,'one durable queue entry');
+ state.queue.clear();state.connected=true;state.response={status:503,body:{error:'خطای داخلی سرور'},retryAfter:'12'};r=await req();assert.equal(r.queued,true,'HTTP 503 goes to queue');assert.equal(state.queue.size,1,'one durable queue entry');assert.ok(state.queue.get('presence_7_local_77').server_retry_at>Date.now()+10000,'initial queue retains server retry deadline');
  state.queue.clear();state.response={status:500,raw:'<html>gateway failure</html>'};r=await req();assert.equal(r.queued,true,'invalid 5xx body still queues');
  state.queue.clear();state.error=new Error('no route to host');r=await req();assert.equal(r.queued,true,'transport exception queues even when network checker says online');
  state.error=null;state.response={status:422,body:{error:'عکس معتبر نیست'}};state.queue.clear();await assert.rejects(req(),/عکس معتبر نیست/);assert.equal(state.queue.size,0,'validation failures never queue');

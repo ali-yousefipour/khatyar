@@ -65,4 +65,14 @@ ok($page['ok']&&!$page['complete']&&$page['cursor']==='2'&&$page['base64_images'
 $next=LegacyImageMigration::auditColumnPage($db,'legacy_image_audit_fixture','payload',$page['cursor'],2);
 ok($next['ok']&&$next['complete']&&$next['rows_scanned']===1&&$next['base64_images']===0,'last keyset audit page');
 $db->exec("DROP TABLE legacy_image_audit_fixture");
-echo "PASS legacy JPEG migration preview, compression, CAS persistence, preservation and repeat\n";
+// A distant legacy image must be found through bounded empty windows.
+$db->exec("DELETE FROM reports");
+for($i=1;$i<=220;$i++)$st->execute([$i,1,null,null]);
+$st->execute([221,1,null,$png]);
+$one=LegacyImageMigration::run($db,$root,false,[],1,'reports');
+ok($one['ok']&&$one['more']&&$one['cursors']['reports']===100&&$one['report']['reports']['scanned_ids']===100,'first sparse migration window');
+$two=LegacyImageMigration::run($db,$root,false,$one['cursors'],1,'reports');
+ok($two['more']&&$two['cursors']['reports']===200,'second sparse migration window');
+$three=LegacyImageMigration::run($db,$root,true,$two['cursors'],1,'reports');
+ok($three['ok']&&!$three['more']&&$three['migrated']===1&&$three['cursors']['reports']==='done','bounded sparse migration completes safely');
+echo "PASS legacy JPEG migration preview, compression, CAS persistence, preservation, repeat and sparse cursor\n";

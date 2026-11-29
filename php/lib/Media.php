@@ -398,7 +398,7 @@ final class MediaRetention {
       foreach($cfg as $table=>[$days,$date,$paths,$data,$mode]){
         if($only!==null&&$only!==$table)continue;
         $stage='select:'.$table;
-        $section=['days'=>$days,'candidates'=>0,'rows'=>0,'files'=>0,'candidate_bytes'=>0,'deferred'=>0];
+        $section=['days'=>$days,'candidates'=>0,'rows'=>0,'files'=>0,'candidate_bytes'=>0,'deferred'=>0,'scanned_ids'=>0];
         $out['sections'][$table]=$section;
         if($days<=0){$out['sections'][$table]['disabled']=true;continue;}
         if(microtime(true)>$deadline-4){$out['sections'][$table]['time_budget']=true;continue;}
@@ -414,10 +414,17 @@ final class MediaRetention {
         $from=self::qi($table).' f'.($company?' JOIN company_requests r ON r.id=f.request_id':'');
         $dateExpr=$company?'r.created_at':'f.'.self::qi($date);
         $cursor=$dryRun?0:(int)(self::rows($db,"SELECT last_id FROM media_retention_cursor WHERE section_name=?",[$table])[0]['last_id']??0);
-        $sql='SELECT '.implode(',',$fields). " FROM $from WHERE f.id > ".$cursor." AND $dateExpr < DATE_SUB(NOW(),INTERVAL ".(int)$days." DAY) AND (".implode(' OR ',$terms).') ORDER BY f.id LIMIT '.$limit;
+        // LIMIT on a filtered query does not bound the number of rows examined.
+        // First obtain a small primary-key window, then evaluate eligibility
+        // only inside that window. The cursor advances even on empty matches.
+        $windowSize=max(100,min(1000,$limit*10));
         if(!$dryRun)$db->beginTransaction();
         try{
-          $rows=self::rows($db,$sql.($dryRun?'':' FOR UPDATE'));
+          $ids=self::rows($db,'SELECT id FROM '.self::qi($table).' WHERE id>? ORDER BY id LIMIT '.$windowSize,[$cursor]);
+          $section['scanned_ids']=count($ids);
+          $upper=$ids?(int)$ids[count($ids)-1]['id']:$cursor;
+          $sql='SELECT '.implode(',',$fields)." FROM $from WHERE f.id>? AND f.id<=? AND $dateExpr < DATE_SUB(NOW(),INTERVAL ".(int)$days." DAY) AND (".implode(' OR ',$terms).') ORDER BY f.id LIMIT '.$limit;
+          $rows=$ids?self::rows($db,$sql.($dryRun?'':' FOR UPDATE'),[$cursor,$upper]):[];
           $stage='stage:'.$table;
           $section['candidates']=count($rows);$cut=time()-$days*86400;$last=$cursor;
           foreach($rows as $r){
@@ -444,7 +451,12 @@ final class MediaRetention {
           }
           if(!$dryRun){
             $stage='commit:'.$table;
-            self::exec($db,"INSERT INTO media_retention_cursor(section_name,last_id) VALUES(?,?) ON DUPLICATE KEY UPDATE last_id=VALUES(last_id)",[$table,$rows?$last:0]);
+            // On a full candidate batch or deadline, revisit the remainder.
+            // Otherwise the complete ID window has been considered. Reset
+            // only at the end of the table, not on a sparse/empty window.
+            $next=!$ids?0:(!empty($section['time_budget'])||count($rows)>=$limit?$last:$upper);
+            self::exec($db,"INSERT INTO media_retention_cursor(section_name,last_id) VALUES(?,?) ON DUPLICATE KEY UPDATE last_id=VALUES(last_id)",[$table,$next]);
+            $section['next_cursor']=$next;
             $db->commit();$out['cleared_rows']+=$section['rows'];
           }
         }catch(Throwable $e){if(!$dryRun&&$db->inTransaction())$db->rollBack();$section['rows']=0;$out['errors'][]=$table.':'.get_class($e);$out['error_details'][]=self::errorDetail($e,$stage);}
@@ -453,6 +465,8 @@ final class MediaRetention {
       if(!$dryRun&&!$stageOnly&&microtime(true)<$deadline-2){
         $stage='queue_read';
         $queue=self::rows($db,"SELECT path_hash,relative_path,expected_mtime,expected_bytes FROM media_retention_delete_queue WHERE next_attempt_at<=NOW() ORDER BY next_attempt_at,path_hash LIMIT ".min(250,$limit*2));
+        // A timed-out ownership check must never authorize deletion.
+        // Report the exact stage/driver code and leave the committed queue intact.
         $refs=self::referenced($db,$schema,array_column($queue,'relative_path'),$deadline-1,$stage);
         $stage='queue_unlink';
         foreach($queue as $row){
@@ -701,11 +715,20 @@ final class LegacyImageMigration {
         // Read only metadata first, never fetch a batch of large base64 blobs.
         $where="$d IS NOT NULL AND $d<>'' ";
         if($days>0)$where.=" AND $dt>=DATE_SUB(NOW(), INTERVAL ".(int)$days." DAY)";
-        $rows=self::query($db,"SELECT id,OCTET_LENGTH($d) n FROM $tb WHERE id>? AND $where ORDER BY id LIMIT ".($batch+1),[$after])->fetchAll(PDO::FETCH_ASSOC);
+        // Bound the examined primary keys, not just matching legacy blobs.
+        // Without this guard a sparse Base64 column can exhaust the host's
+        // statement timeout even when LIMIT is only five.
+        $windowSize=max(100,min(500,$batch*40));
+        $ids=self::query($db,"SELECT id FROM $tb WHERE id>? ORDER BY id LIMIT ".($windowSize+1),[$after])->fetchAll(PDO::FETCH_COLUMN);
+        $window=array_slice($ids,0,$windowSize);
+        $upper=$window?(int)end($window):$after;
+        $stat['scanned_ids']=count($window);
+        $rows=$window?self::query($db,"SELECT id,OCTET_LENGTH($d) n FROM $tb WHERE id>? AND id<=? AND $where ORDER BY id LIMIT ".($batch+1),[$after,$upper])->fetchAll(PDO::FETCH_ASSOC):[];
         $stat['more']=count($rows)>$batch;
+        $processed=0;
         foreach(array_slice($rows,0,$batch) as $row){
           if(microtime(true)>$deadline||$limit<=0){$stat['more']=true;break;}
-          $id=(int)$row['id'];$out['cursors'][$section]=$id;$limit--;
+          $id=(int)$row['id'];$out['cursors'][$section]=$id;$limit--;$processed++;
           if((int)$row['n']>18*1024*1024){$stat['skipped']++;continue;}
           // Recheck the size in SQL: a concurrent writer may have enlarged this row.
           $value=self::query($db,"SELECT $d AS source_data,$p AS source_path FROM $tb WHERE id=? AND $where AND OCTET_LENGTH($d)<=18874368",[$id])->fetch(PDO::FETCH_ASSOC);
@@ -726,6 +749,12 @@ final class LegacyImageMigration {
           $changed=self::query($db,"UPDATE $tb SET $p=?, $d=NULL WHERE id=? AND $where AND SHA2(BINARY $d,256)=? AND $p <=> ?",[$rel,$id,$hash,$oldPath])->rowCount();
           if($changed!==1){$stat['skipped']++;continue;} // preserve file on ambiguous DB outcomes
           $stat['migrated']++;$out['migrated']++;$out['source_bytes_cleared']+=strlen($value);$out['jpeg_bytes_written']+=($oldPath===null||$oldPath==='')?strlen($jpg):0;
+        }
+        // Advance over an empty or fully considered window; retain the
+        // last processed candidate when a batch or deadline interrupts it.
+        if($processed===count($rows)){
+          $out['cursors'][$section]=$upper;
+          $stat['more']=count($ids)>$windowSize;
         }
         if(!$stat['more'])$out['cursors'][$section]='done';
         else $out['more']=true;

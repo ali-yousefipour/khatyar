@@ -4,69 +4,138 @@ class Http {
   private static $clientRequest = null;
   private static $clientRequestReady = false;
 
-  private static function clientRequestKey($body) {
+  // Only the router may supply the already authenticated actor. Never derive
+  // receipt ownership from a request field, unverified token or IP address.
+  private static function clientRequestKey($body, ?array $actor) {
     $uuid = is_array($body) ? trim((string)($body['client_uuid'] ?? '')) : '';
-    if ($uuid === '' || strlen($uuid) > 191 || !preg_match('/^[A-Za-z0-9._:-]+$/', $uuid)) return null;
-    $path = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH) ?: '/';
+    if ($uuid === '' || strlen($uuid) > 191 || !preg_match('/^[A-Za-z0-9._:-]+$/D', $uuid)) return null;
+    $id = (int)($actor['id'] ?? 0);
+    if (!$id || ($id < 0) !== !empty($actor['sc_only'])) return null;
     $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'POST'));
-    return [$uuid, $method, $path, hash('sha256',$uuid."\n".$method."\n".$path)];
+    if (!in_array($method,['POST','PUT','PATCH','DELETE'],true)) return null;
+    $path = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH) ?: '/';
+    $scope = (!empty($actor['sc_only']) ? 'school-complaints:' : 'user:').$id;
+    $legacyHash = hash('sha256',$uuid."\n".$method."\n".$path);
+    $requestHash = hash('sha256',json_encode(['scoped-v1',$scope,$uuid,$method,$path],JSON_THROW_ON_ERROR));
+    return [$uuid,$method,$path,$requestHash,$legacyHash];
   }
-  private static function beginClientRequest($body) {
+  private static function canonicalPayload($value) {
+    if (!is_array($value)) return $value;
+    if (!array_is_list($value)) ksort($value,SORT_STRING);
+    foreach ($value as $key=>$part) $value[$key]=self::canonicalPayload($part);
+    return $value;
+  }
+  private static function uploadFingerprint(array $file) {
+    $walk=static function($tmp,$error) use (&$walk) {
+      if(is_array($tmp)){
+        $out=[];
+        foreach($tmp as $key=>$part)$out[$key]=$walk($part,$error[$key]??UPLOAD_ERR_NO_FILE);
+        return self::canonicalPayload($out);
+      }
+      if((int)$error===UPLOAD_ERR_NO_FILE)return ['error'=>UPLOAD_ERR_NO_FILE];
+      if((int)$error!==UPLOAD_ERR_OK || !is_string($tmp) || !is_uploaded_file($tmp))
+        self::error('فایل ارسالی برای ثبت امن درخواست معتبر نیست.',422);
+      $hash=hash_file('sha256',$tmp);
+      if($hash===false)self::error('خواندن فایل برای ثبت امن درخواست ناموفق بود.',503);
+      return ['sha256'=>$hash];
+    };
+    return $walk($file['tmp_name']??'', $file['error']??UPLOAD_ERR_NO_FILE);
+  }
+  private static function payloadFingerprint($body): string {
+    $query=$_GET;
+    unset($query['token']);
+    $files=[];
+    foreach($_FILES as $key=>$file)if(is_array($file))$files[$key]=self::uploadFingerprint($file);
+    return hash('sha256',json_encode(self::canonicalPayload([$body,$query,$files]),
+      JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));
+  }
+  private static function domainReplaySafe(string $path, $body): bool {
+    if(in_array($path,['/api/my/checkin','/api/my/checkout'],true))
+      return function_exists('_attendance_receipts_ready')&&_attendance_receipts_ready();
+    if($path==='/api/my/presence-check')
+      return is_array($body)&&is_string($body['request_id']??null)&&$body['request_id']!=='';
+    return false;
+  }
+  private static function respondToReceipt(array $row, string $fingerprint, string $requestHash, bool $domainSafe=false): bool {
+    $receipt=json_decode((string)($row['response_json']??''),true);
+    if(!is_array($receipt)||!isset($receipt['fingerprint'])||
+        !is_string($receipt['fingerprint'])||!hash_equals($receipt['fingerprint'],$fingerprint))
+      self::error('شناسه درخواست با اطلاعات متفاوت یا رسید نامعتبر استفاده شده است.',409);
+    $status=(int)($row['status_code']??0);
+    if($status>=200&&$status<300&&array_key_exists('result',$receipt))
+      self::json($receipt['result'],$status);
+    // Only the explicitly audited domain handlers can safely reconcile an
+    // uncertain write; their transactional attendance receipt or challenge
+    // lock is the source of truth. Reacquire the generic reservation by CAS.
+    $created=(string)($row['created_at']??'');
+    $age=$created!==''?time()-(strtotime($created)?:time()):0;
+    if($domainSafe&&($status>=400||($status===102&&$age>=600))&&$created!==''){
+      $won=Db::exec("UPDATE api_client_requests_v2 SET status_code=102,created_at=NOW() WHERE request_hash=? AND status_code=? AND created_at=?",[$requestHash,$status,$created]);
+      if($won===1){self::$clientRequest=[$requestHash,$fingerprint];return true;}
+    }
+    // A running reservation must be retried later, not treated as a final
+    // validation failure. Other uncertain writes remain blocked.
+    if($status===102&&!headers_sent())header('Retry-After: 3');
+    self::error('نتیجه عملیات قبلی هنوز تأیید نشده است؛ درخواست باید با سرور تطبیق داده شود.',409);
+    return false;
+  }
+  private static function beginClientRequest($body, ?array $actor=null) {
     if (self::$clientRequestReady) return;
-    self::$clientRequestReady = true;
-    $key = self::clientRequestKey($body);
+    $key = self::clientRequestKey($body,$actor);
     if (!$key || !class_exists('Db')) return;
-    [$uuid,$method,$path,$requestHash] = $key;
+    self::$clientRequestReady = true;
+    [$uuid,$method,$path,$requestHash,$legacyHash] = $key;
     try {
-      // Idempotency table is created by deployment, not once per POST.
-      $row = Db::one("SELECT id,status_code,response_json,created_at FROM api_client_requests_v2 WHERE request_hash=? LIMIT 1",[$requestHash]);
-      if ($row) {
-        $age = time() - (strtotime((string)$row['created_at']) ?: time());
-        if ((int)$row['status_code'] >= 200 && (int)$row['status_code'] < 300 && !empty($row['response_json'])) {
-          $data = json_decode($row['response_json'], true);
-          if (json_last_error() === JSON_ERROR_NONE) self::json($data,(int)$row['status_code']);
-        }
-        if ((int)$row['status_code'] === 102 && $age < 600) self::error('این عملیات هم‌زمان در حال پردازش است. لطفاً کمی بعد دوباره تلاش کنید.',409);
-        Db::run("DELETE FROM api_client_requests_v2 WHERE id=?",[$row['id']]);
+      $fingerprint=self::payloadFingerprint($body);
+      // The existing unique request_hash index is the reservation arbiter.
+      $domainSafe=self::domainReplaySafe($path,$body);
+      if(in_array($path,['/api/my/checkin','/api/my/checkout'],true)&&function_exists('_attendance_receipts_ready')&&!$domainSafe){
+        if(!headers_sent())header('Retry-After: 3');
+        self::error('ساختار ثبت امن تردد هنوز آماده نیست؛ درخواست را در صف حفظ کنید.',503);
       }
-      try { Db::run("INSERT INTO api_client_requests_v2(request_hash,client_uuid,method,path,status_code) VALUES(?,?,?,?,102)",[$requestHash,$uuid,$method,$path]); }
-      catch (PDOException $e) {
-        // A concurrent insert may win after the initial SELECT. Only the
-        // successful INSERT owns the reservation and may execute the handler.
-        // Do not allow the loser to overwrite or delete the winner's receipt.
-        if ((int)($e->errorInfo[1] ?? 0) !== 1062) throw $e;
-        $row = Db::one("SELECT id,status_code,response_json FROM api_client_requests_v2 WHERE request_hash=? LIMIT 1",[$requestHash]);
-        if ($row && (int)$row['status_code'] >= 200 && (int)$row['status_code'] < 300 && !empty($row['response_json'])) {
-          $data = json_decode($row['response_json'], true);
-          if (json_last_error() === JSON_ERROR_NONE) self::json($data,(int)$row['status_code']);
-        }
-        if (!headers_sent()) header('Retry-After: 3');
-        self::error('این عملیات هم‌زمان در حال پردازش است. لطفاً کمی بعد دوباره تلاش کنید.',409);
+      $row=Db::one("SELECT id,status_code,response_json,created_at FROM api_client_requests_v2 WHERE request_hash=? LIMIT 1",[$requestHash]);
+      if($row&&self::respondToReceipt($row,$fingerprint,$requestHash,$domainSafe))return;
+      // Legacy receipts have no authenticated owner. Do not expose their
+      // responses or silently re-execute a possibly committed mutation.
+      $legacy=Db::one("SELECT id FROM api_client_requests_v2 WHERE request_hash=? LIMIT 1",[$legacyHash]);
+      if($legacy&&!$domainSafe)self::error('رسید قدیمی فاقد مالک تأییدشده است؛ ابتدا وضعیت عملیات را بررسی کنید.',409);
+      try {
+        Db::run("INSERT INTO api_client_requests_v2(request_hash,client_uuid,method,path,status_code,response_json) VALUES(?,?,?,?,102,?)",
+          [$requestHash,$uuid,$method,$path,json_encode(['fingerprint'=>$fingerprint],JSON_THROW_ON_ERROR)]);
+      } catch(PDOException $e) {
+        if((int)($e->errorInfo[1]??0)!==1062)throw $e;
+        $row=Db::one("SELECT id,status_code,response_json,created_at FROM api_client_requests_v2 WHERE request_hash=? LIMIT 1",[$requestHash]);
+        if($row&&self::respondToReceipt($row,$fingerprint,$requestHash,$domainSafe))return;
+        if(!headers_sent())header('Retry-After: 3');
+        self::error('این عملیات هم‌زمان در حال پردازش است.',409);
       }
-      self::$clientRequest = [$requestHash,$uuid,$method,$path];
-    } catch (Throwable $e) {
-      self::$clientRequest = null;
-      // Fail closed: an unavailable receipt store is not permission to replay
-      // an offline mutation without its idempotency guarantee.
-      error_log('client request reservation unavailable type='.get_class($e).' driver_code='.(int)($e instanceof PDOException ? ($e->errorInfo[1] ?? 0) : 0));
-      if (method_exists('Db','capacityResponse')) Db::capacityResponse($e);
-      else if (!headers_sent()) header('Retry-After: 3');
-      self::error('ثبت امن درخواست موقتاً در دسترس نیست؛ درخواست را با همان شناسه دوباره ارسال کنید.',503);
+      self::$clientRequest=[$requestHash,$fingerprint];
+    } catch(Throwable $e) {
+      self::$clientRequest=null;
+      error_log('client request reservation unavailable type='.get_class($e).' driver_code='.(int)($e instanceof PDOException?($e->errorInfo[1]??0):0));
+      if(method_exists('Db','capacityResponse'))Db::capacityResponse($e);
+      if(!headers_sent())header('Retry-After: 3');
+      self::error('ثبت امن درخواست موقتاً در دسترس نیست؛ شناسه درخواست را حفظ کنید.',503);
     }
   }
   private static function finishClientRequest($data,$code) {
-    if (!self::$clientRequest || !class_exists('Db')) return;
-    [$requestHash,$uuid,$method,$path] = self::$clientRequest;
+    if(!self::$clientRequest||!class_exists('Db'))return;
+    [$requestHash,$fingerprint]=self::$clientRequest;
     try {
-      if ($code >= 200 && $code < 300) {
-        Db::run("UPDATE api_client_requests_v2 SET status_code=?,response_json=?,completed_at=NOW() WHERE request_hash=?",[$code,json_encode($data,JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),$requestHash]);
+      if($code>=200&&$code<300){
+        Db::run("UPDATE api_client_requests_v2 SET status_code=?,response_json=?,completed_at=NOW() WHERE request_hash=?",
+          [$code,json_encode(['fingerprint'=>$fingerprint,'result'=>$data],JSON_THROW_ON_ERROR|JSON_INVALID_UTF8_SUBSTITUTE),$requestHash]);
       } else {
-        Db::run("DELETE FROM api_client_requests_v2 WHERE request_hash=?",[$requestHash]);
+        // A non-success response may follow a committed write. Preserve the
+        // reservation until explicit reconciliation; never permit a blind replay.
+        Db::run("UPDATE api_client_requests_v2 SET status_code=? WHERE request_hash=? AND status_code=102",[$code,$requestHash]);
       }
-    } catch (Throwable $e) {}
+    } catch(Throwable $e) {
+      error_log('client request completion unavailable type='.get_class($e));
+    }
   }
 
-  public static function reserveClientRequest($body) { self::beginClientRequest($body); }
+  public static function reserveClientRequest($body, ?array $actor=null) { self::beginClientRequest($body,$actor); }
 
   public static function body(bool $reserve = true) {
     $len = (int)($_SERVER['CONTENT_LENGTH'] ?? 0);
@@ -184,6 +253,7 @@ class Http {
     return $data;
   }
   public static function json($data, $code = 200) {
+    $receiptData=$data;
     if (self::$currentToken) $data = self::stampMediaUrls($data);
     $encoded = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
     if ($encoded === false) {
@@ -192,7 +262,7 @@ class Http {
       $data = ['error'=>'خطا در تولید پاسخ سرور؛ لطفاً دوباره تلاش کنید.'];
       $encoded = json_encode($data, JSON_UNESCAPED_UNICODE);
     }
-    self::finishClientRequest($data,$code);
+    self::finishClientRequest($code>=200&&$code<300?$receiptData:$data,$code);
     http_response_code($code);
     header('Content-Type: application/json; charset=utf-8');
     echo $encoded;

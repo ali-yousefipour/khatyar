@@ -50,4 +50,21 @@ ok($stage['ok']&&$stage['cleared_rows']===1&&$stage['deleted_files']===0&&$stage
 ok(is_file($root.'/'.substr($staged,8)),'stage preserves physical file');
 $drain=MediaRetention::run($db,$root,false,20,'queue');
 ok($drain['ok']&&$drain['deleted_files']===1&&$drain['pending_queue']===0,'drain staged work');
-echo "PASS MySQL retention dry-run, atomic queue, shared references, tombstone, age and retry\n";
+// A sparse eligible record must not force a full-table scan, nor be lost
+// when the first bounded primary-key window contains no eligible rows.
+$db->exec("DELETE FROM reports");
+$db->exec("UPDATE media_retention_cursor SET last_id=0 WHERE section_name='reports'");
+for($i=1;$i<=220;$i++)$st->execute([$i,1,null,null]);
+$sparse=mk($root,'reports','1',100);
+$st->execute([221,100,$sparse,null]);
+$first=MediaRetention::run($db,$root,false,1,'reports',true);
+ok($first['ok']&&$first['sections']['reports']['scanned_ids']===100&&$first['sections']['reports']['next_cursor']===100&&$first['cleared_rows']===0,'bounded empty window advances');
+$second=MediaRetention::run($db,$root,false,1,'reports',true);
+ok($second['ok']&&$second['sections']['reports']['next_cursor']===200&&$second['cleared_rows']===0,'second empty window advances');
+$third=MediaRetention::run($db,$root,false,1,'reports',true);
+ok($third['ok']&&$third['sections']['reports']['scanned_ids']===21&&$third['cleared_rows']===1,'sparse eligible row eventually staged');
+$fourth=MediaRetention::run($db,$root,false,1,'reports',true);
+ok($fourth['ok']&&$fourth['sections']['reports']['next_cursor']===0,'end of table resets cursor');
+$drain=MediaRetention::run($db,$root,false,20,'queue');
+ok($drain['ok']&&$drain['deleted_files']===1,'sparse queued file is deleted only after ownership scan');
+echo "PASS MySQL retention dry-run, atomic queue, shared references, tombstone, age, retry and bounded sparse cursor\n";

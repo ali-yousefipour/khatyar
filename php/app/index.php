@@ -636,7 +636,7 @@ foreach ($routes as $r) {
   }
   // Reserve the request only after the matched route's authorization succeeds.
   // Older Http.php versions reserve inside body(), so keep rolling FTP compatibility.
-  if (method_exists('Http','reserveClientRequest')) Http::reserveClientRequest($body);
+  if (method_exists('Http','reserveClientRequest')) Http::reserveClientRequest($body,$user);
   // Audit authenticated mutations across both web and Android. Never store request
   // bodies, query strings, tokens or user-agent strings in the audit trail.
   if ($user && empty($user['sc_only']) && in_array($method, ['POST','PUT','PATCH','DELETE'], true)
