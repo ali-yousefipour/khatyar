@@ -1,6 +1,45 @@
 <?php
 class Db {
   private static $pdo = null;
+  private static $capacityFailure = null;
+  private static $allowConnectionRetry = true;
+
+  // Only connection-capacity failures are eligible for reconnect backoff.
+  // Do not confuse hourly quotas, lock timeouts or lost writes with capacity.
+  public static function isCapacityError(Throwable $e): bool {
+    if (!($e instanceof PDOException)) return false;
+    $code = (int)($e->errorInfo[1] ?? 0);
+    if (in_array($code, [1040, 1203], true)) return true;
+    $message = $e->getMessage();
+    return preg_match('/\[(?:1040|1203)\]|max_user_connections|too many connections/i', $message) === 1
+      && stripos($message, 'max_connections_per_hour') === false;
+  }
+
+  public static function capacityResponse(Throwable $e): bool {
+    if (!self::isCapacityError($e)) return false;
+    if (!headers_sent()) {
+      header('Retry-After: ' . random_int(3, 5));
+      header('Cache-Control: no-store, max-age=0');
+    }
+    return true;
+  }
+
+  // Standalone API entry points do not share the main router's catch block.
+  public static function installApiExceptionHandler(bool $retryConnections = true): void {
+    self::$allowConnectionRetry = $retryConnections;
+    set_exception_handler(static function(Throwable $e): void {
+      $capacity = self::capacityResponse($e);
+      error_log('api_uncaught type='.get_class($e).' capacity='.(int)$capacity
+        .' driver_code='.(int)($e instanceof PDOException ? ($e->errorInfo[1] ?? 0) : 0));
+      if (headers_sent()) return;
+      http_response_code($capacity ? 503 : 500);
+      header('Content-Type: application/json; charset=utf-8');
+      header('Cache-Control: no-store, max-age=0');
+      echo json_encode(['ok'=>false,'error'=>$capacity
+        ? 'سرور موقتاً شلوغ است؛ لطفاً کمی بعد دوباره تلاش کنید.'
+        : 'خطای داخلی سرور'], JSON_UNESCAPED_UNICODE);
+    });
+  }
   // Release idle read connections before polling waits or slow media clients.
   // Never disconnect an active transaction (that would roll it back).
   public static function releaseIdle() {
@@ -8,8 +47,11 @@ class Db {
     self::$pdo = null;
     return true;
   }
-  public static function pdo() {
+  public static function pdo(bool $retry = true) {
     if (self::$pdo) return self::$pdo;
+    // A failed connection must not be retried again by optional queries, audit
+    // logging or fallback code within the same PHP request.
+    if (self::$capacityFailure !== null) throw self::$capacityFailure;
     $c = require __DIR__ . '/../config.php';
     $dsn = "mysql:host={$c['db_host']};dbname={$c['db_name']};charset=utf8mb4";
     // The DSN already negotiates utf8mb4. Keep session settings as separate,
@@ -20,6 +62,8 @@ class Db {
       PDO::ATTR_EMULATE_PREPARES => false,
       // Shared hosting: never keep idle database connections across PHP requests.
       PDO::ATTR_PERSISTENT => false,
+      // MySQL connect timeout, not a timeout or retry of an executed statement.
+      PDO::ATTR_TIMEOUT => max(1, min(10, (int)(getenv('KHATYAR_DB_CONNECT_TIMEOUT') ?: 3))),
     ];
     // MySQL 1203 is a per-account connection limit. A short, randomized,
     // bounded backoff can bridge transient spikes without retrying SQL writes.
@@ -29,11 +73,14 @@ class Db {
         $pdo = new PDO($dsn, $c['db_user'], $c['db_pass'], $options);
         break;
       } catch (PDOException $e) {
-        $driverCode = isset($e->errorInfo[1]) ? (int)$e->errorInfo[1] : 0;
-        $isLimit = $driverCode === 1203 || preg_match('/\\[1203\\]|max_user_connections/i', $e->getMessage());
-        if (!$isLimit || $attempt >= 2) throw $e;
-        error_log('db connection capacity reached; retry attempt=' . ($attempt + 1));
-        usleep(random_int(150000, 300000) * ($attempt + 1));
+        if (!self::isCapacityError($e)) throw $e;
+        if (!$retry || !self::$allowConnectionRetry || $attempt >= 1) {
+          self::$capacityFailure = $e;
+          error_log('db connection capacity reached; connection attempts exhausted');
+          throw $e;
+        }
+        error_log('db connection capacity reached; retry attempt=1');
+        usleep(random_int(100000, 250000));
       }
     }
     // Some shared-host MySQL accounts reject SESSION variable changes even
