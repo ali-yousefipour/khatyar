@@ -81,10 +81,10 @@ $u=($op==='audio'&&$method==='GET'&&isset($_GET['sig']))?radio_audio_signed_user
 // INFORMATION_SCHEMA probes on that hot path: they can exhaust shared-host DB
 // connections under concurrent clients. Channel loading/settings are the only
 // bootstrap points; live requests use the already prepared schema.
-if(in_array($op,['channels','settings'],true)){
-  // Schema changes must never block the read-only channel listing.
-  radio_schema();
-}
+// Tables are installed by the deployment migration; never run CREATE/ALTER
+// and repeated INFORMATION_SCHEMA probes from frequent read-only radio GETs.
+// Keep legacy on-demand bootstrap limited to the infrequent settings mutation.
+if($op==='settings'&&$method==='POST') radio_schema();
 function radio_listen_all_column(): bool {
   try { return ce('radio_user_settings','listen_all'); }
   catch(Throwable $e) { error_log('radio listen_all column check failed: '.$e->getMessage()); return false; }
