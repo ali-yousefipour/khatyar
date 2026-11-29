@@ -13,6 +13,7 @@ final class Db {
 }
 $case=json_decode($argv[1],true,512,JSON_THROW_ON_ERROR);
 $_SERVER['REQUEST_URI']=$case['path'];$_SERVER['REQUEST_METHOD']='POST';$_GET=[];$_FILES=[];
+if($case['path']==='/__test_prune')Http::json(['pruned'=>Http::pruneCompactTelemetryReceipts()]);
 $body=$case['body'];
 $policy=Http::telemetryExpiry($case['path'],$body);
 if($policy['invalid'])Http::error('invalid',422);
