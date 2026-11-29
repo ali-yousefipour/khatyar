@@ -134,18 +134,26 @@ function isTemporaryDeliveryFailure(error){
 // backlog of large report images cannot delay an employee's clock-in/out.
 // Presence proof follows attendance receipts, other writes remain FIFO.
 function orderedReplayItems(queue){
-  const priority=item=>{
-    const path=String(item?.path||'');
-    // Check-in receipts must be acknowledged before any dependent checkout,
-    // even after a legacy queue was reordered or migrated.
-    if(path==='/my/checkin')return 0;
-    if(path==='/my/checkout')return 1;
-    if(path==='/my/presence-check')return 2;
-    return 3;
-  };
-  return queue.map((item,index)=>({item,index}))
-    .sort((a,b)=>priority(a.item)-priority(b.item)||a.index-b.index)
-    .map(entry=>entry.item);
+  // Attendance must precede large report uploads, but successive sessions
+  // still require chronological FIFO. In particular, an earlier checkout
+  // must be delivered before a later check-in. Reorder ONLY an explicitly
+  // linked check-in that follows its dependent checkout in an old queue.
+  const attendance=queue.filter(item=>item?.path==='/my/checkin'||item?.path==='/my/checkout');
+  for(let i=0;i<attendance.length;i++){
+    const exit=attendance[i];
+    if(exit.path!=='/my/checkout'||!exit.body?.checkin_client_uuid)continue;
+    const dependency=attendance.findIndex((item,n)=>n>i&&item.path==='/my/checkin'&&
+      String(item.client_uuid)===String(exit.body.checkin_client_uuid)&&
+      String(item.owner_user_id)===String(exit.owner_user_id));
+    if(dependency>i){
+      const [entry]=attendance.splice(dependency,1);
+      attendance.splice(i,0,entry);
+      i++;
+    }
+  }
+  return [...attendance,
+    ...queue.filter(item=>item?.path==='/my/presence-check'),
+    ...queue.filter(item=>item?.path!=='/my/checkin'&&item?.path!=='/my/checkout'&&item?.path!=='/my/presence-check')];
 }
 export async function flush(send,{force=false,paths=null}={}){if(flushPromise)return flushPromise;flushPromise=(async()=>{let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isInternetReachable:true}}if(!force&&net.isConnected===false)return 0;const queue=await pending();if(!queue.length)return 0;let synced=0;const selected=Array.isArray(paths)?new Set(paths.map(String)):null;for(const item of orderedReplayItems(queue)){if(selected&&!selected.has(String(item.path||'')))continue;
       const owner=await readVerifiedUser().catch(()=>null);
