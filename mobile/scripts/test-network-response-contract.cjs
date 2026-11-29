@@ -9,7 +9,7 @@ assert.ok(start>=0&&end>start);
 const upStart=src.indexOf('export async function uploadFile(');
 const upEnd=src.indexOf('// Presence uploads have',upStart);
 assert.ok(upStart>=0&&upEnd>upStart);
-let state={mode:'success',sent:0,aborted:false};
+let state={mode:'success',sent:0,aborted:false,held:[]};
 const ctx=vm.createContext({AbortController,Promise,Date,Math,JSON,Object,Error,setTimeout,clearTimeout,
   userCacheEpoch:1,accessToken:'test-token',apiBase:()=> 'https://example.invalid/api',
   Network:{getNetworkStateAsync:async()=>({isConnected:true,isInternetReachable:true})},
@@ -19,6 +19,7 @@ const ctx=vm.createContext({AbortController,Promise,Date,Math,JSON,Object,Error,
   fetch:async(url,opts)=>{
     state.sent++;
     opts.signal.addEventListener('abort',()=>{state.aborted=true});
+    if(state.mode==='held')return new Promise(resolve=>state.held.push({url,resolve}));
     if(state.mode==='headers')return new Promise(()=>{});
     return {ok:!['forbidden','busy','rate'].includes(state.mode),status:state.mode==='forbidden'?403:state.mode==='busy'?503:state.mode==='rate'?429:200,
       headers:{get:name=>name==='retry-after'&&state.mode==='rate'?'8':name==='content-type'?(state.mode==='html'?'text/html':'application/json'):null},
@@ -40,6 +41,22 @@ vm.runInContext(src.slice(start,end)+src.slice(upStart,upEnd).replace('export as
     assert.equal(state.sent,before+1,'never duplicate multipart write on error');
   }
   assert.equal(ctx.api.retryAfterMilliseconds({headers:{get:()=> 'Sun, 29 Nov 2026 12:00:10 GMT'}},Date.parse('Sun, 29 Nov 2026 12:00:00 GMT')),10000);
+  // Three ordinary requests may run together; the fourth slot is reserved for critical operations.
+  state.mode='held';state.held=[];const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
+  const normal=Array.from({length:5},(_,i)=>ctx.api.fetchTimeout('https://example.invalid/api/report/'+i,{},1000));
+  await tick();assert.equal(state.held.length,3);
+  const urgent=ctx.api.fetchTimeout('https://example.invalid/api/my/checkin',{},1000);
+  await tick();assert.equal(state.held.length,4);assert.match(state.held[3].url,/checkin$/);
+  const reply={ok:true,status:200,text:async()=>'{"ok":true}'};
+  state.held[0].resolve(reply);await tick();assert.equal(state.held.length,5);
+  state.held[1].resolve(reply);await tick();assert.equal(state.held.length,6);
+  state.held.forEach(x=>x.resolve(reply));await Promise.all([...normal,urgent]);
+  // A request queued behind occupied slots must never transmit after its account changes.
+  state.held=[];const first=Array.from({length:3},(_,i)=>ctx.api.fetchTimeout('https://example.invalid/api/old/'+i,{},1000));
+  const stale=ctx.api.fetchTimeout('https://example.invalid/api/stale',{},1000);const rejected=assert.rejects(stale);
+  await tick();ctx.userCacheEpoch++;state.held[0].resolve(reply);await rejected;
+  assert.equal(state.held.length,3);state.held.forEach(x=>x.resolve(reply));await Promise.all(first);
+  state.mode='success';
   const prior=state.sent;
   ctx.prepareJpegUpload=async(uri)=>{ctx.userCacheEpoch++;return {uri,name:'test.jpg',mime:'image/jpeg'};};
   await assert.rejects(ctx.api.uploadFile('/upload',{},'file','file:///test.jpg'),/نشست تغییر کرده است/);

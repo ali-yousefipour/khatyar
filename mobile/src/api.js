@@ -51,8 +51,39 @@ export async function setTokens(access,refresh,expectedEpoch=userCacheEpoch){
 export async function loadTokens(){accessToken=await SecureStore.getItemAsync('access');return accessToken}
 export async function clearTokens(){revocationReported=false;accessToken=null;const clearingCache=clearUserScopedApiCache();const task=tokenWrites.catch(()=>{}).then(async()=>{await SecureStore.deleteItemAsync('access');await SecureStore.deleteItemAsync('refresh');});tokenWrites=task;await Promise.all([task,clearingCache]);}
 async function fetchTimeout(url,opts={},ms=25000){
-  const ctrl=new AbortController();
-  let id;
+  const ctrl=new AbortController(),epoch=userCacheEpoch;
+  const gate=fetchTimeout._gate||(fetchTimeout._gate={active:0,normal:0,queue:[]});
+  const urgent=/\/(?:session\/[^/?]+|auth\/[^/?]+|my\/(?:checkin|checkout|presence-check))(?:[/?]|$)/.test(String(url));
+  let id,release=null;
+  // Keep one of four central HTTP slots available for attendance or auth.
+  // Native radio transport is separate; this is not a server-wide limit.
+  const pump=()=>{
+    for(let i=0;i<gate.queue.length;){
+      const q=gate.queue[i];
+      if(q.signal.aborted||q.epoch!==userCacheEpoch){
+        gate.queue.splice(i,1);q.signal.removeEventListener('abort',q.cancel);
+        q.reject(new Error('نشست تغییر کرده است'));continue;
+      }
+      i++;
+    }
+    while(gate.active<4){
+      let index=gate.queue.findIndex(q=>q.urgent);
+      if(index<0&&gate.normal<3)index=gate.queue.findIndex(q=>!q.urgent);
+      if(index<0)break;
+      const q=gate.queue.splice(index,1)[0];
+      q.signal.removeEventListener('abort',q.cancel);
+      gate.active++;if(!q.urgent)gate.normal++;
+      let done=false;
+      q.resolve(()=>{if(done)return;done=true;gate.active--;if(!q.urgent)gate.normal--;pump();});
+    }
+  };
+  const admit=()=>new Promise((resolve,reject)=>{
+    if(gate.queue.length>=32){reject(new Error('اتصال به سرور ممکن نشد؛ صف ارتباط پر است.'));return;}
+    const q={urgent,epoch,signal:ctrl.signal,resolve,reject,cancel:null};
+    q.cancel=()=>{const i=gate.queue.indexOf(q);if(i>=0)gate.queue.splice(i,1);reject(new Error('زمان انتظار به پایان رسید'));};
+    ctrl.signal.addEventListener('abort',q.cancel,{once:true});
+    gate.queue.push(q);pump();
+  });
   // The deadline covers both HTTP headers and the entire JSON response body.
   // A proxy may send headers immediately and stall before its body arrives.
   const deadline=new Promise((_,reject)=>{
@@ -60,6 +91,8 @@ async function fetchTimeout(url,opts={},ms=25000){
   });
   try{
     return await Promise.race([(async()=>{
+      release=await admit();
+      if(ctrl.signal.aborted||epoch!==userCacheEpoch){release();throw new Error('نشست تغییر کرده است');}
       const response=await fetch(url,{...opts,signal:ctrl.signal});
       const body=await response.text();
       return {ok:response.ok,status:response.status,headers:response.headers,
@@ -68,7 +101,7 @@ async function fetchTimeout(url,opts={},ms=25000){
   }catch(e){
     if(ctrl.signal.aborted||e?.name==='AbortError')throw new Error('ارتباط با سرور برقرار نشد (زمان انتظار به پایان رسید).');
     throw new Error('اتصال به سرور ممکن نشد.');
-  }finally{clearTimeout(id);}
+  }finally{clearTimeout(id);if(release)release();}
 }
 
 function retryAfterMilliseconds(response,now=Date.now()){
@@ -384,7 +417,7 @@ async function sendImagePayloadMultipart(path,method,body,headers,timeoutMs,ensu
 }
 function isTransientPresenceDeliveryFailure(path,method,queueable,forceNetwork,status,responseReceived,error){
   if(path!=='/my/presence-check'||String(method).toUpperCase()!=='POST'||!queueable||forceNetwork)return false;
-  if(status===408||status===429||status>=500&&status<=599)return true;
+  if(status===408||status===429||status===409&&Number(error?.retryAfterMs||0)>0||status>=500&&status<=599)return true;
   // No HTTP response: request may have reached the server; the same stable
   // client_uuid is retried from disk rather than issuing an immediate second POST.
   return !responseReceived && !Number(error?.status);
@@ -408,7 +441,7 @@ async function requestImpl(path,{method='GET',body,auth=true,retry=true,noStore=
     // Attendance writes have server-side client_uuid receipts. Preserve ambiguous 408/429/5xx outcomes
     // in the durable queue with the SAME uuid, including when the server replied with an error.
     // Do not queue validation (4xx) or authorization (401/403) failures.
-    if(queueable&&queueIfOffline&&(path==='/my/checkin'||path==='/my/checkout')&&(!responseReceived||responseStatus===408||responseStatus===429||responseStatus>=500&&responseStatus<=599)){
+    if(queueable&&queueIfOffline&&(path==='/my/checkin'||path==='/my/checkout')&&(!responseReceived||responseStatus===408||responseStatus===429||responseStatus===409&&Number(e?.retryAfterMs||0)>0||responseStatus>=500&&responseStatus<=599)){
       try{return await queueWrite(path,sendBody,upper,e)}catch(_){}
     }if(upper==='GET'&&!noStore&&!forceNetwork&&responseStatus!==401&&responseStatus!==403&&readEpoch===userCacheEpoch&&(!isAttendanceRead(path)||readAttendanceEpoch===attendanceMutationEpoch.current)){try{const c=await AsyncStorage.getItem(cacheKey);if(readEpoch!==userCacheEpoch||isAttendanceRead(path)&&readAttendanceEpoch!==attendanceMutationEpoch.current)throw new Error('stale auth session cache');if(c){const j=JSON.parse(c);if(j&&Number.isFinite(Number(j.t))&&Date.now()-Number(j.t)<=CACHE_MAX_AGE_MS&&Date.now()>=Number(j.t))return j.data;}}catch(_){} }throw e}}
 // Avoid sending duplicate concurrent presence GETs from dashboard, check-in
