@@ -18,7 +18,7 @@ export function runWorkWatchdog({source='foreground_watchdog'}={}){
     const key='work_watchdog_v2:'+owner.id;
     const now=Date.now();
     const last=Number(await AsyncStorage.getItem(key)||0);
-    if(!attendanceChanged&&last&&now-last<WORK_WATCHDOG_INTERVAL_MS)return previous?.owner===owner.id?previous.result:{checked:false,reason:'interval'};
+    if(!attendanceChanged&&last&&now>=last&&now-last<WORK_WATCHDOG_INTERVAL_MS&&previous?.owner===owner.id)return previous.result;
     attendanceChanged=false;
     let timer=null;
     try{timer=await request('/my/work-timer',{noStore:true,timeoutMs:7000});}catch{}

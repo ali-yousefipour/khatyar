@@ -159,7 +159,7 @@ function orderedReplayItems(queue){
 export async function flush(send,{force=false,paths=null}={}){if(flushPromise)return flushPromise;if(!force&&Date.now()-lastAutomaticFlushAt<20000)return 0;if(!force)lastAutomaticFlushAt=Date.now();flushPromise=(async()=>{let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isInternetReachable:true}}if(!force&&net.isConnected===false)return 0;const queue=await pending();if(!queue.length)return 0;let synced=0,attempted=0;const selected=Array.isArray(paths)?new Set(paths.map(String)):null;for(const item of orderedReplayItems(queue)){if(selected&&!selected.has(String(item.path||'')))continue;
       const owner=await readVerifiedUser().catch(()=>null);
       if(!owner?.id || !item.owner_user_id || String(item.owner_user_id)!==String(owner.id))continue;
-      if(retryLocks.has(String(item.client_uuid)))continue;
+      if(retryLocks.has(String(item.client_uuid))){if(item.path==='/my/checkin'||item.path==='/my/checkout')break;continue;}
       // A checkout tied to an offline check-in must never outrun that
       // check-in's durable server acknowledgement. Failed/paused check-ins
       // remain in the queue; keep the dependent exit untouched until the
@@ -171,10 +171,11 @@ export async function flush(send,{force=false,paths=null}={}){if(flushPromise)re
           String(other.client_uuid)===String(item.body.checkin_client_uuid)))
           continue;
       }
-      const attempts=Number(item.attempts||0),last=Number(item.last_attempt_at||0);if(!force&&last&&Date.now()-last<Math.min(15*60*1000,Math.max(30*1000,attempts*30*1000)))continue;if(attempted>=10)break;attempted++;try{
+      const attempts=Number(item.attempts||0),last=Number(item.last_attempt_at||0);if(!force&&last&&Date.now()-last<Math.min(15*60*1000,Math.max(30*1000,attempts*30*1000))){if(item.path==='/my/checkin'||item.path==='/my/checkout')break;continue;}if(attempted>=10)break;attempted++;try{
         await updateItem(item,{delivery_status:'sending'});
         const res=await send(item);
         if(res?.queued){await updateItem(item,{delivery_status:'pending'});continue;}
+        if(res?.ok===false)throw Object.assign(new Error(res.error||res.message||'سرور عملیات را تأیید نکرد'),{status:422});
         await removeSynced([item.client_uuid]);synced++;
       }catch(e){
         await updateItem(item,{delivery_status:deliveryStatus(e),attempts:attempts+1,last_attempt_at:Date.now(),last_error:String(e?.message||e).slice(0,500)});
@@ -211,6 +212,7 @@ export async function retryOne(clientUuid,send){
       await updateItem(item,{delivery_status:'sending'});
       const res=await send(item);
       if(res?.queued)throw new Error('هنوز ارتباط با سرور برقرار نیست.');
+      if(res?.ok===false)throw Object.assign(new Error(res.error||res.message||'سرور عملیات را تأیید نکرد'),{status:422});
       await removeSynced([item.client_uuid]);return res;
     }catch(e){
       await updateItem(item,{delivery_status:deliveryStatus(e),attempts:Number(item.attempts||0)+1,last_attempt_at:Date.now(),last_error:String(e?.message||e).slice(0,500)});

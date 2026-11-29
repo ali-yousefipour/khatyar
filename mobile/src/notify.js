@@ -62,11 +62,11 @@ async function tick() {
   if(Date.now()-lastInboxCheckAt<120000){tickRunning=false;return;}lastInboxCheckAt=Date.now();
   try {
     const inbox=await request('/my/inbox-sync',{noStore:true});
+    if(String((await readVerifiedUser())?.id)!==String(owner.id))return;
     applyUnreadCounts(inbox.unread_counts);
     const d=inbox.notifications;
     const items = (d && d.items) || [];
-    const owner=await readVerifiedUser().catch(()=>null);
-    const preferences=await readExpiryPreferences(owner?.id);
+    const preferences=await readExpiryPreferences(owner.id);
     const fresh = [];
     for (const n of items) {
       const key = n.id ? ('id:' + n.id) : ('al:' + (n.title || '') + '|' + (n.body || ''));
@@ -85,7 +85,7 @@ async function tick() {
     if (!primedMsg) primedMsg = true;
     else for (const m of freshMsgs.slice(0, 5))
       await notify('پیام جدید', m.title ? `${m.title}` : 'شما یک پیام جدید دارید', { type: 'message', message_id: m.id });
-  } catch (e) {}
+  } catch (e) {} finally {tickRunning=false;}
 
   try {
     if(Date.now()-lastCommandCheckAt<30*60*1000)return;
