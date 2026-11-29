@@ -10,7 +10,7 @@ final class DatabaseLogRetention {
         'activity_logs' => ['created_at',30,"event='api_action' AND CASE WHEN JSON_VALID(meta) THEN JSON_UNQUOTE(JSON_EXTRACT(meta,'$.route')) END IN ('/api/activity/telemetry','/api/activity/device-health','/api/locations')"],
         // Only generated, time-bearing routine identities can be expired.
         // Older/unknown UUID formats and business operations remain protected.
-        'api_client_requests_v2' => ['created_at',30,"BINARY method=BINARY 'POST' AND BINARY path IN ('/api/locations','/api/activity/telemetry','/api/activity/device-health','/api/activity/vpn-status') AND client_uuid REGEXP '^q_[0-9a-z]{7,11}_[0-9a-z]{1,16}
+        'api_client_requests_v2' => ['created_at',31,"BINARY method=BINARY 'POST' AND BINARY path IN ('/api/locations','/api/activity/telemetry','/api/activity/device-health','/api/activity/vpn-status') AND client_uuid REGEXP '^q_[0-9a-z]{7,11}_[0-9a-z]{1,16}
     ];
     private static function rows(PDO $db,string $sql,array $args=[]): array {
         $s=$db->prepare($sql); $s->execute($args); return $s->fetchAll(PDO::FETCH_ASSOC);
@@ -101,7 +101,7 @@ final class DatabaseLogRetention {
         }finally{self::scalar($db,'SELECT RELEASE_LOCK(?)',[$lock]);}
     }
 }
- AND CAST(CONV(SUBSTRING_INDEX(SUBSTRING(client_uuid,3),'_',1),36,10) AS UNSIGNED) BETWEEN 1 AND UNIX_TIMESTAMP(DATE_SUB(NOW(),INTERVAL 30 DAY))*1000-1 AND (completed_at IS NULL OR completed_at < DATE_SUB(NOW(),INTERVAL 30 DAY))"],
+ AND CAST(CONV(SUBSTRING_INDEX(SUBSTRING(client_uuid,3),'_',1),36,10) AS UNSIGNED) BETWEEN 1 AND UNIX_TIMESTAMP(DATE_SUB(NOW(),INTERVAL 31 DAY))*1000-1 AND status_code BETWEEN 200 AND 299 AND completed_at < DATE_SUB(NOW(),INTERVAL 31 DAY)"],
     ];
     private static function rows(PDO $db,string $sql,array $args=[]): array {
         $s=$db->prepare($sql); $s->execute($args); return $s->fetchAll(PDO::FETCH_ASSOC);
