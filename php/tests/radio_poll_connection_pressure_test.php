@@ -1,0 +1,22 @@
+<?php
+declare(strict_types=1);
+$android = file_get_contents(__DIR__ . '/../app/radio-api-v2.php');
+$admin = file_get_contents(__DIR__ . '/../app/radio-admin-api.php');
+if ($android === false || $admin === false) throw new RuntimeException('Radio API sources missing');
+$assert = static function (bool $ok, string $message): void {
+    if (!$ok) throw new RuntimeException($message);
+};
+$assert(str_contains($android, "if(\$op==='settings'&&\$method==='POST') radio_schema();"), 'Android channel GET unexpectedly bootstraps schema');
+$assert(!str_contains($android, "if(in_array(\$op,['channels','settings'],true))"), 'Android GET still runs schema DDL');
+$assert(str_contains($admin, "\$op=\$_GET['op']??\$_POST['op']??'bootstrap';"), 'Admin operation dispatch missing');
+$assert(str_contains($admin, "\$me=auth();\n// Schema creation"), 'Admin schema setup must follow authentication');
+$assert(!str_contains($admin, "setup();\$op="), 'Admin live polling performs unconditional DDL');
+$assert(str_contains($admin, "if((\$op==='bootstrap'&&\$method==='GET')||"), 'Admin bootstrap is not scoped to configuration');
+$start = strpos($admin, "if(\$op==='monitor'&&\$method==='GET')");
+$end = strpos($admin, "if(\$op==='archive'&&\$method==='GET')", $start === false ? 0 : $start);
+$assert($start !== false && $end !== false, 'Admin monitoring route unavailable');
+$monitor = substr($admin, $start, $end - $start);
+$assert(!str_contains($monitor, 'INSERT INTO radio_logs'), 'Read-only monitor still writes audit rows on every poll');
+$assert(str_contains($monitor, 'Db::all('), 'Admin monitor stopped reading messages');
+$assert(str_contains($android, 'Db::releaseIdle();'), 'Android radio long poll must release idle DB connections');
+echo "PASS radio GETs do not execute DDL or per-poll audit writes; guarded live polling preserved\n";
