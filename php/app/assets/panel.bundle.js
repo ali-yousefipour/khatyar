@@ -172,17 +172,24 @@ async function _renewBrowserSession() {
     _browserRenewalInFlight = (async () => {
         const legacyRefresh = localStorage.getItem('refresh_token') || '';
         const rawFetch = window.__KHATYAR_NATIVE_FETCH__ || fetch;
-        const rr = await rawFetch(API_BASE + '/session/renew', {
-            method: 'POST', credentials: 'same-origin', cache: 'no-store',
-            headers: { 'content-type': 'application/json', 'accept': 'application/json', 'cache-control': 'no-store', 'X-Khatyar-Cookie-Session': '1' },
-            body: JSON.stringify(legacyRefresh ? { refresh: legacyRefresh } : {}),
-        });
-        const d = await _readJsonResponse(rr);
-        if (!rr.ok || !d.access)
-            throw Object.assign(new Error(d.error || 'تمدید نشست ناموفق بود'), { status: rr.status });
-        localStorage.token = d.access;
-        localStorage.removeItem('refresh_token');
-        return d;
+        const controller = new AbortController();
+        const renewalTimer = setTimeout(() => controller.abort(), 8000);
+        try {
+            const rr = await rawFetch(API_BASE + '/session/renew', { signal: controller.signal,
+                method: 'POST', credentials: 'same-origin', cache: 'no-store',
+                headers: { 'content-type': 'application/json', 'accept': 'application/json', 'cache-control': 'no-store', 'X-Khatyar-Cookie-Session': '1' },
+                body: JSON.stringify(legacyRefresh ? { refresh: legacyRefresh } : {}),
+            });
+            const d = await _readJsonResponse(rr);
+            if (!rr.ok || !d.access)
+                throw Object.assign(new Error(d.error || 'تمدید نشست ناموفق بود'), { status: rr.status });
+            localStorage.token = d.access;
+            localStorage.removeItem('refresh_token');
+            return d;
+        }
+        finally {
+            clearTimeout(renewalTimer);
+        }
     })();
     try {
         return await _browserRenewalInFlight;
@@ -202,6 +209,7 @@ async function _clearWebSession() {
     _invalidateCache();
 }
 async function _fetchWithAuth(url, options) {
+    var _a, _b;
     const rawFetch = window.__KHATYAR_NATIVE_FETCH__ || fetch;
     const initialToken = localStorage.token || '';
     const init = { ...options, credentials: 'same-origin', headers: { ...(options && options.headers || {}), ...tok() } };
@@ -209,8 +217,12 @@ async function _fetchWithAuth(url, options) {
     if (r.status !== 401 || String(url).includes('/session/'))
         return r;
     try {
+        if ((_a = options === null || options === void 0 ? void 0 : options.signal) === null || _a === void 0 ? void 0 : _a.aborted)
+            return r;
         if ((localStorage.token || '') === initialToken)
             await _renewBrowserSession();
+        if ((_b = options === null || options === void 0 ? void 0 : options.signal) === null || _b === void 0 ? void 0 : _b.aborted)
+            return r;
         return await rawFetch(url, { ...options, credentials: 'same-origin', headers: { ...(options && options.headers || {}), ...tok() } });
     }
     catch (_) {
@@ -222,15 +234,16 @@ let _readEpoch = 0;
 async function GET(p, opts) {
     const ttl = opts && Object.prototype.hasOwnProperty.call(opts, 'ttl') ? opts.ttl : _cacheTtlFor(p);
     const key = p, token = localStorage.token || '', epoch = _readEpoch;
-    const shared = !!ttl && !(opts && opts.timeoutMs);
+    const shared = !(opts && opts.timeoutMs);
     if (ttl && _cache[key] && _cache[key].token === token && Date.now() - _cache[key].t < ttl)
         return _cache[key].v;
     const flightKey = epoch + '|' + token + '|' + key;
     if (shared && _pendingReads.has(flightKey))
         return _pendingReads.get(flightKey);
     const load = async () => {
-        const controller = opts && opts.timeoutMs ? new AbortController() : null;
-        const timer = controller ? setTimeout(() => controller.abort(), opts.timeoutMs) : null;
+        const timeoutMs = (opts === null || opts === void 0 ? void 0 : opts.timeoutMs) || (/(?:report|export|download|backup)/i.test(p) ? 120000 : 20000);
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
         try {
             const r = await _fetchWithAuth(API_BASE + p, { cache: 'no-store', ...(controller ? { signal: controller.signal } : {}) });
             const v = await _readJsonResponse(r);
@@ -348,14 +361,19 @@ async function openMediaUrl(url) {
 // بررسی اتصال به سرور (بدون حالت دمو؛ در صورت قطع اتصال خطا نمایش داده می‌شود)
 async function checkConnection() {
     for (const url of [API_BASE + '/health', '/health']) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 8000);
         try {
-            const r = await fetch(url, { cache: 'no-store' });
+            const r = await fetch(url, { cache: 'no-store', signal: controller.signal });
             if (r.ok) {
                 window.__health = await r.json().catch(() => ({}));
                 return true;
             }
         }
         catch (e) { }
+        finally {
+            clearTimeout(timer);
+        }
     }
     return false;
 }
@@ -10530,11 +10548,26 @@ function Messages() {
     const [att, setAtt] = useState(null);
     const [alsoSms, setAlsoSms] = useState(false);
     const [alsoBale, setAlsoBale] = useState(false);
-    const reload = () => db.messages().then(setList).catch(() => { });
-    useEffect(() => { reload(); db.users().then(setUsers).catch(() => { }); db.zones().then(setZones).catch(() => { }); }, []);
+    const [dataError, setDataError] = useState('');
+    const [dataBusy, setDataBusy] = useState(false);
+    const [dataRetry, setDataRetry] = useState(0);
+    const reload = () => setDataRetry(n => n + 1);
+    useEffect(() => { const source = tab === 'sent' ? 'messages' : target === 'selected' ? 'users' : target === 'zone' ? 'zones' : null; setDataError(''); setDataBusy(!!source); if (!source)
+        return; let live = true; const job = source === 'messages' ? db.messages() : source === 'users' ? GET('/admin/messages/recipient-options', { ttl: 60000 }) : db.zones(); job.then(rows => { if (!live)
+        return; if (!Array.isArray(rows))
+        throw new Error('پاسخ فهرست معتبر نیست'); if (source === 'messages')
+        setList(rows);
+    else if (source === 'users')
+        setUsers(rows);
+    else
+        setZones(rows); }).catch(e => { if (live)
+        setDataError(e.message || 'دریافت اطلاعات ناموفق بود'); }).finally(() => { if (live)
+        setDataBusy(false); }); return () => { live = false; }; }, [tab, target, dataRetry]);
     const send = async () => {
-        if (!body)
+        if (!body.trim())
             return alert("متن پیام را وارد کنید.");
+        if (target === 'zone' && !zoneId || target === 'selected' && !sel.length)
+            return alert('گیرندگان را انتخاب کنید.');
         setSending(true);
         try {
             const r = await db.sendMessage({ title, body, target_type: target, zone_id: zoneId ? +zoneId : null, user_ids: sel, attachment_name: att === null || att === void 0 ? void 0 : att.name, attachment_data: att === null || att === void 0 ? void 0 : att.data, also_sms: alsoSms, also_bale: alsoBale, also_messengers: alsoBale });
@@ -10553,7 +10586,13 @@ function Messages() {
         }
         setSending(false);
     };
-    const showReceipts = async (m) => { setReceipts({ m, rows: null }); const rows = await db.receipts(m.id); setReceipts({ m, rows }); };
+    const showReceipts = async (m) => { setReceipts({ m, rows: null }); try {
+        const rows = await db.receipts(m.id);
+        setReceipts(current => { var _a; return ((_a = current === null || current === void 0 ? void 0 : current.m) === null || _a === void 0 ? void 0 : _a.id) === m.id ? { m, rows } : current; });
+    }
+    catch (e) {
+        setReceipts(current => { var _a; return ((_a = current === null || current === void 0 ? void 0 : current.m) === null || _a === void 0 ? void 0 : _a.id) === m.id ? { m, rows: null, error: e.message || 'دریافت رسید ناموفق بود' } : current; });
+    } };
     const toggleU = id => setSel(s => s.includes(id) ? s.filter(x => x !== id) : [...s, id]);
     return (React.createElement("div", { className: "panel admin-workspace-page admin-form-page" },
         React.createElement("h3", null,
@@ -10561,6 +10600,11 @@ function Messages() {
             React.createElement("span", { className: "row", style: { gap: 8 } },
                 React.createElement("button", { className: "btn " + (tab === "compose" ? "p" : "g"), onClick: () => setTab("compose") }, "\u0627\u0631\u0633\u0627\u0644 \u067E\u06CC\u0627\u0645"),
                 React.createElement("button", { className: "btn " + (tab === "sent" ? "p" : "g"), onClick: () => setTab("sent") }, "\u067E\u06CC\u0627\u0645\u200C\u0647\u0627\u06CC \u0627\u0631\u0633\u0627\u0644\u06CC"))),
+        dataBusy && React.createElement("p", { role: "status", className: "muted" }, "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0641\u0647\u0631\u0633\u062A \u0645\u0648\u0631\u062F\u0646\u06CC\u0627\u0632\u2026"),
+        dataError && React.createElement("p", { role: "alert" },
+            dataError,
+            " ",
+            React.createElement("button", { className: "btn g", onClick: reload }, "\u062A\u0644\u0627\u0634 \u0645\u062C\u062F\u062F")),
         tab === "compose" ? React.createElement("div", null,
             React.createElement("label", { className: "label" }, "\u06AF\u06CC\u0631\u0646\u062F\u06AF\u0627\u0646"),
             React.createElement("div", { className: "row", style: { gap: 8 } }, [["all", "همهٔ نیروها"], ["zone", "یک منطقه"], ["selected", "انتخاب نیروها"]].map(([v, t]) => React.createElement("span", { key: v, className: "chip" + (target === v ? " on" : ""), style: { cursor: "pointer" }, onClick: () => setTarget(v) }, t))),
@@ -10597,7 +10641,7 @@ function Messages() {
             React.createElement("label", { className: "row", style: { gap: 8, marginTop: 8 } },
                 React.createElement("input", { type: "checkbox", checked: alsoBale, onChange: e => setAlsoBale(e.target.checked) }),
                 "\u0647\u0645\u06CC\u0646 \u0645\u062A\u0646 \u0627\u0632 \u0637\u0631\u06CC\u0642 \u0631\u0628\u0627\u062A\u200C\u0647\u0627\u06CC \u0628\u0644\u0647\u060C \u062A\u0644\u06AF\u0631\u0627\u0645 \u0648 \u0627\u06CC\u062A\u0627 \u0628\u0631\u0627\u06CC \u06A9\u0627\u0631\u0628\u0631\u0627\u0646 \u0645\u062A\u0635\u0644 \u0627\u0631\u0633\u0627\u0644 \u0634\u0648\u062F"),
-            React.createElement("button", { className: "btn p", style: { marginTop: 14 }, onClick: send, disabled: sending }, sending ? "در حال ارسال…" : "ارسال پیام")) : React.createElement("div", null,
+            React.createElement("button", { className: "btn p", style: { marginTop: 14 }, onClick: send, disabled: sending || (target !== 'all' && (dataBusy || !!dataError)) }, sending ? "در حال ارسال…" : "ارسال پیام")) : React.createElement("div", null,
             React.createElement("table", null,
                 React.createElement("thead", null,
                     React.createElement("tr", null,
@@ -10617,7 +10661,10 @@ function Messages() {
                             fa(m.total))),
                     React.createElement("td", null,
                         React.createElement("button", { className: "btn g", onClick: () => showReceipts(m) }, "\u0686\u0647 \u06A9\u0633\u0627\u0646\u06CC \u062E\u0648\u0627\u0646\u062F\u0646\u062F"))))))),
-        receipts && React.createElement(Modal, { title: "رسید خواندن — " + (receipts.m.title || "پیام"), onClose: () => setReceipts(null) }, !receipts.rows ? React.createElement("p", { className: "muted" }, "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0627\u0631\u06AF\u0630\u0627\u0631\u06CC\u2026") : React.createElement(React.Fragment, null,
+        receipts && React.createElement(Modal, { title: "رسید خواندن — " + (receipts.m.title || "پیام"), onClose: () => setReceipts(null) }, receipts.error ? React.createElement("p", { role: "alert" },
+            receipts.error,
+            " ",
+            React.createElement("button", { className: "btn g", onClick: () => showReceipts(receipts.m) }, "\u062A\u0644\u0627\u0634 \u0645\u062C\u062F\u062F")) : !receipts.rows ? React.createElement("p", { className: "muted" }, "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0627\u0631\u06AF\u0630\u0627\u0631\u06CC\u2026") : React.createElement(React.Fragment, null,
             React.createElement("div", { className: "row", style: { justifyContent: "flex-start", marginBottom: 8 } },
                 React.createElement("button", { className: "btn g", onClick: () => {
                         const rows = [["نام", "سمت", "وضعیت", "زمان خواندن (شمسی)"]];
@@ -24732,7 +24779,7 @@ function App() {
             React.createElement("div", { id: "panel-content", className: "page-content", "data-page": vk, tabIndex: -1 },
                 React.createElement(View, { canNavigate: can })))));
 }
-const PANEL_BUILD_VERSION = "2.0.1";
+const PANEL_BUILD_VERSION = "2.0.23";
 /* خطیار: تضمین می‌کند بعد از هر بار انتشار نسخهٔ جدید، کاربر با اولین بار باز کردن/ورود به پنل،
    نسخهٔ تازهٔ فایل‌ها (نه نسخهٔ کش‌شدهٔ قدیمی مرورگر) را ببیند — بدون این‌که مجبور شود دوباره وارد شود،
    چون این بررسی همیشه پیش از نمایش صفحهٔ ورود انجام می‌شود. */
@@ -24777,7 +24824,7 @@ async function khForceFreshReloadAfterLogin() {
         return;
     }
     await khEnsureFreshBuild();
-    console.log("PANEL BUILD: 2.0.8 (shared-global-radio-shift-toggle)");
+    console.log("PANEL BUILD:", PANEL_BUILD_VERSION);
     ReactDOM.createRoot(root).render(React.createElement(App, null));
     requestAnimationFrame(() => requestAnimationFrame(() => { const loader = document.getElementById("kh-initial-loader"); if (loader)
         loader.classList.add("kh-loader-hide"); }));
