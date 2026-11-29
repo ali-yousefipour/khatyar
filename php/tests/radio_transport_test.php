@@ -32,14 +32,15 @@ $dispatchStart=strpos($source,str_contains($source,'$u=au();$op=')?'$u=au();$op=
 $dispatchEnd=strpos($source,'// A phone polls',$dispatchStart);
 $dispatch=substr($source,$dispatchStart,$dispatchEnd-$dispatchStart);
 function dispatch($query,$token=null){global $dispatch,$CONFIG;$_GET=$query;$_POST=[];$_SERVER['REQUEST_METHOD']='GET';Http::$token=$token;eval($dispatch);return $u;}
-$access=Jwt::sign(['sub'=>7,'dt'=>'web','device_id'=>'device-original','t'=>'a'],$CONFIG['jwt_secret'],60);
+$idle=Jwt::webIdleStart(7,'device-original',$CONFIG['jwt_secret']);
+$access=Jwt::sign(['sub'=>7,'dt'=>'web','device_id'=>'device-original','web_idle'=>$idle,'t'=>'a'],$CONFIG['jwt_secret'],60);
 $androidAccess=Jwt::sign(['sub'=>7,'dt'=>'android','device_id'=>'device-original','t'=>'a'],$CONFIG['jwt_secret'],60);
 // Mixed workload represents 200 app and 20 browser authentication calls, not a DB load benchmark.
 for($i=0;$i<220;$i++)check(dispatch(['op'=>'poll'],$i<200?$androidAccess:$access)['id']===7,'Valid exact-device session rejected');
 function rejects($query,$token,$status){try{dispatch($query,$token);throw new RuntimeException('Unauthorized request accepted');}catch(RadioResponse $e){check($e->getCode()===$status,'Unexpected rejection status');}}
 Db::$revoked='2026-01-01';rejects(['op'=>'poll'],$access,401);Db::$revoked=null;
 Db::$deviceEnabled=false;rejects(['op'=>'poll'],$access,403);Db::$deviceEnabled=true;
-$refresh=Jwt::sign(['sub'=>7,'dt'=>'web','device_id'=>'device-original','t'=>'r'],$CONFIG['jwt_secret'],60);
+$refresh=Jwt::sign(['sub'=>7,'dt'=>'web','device_id'=>'device-original','web_idle'=>$idle,'t'=>'r'],$CONFIG['jwt_secret'],60);
 rejects(['op'=>'poll'],$refresh,401);
 $expires=time()+60;$query=['op'=>'audio','id'=>11,'uid'=>7,'exp'=>$expires,'sig'=>radio_audio_sig(11,$expires,7)];
 check(dispatch($query)['id']===7,'Signed audio requires bearer');
