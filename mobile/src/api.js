@@ -245,15 +245,15 @@ async function sendPresenceJpegMultipart(path,body,headers,timeoutMs){
 // payloads intact using a JSON envelope and binary JPEG attachment references.
 // Legacy PHP route handlers still receive the exact original object shape.
 function containsEmbeddedImage(value){
-  if(typeof value==='string')return /^data:image\\/[a-z0-9.+-]+;base64,/i.test(value);
+  if(typeof value==='string')return /^data:image\/[a-z0-9.+-]+;base64,/i.test(value);
   if(Array.isArray(value))return value.some(containsEmbeddedImage);
   return !!value&&typeof value==='object'&&Object.values(value).some(containsEmbeddedImage);
 }
 async function sendImagePayloadMultipart(path,method,body,headers,timeoutMs){
   const temp=[],attachments=[];
   const encode=async value=>{
-    if(typeof value==='string'&&/^data:image\\/[a-z0-9.+-]+;base64,/i.test(value)){
-      const match=/^data:(image\\/[a-z0-9.+-]+);base64,([a-z0-9+/=]+)$/i.exec(value);
+    if(typeof value==='string'&&/^data:image\/[a-z0-9.+-]+;base64,/i.test(value)){
+      const match=/^data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/=]+)$/i.exec(value);
       if(!match)throw new Error('فرمت پیوست تصویری نامعتبر است.');
       if(attachments.length>=12)throw new Error('تعداد تصاویر ارسالی بیش از حد مجاز است.');
       const field='kh_jpeg_'+attachments.length;
