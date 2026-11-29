@@ -583,6 +583,72 @@ final class LegacyImageMigration {
     clearstatcache(true,$file);
     return is_file($file)&&realpath($file)===$file?$file:null;
   }
+  /** Read-only image detection: validate content rather than inferring from a string pattern.
+   * Bytes refer to the original scalar payload, not the entire JSON document. */
+  public static function auditValue(string $value): array {
+    $stats=['images'=>0,'base64_images'=>0,'base64_bytes'=>0,'image_source_bytes'=>0,'binary_images'=>0,'json_images'=>0,'unverified'=>0];
+    $visit=static function($node,bool $nested=false)use(&$visit,&$stats):void{
+      if(is_array($node)||is_object($node)){foreach($node as $child)$visit($child,true);return;}
+      if(!is_string($node)||strlen($node)<32)return;
+      $raw=$node;$body=null;$uri=false;
+      if(strncasecmp($node,'data:',5)===0){
+        if(!preg_match('~^data:image/[a-z0-9.+-]+;base64,~i',$node,$m))return;
+        $uri=true;$body=substr($node,strlen($m[0]));
+      }elseif(!in_array(Media::extFromBytes($node),['jpg','png','webp','gif'],true)&&preg_match('~^[A-Za-z0-9+/=\\r\\n]+$~D',$node)){
+        $body=$node;
+      }
+      if($body!==null){$raw=base64_decode($body,true);if($raw===false){if($uri)$stats['unverified']++;return;}}
+      if(strlen($raw)>Media::MAX_IMAGE_BYTES){if($uri)$stats['unverified']++;return;}
+      $d=@getimagesizefromstring($raw);
+      if(!$d||!in_array($d[2],[IMAGETYPE_JPEG,IMAGETYPE_PNG,IMAGETYPE_WEBP,IMAGETYPE_GIF],true)){if($uri)$stats['unverified']++;return;}
+      if($d[0]<1||$d[1]<1||$d[0]*$d[1]>16000000||!function_exists('imagecreatefromstring')){$stats['unverified']++;return;}
+      $im=@imagecreatefromstring($raw);
+      if(!$im){$stats['unverified']++;return;}
+      imagedestroy($im);
+      $stats['images']++;$stats['image_source_bytes']+=strlen($node);
+      if($body!==null){$stats['base64_images']++;$stats['base64_bytes']+=strlen($body);}
+      else $stats['binary_images']++;
+      if($nested)$stats['json_images']++;
+    };
+    $trim=ltrim($value);
+    if($trim!==''&&in_array($trim[0],['{','[','"'],true)){
+      try{$decoded=json_decode($value,false,64,JSON_THROW_ON_ERROR|JSON_BIGINT_AS_STRING);$visit($decoded,true);return $stats;}
+      catch(JsonException $e){$stats['unverified']++;return $stats;}
+    }
+    $visit($value);
+    return $stats;
+  }
+  /** Scan one bounded primary-key page. Unsupported schemas are explicit, never silently complete. */
+  public static function auditColumnPage(PDO $db,string $table,string $column,?string $after=null,int $limit=10): array {
+    $types=['json','text','tinytext','mediumtext','longtext','varchar','blob','tinyblob','mediumblob','longblob','binary','varbinary'];
+    foreach([$table,$column] as $name)if(!preg_match('/^[a-zA-Z0-9_]+$/D',$name))throw new InvalidArgumentException('invalid_identifier');
+    if($after!==null&&!preg_match('/^-?[0-9]{1,20}$/D',$after))throw new InvalidArgumentException('invalid_cursor');
+    $limit=max(1,min(20,$limit));$deadline=microtime(true)+8;
+    $meta=self::query($db,"SELECT COLUMN_NAME,DATA_TYPE,COLUMN_KEY FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?",[$table])->fetchAll(PDO::FETCH_ASSOC);
+    $pk=[];$type=null;
+    foreach($meta as $m){if($m['COLUMN_NAME']===$column)$type=$m['DATA_TYPE'];if($m['COLUMN_KEY']==='PRI')$pk[]=$m;}
+    $out=['ok'=>true,'table'=>$table,'column'=>$column,'cursor'=>$after,'complete'=>false,'rows_scanned'=>0,'matching_rows'=>0,'oversize_rows'=>0,'changed_rows'=>0,'images'=>0,'base64_images'=>0,'base64_bytes'=>0,'image_source_bytes'=>0,'binary_images'=>0,'json_images'=>0,'unverified'=>0];
+    if(!in_array($type,$types,true)||count($pk)!==1||!in_array($pk[0]['DATA_TYPE'],['tinyint','smallint','mediumint','int','bigint'],true)||!preg_match('/^[a-zA-Z0-9_]+$/D',$pk[0]['COLUMN_NAME'])){
+      $out['ok']=false;$out['error']='unsupported_schema';return $out;
+    }
+    $t=self::q($table);$d=self::q($column);$id=self::q($pk[0]['COLUMN_NAME']);
+    $filter=$after===null?'':' WHERE '.$id.'>?';
+    $rows=self::query($db,"SELECT $id AS row_id,OCTET_LENGTH($d) AS n FROM $t".$filter." ORDER BY $id LIMIT ".($limit+1),$after===null?[]:[$after])->fetchAll(PDO::FETCH_ASSOC);
+    $processed=0;
+    foreach(array_slice($rows,0,$limit) as $row){
+      if(microtime(true)>$deadline)break;
+      $out['cursor']=(string)$row['row_id'];$out['rows_scanned']++;$processed++;
+      if((int)$row['n']>18874368){$out['oversize_rows']++;continue;}
+      if((int)$row['n']===0)continue;
+      $cell=self::query($db,"SELECT $d FROM $t WHERE $id=? AND OCTET_LENGTH($d)<=18874368",[$out['cursor']])->fetchColumn();
+      if(!is_string($cell)||strlen($cell)!==(int)$row['n']){$out['changed_rows']++;continue;}
+      $stats=self::auditValue($cell);
+      if($stats['images'])$out['matching_rows']++;
+      foreach($stats as $k=>$v)$out[$k]+=$v;
+    }
+    $out['complete']=$processed===count($rows);
+    return $out;
+  }
   /** Read-only bounded inventory; never returns image payloads. */
   public static function inventory(PDO $db,int $offset=0,int $limit=5): array {
     $limit=max(1,min(10,$limit));$offset=max(0,$offset);
