@@ -2160,6 +2160,7 @@ function _special_line_codes(){
 }
 function _ensure_temp_line_drivers(){
   try {
+    if (_khatyar_hotpath_schema_ready(['temp_line_drivers','temp_line_driver_history'])) return;
     Db::run("CREATE TABLE IF NOT EXISTS temp_line_drivers (
       id INT AUTO_INCREMENT PRIMARY KEY,
       driver_id INT NOT NULL,
@@ -16219,7 +16220,25 @@ route('POST','/api/admin/company-request-settings',function($p,$b,$u){
 },false,ADMIN);
 
 /* ===== v182 / Phase 4: Mobile Device Health Monitor ===== */
+// High-traffic endpoints must not issue MySQL DDL on every request.
+// A short APCu hint is optional; without APCu only one metadata SELECT runs.
+// Missing tables still receive the existing additive bootstrap.
+function _khatyar_hotpath_schema_ready(array $tables): bool {
+  if (!$tables) return true;
+  $cacheKey='khatyar.schema.ready.'.hash('sha256',__DIR__.'|'.implode('|',$tables));
+  if(function_exists('apcu_fetch')){
+    $found=false; $value=apcu_fetch($cacheKey,$found);
+    if($found && $value===true)return true;
+  }
+  $marks=implode(',',array_fill(0,count($tables),'?'));
+  $row=Db::one("SELECT COUNT(DISTINCT table_name) AS n FROM information_schema.tables
+    WHERE table_schema=DATABASE() AND table_name IN ($marks)",$tables);
+  if((int)($row['n']??0)!==count($tables))return false;
+  if(function_exists('apcu_store'))@apcu_store($cacheKey,true,120);
+  return true;
+}
 function _v182_health_tables(){
+  if(_khatyar_hotpath_schema_ready(['mobile_device_health','mobile_device_health_latest']))return;
   Db::run("CREATE TABLE IF NOT EXISTS mobile_device_health (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     user_id BIGINT NOT NULL,
@@ -16322,6 +16341,7 @@ route('GET','/api/admin/device-health/{user_id}/history',function($p,$b,$u){
 /* ================= v183: برنامه بازدید و پوشش خطوط ================= */
 function _v183_visit_tables(){
   static $done=false; if($done) return; $done=true;
+  if(_khatyar_hotpath_schema_ready(['inspector_modes','line_visit_reports','subordinate_daily_reviews']))return;
   Db::run("CREATE TABLE IF NOT EXISTS inspector_modes (
     user_id BIGINT PRIMARY KEY,
     mode VARCHAR(30) NOT NULL DEFAULT 'auto',
