@@ -22,19 +22,19 @@ const scoped=new Function('pendingOfflineItems',
   assert.equal(await scoped(7,open),true,'match offline check-in receipt');
   assert.equal(await scoped(7,{id:92,client_uuid:'new_session'}),false,'newer sessions remain open');
 
-  const a=api.indexOf('async function sendPersistedQueueItem(');
+  const a=api.indexOf('async function fetchDeliveryReceipt(');
   const b=api.indexOf('\nexport async function flushQueuedRequests',a);
   assert.ok(a>0&&b>a,'durable transport replay exists');
   const cache=new Map(),received=[];
   let reply={ok:true};
   const replay=new Function('restoreEmbeddedQueueAssets','request','AsyncStorage',
     'invalidateCachedValue','attendanceMutationEpoch','publishAttendanceChange',
-    'markManualRequestSynced','FileSystem','uploadFile',
+    'markManualRequestSynced','FileSystem','uploadFile','userCacheEpoch',
     api.slice(a,b)+';return sendPersistedQueueItem;')(
       async body=>body,
       async(path,options)=>{received.push({path,options});return reply;},
       {getItem:async key=>cache.get(key)||null,setItem:async(key,v)=>cache.set(key,v)},
-      async()=>{}, {current:0}, ()=>{},async()=>{}, {},async()=>{});
+      async()=>{}, {current:0}, ()=>{},async()=>{}, {},async()=>{},0);
   const item={path:'/my/presence-check',owner_user_id:7,
     client_uuid:'presence_7_local_7',body:{request_id:'local_7_1000000000_1000000500'}};
   await assert.rejects(replay(item),/رسید معتبر صحت‌سنجی/,
@@ -45,6 +45,18 @@ const scoped=new Function('pendingOfflineItems',
   const recorded=JSON.parse(cache.get('presence_local_completions_v1'));
   assert.equal(recorded['user:7:local_7_1000000000_1000000500'].status,'done');
   assert.equal(received[0].options.forceNetwork,true,'queue replay cannot requeue itself');
+  received.length=0;
+  reply={ok:true,found:true,receipt:{ok:true,id:19,duplicate:true}};
+  const old={...item,attempts:26};
+  assert.equal((await replay(old)).id,19);
+  assert.equal(received.length,1,'old receipt is read without retransmitting the two photos');
+  assert.match(received[0].path,/delivery-receipt\?kind=presence/);
+  reply={ok:true,found:false};
+  received.length=0;
+  const missing=await replay({...old,delivery_status:'needs_reconciliation'},true,{reconcileOnly:true});
+  assert.equal(missing.reconciliationPending,true,'unproven request remains queued');
+  assert.equal(received.length,1,'conflict probe never sends a POST');
+
 
   assert.match(screen,/hasPendingCheckoutForSession\(user\?\.id,serverOpen\)/,
     'outstanding checkout masks stale server-open snapshot');
