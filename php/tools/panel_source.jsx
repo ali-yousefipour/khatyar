@@ -1060,12 +1060,26 @@ function startVisiblePolling(load,intervalMs=15000){
   document.addEventListener('visibilitychange',visibility);run();
   return()=>{stopped=true;if(timer!==null)clearTimeout(timer);document.removeEventListener('visibilitychange',visibility);};
 }
+// Manual snapshots: one initial read, no background network traffic, no overlapping refresh.
+function useManualSnapshot(load){
+  const busyRef=useRef(false),mounted=useRef(false);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  const refresh=async()=>{
+    if(busyRef.current||!mounted.current)return;
+    busyRef.current=true;setBusy(true);setError('');
+    try{await load();}catch(e){if(mounted.current)setError(e.message||'دریافت اطلاعات ناموفق بود');}
+    finally{busyRef.current=false;if(mounted.current)setBusy(false);}
+  };
+  useEffect(()=>{mounted.current=true;refresh();return()=>{mounted.current=false;};},[]);
+  return {refresh,busy,error};
+}
 function StationExits(){
   const [rows,setRows]=useState([]);
-  const load=()=>db.stationExits().then(r=>setRows(r||[])).catch(()=>{});
-  useEffect(()=>startVisiblePolling(load,15000),[]);
+  const {refresh,busy,error}=useManualSnapshot(()=>db.stationExits().then(r=>setRows(r||[])));
   return(<div className="panel" style={{marginTop:14}}>
     <h3 style={{display:"flex",justifyContent:"space-between"}}><span>🚶 خروج نیرو از محدودهٔ ایستگاه (امروز)</span><span className="badge b-no">{fa(rows.length)}</span></h3>
+    <button className="btn g" disabled={busy} onClick={refresh}>{busy?"در حال دریافت…":"به‌روزرسانی دستی"}</button>{error&&<p role="alert">{error}</p>}
     <div style={{maxHeight:240,overflow:"auto"}}>
       <table><thead><tr><th>نیرو</th><th>سمت</th><th>ایستگاه/خط</th><th>زمان خروج</th><th>نشان</th></tr></thead>
       <tbody>{rows.length?rows.map(x=><tr key={x.id}>
@@ -1080,14 +1094,14 @@ function StationExits(){
 
 function PresenceLists(){
   const [d,setD]=useState({online:[],offline:[],inactive:[]});
-  const load=()=>db.presence().then(setD).catch(()=>{});
-  useEffect(()=>startVisiblePolling(load,15000),[]);
+  const {refresh,busy,error}=useManualSnapshot(()=>db.presence().then(setD));
   const Col=({title,items,color})=>(<div className="panel" style={{margin:0}}>
     <h3 style={{display:"flex",justifyContent:"space-between"}}><span><span style={{color}}>●</span> {title}</span><span className="badge b-ok">{fa(items.length)}</span></h3>
     <div style={{maxHeight:220,overflow:"auto"}}>{items.length?items.map(x=><div key={x.id} className="card-p" style={{display:"block",padding:"7px 9px"}}>
       <b style={{fontSize:13}}>{x.name}</b><div className="muted" style={{fontSize:11}}>{x.role}{x.captured_at?(" · "+fj(x.captured_at)):""}</div></div>):<p className="muted" style={{fontSize:12}}>—</p>}</div>
   </div>);
   return(<div>
+    <button className="btn g" disabled={busy} onClick={refresh}>{busy?"در حال دریافت…":"به‌روزرسانی دستی وضعیت نیروها"}</button>{error&&<p role="alert">{error}</p>}
     <div className="grid3" style={{marginTop:14,gap:12,display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(220px,1fr))"}}>
       <Col title="آنلاین" items={d.online} color="#16a06a"/>
       <Col title="غیرفعال (بدون موقعیت)" items={d.inactive} color="#f6c324"/>
@@ -1333,8 +1347,7 @@ function LiveMap(){
       else if(g.type==="polygon"&&g.polygon)L.polygon(g.polygon,{color:g.color,fillColor:g.color,fillOpacity:.18}).addTo(map).bindPopup(`محدوده: ${g.name}${g.line_code?" — خط "+g.line_code:""}`);
     });}).catch(()=>{});
     setTimeout(()=>map.invalidateSize(),200);
-    const stopLivePoll=startVisiblePolling(drawUsers,15000);
-    return()=>{liveMountedRef.current=false;stopLivePoll();if(trkIv.current){trkIv.current();trkIv.current=null;}if(pbIvRef.current){clearInterval(pbIvRef.current);pbIvRef.current=null;}map.remove();mapRef.current=null;};
+    return()=>{liveMountedRef.current=false;if(trkIv.current){trkIv.current();trkIv.current=null;}if(pbIvRef.current){clearInterval(pbIvRef.current);pbIvRef.current=null;}map.remove();mapRef.current=null;};
   },[]);
 
   // با انتخاب یک نفر از کشوی رهگیری، در حالت زنده فقط همان نفر روی نقشه نمایش داده شود
@@ -1539,7 +1552,7 @@ function LiveMap(){
     {/* تب‌بندی نقشه */}
     <div className="tabbar live-map-tabs" role="tablist" aria-label="بخش‌های نقشه زنده">
       {[["main","🗺 نقشهٔ اصلی نیروها"],["live","🛰 رهگیری زنده"],["report","📊 گزارش مسیر و پخش"],["exits","⛔ خروج از محدوده امروز"]].map(([k,lbl])=>
-        <button type="button" role="tab" aria-selected={viewTab===k} className={viewTab===k?"live-map-tab-active":""} key={k} onClick={()=>{ setViewTab(k); if(k==="main")stopTrack(); }}>{lbl}</button>)}
+        <button type="button" role="tab" aria-selected={viewTab===k} className={viewTab===k?"live-map-tab-active":""} key={k} onClick={()=>{ setViewTab(k); if(k==="main")stopTrack(); else if(k!=="live"&&trkIv.current){trkIv.current();trkIv.current=null;setMode("live");} }}>{lbl}</button>)}
     </div>
     {showFilters&&<MapFilters allUsers={allUsers} roleFilter={roleFilter} setRoleFilter={setRoleFilter} personFilter={personFilter} setPersonFilter={setPersonFilter} onApply={overrides=>{if(overrides){roleFilterRef.current=overrides.roles;personFilterRef.current=overrides.people;}const mk=markersRef.current,grp=layerRef.current; if(grp){Object.keys(mk).forEach(id=>{grp.removeLayer(mk[id]);delete mk[id];});} drawUsers();}}/>}
     {viewTab==="live"&&<div className="row" style={{gap:8,flexWrap:"wrap",marginBottom:8,alignItems:"center"}}>
@@ -1595,7 +1608,7 @@ function LiveMap(){
     </div>}
     <p style={{fontSize:12,color:"var(--muted)",marginTop:10}}>
       <span style={{color:"#16a06a"}}>●</span> آنلاین ·
-      <span style={{color:"#8a93a6"}}> ●</span> آفلاین (آخرین موقعیت) · خط سبز = مسیر طی‌شده. فهرست هر ۱۵ ثانیه به‌روز می‌شود.</p>
+      <span style={{color:"#8a93a6"}}> ●</span> آفلاین (آخرین موقعیت) · خط سبز = مسیر طی‌شده. فهرست با دکمهٔ به‌روزرسانی دستی تازه می‌شود.</p>
     {viewTab==="main"&&<PresenceLists/>}
     {viewTab==="exits"&&<StationExits/>}
   </div>);
@@ -4056,12 +4069,13 @@ function RadioCenter(){
   const api=async(op,opts)=>{const r=await fetch(`/api/radio-admin-api.php?op=${op}`,{headers:{Authorization:`Bearer ${localStorage.token||''}`},cache:'no-store',...(opts||{})});const d=await r.json().catch(()=>null);if(!r.ok||!d||d.ok===false)throw Error((d&&d.error)||'خطای سرور');return d;};
 
   const loadChannels=async()=>{try{const d=await api('channel-list');const chs=d.channels||[];setChannels(chs);setCid(x=>x||(chs[0]?.id||0));setErr('');}catch(e){setErr(e.message);}};
-  useEffect(()=>startVisiblePolling(loadChannels,15000),[]);
+  const {refresh:refreshChannels,busy:channelsBusy}=useManualSnapshot(loadChannels);
 
   return <div className="admin-workspace-page">
     <div className="tabbar">
       <button className={'tabbtn'+(tab==='live'?' on':'')} onClick={()=>setTab('live')}>پخش زنده</button>
       <button className={'tabbtn'+(tab==='archive'?' on':'')} onClick={()=>setTab('archive')}>آرشیو پیام‌ها</button>
+      <button className="btn g" disabled={channelsBusy} onClick={refreshChannels}>به‌روزرسانی کانال‌ها</button>
     </div>
     {err&&<p className="muted" style={{color:'#c0392b'}}>{err}</p>}
     {tab==='live'
@@ -4072,6 +4086,7 @@ function RadioCenter(){
 
 function RadioLiveTab({api,channels,cid,setCid}){
   const [items,setItems]=useState([]),[playingId,setPlayingId]=useState(0),[listening,setListening]=useState(false),[error,setError]=useState(''),[blocked,setBlocked]=useState(false);
+  const [enabled,setEnabled]=useState(false);
   const afterRef=useRef(0),channelRef=useRef(cid),queueRef=useRef([]),playingRef=useRef(false),audioElRef=useRef(null),pollingRef=useRef(null),sessionRef=useRef(0),readyRef=useRef(false),blockedRef=useRef(false),pollFailRef=useRef(0),pollRetryRef=useRef(0);
   const stopAudio=()=>{const audio=audioElRef.current;audioElRef.current=null;playingRef.current=false;if(audio){audio.onended=null;audio.onerror=null;try{audio.pause();audio.removeAttribute?.('src');audio.load?.();}catch(failure){}}};
   const reset=()=>{sessionRef.current++;readyRef.current=false;queueRef.current=[];blockedRef.current=false;stopAudio();setItems([]);setPlayingId(0);setListening(false);setBlocked(false);setError('');};
@@ -4103,19 +4118,20 @@ function RadioLiveTab({api,channels,cid,setCid}){
     }catch(failure){if(generation===sessionRef.current){pollFailRef.current++;pollRetryRef.current=Date.now()+Math.min(60000,3000*2**Math.min(5,pollFailRef.current-1))+Math.floor(Math.random()*1000);setError(failure.message||'دریافت بی‌سیم ناموفق بود');}}
     finally{if(pollingRef.current===requestScope)pollingRef.current=null;}
   };
-  useEffect(()=>{reset();channelRef.current=cid;afterRef.current=0;pollFailRef.current=0;pollRetryRef.current=0;const stop=cid?startVisiblePolling(poll,1800):()=>{};return()=>{sessionRef.current++;readyRef.current=false;stop();queueRef.current=[];stopAudio();};},[cid]);
+  useEffect(()=>{reset();channelRef.current=cid;afterRef.current=0;pollFailRef.current=0;pollRetryRef.current=0;const stop=cid&&enabled?startVisiblePolling(poll,1800):()=>{};return()=>{sessionRef.current++;readyRef.current=false;stop();queueRef.current=[];stopAudio();};},[cid,enabled]);
   return <>
     <div className="panel"><div className="row" style={{gap:8,alignItems:'center',flexWrap:'wrap'}}>
       <label className="label">کانال</label>
       <select className="input" style={{maxWidth:280}} value={cid} onChange={e=>{reset();setCid(Number(e.target.value));}}>
         {channels.map(c=><option key={c.id} value={c.id}>{c.name} ({c.code})</option>)}
       </select>
-      <span className="muted">{listening?'در حال شنود زنده… پیام‌های تازه خودکار پخش می‌شوند':'—'}</span>
+      <button className={enabled?'btn g':'btn p'} disabled={!cid} onClick={()=>setEnabled(v=>!v)}>{enabled?'توقف شنود زنده':'شروع شنود زنده'}</button>
+      <span className="muted">{listening?'در حال شنود زنده… پیام‌های تازه خودکار پخش می‌شوند':enabled?'در حال اتصال…':'شنود متوقف است'}</span>
     </div></div>
     {error&&<p role="alert" style={{color:"var(--danger)"}}>{error}</p>}{blocked&&<button className="btn p" onClick={()=>{blockedRef.current=false;setBlocked(false);setError('');playNext();}}>فعال‌کردن صدا / تلاش مجدد</button>}
     <div className="panel">
       <h3>پخش زنده</h3>
-      <p className="muted" style={{marginBottom:8}}>پیام‌هایی که از این لحظه به بعد در این کانال ارسال شوند، همین‌جا و به‌صورت خودکار (یکی پس از دیگری) پخش می‌شوند. پیام‌های قبل‌تر را در تب «آرشیو پیام‌ها» ببینید.</p>
+      <p className="muted" style={{marginBottom:8}}>پس از شروع شنود، پیام‌های تازهٔ این کانال همین‌جا و به‌صورت خودکار (یکی پس از دیگری) پخش می‌شوند. پیام‌های قبل‌تر را در تب «آرشیو پیام‌ها» ببینید.</p>
       {items.length?items.map(m=><div key={m.id} className="row" style={{justifyContent:'space-between',gap:10,padding:'10px 0',borderBottom:'1px solid var(--line)',alignItems:'center'}}>
         <div><b>{m.sender_name||'کاربر'}</b>{playingId===m.id&&<span style={{color:'var(--accent,#2a9d63)',marginRight:8,fontSize:12}}>● در حال پخش</span>}
           <div className="muted" style={{fontSize:11}}>{m.created_at||''} · {fa(Math.round(Number(m.duration_ms||0)/1000))} ثانیه</div>
@@ -11324,16 +11340,15 @@ function UserActivity(){
 
 function PresentChart(){
   const [data,setData]=useState(null);
-  const load=()=>db.presentStats().then(setData).catch(()=>setData({lines:[],total_present:0}));
-  useEffect(()=>startVisiblePolling(load,15000),[]);
-  if(!data) return <div className="panel"><h3>نمودار زندهٔ رانندگان حاضر</h3><p className="muted">در حال بارگذاری…</p></div>;
+  const {refresh:load,busy,error}=useManualSnapshot(()=>db.presentStats().then(setData));
+  if(!data) return <div className="panel"><h3>نمودار زندهٔ رانندگان حاضر</h3>{error?<p role="alert">{error}</p>:<p className="muted">در حال بارگذاری…</p>}<button className="btn g" disabled={busy} onClick={load}>به‌روزرسانی</button></div>;
   const all=data.lines||[];
   const withDrivers=all.filter(l=>l.present>0).sort((a,b)=>b.present-a.present);
   const zero=all.filter(l=>!l.present||l.present===0);
   const max=withDrivers.length?withDrivers[0].present:1;
   return(<div className="panel admin-workspace-page"><h3>نمودار زندهٔ رانندگان حاضر در خطوط
     <span className="row" style={{gap:8}}><span className="btn g">جمع کل: {fa(data.total_present||0)}</span>
-      <button className="btn g" onClick={load}>به‌روزرسانی</button></span></h3>
+      <button className="btn g" disabled={busy} onClick={load}>به‌روزرسانی</button></span></h3>
     {withDrivers.length?<div style={{display:"flex",flexDirection:"column",gap:8,marginTop:6}}>
       {withDrivers.map(l=>{ const pct=Math.round((l.present/max)*100);
         return(<div key={l.line_id} style={{display:"flex",alignItems:"center",gap:10}}>
@@ -11354,14 +11369,14 @@ function PresentChart(){
         {zero.map(l=><span key={l.line_id} className="badge b-no" style={{fontSize:12}}>خط {l.code||"—"} <span style={{opacity:.7}}>#{fa(l.line_id)}</span></span>)}
       </div>
     </div>}
-    <p style={{fontSize:12,color:"var(--muted)",marginTop:14}}>نمودار هر ۱۵ ثانیه به‌روز می‌شود؛ خطوط دارای راننده به‌ترتیب بیشترین به کمترین نمایش داده می‌شوند و خطوط بدون راننده جداگانه فهرست شده‌اند.</p>
+    <p style={{fontSize:12,color:"var(--muted)",marginTop:14}}>نمودار به‌صورت دستی به‌روز می‌شود؛ خطوط دارای راننده به‌ترتیب بیشترین به کمترین نمایش داده می‌شوند و خطوط بدون راننده جداگانه فهرست شده‌اند.</p>
+    {error&&<p role="alert">{error}</p>}
   </div>);
 }
 
 function PresentStats(){
   const [data,setData]=useState(null); const [q,setQ]=useState("");
-  const load=()=>db.presentStats().then(setData).catch(()=>setData({lines:[],total_present:0}));
-  useEffect(()=>startVisiblePolling(load,15000),[]);
+  const {refresh:load,busy,error}=useManualSnapshot(()=>db.presentStats().then(setData));
   const chartRef=useRef();
   // فقط خطوطی که حداقل ۱ نفر حاضر دارند (برای سرعت و وضوح)
   const present1=React.useMemo(()=>(data?.lines||[]).filter(l=>(l.present||0)>=1).sort((a,b)=>b.present-a.present),[data]);
@@ -11372,7 +11387,7 @@ function PresentStats(){
       datasets:[{label:"تعداد حاضر",data:top.map(l=>l.present),backgroundColor:"#0d7a5f",borderRadius:6}]},
       options:{indexAxis:"y",plugins:{legend:{display:false}},scales:{x:{ticks:{font:{family:"Vazirmatn"},precision:0}},y:{ticks:{font:{family:"Vazirmatn"}}}}}}]);
   },[present1]);
-  if(!data) return <div className="panel"><h3>آمار لحظه‌ای حاضرین در خطوط</h3><p className="muted">در حال بارگذاری…</p></div>;
+  if(!data) return <div className="panel"><h3>آمار لحظه‌ای حاضرین در خطوط</h3>{error?<p role="alert">{error}</p>:<p className="muted">در حال بارگذاری…</p>}<button className="btn g" disabled={busy} onClick={load}>به‌روزرسانی</button></div>;
   const term=q.trim();
   const rows=present1.filter(l=>!term ||
     (l.code&&String(l.code).includes(term)) ||
@@ -11382,7 +11397,7 @@ function PresentStats(){
     <span className="row" style={{gap:8}}><span className="btn g">جمع کل: {fa(data.total_present||0)}</span></span></h3>
     <div className="row" style={{gap:8,marginBottom:10}}>
       <input className="input" style={{maxWidth:260}} placeholder="فیلتر بر اساس نام/کد خط یا مبدا/مقصد" value={q} onChange={e=>setQ(e.target.value)}/>
-      <button className="btn g" onClick={load}>به‌روزرسانی</button>
+      <button className="btn g" disabled={busy} onClick={load}>به‌روزرسانی</button>
     </div>
     {present1.length>0&&<div style={{marginBottom:14}}><b style={{fontSize:13}}>نمودار لحظه‌ای حاضرین (خطوط فعال):</b><canvas ref={chartRef} height="120"></canvas></div>}
     <table><thead><tr><th>ردیف</th><th>کد خط</th><th>مبدا</th><th>مقصد</th><th>تعداد حاضر</th></tr></thead>
@@ -11390,7 +11405,8 @@ function PresentStats(){
         <td>{fa(i+1)}</td><td>{l.code||"—"}</td><td>{l.origin||"—"}</td><td>{l.destination||"—"}</td>
         <td><b style={{color:l.present>0?"#0d7a5f":"var(--muted)"}}>{fa(l.present)}</b></td></tr>)
         :<tr><td colSpan={5} className="muted" style={{textAlign:"center"}}>در حال حاضر هیچ خطی نیروی حاضر ندارد</td></tr>}</tbody></table>
-    <p style={{fontSize:12,color:"var(--muted)",marginTop:8}}>فقط خطوط دارای حداقل یک نیروی حاضر نمایش داده می‌شوند. هر ۱۵ ثانیه به‌روز می‌شود.</p>
+    <p style={{fontSize:12,color:"var(--muted)",marginTop:8}}>فقط خطوط دارای حداقل یک نیروی حاضر نمایش داده می‌شوند. با دکمهٔ به‌روزرسانی تازه می‌شود.</p>
+    {error&&<p role="alert">{error}</p>}
   </div>);
 }
 
