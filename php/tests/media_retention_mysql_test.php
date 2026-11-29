@@ -27,9 +27,18 @@ ok(is_file($root.'/'.substr($shared,8))&&is_file($root.'/'.substr($fresh,8))&&is
 ok($db->query("SELECT photo_path FROM official_visits WHERE id=1")->fetchColumn()==='expired:retention','visit tombstone');
 ok($db->query("SELECT attachment_path FROM reports WHERE id=3")->fetchColumn()===$fresh,'late file preserved');
 ok((int)$db->query("SELECT COUNT(*) FROM media_retention_delete_queue")->fetchColumn()===1,'durable shared queue');
+// An unrelated view is not a storage owner. Base-table references are still checked.
+$db->exec("CREATE VIEW protected_view AS SELECT file_path FROM protected_refs");
 $db->exec("DELETE FROM protected_refs");$db->exec("UPDATE media_retention_delete_queue SET next_attempt_at=NOW()");
 $again=MediaRetention::run($db,$root,false,20,'queue');
 ok($again['ok']&&$again['deleted_files']===1&&$again['pending_queue']===0,'retries shared queue after ref removed');
 $again=MediaRetention::run($db,$root,false,20,'queue');
 ok($again['ok']&&$again['deleted_files']===0,'idempotent repeat');
+$staged=mk($root,'reports','f',100);
+$st->execute([5,100,$staged,null]);
+$stage=MediaRetention::run($db,$root,false,20,'reports',true);
+ok($stage['ok']&&$stage['cleared_rows']===1&&$stage['deleted_files']===0&&$stage['pending_queue']===1,'staging and physical delete isolated');
+ok(is_file($root.'/'.substr($staged,8)),'stage preserves physical file');
+$drain=MediaRetention::run($db,$root,false,20,'queue');
+ok($drain['ok']&&$drain['deleted_files']===1&&$drain['pending_queue']===0,'drain staged work');
 echo "PASS MySQL retention dry-run, atomic queue, shared references, tombstone, age and retry\n";

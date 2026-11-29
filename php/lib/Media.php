@@ -307,9 +307,19 @@ final class MediaRetention {
     if(!preg_match('/^[a-zA-Z0-9_]+$/D',$s))throw new RuntimeException('invalid_identifier');
     return chr(96).$s.chr(96);
   }
+  // Never expose exception messages, SQL or private values in maintenance logs.
+  private static function errorDetail(Throwable $e,string $stage): array {
+    $detail=['stage'=>$stage,'type'=>get_class($e)];
+    if($e instanceof PDOException){
+      $code=(string)($e->errorInfo[0]??$e->getCode());
+      if(preg_match('/^[A-Z0-9]{5}$/D',$code))$detail['sqlstate']=$code;
+      if(isset($e->errorInfo[1])&&is_numeric($e->errorInfo[1]))$detail['driver_code']=(int)$e->errorInfo[1];
+    }
+    return $detail;
+  }
   private static function schema(PDO $db): array {
     $out=[];
-    foreach(self::rows($db,"SELECT TABLE_NAME,COLUMN_NAME,DATA_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()") as $r){
+    foreach(self::rows($db,"SELECT c.TABLE_NAME,c.COLUMN_NAME,c.DATA_TYPE FROM information_schema.COLUMNS c JOIN information_schema.TABLES t ON t.TABLE_SCHEMA=c.TABLE_SCHEMA AND t.TABLE_NAME=c.TABLE_NAME WHERE c.TABLE_SCHEMA=DATABASE() AND t.TABLE_TYPE='BASE TABLE'") as $r){
       if(preg_match('/^[a-zA-Z0-9_]+$/D',$r['TABLE_NAME'])&&preg_match('/^[a-zA-Z0-9_]+$/D',$r['COLUMN_NAME']))$out[$r['TABLE_NAME']][$r['COLUMN_NAME']]=$r['DATA_TYPE'];
     }
     return $out;
@@ -317,7 +327,7 @@ final class MediaRetention {
 
   // One read per table for the bounded candidate set. No file content or base64 is fetched.
   // Exact paths in any conventional path/URL column protect a shared file.
-  private static function referenced(PDO $db,array $schema,array $paths,float $deadline): array {
+  private static function referenced(PDO $db,array $schema,array $paths,float $deadline,string &$stage): array {
     $refs=[];$lookup=[];
     foreach($paths as $p){$lookup[$p]=true;$lookup['/'.$p]=true;}
     if(!$lookup)return [];
@@ -327,27 +337,35 @@ final class MediaRetention {
       $fields=[];
       foreach($cols as $c=>$type)if(in_array($type,['varchar','char','text','mediumtext','longtext','tinytext'],true)&&preg_match('/(?:^path$|_path$|^file_url$|^image_url$|^photo_url$|^attachment_url$)/iD',$c))$fields[]=$c;
       if(!$fields)continue;
-      $quoted=array_map([self::class,'qi'],$fields);
-      foreach(array_chunk(array_keys($lookup),250) as $chunk){
-        $in=implode(',',array_fill(0,count($chunk),'?'));
-        $where=[];$args=[];
-        foreach($quoted as $col){$where[]="$col IN ($in)";array_push($args,...$chunk);}
-        foreach(self::rows($db,'SELECT '.implode(',',$quoted).' FROM '.self::qi($table).' WHERE '.implode(' OR ',$where),$args) as $r)
-          foreach($r as $v)if(is_string($v)&&isset($lookup[$v]))$refs[ltrim($v,'/')]=true;
+      // Separate predicates can use existing indexes; never return unrelated large columns.
+      foreach($fields as $field){
+        $stage='reference:'.$table.'.'.$field;
+        if(microtime(true)>$deadline)throw new RuntimeException('reference_scan_budget');
+        $col=self::qi($field);
+        foreach(array_chunk(array_keys($lookup),250) as $chunk){
+          $in=implode(',',array_fill(0,count($chunk),'?'));
+          foreach(self::rows($db,'SELECT DISTINCT '.$col.' AS media_ref FROM '.self::qi($table).' WHERE '.$col." IN ($in)",$chunk) as $r){
+            $v=$r['media_ref']??null;
+            if(is_string($v)&&isset($lookup[$v]))$refs[ltrim($v,'/')]=true;
+          }
+        }
       }
     }
     return $refs;
   }
 
-  public static function run(PDO $db,string $root,bool $dryRun=false,int $limit=100,?string $only=null): array {
+  public static function run(PDO $db,string $root,bool $dryRun=false,int $limit=100,?string $only=null,bool $stageOnly=false): array {
     $limit=max(1,min(250,$limit));$deadline=microtime(true)+16;
-    $out=['ok'=>false,'dry_run'=>$dryRun,'deleted_files'=>0,'deleted_bytes'=>0,'cleared_rows'=>0,'errors'=>[],'sections'=>[],'pending_queue'=>null,'deferred_shared'=>0,'deferred_files'=>0,'bounded'=>true];
-    $lock=false;
+    $out=['ok'=>false,'dry_run'=>$dryRun,'deleted_files'=>0,'deleted_bytes'=>0,'cleared_rows'=>0,'errors'=>[],'error_details'=>[],'sections'=>[],'pending_queue'=>null,'deferred_shared'=>0,'deferred_files'=>0,'bounded'=>true];
+    $lock=false;$stage='root';
     try{
       if(realpath($root)===false||!is_dir($root))throw new RuntimeException('media_root_missing');
+      $stage='lock';
       $lock=(int)(self::rows($db,"SELECT GET_LOCK('khatyar.retention.v2',0) AS acquired")[0]['acquired']??0)===1;
       if(!$lock){$out['errors'][]='cleanup_already_running';return $out;}
+      $stage='schema';
       $schema=self::schema($db);
+      $stage='settings';
       $settings=[];
       foreach(self::rows($db,"SELECT `key`,value FROM app_settings WHERE `key` IN ('attachment_retention_days','form_attachment_retention_days','official_visit_retention_days','presence_retention_days','covert_selfie_retention_days','salary_slip_retention_days','company_request_retention_days')") as $r){
         $v=json_decode($r['value'],true);if(is_numeric($v))$settings[$r['key']]=max(0,(int)$v);
@@ -367,11 +385,15 @@ final class MediaRetention {
         'company_request_files'=>[$settings['company_request_retention_days']??0,'created_at',['file_path','original_path','processed_path','thumbnail_path'],[],'delete'],
       ];
       if(!$dryRun){
-        $db->exec("CREATE TABLE IF NOT EXISTS media_retention_delete_queue (path_hash CHAR(64) NOT NULL PRIMARY KEY, relative_path VARCHAR(512) NOT NULL, expected_mtime BIGINT NULL, expected_bytes BIGINT NULL, next_attempt_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX idx_retention_due(next_attempt_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
-        $db->exec("CREATE TABLE IF NOT EXISTS media_retention_cursor (section_name VARCHAR(64) NOT NULL PRIMARY KEY, last_id BIGINT NOT NULL DEFAULT 0) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        // Avoid DDL and metadata lock acquisition on every batch.
+        $stage='queue_schema';
+        if(!isset($schema[self::QUEUE]))$db->exec("CREATE TABLE IF NOT EXISTS media_retention_delete_queue (path_hash CHAR(64) NOT NULL PRIMARY KEY, relative_path VARCHAR(512) NOT NULL, expected_mtime BIGINT NULL, expected_bytes BIGINT NULL, next_attempt_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX idx_retention_due(next_attempt_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $stage='cursor_schema';
+        if(!isset($schema['media_retention_cursor']))$db->exec("CREATE TABLE IF NOT EXISTS media_retention_cursor (section_name VARCHAR(64) NOT NULL PRIMARY KEY, last_id BIGINT NOT NULL DEFAULT 0) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
       }
       foreach($cfg as $table=>[$days,$date,$paths,$data,$mode]){
         if($only!==null&&$only!==$table)continue;
+        $stage='select:'.$table;
         $section=['days'=>$days,'candidates'=>0,'rows'=>0,'files'=>0,'candidate_bytes'=>0,'deferred'=>0];
         $out['sections'][$table]=$section;
         if($days<=0){$out['sections'][$table]['disabled']=true;continue;}
@@ -392,6 +414,7 @@ final class MediaRetention {
         if(!$dryRun)$db->beginTransaction();
         try{
           $rows=self::rows($db,$sql.($dryRun?'':' FOR UPDATE'));
+          $stage='stage:'.$table;
           $section['candidates']=count($rows);$cut=time()-$days*86400;$last=$cursor;
           foreach($rows as $r){
             if(microtime(true)>$deadline-3){$section['time_budget']=true;break;}
@@ -416,15 +439,18 @@ final class MediaRetention {
             $section['rows']+=$changed;
           }
           if(!$dryRun){
+            $stage='commit:'.$table;
             self::exec($db,"INSERT INTO media_retention_cursor(section_name,last_id) VALUES(?,?) ON DUPLICATE KEY UPDATE last_id=VALUES(last_id)",[$table,$rows?$last:0]);
             $db->commit();$out['cleared_rows']+=$section['rows'];
           }
-        }catch(Throwable $e){if(!$dryRun&&$db->inTransaction())$db->rollBack();$section['rows']=0;$out['errors'][]=$table.':'.get_class($e);}
+        }catch(Throwable $e){if(!$dryRun&&$db->inTransaction())$db->rollBack();$section['rows']=0;$out['errors'][]=$table.':'.get_class($e);$out['error_details'][]=self::errorDetail($e,$stage);}
         $out['sections'][$table]=$section;
       }
-      if(!$dryRun&&microtime(true)<$deadline-2){
+      if(!$dryRun&&!$stageOnly&&microtime(true)<$deadline-2){
+        $stage='queue_read';
         $queue=self::rows($db,"SELECT path_hash,relative_path,expected_mtime,expected_bytes FROM media_retention_delete_queue WHERE next_attempt_at<=NOW() ORDER BY next_attempt_at,path_hash LIMIT ".min(250,$limit*2));
-        $refs=self::referenced($db,$schema,array_column($queue,'relative_path'),$deadline-1);
+        $refs=self::referenced($db,$schema,array_column($queue,'relative_path'),$deadline-1,$stage);
+        $stage='queue_unlink';
         foreach($queue as $row){
           if(microtime(true)>$deadline)break;
           $p=$row['relative_path'];$h=$row['path_hash'];
@@ -440,9 +466,10 @@ final class MediaRetention {
           self::exec($db,"DELETE FROM media_retention_delete_queue WHERE path_hash=?",[$h]);
         }
       }
+      $stage='queue_count';
       if(!$dryRun)$out['pending_queue']=(int)(self::rows($db,"SELECT COUNT(*) n FROM media_retention_delete_queue")[0]['n']??0);
       $out['ok']=!$out['errors'];
-    }catch(Throwable $e){if($db->inTransaction())$db->rollBack();$out['errors'][]=in_array($e->getMessage(),['media_root_missing','reference_scan_budget','invalid_identifier'],true)?$e->getMessage():get_class($e);}
+    }catch(Throwable $e){if($db->inTransaction())$db->rollBack();$out['errors'][]=in_array($e->getMessage(),['media_root_missing','reference_scan_budget','invalid_identifier'],true)?$e->getMessage():get_class($e);$out['error_details'][]=self::errorDetail($e,$stage);}
     finally{if($lock){try{self::rows($db,"SELECT RELEASE_LOCK('khatyar.retention.v2')");}catch(Throwable $ignored){}}}
     return $out;
   }
