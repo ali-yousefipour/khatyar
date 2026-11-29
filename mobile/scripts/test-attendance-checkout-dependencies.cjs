@@ -46,5 +46,12 @@ vm.runInContext(source+'\nthis.queue={enqueue,pending,flush,retryOne};',ctx);
   const third=await queue.flush(async item=>{record.push(item.client_uuid);return {ok:true,check_out:'2026-11-29 13:00:00'};},{force:true});
   assert.equal(third,1,'independent historic checkout must remain replayable');
   assert.equal((await queue.pending()).length,0);
-  console.log('PASS offline check-in/checkout: ordered ACK dependency, blocked 409 cascade, manual retry, independent closed session');
+  await queue.enqueue({path:'/my/checkout',client_uuid:'old-exit',body:{attendance_id:91}});
+  await queue.enqueue({path:'/my/checkin',client_uuid:'next-entry',body:{client_uuid:'next-entry'}});
+  const chronological=[];
+  await queue.flush(async item=>{chronological.push(item.client_uuid);return {ok:true};},{force:true});
+  assert.deepEqual(chronological,['old-exit','next-entry'],
+    'an earlier session must close before a later unrelated check-in');
+  assert.equal((await queue.pending()).length,0);
+  console.log('PASS offline check-in/checkout: dependent ACK, chronological sessions, blocked 409 cascade and manual retry');
 })().catch(err=>{console.error(err);process.exitCode=1;});
