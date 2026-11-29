@@ -81,7 +81,7 @@ export async function localAttendanceSession(userId) {
     if(!open?.check_in||open?.check_out)return null;
     if(Number(open.owner_user_id||0)!==Number(userId))return null;
     const start=checkInTimestamp(open.check_in);
-    return Number.isFinite(start)?{user_id:Number(userId),attendance_id:String(open.id||''),start}:null;
+    return Number.isFinite(start)?{user_id:Number(userId),attendance_id:String(open.id||''),start,shift_end_ms:Number(open.shift_end_ms||0)}:null;
   }catch{return null;}
 }
 async function installLocalAlerts(schedule) {
@@ -119,18 +119,27 @@ export async function ensureLocalRandomSchedule(userId,open,windowMinutes=DEFAUL
     return existing;
   }
   if(existing?.items?.length)for(const item of existing.items)if(item.notification_id)await Notifications.cancelScheduledNotificationAsync(item.notification_id).catch(()=>{});
+  // Schedule locally, inside the employee's assigned duty window. Avoid
+  // requesting six checks after a short/finished shift; the six-slot contract
+  // requires a known duty end supplied by the shift schedule.
+  const dutyEnd=Number(open.shift_end_ms||open.end||0);
+  const validEnd=Number.isFinite(dutyEnd)&&dutyEnd>open.start&&dutyEnd<=open.start+24*60*60*1000;
+  const window=Math.min(10,Math.max(3,Number(windowMinutes)||DEFAULT_WINDOW_MINUTES));
+  const margin=Math.max(60*1000,window*60*1000);
+  const earliest=Math.max(open.start+margin,Date.now()+30*1000);
+  const latest=validEnd?dutyEnd-margin:open.start+2*BLOCK_MS-margin;
+  if(latest<=earliest || latest-earliest<MAX_RANDOM_PER_SESSION*window*60*1000)return null;
+  const span=latest-earliest;
   const items=[];
-  for(let block=0;block<2;block++) {
-    const start=open.start+block*BLOCK_MS;
-    const margin=5*60*1000;
-    const segment=(BLOCK_MS-2*margin)/3;
-    for(let j=0;j<3;j++) {
-      const at=Math.floor(start+margin+segment*(j+Math.random()*0.85));
-      const ts=Math.floor(at/1000);
-      items.push({ts,slot:new Date(at).toLocaleTimeString('en-GB',{timeZone:'Asia/Tehran',hour:'2-digit',minute:'2-digit'}),request_id:'local_'+Number(userId)+'_'+id.replace(/[^a-zA-Z0-9_-]/g,'_')+'_'+ts,window_minutes:Math.min(10,Math.max(3,Number(windowMinutes)||DEFAULT_WINDOW_MINUTES))});
-    }
+  for(let i=0;i<MAX_RANDOM_PER_SESSION;i++){
+    // One independent slot per stratum, retaining chronological order.
+    const start=earliest+span*i/MAX_RANDOM_PER_SESSION;
+    const end=earliest+span*(i+1)/MAX_RANDOM_PER_SESSION;
+    const at=Math.floor(start+(end-start)*(.12+Math.random()*.72));
+    const ts=Math.floor(at/1000);
+    items.push({ts,slot:new Date(at).toLocaleTimeString('en-GB',{timeZone:'Asia/Tehran',hour:'2-digit',minute:'2-digit'}),request_id:'local_'+Number(userId)+'_'+id+'_'+i+'_'+ts,window_minutes:window});
   }
-  const schedule={user_id:Number(userId),attendance_id:id,start:open.start,items:items.slice(0,MAX_RANDOM_PER_SESSION),created_at:Date.now(),notification_channel_version:2};
+  const schedule={user_id:Number(userId),attendance_id:id,start:open.start,shift_end_ms:validEnd?dutyEnd:null,items,created_at:Date.now(),notification_channel_version:2};
   await installLocalAlerts(schedule);
   await AsyncStorage.setItem(PRESENCE_LOCAL_SCHEDULE_KEY,JSON.stringify(schedule));
   return schedule;
