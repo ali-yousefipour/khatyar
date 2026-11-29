@@ -322,7 +322,7 @@ final class MediaRetention {
     foreach($paths as $p){$lookup[$p]=true;$lookup['/'.$p]=true;}
     if(!$lookup)return [];
     foreach($schema as $table=>$cols){
-      if($table===self::QUEUE)continue;
+      if(in_array($table,[self::QUEUE,'media_retention_cursor'],true))continue;
       if(microtime(true)>$deadline)throw new RuntimeException('reference_scan_budget');
       $fields=[];
       foreach($cols as $c=>$type)if(in_array($type,['varchar','char','text','mediumtext','longtext','tinytext'],true)&&preg_match('/(?:^path$|_path$|^file_url$|^image_url$|^photo_url$|^attachment_url$)/iD',$c))$fields[]=$c;
@@ -368,6 +368,7 @@ final class MediaRetention {
       ];
       if(!$dryRun){
         $db->exec("CREATE TABLE IF NOT EXISTS media_retention_delete_queue (path_hash CHAR(64) NOT NULL PRIMARY KEY, relative_path VARCHAR(512) NOT NULL, expected_mtime BIGINT NULL, expected_bytes BIGINT NULL, next_attempt_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX idx_retention_due(next_attempt_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $db->exec("CREATE TABLE IF NOT EXISTS media_retention_cursor (section_name VARCHAR(64) NOT NULL PRIMARY KEY, last_id BIGINT NOT NULL DEFAULT 0) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
       }
       foreach($cfg as $table=>[$days,$date,$paths,$data,$mode]){
         if($only!==null&&$only!==$table)continue;
@@ -386,14 +387,15 @@ final class MediaRetention {
         $fields=['f.id'];foreach($paths as $p)$fields[]='f.'.self::qi($p);
         $from=self::qi($table).' f'.($company?' JOIN company_requests r ON r.id=f.request_id':'');
         $dateExpr=$company?'r.created_at':'f.'.self::qi($date);
-        $sql='SELECT '.implode(',',$fields)." FROM $from WHERE $dateExpr < DATE_SUB(NOW(),INTERVAL ".(int)$days." DAY) AND (".implode(' OR ',$terms).') ORDER BY f.id LIMIT '.$limit;
+        $cursor=$dryRun?0:(int)(self::rows($db,"SELECT last_id FROM media_retention_cursor WHERE section_name=?",[$table])[0]['last_id']??0);
+        $sql='SELECT '.implode(',',$fields). " FROM $from WHERE f.id > ".$cursor." AND $dateExpr < DATE_SUB(NOW(),INTERVAL ".(int)$days." DAY) AND (".implode(' OR ',$terms).') ORDER BY f.id LIMIT '.$limit;
         if(!$dryRun)$db->beginTransaction();
         try{
           $rows=self::rows($db,$sql.($dryRun?'':' FOR UPDATE'));
-          $section['candidates']=count($rows);$cut=time()-$days*86400;
+          $section['candidates']=count($rows);$cut=time()-$days*86400;$last=$cursor;
           foreach($rows as $r){
             if(microtime(true)>$deadline-3){$section['time_budget']=true;break;}
-            $found=[];$valid=true;
+            $last=(int)$r['id'];$found=[];$valid=true;
             foreach($paths as $col){
               $v=(string)($r[$col]??'');if($v===''||$v==='expired:retention')continue;
               $path=ltrim($v,'/');$info=self::inspect($root,$path,$cut);
@@ -413,12 +415,15 @@ final class MediaRetention {
             }
             $section['rows']+=$changed;
           }
-          if(!$dryRun){$db->commit();$out['cleared_rows']+=$section['rows'];}
+          if(!$dryRun){
+            self::exec($db,"INSERT INTO media_retention_cursor(section_name,last_id) VALUES(?,?) ON DUPLICATE KEY UPDATE last_id=VALUES(last_id)",[$table,$rows?$last:0]);
+            $db->commit();$out['cleared_rows']+=$section['rows'];
+          }
         }catch(Throwable $e){if(!$dryRun&&$db->inTransaction())$db->rollBack();$section['rows']=0;$out['errors'][]=$table.':'.get_class($e);}
         $out['sections'][$table]=$section;
       }
       if(!$dryRun&&microtime(true)<$deadline-2){
-        $queue=self::rows($db,"SELECT path_hash,relative_path,expected_mtime,expected_bytes FROM media_retention_delete_queue WHERE next_attempt_at<=NOW() ORDER BY next_attempt_at,path_hash LIMIT ".min(1000,$limit*4));
+        $queue=self::rows($db,"SELECT path_hash,relative_path,expected_mtime,expected_bytes FROM media_retention_delete_queue WHERE next_attempt_at<=NOW() ORDER BY next_attempt_at,path_hash LIMIT ".min(250,$limit*2));
         $refs=self::referenced($db,$schema,array_column($queue,'relative_path'),$deadline-1);
         foreach($queue as $row){
           if(microtime(true)>$deadline)break;
@@ -437,7 +442,7 @@ final class MediaRetention {
       }
       if(!$dryRun)$out['pending_queue']=(int)(self::rows($db,"SELECT COUNT(*) n FROM media_retention_delete_queue")[0]['n']??0);
       $out['ok']=!$out['errors'];
-    }catch(Throwable $e){if($db->inTransaction())$db->rollBack();$out['errors'][]=$e instanceof RuntimeException?$e->getMessage():get_class($e);}
+    }catch(Throwable $e){if($db->inTransaction())$db->rollBack();$out['errors'][]=in_array($e->getMessage(),['media_root_missing','reference_scan_budget','invalid_identifier'],true)?$e->getMessage():get_class($e);}
     finally{if($lock){try{self::rows($db,"SELECT RELEASE_LOCK('khatyar.retention.v2')");}catch(Throwable $ignored){}}}
     return $out;
   }
