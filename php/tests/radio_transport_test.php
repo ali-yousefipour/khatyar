@@ -46,6 +46,13 @@ check(dispatch($query)['id']===7,'Signed audio requires bearer');
 $query['op']='poll';rejects($query,null,401);$query['op']='audio';
 $query['id']=12;rejects($query,null,401);$query['id']=11;
 $query['exp']=time()-1;rejects($query,null,401);
+// Under shared hosting the default must complete one read immediately,
+ // without consuming extra connections or PHP workers.
+putenv('KHATYAR_RADIO_LONG_POLL');
+$_GET=['wait_ms'=>3500];$fastReads=0;
+[$fastRows,$fastHeld]=radio_wait_for_change(function()use(&$fastReads){$fastReads++;return [];},fn()=>false);
+check($fastReads===1 && !$fastHeld && Db::$releaseCount===0,'Shared-host polling must perform only one immediate DB read');
+putenv('KHATYAR_RADIO_LONG_POLL=1');
 $_GET=['wait_ms'=>1000];$reads=0;
 [$messages,$held]=radio_wait_for_change(function()use(&$reads){$reads++;if($reads===1)return [];check(Db::$releaseCount===1,'DB held across wait');return [['id'=>12]];},fn()=>false);
 check($held&&$messages[0]['id']===12,'Waiting missed new message');
