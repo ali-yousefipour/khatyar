@@ -111,8 +111,8 @@ async function _readJsonResponse(r){
   const text = await r.text();
   try { return text ? JSON.parse(text) : {}; }
   catch(e){
-    const clean = String(text||'').replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim().slice(0,260);
-    throw new Error('پاسخ JSON معتبر از سرور دریافت نشد'+(clean?' — '+clean:''));
+    if([429,502,503,504].includes(r.status))throw Object.assign(new Error('سرور موقتاً در دسترس نیست؛ کمی بعد دوباره تلاش کنید.'),{status:r.status});
+    throw Object.assign(new Error('پاسخ JSON معتبر از سرور دریافت نشد.'),{status:r.status});
   }
 }
 let _browserRenewalInFlight=null;
@@ -163,12 +163,12 @@ let _readEpoch=0;
 async function GET(p, opts){
   const ttl=opts&&Object.prototype.hasOwnProperty.call(opts,'ttl')?opts.ttl:_cacheTtlFor(p);
   const key=p,token=localStorage.token||'',epoch=_readEpoch;
-  const shared=!(opts&&opts.timeoutMs);
+  const shared=true;
+  const timeoutMs=opts?.timeoutMs||(/(?:report|export|download|backup)/i.test(p)?120000:20000);
   if(ttl&&_cache[key]&&_cache[key].token===token&&Date.now()-_cache[key].t<ttl)return _cache[key].v;
-  const flightKey=epoch+'|'+token+'|'+key;
+  const flightKey=epoch+'|'+token+'|'+key+'|'+timeoutMs+'|'+ttl;
   if(shared&&_pendingReads.has(flightKey))return _pendingReads.get(flightKey);
   const load=async()=>{
-    const timeoutMs=opts?.timeoutMs||(/(?:report|export|download|backup)/i.test(p)?120000:20000);
     const controller=new AbortController();
     const timer=setTimeout(()=>controller.abort(),timeoutMs);
     try{
@@ -1054,10 +1054,19 @@ function WorkerPop({x,onClose}){
   </div></div>);
 }
 
+// Only one outstanding poll per mounted view. Hidden tabs do not consume DB slots.
+function startVisiblePolling(load,intervalMs=15000){
+  let stopped=false,running=false,timer=null;
+  const schedule=()=>{if(!stopped&&!document.hidden&&timer===null)timer=setTimeout(()=>{timer=null;run();},intervalMs);};
+  const run=async()=>{if(stopped||document.hidden||running)return;running=true;try{await load();}catch(_){}finally{running=false;schedule();}};
+  const visibility=()=>{if(timer!==null){clearTimeout(timer);timer=null;}if(!document.hidden)run();};
+  document.addEventListener('visibilitychange',visibility);run();
+  return()=>{stopped=true;if(timer!==null)clearTimeout(timer);document.removeEventListener('visibilitychange',visibility);};
+}
 function StationExits(){
   const [rows,setRows]=useState([]);
   const load=()=>db.stationExits().then(r=>setRows(r||[])).catch(()=>{});
-  useEffect(()=>{load(); const iv=setInterval(load,15000); return()=>clearInterval(iv);},[]);
+  useEffect(()=>startVisiblePolling(load,15000),[]);
   return(<div className="panel" style={{marginTop:14}}>
     <h3 style={{display:"flex",justifyContent:"space-between"}}><span>🚶 خروج نیرو از محدودهٔ ایستگاه (امروز)</span><span className="badge b-no">{fa(rows.length)}</span></h3>
     <div style={{maxHeight:240,overflow:"auto"}}>
@@ -1075,7 +1084,7 @@ function StationExits(){
 function PresenceLists(){
   const [d,setD]=useState({online:[],offline:[],inactive:[]});
   const load=()=>db.presence().then(setD).catch(()=>{});
-  useEffect(()=>{load(); const iv=setInterval(load,15000); return()=>clearInterval(iv);},[]);
+  useEffect(()=>startVisiblePolling(load,15000),[]);
   const Col=({title,items,color})=>(<div className="panel" style={{margin:0}}>
     <h3 style={{display:"flex",justifyContent:"space-between"}}><span><span style={{color}}>●</span> {title}</span><span className="badge b-ok">{fa(items.length)}</span></h3>
     <div style={{maxHeight:220,overflow:"auto"}}>{items.length?items.map(x=><div key={x.id} className="card-p" style={{display:"block",padding:"7px 9px"}}>
@@ -5419,7 +5428,7 @@ function Settings(){
   const openSettingsSection=section=>{selectSettingsTab(section.tab);setTimeout(()=>document.getElementById(section.id)?.scrollIntoView({behavior:'smooth',block:'start'}),0);};
   const [settingsError,setSettingsError]=useState(''); const [settingsNotice,setSettingsNotice]=useState(''); const [settingsSaving,setSettingsSaving]=useState(false); const settingsLock=useRef(false);
   const [settingsAttempt,setSettingsAttempt]=useState(0);
-  useEffect(()=>{let active=true;setSettingsError('');db.settings(settingsAttempt?{ttl:0}:undefined).then(value=>{if(!active)return;if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('پاسخ تنظیمات معتبر نیست.');setV(value);}).catch(error=>{if(active)setSettingsError(error.message||'دریافت تنظیمات ناموفق بود');});return()=>{active=false;};},[settingsAttempt]);
+  useEffect(()=>{let active=true;setSettingsError('');db.settings(settingsAttempt?{ttl:0,timeoutMs:15000}:{timeoutMs:15000}).then(value=>{if(!active)return;if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('پاسخ تنظیمات معتبر نیست.');setV(value);}).catch(error=>{if(active)setSettingsError(error.message||'دریافت تنظیمات ناموفق بود');});return()=>{active=false;};},[settingsAttempt]);
   if(!v)return <div className="card-p" style={{padding:22,textAlign:'center',maxWidth:560,margin:'20px auto'}} role={settingsError?'alert':'status'}><h3>{settingsError?'دریافت تنظیمات انجام نشد':'در حال دریافت تنظیمات'}</h3><p>{settingsError||'در حال ارتباط با سرور…'}</p>{settingsError&&<button type="button" className="btn p" onClick={()=>setSettingsAttempt(n=>n+1)}>تلاش مجدد</button>}</div>;
   const set=(k,val)=>{setSettingsNotice('');setV(previous=>({...previous,[k]:val}));};
   const save=async()=>{if(settingsLock.current)return;settingsLock.current=true;setSettingsSaving(true);setSettingsError('');setSettingsNotice('');try{await db.saveSettings(v);(setSettingsNotice('تنظیمات با موفقیت ذخیره شد.'),window.KhatyarToast?.success('تنظیمات با موفقیت ذخیره شد.'));}catch(error){setSettingsError(error.message||'ذخیره تنظیمات ناموفق بود؛ تغییرات شما حفظ شده‌اند.');}finally{settingsLock.current=false;setSettingsSaving(false);}};
@@ -11319,7 +11328,7 @@ function UserActivity(){
 function PresentChart(){
   const [data,setData]=useState(null);
   const load=()=>db.presentStats().then(setData).catch(()=>setData({lines:[],total_present:0}));
-  useEffect(()=>{ load(); const iv=setInterval(load,15000); return()=>clearInterval(iv); },[]);
+  useEffect(()=>startVisiblePolling(load,15000),[]);
   if(!data) return <div className="panel"><h3>نمودار زندهٔ رانندگان حاضر</h3><p className="muted">در حال بارگذاری…</p></div>;
   const all=data.lines||[];
   const withDrivers=all.filter(l=>l.present>0).sort((a,b)=>b.present-a.present);
@@ -11355,7 +11364,7 @@ function PresentChart(){
 function PresentStats(){
   const [data,setData]=useState(null); const [q,setQ]=useState("");
   const load=()=>db.presentStats().then(setData).catch(()=>setData({lines:[],total_present:0}));
-  useEffect(()=>{ load(); const iv=setInterval(load,15000); return()=>clearInterval(iv); },[]);
+  useEffect(()=>startVisiblePolling(load,15000),[]);
   const chartRef=useRef();
   // فقط خطوطی که حداقل ۱ نفر حاضر دارند (برای سرعت و وضوح)
   const present1=React.useMemo(()=>(data?.lines||[]).filter(l=>(l.present||0)>=1).sort((a,b)=>b.present-a.present),[data]);

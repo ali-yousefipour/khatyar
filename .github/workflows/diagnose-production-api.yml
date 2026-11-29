@@ -49,6 +49,11 @@ jobs:
               $start = microtime(true);
               $db = Db::pdo();
               $out['checks']['connect_ms'] = round((microtime(true)-$start)*1000);
+              // Count only this authenticated DB account's connections, never expose process text or identities.
+              try {
+                  $row=$db->query("SELECT COUNT(*) AS total, SUM(COMMAND='Sleep') AS idle FROM information_schema.PROCESSLIST WHERE USER=SUBSTRING_INDEX(CURRENT_USER(),'@',1)")->fetch(PDO::FETCH_ASSOC);
+                  $out['checks']['account_connections']=['total'=>(int)($row['total']??0),'idle'=>(int)($row['idle']??0)];
+              } catch(Throwable $e) { $out['checks']['account_connections']=['available'=>false,'error'=>check_error($e)]; }
               // Capacity indicators only: no credentials, session rows or raw process list.
               foreach (['max_user_connections', 'max_connections'] as $variable) {
                   try {
@@ -196,7 +201,15 @@ jobs:
               fclose($fp);
               if (!is_string($tail)) continue;
               $found = [];
+              $slow=[];
               foreach (preg_split('/\r?\n/', $tail) as $line) {
+                  if(preg_match('~slow_api method=([A-Z]+) route=([^ ]+) status=([0-9]+) elapsed_ms=([0-9]+)~',$line,$timing)){
+                      // Aggregate by method and coarse API section; never publish path segments containing personal IDs.
+                      $parts=explode('/',trim($timing[2],'/'));$section=implode('/',array_slice($parts,0,3));
+                      if(!preg_match('~^[a-zA-Z/_-]+$~',$section))$section='other';
+                      $key=$timing[1].' '.$section;$ms=(int)$timing[4];
+                      $slow[$key]=['count'=>($slow[$key]['count']??0)+1,'max_ms'=>max($ms,$slow[$key]['max_ms']??0)];
+                  }
                   // Group connection-capacity incidents without exposing IDs, tokens or raw logs.
                   if (preg_match('~API database connection capacity reached method=([A-Z]+) route=([^ ]+)~', $line, $capacity)) {
                       $route = preg_replace('~/[0-9]{2,}~', '/:id', $capacity[2]);
@@ -228,6 +241,8 @@ jobs:
                   $found[$key] = ['route'=>$route,'exception'=>$type,'category'=>$category,'at'=>$where,'occurrences'=>($found[$key]['occurrences']??0)+1];
               }
               $out['errors'] = array_slice(array_values($found), -30);
+              uasort($slow,static fn($a,$b)=>$b['max_ms']<=>$a['max_ms']);
+              $out['checks']['slow_api_recent_log']=array_slice($slow,0,15,true);
               $out['checks']['php_log_readable'] = true;
               break;
           }
@@ -279,10 +294,11 @@ jobs:
           PYCODE
           then :; fi
           echo 'Sanitized production diagnostics:'
-          curl --fail --silent --show-error --max-time 30 --retry 1 \
+          diagnostic_status=0
+          curl --fail --silent --show-error --max-time 30 \
             -X POST --data-urlencode "token=${DIAG_TOKEN}" \
             "https://khat-yar.ir/assets/${DIAG_FILE}" \
-            | python3 -m json.tool
+            | python3 -m json.tool || diagnostic_status=$?
           # Best-effort removal if PHP was unable to unlink itself.
           lftp --user "$FTP_USER" --password "$FTP_PASS" "ftp://${FTP_HOST}:21" -e "
             set ftp:ssl-force true;
@@ -297,3 +313,4 @@ jobs:
             rm -f /khat-yar.ir/assets/${DIAG_FILE};
             bye
           " || true
+          exit "$diagnostic_status"
