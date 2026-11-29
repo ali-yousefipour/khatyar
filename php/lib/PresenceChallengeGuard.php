@@ -46,16 +46,18 @@ final class PresenceChallengeGuard {
         if($random && $immediate)throw new DomainException('نوع درخواست صحت‌سنجی متناقض است.');
 
         if($random) {
+            if(empty($policy['enabled']) || empty($policy['random_enabled']))
+                throw new DomainException('صحت‌سنجی تصادفی برای شما فعال نیست.');
             // A locally generated challenge is not a server-signed random proof.
             // Require a real user-owned attendance session and enforce the
-            // generated challenge's chronological 8-hour session boundary.
+            // generated challenge's chronological 24-hour safety horizon.
             if(!preg_match('/^local_(?:(\d+)_)?(\d{10})_(\d{10})$/D',$requestId,$m))
                 throw new DomainException('شناسه صحت‌سنجی تصادفی معتبر نیست.');
             $encodedUser=($m[1]??'')!==''?(int)$m[1]:$userId;
             $sessionStart=(int)$m[2];
             $challengeAt=(int)$m[3];
             if($encodedUser!==$userId || abs($captured-$challengeAt)>600
-                || $challengeAt<$sessionStart || $challengeAt>=$sessionStart+8*3600
+                || $challengeAt<$sessionStart || $challengeAt>=$sessionStart+24*3600
                 || self::localDate($challengeAt,'H:i')!==$slot) {
                 throw new DomainException('زمان یا مالک صحت‌سنجی تصادفی معتبر نیست.');
             }
