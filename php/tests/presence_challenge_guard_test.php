@@ -44,6 +44,16 @@ rejectChallenge(static fn()=>PresenceChallengeGuard::validate($random,20,$now,$p
 rejectChallenge(static fn()=>PresenceChallengeGuard::validate($random,19,$now,$policy,$noNotice,$noSession),'random without attendance');
 $closed=static fn($uid,$start)=>['id'=>54,'check_in'=>date('Y-m-d H:i:s',$start),'check_out'=>date('Y-m-d H:i:s',$challenge-1)];
 rejectChallenge(static fn()=>PresenceChallengeGuard::validate($random,19,$now,$policy,$noNotice,$closed),'random after checkout');
+$longStart=$now-10*3600;
+$longRandom=[...$random,'request_id'=>'local_19_'.$longStart.'_'.$challenge];
+$longSession=static fn($uid,$start)=>$uid===19&&$start===$longStart
+  ?['id'=>55,'check_in'=>date('Y-m-d H:i:s',$longStart),'check_out'=>null]:null;
+checkChallenge(PresenceChallengeGuard::validate($longRandom,19,$now,$policy,$noNotice,$longSession)['kind']==='random',
+  'A valid ten-hour overnight duty must be accepted');
+$expiredStart=$now-25*3600;
+$expiredRandom=[...$random,'request_id'=>'local_19_'.$expiredStart.'_'.$challenge];
+rejectChallenge(static fn()=>PresenceChallengeGuard::validate($expiredRandom,19,$now,$policy,$noNotice,$longSession),
+  'Random challenge older than 24-hour safety horizon');
 $legacy=[...$random,'request_id'=>'local_'.$started.'_'.$challenge];
 checkChallenge(PresenceChallengeGuard::validate($legacy,19,$now,$policy,$noNotice,$session)['kind']==='random','Legacy local ID cannot lose session check');
 echo "PASS authoritative presence guard: fixed deadline, immediate IDOR, random identity/session and offline compatibility\n";
