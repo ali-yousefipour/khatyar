@@ -3123,11 +3123,6 @@ route('POST', '/api/my/checkout', function($p,$b,$u){
   $outStation = $outFence['name'] ?? _station_name_at($lat, $lng, $lineIds);
   $now = $eventAt;
   if (strtotime($now) <= strtotime($open['check_in'])) $now = date('Y-m-d H:i:s', strtotime($open['check_in']) + 60);
-  if (_gps_work_required()) {
-    try { _gps_work_record_event((int)$u['id'], 'gps_on', $now, ['source'=>'attendance_checkout','attendance_id'=>(int)$open['id'],'interval_minutes'=>30]); }
-    catch (Throwable $e) { error_log('GPS checkout verification event failed: '.$e->getMessage()); }
-  }
-
   $outLineCode = $outLineId ? (Db::one("SELECT code FROM `lines` WHERE id=?",[$outLineId])['code'] ?? null) : null;
   $checkoutReply=['ok'=>true,'attendance_id'=>(int)$open['id'],'check_out'=>$now,'checkout_line_id'=>$outLineId ?: null,'checkout_line_code'=>$outLineCode,'checkout_station'=>$outStation];
   $pdo=Db::pdo();$pdo->beginTransaction();
@@ -3148,6 +3143,13 @@ route('POST', '/api/my/checkout', function($p,$b,$u){
     _attendance_save_reply((int)$u['id'],'checkout',$clientUuid,(int)$open['id'],$checkoutReply);
     $pdo->commit();
   }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
+  // Only the winning checkout creates a GPS work event. Replay/closed
+  // acknowledgements return earlier and do not change calculated attendance.
+  if (_gps_work_required()) {
+    try { _gps_work_record_event((int)$u['id'], 'gps_on', $now, ['source'=>'attendance_checkout','attendance_id'=>(int)$open['id'],'interval_minutes'=>30]); }
+    catch (Throwable $e) { error_log('GPS checkout verification event failed: '.$e->getMessage()); }
+  }
+
   try {
     [$jy,$jm,$jd] = gregorian_to_jalali((int)date('Y',strtotime($open['check_in'])),(int)date('n',strtotime($open['check_in'])),(int)date('j',strtotime($open['check_in'])));
     $jdate = sprintf('%04d-%02d-%02d',$jy,$jm,$jd);
