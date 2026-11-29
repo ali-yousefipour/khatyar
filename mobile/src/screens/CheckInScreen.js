@@ -1000,7 +1000,7 @@ function CheckInCore({ viewportHeight }) {
       // خودکار بسته باشد، این یک موفقیت است و نباید به خطای «جلسه باز وجود ندارد»
       // تبدیل شود. همچنین زمان را با checkoutClientTime دوباره محاسبه نمی‌کنیم تا
       // کارکرد محلی از سقف ۱۴ ساعت عبور نکند.
-      if (r?.auto_closed) {
+      if (r?.auto_closed || r?.already_closed) {
         await markManualOrdinaryCheckout(user?.id,tehranTimeToEpochMs(r.check_out||r.auto_closed_at)||Date.now()).catch(()=>{});
         attendanceStateEpochRef.current += 1;
         setOpen(null);
@@ -1008,7 +1008,7 @@ function CheckInCore({ viewportHeight }) {
         try { await clearLocalRandomSchedule(); } catch {}
         setElapsed(0);
         setTimerInfo(null);
-        Alert.alert('ثبت حضور بسته شد', 'جلسه حضور طبق تنظیمات سامانه به‌صورت خودکار بسته شده است. زمان ثبت‌شده در سرور حفظ شد.');
+        Alert.alert('ثبت حضور بسته شد', r?.already_closed ? 'این جلسه قبلاً بسته شده است. زمان ثبت‌شده حفظ شد و وضعیت حضور به‌روزرسانی گردید.' : 'جلسه حضور طبق تنظیمات سامانه به‌صورت خودکار بسته شده است. زمان ثبت‌شده در سرور حفظ شد.');
         load().catch(() => {});
         return;
       }
