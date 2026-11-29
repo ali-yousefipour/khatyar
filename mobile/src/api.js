@@ -50,6 +50,21 @@ export async function setTokens(access,refresh,expectedEpoch=userCacheEpoch){
 }
 export async function loadTokens(){accessToken=await SecureStore.getItemAsync('access');return accessToken}
 export async function clearTokens(){revocationReported=false;accessToken=null;const clearingCache=clearUserScopedApiCache();const task=tokenWrites.catch(()=>{}).then(async()=>{await SecureStore.deleteItemAsync('access');await SecureStore.deleteItemAsync('refresh');});tokenWrites=task;await Promise.all([task,clearingCache]);}
+// Server-wide capacity backpressure for this API origin. Do not let independent
+// monitors, queue workers and screen reads immediately retry an overloaded host.
+let capacityPauseUntil=0,capacityPauseStatus=503;
+function observeCapacity(response,now=Date.now()){
+  if(response.status!==429&&response.status!==503)return;
+  const advertised=retryAfterMilliseconds(response,now);
+  // 503 from the shared host may lack Retry-After (proxy HTML).
+  const pause=Math.max(advertised,response.status===503?3000:1000);
+  const until=now+pause+Math.floor(Math.random()*1000);
+  if(until>capacityPauseUntil){capacityPauseUntil=until;capacityPauseStatus=response.status;}
+}
+function capacityError(now=Date.now()){
+  const remaining=capacityPauseUntil-now;
+  return remaining>0?Object.assign(new Error('سرور موقتاً در دسترس نیست؛ درخواست با فاصله مجدداً ارسال می‌شود.'),{status:capacityPauseStatus,retryAfterMs:remaining,capacityPaused:true}):null;
+}
 async function fetchTimeout(url,opts={},ms=25000){
   const ctrl=new AbortController(),epoch=userCacheEpoch;
   const gate=fetchTimeout._gate||(fetchTimeout._gate={active:0,normal:0,queue:[]});
@@ -93,12 +108,17 @@ async function fetchTimeout(url,opts={},ms=25000){
     return await Promise.race([(async()=>{
       release=await admit();
       if(ctrl.signal.aborted||epoch!==userCacheEpoch){release();throw new Error('نشست تغییر کرده است');}
+      const paused=capacityError();
+      if(paused)throw paused;
       const response=await fetch(url,{...opts,signal:ctrl.signal});
+      // Observe capacity even if the error body is malformed or stalls.
+      observeCapacity(response);
       const body=await response.text();
       return {ok:response.ok,status:response.status,headers:response.headers,
         text:async()=>body,json:async()=>JSON.parse(body)};
     })(),deadline]);
   }catch(e){
+    if(e?.capacityPaused)throw e;
     if(ctrl.signal.aborted||e?.name==='AbortError')throw new Error('ارتباط با سرور برقرار نشد (زمان انتظار به پایان رسید).');
     throw new Error('اتصال به سرور ممکن نشد.');
   }finally{clearTimeout(id);if(release)release();}
@@ -116,7 +136,8 @@ function retryAfterMilliseconds(response,now=Date.now()){
   return Number.isFinite(date)?Math.max(0,date-now):0;
 }
 function responseError(response,message,status=response.status){
-  return Object.assign(new Error(message),{status,httpStatus:response.status,retryAfterMs:retryAfterMilliseconds(response)});
+  const pause=(response.status===429||response.status===503)?capacityError():null;
+  return Object.assign(new Error(message),{status,httpStatus:response.status,retryAfterMs:Math.max(retryAfterMilliseconds(response),pause?.retryAfterMs||0)});
 }
 async function decodeApiResponse(response,{write=false}={}){
   const raw=await response.text();
@@ -283,10 +304,11 @@ export async function uploadFile(path,fields={},fileField='file',fileUri=null,fi
     const fd=new FormData();
     for(const[k,v]of Object.entries(sendFields)){if(v!=null)fd.append(k,String(v))}
     if(fileUri)fd.append(fileField,{uri:fileUri,name:fileName,type:mimeType});
+    const sentAccessToken=accessToken;
     let r=await fetchTimeout(base+path,{method:'POST',headers:{...(accessToken?{Authorization:'Bearer '+accessToken,'X-Access-Token':accessToken}:{}),...(opts.clientUuid?{'X-Client-UUID':opts.clientUuid}:{})},body:fd},timeout);
     receivedHttpResponse=true;
     ensureSameAccount();
-    if(r.status===401&&await refreshAccess()){
+    if(r.status===401&&((accessToken&&sentAccessToken&&accessToken!==sentAccessToken)||await refreshAccess())){
       ensureSameAccount();
       const fd2=new FormData();
       for(const[k,v]of Object.entries(sendFields)){if(v!=null)fd2.append(k,String(v))}
@@ -425,11 +447,11 @@ function isTransientPresenceDeliveryFailure(path,method,queueable,forceNetwork,s
 function isQueueableWrite(path,method){if(!['POST','PUT','PATCH','DELETE'].includes(String(method).toUpperCase()))return false;const p=String(path||'');if(/^\/session\//.test(p)||/^\/auth\//.test(p)||p.includes('radio-api-v2.php'))return false;return true}
 function eventBody(body){const now=Date.now();if(body&&typeof body==='object'&&!Array.isArray(body))return{...body,client_uuid:body.client_uuid||`q_${now.toString(36)}_${Math.random().toString(36).slice(2,10)}`,client_time:body.client_time||now,client_timestamp_ms:body.client_timestamp_ms||now};return body}
 async function queueWrite(path,body,method,error=null){const b=eventBody(body);const delay=Number(error?.retryAfterMs||0),retryAt=Number.isSafeInteger(delay)&&delay>0?Date.now()+delay:0;await enqueue({path,body:b,method,type:path,client_uuid:b?.client_uuid,client_time:b?.client_time,...(retryAt?{server_retry_at:retryAt,next_attempt_at:retryAt}:{})});return{queued:true,ok:true,id:b?.client_uuid||`queued_${Date.now()}`,client_uuid:b?.client_uuid,client_time:b?.client_time}}
-async function requestImpl(path,{method='GET',body,auth=true,retry=true,noStore=false,timeoutMs,queueIfOffline=true,forceNetwork=false}={}){const readEpoch=userCacheEpoch,readAttendanceEpoch=attendanceMutationEpoch.current,upper=String(method||'GET').toUpperCase(),headers={'content-type':'application/json',...(noStore?{'cache-control':'no-store, no-cache'}:{})};setLastApi({path,method:upper,started_at:new Date().toISOString()});if(auth&&accessToken){headers.Authorization=`Bearer ${accessToken}`;headers['X-Access-Token']=accessToken;}const cachePath=String(path)==='/my/shift-schedule'?'/my/shift-schedule?scope=current-month':'cache:'+path;const cacheKey=cachePath.startsWith('cache:')?cachePath:'cache:'+cachePath,hasImagePayload=typeof body==='object'&&body&&!Array.isArray(body)&&Object.values(body).some(v=>typeof v==='string'&&v.length>100000),effectiveTimeout=timeoutMs||(hasImagePayload?45000:undefined),queueable=queueIfOffline&&isQueueableWrite(path,upper),sendBody=queueable?eventBody(body):body;let responseReceived=false,responseStatus=0;const startedMs=Date.now(),ensureSameAccount=()=>{if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');};try{if(queueable&&!forceNetwork){let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isConnected:true}}if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(net.isConnected===false||net.isInternetReachable===false)return queueWrite(path,sendBody,upper)}const res=path==='/my/presence-check'&&upper==='POST'&&sendBody?.selfie&&sendBody?.vehicles_photo ? await sendPresenceJpegMultipart(path,sendBody,headers,effectiveTimeout||45000,ensureSameAccount) : sendBody!==undefined&&containsEmbeddedImage(sendBody) ? await sendImagePayloadMultipart(path,upper,sendBody,headers,effectiveTimeout||45000,ensureSameAccount) : await fetchTimeout(`${apiBase()}${path}`,{method:upper,headers,body:sendBody!==undefined?JSON.stringify(sendBody):undefined},effectiveTimeout);responseReceived=true;responseStatus=res.status;if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(readEpoch===userCacheEpoch)latestApiObservation={ok:res.ok,latency_ms:Date.now()-startedMs,status:res.status,observed_at:Date.now()};if(res.status===401&&auth&&retry&&await refreshAccess()){if(readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');return request(path,{method:upper,body:sendBody,auth,retry:false,noStore,timeoutMs,queueIfOffline,forceNetwork});}const data=await decodeApiResponse(res,{write:['POST','PUT','PATCH','DELETE'].includes(upper)});if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(upper==='GET'&&(!noStore||forceNetwork&&String(path)==='/my/shift-schedule?scope=current-month'&&Array.isArray(data?.days))&&readEpoch===userCacheEpoch&&(!isAttendanceRead(path)||readAttendanceEpoch===attendanceMutationEpoch.current)){memCache[cacheKey]=data;const write=AsyncStorage.setItem(cacheKey,JSON.stringify({t:Date.now(),data})).catch(()=>{});pendingCacheWrites.add(write);write.finally(()=>pendingCacheWrites.delete(write)).catch(()=>{})}return data}catch(e){
+async function requestImpl(path,{method='GET',body,auth=true,retry=true,noStore=false,timeoutMs,queueIfOffline=true,forceNetwork=false}={}){const readEpoch=userCacheEpoch,readAttendanceEpoch=attendanceMutationEpoch.current,upper=String(method||'GET').toUpperCase(),headers={'content-type':'application/json',...(noStore?{'cache-control':'no-store, no-cache'}:{})};setLastApi({path,method:upper,started_at:new Date().toISOString()});if(auth&&accessToken){headers.Authorization=`Bearer ${accessToken}`;headers['X-Access-Token']=accessToken;}const cachePath=String(path)==='/my/shift-schedule'?'/my/shift-schedule?scope=current-month':'cache:'+path;const cacheKey=cachePath.startsWith('cache:')?cachePath:'cache:'+cachePath,hasImagePayload=typeof body==='object'&&body&&!Array.isArray(body)&&Object.values(body).some(v=>typeof v==='string'&&v.length>100000),effectiveTimeout=timeoutMs||(hasImagePayload?45000:undefined),queueable=queueIfOffline&&isQueueableWrite(path,upper),sendBody=queueable?eventBody(body):body;let responseReceived=false,responseStatus=0;const startedMs=Date.now(),ensureSameAccount=()=>{if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');};try{if(queueable&&!forceNetwork){let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isConnected:true}}if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(net.isConnected===false||net.isInternetReachable===false)return queueWrite(path,sendBody,upper)}const res=path==='/my/presence-check'&&upper==='POST'&&sendBody?.selfie&&sendBody?.vehicles_photo ? await sendPresenceJpegMultipart(path,sendBody,headers,effectiveTimeout||45000,ensureSameAccount) : sendBody!==undefined&&containsEmbeddedImage(sendBody) ? await sendImagePayloadMultipart(path,upper,sendBody,headers,effectiveTimeout||45000,ensureSameAccount) : await fetchTimeout(`${apiBase()}${path}`,{method:upper,headers,body:sendBody!==undefined?JSON.stringify(sendBody):undefined},effectiveTimeout);responseReceived=true;responseStatus=res.status;if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(readEpoch===userCacheEpoch)latestApiObservation={ok:res.ok,latency_ms:Date.now()-startedMs,status:res.status,observed_at:Date.now()};if(res.status===401&&auth&&retry&&((accessToken&&headers.Authorization&&headers.Authorization!=='Bearer '+accessToken)||await refreshAccess())){if(readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');return request(path,{method:upper,body:sendBody,auth,retry:false,noStore,timeoutMs,queueIfOffline,forceNetwork});}const data=await decodeApiResponse(res,{write:['POST','PUT','PATCH','DELETE'].includes(upper)});if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(upper==='GET'&&(!noStore||forceNetwork&&String(path)==='/my/shift-schedule?scope=current-month'&&Array.isArray(data?.days))&&readEpoch===userCacheEpoch&&(!isAttendanceRead(path)||readAttendanceEpoch===attendanceMutationEpoch.current)){memCache[cacheKey]=data;const write=AsyncStorage.setItem(cacheKey,JSON.stringify({t:Date.now(),data})).catch(()=>{});pendingCacheWrites.add(write);write.finally(()=>pendingCacheWrites.delete(write)).catch(()=>{})}return data}catch(e){
     if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
     if(readEpoch===userCacheEpoch&&(!responseReceived||responseStatus>=200&&responseStatus<300))latestApiObservation={ok:false,latency_ms:Date.now()-startedMs,status:Number(e?.status)||responseStatus||0,observed_at:Date.now()};
     if(responseReceived&&responseStatus>=200&&responseStatus<300&&Number(e?.status)===502)responseStatus=502;
-    if(queueable&&!forceNetwork&&['/locations','/activity/telemetry','/activity/vpn-status','/activity/device-health'].includes(path)&&(!responseReceived||responseStatus===408||responseStatus===429||responseStatus>=500))return await queueWrite(path,sendBody,upper,e);
+    if(queueable&&!forceNetwork&&['/locations','/activity/telemetry','/activity/vpn-status','/activity/device-health'].includes(path)&&(!responseReceived||responseStatus===408||responseStatus===429||responseStatus===409&&Number(e?.retryAfterMs||0)>0||responseStatus>=500))return await queueWrite(path,sendBody,upper,e);
     if(isTransientPresenceDeliveryFailure(path,upper,queueable,forceNetwork,responseStatus,responseReceived,e)){
       // enqueue() writes image data URIs as app-owned files. Only acknowledge
       // queued=true after that durable write succeeds.
@@ -575,6 +597,9 @@ async function sendPersistedQueueItem(item,forceNetwork=true) {
     delete body.photo_mime;
   }
   const result=await request(item.path,{method:item.method||'POST',body,queueIfOffline:false,noStore:true,forceNetwork});
+  // A malformed or unrelated 2xx response must not discard telemetry either.
+  if(['/locations','/activity/telemetry','/activity/vpn-status','/activity/device-health'].includes(item.path)&&result?.ok!==true)
+    throw Object.assign(new Error('رسید معتبر پایش از سرور دریافت نشد؛ درخواست در صف حفظ شد.'),{status:502});
   // A completed HTTP request is not by itself a durable attendance ACK.
   // Never discard a queued operation without the corresponding server result.
   if(item.path==='/my/checkin' && !(result?.ok===true && Number(result?.id)>0))

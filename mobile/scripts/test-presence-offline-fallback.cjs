@@ -14,6 +14,7 @@ const context={
   setLastApi:()=>{},apiBase:()=> 'https://example.invalid/api',
   CACHE_MAX_AGE_MS:600000,memCache:{},pendingCacheWrites:new Set(),
   isAttendanceRead:()=>false,refreshAccess:async()=>false,
+  capacityError:()=>null, // transport is mocked; capacity behavior has its own runtime test
   Network:{getNetworkStateAsync:async()=>({isConnected:state.connected,isInternetReachable:state.connected})},
   enqueue:async item=>{if(state.writeFails)throw Error('ذخیره صف آفلاین ناموفق بود');state.queue.set(item.client_uuid,item);},
   AsyncStorage:{getItem:async()=>null,setItem:async()=>{}},
