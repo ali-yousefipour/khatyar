@@ -248,7 +248,7 @@ async function GET(p, opts) {
             const r = await _fetchWithAuth(API_BASE + p, { cache: 'no-store', ...(controller ? { signal: controller.signal } : {}) });
             const v = await _readJsonResponse(r);
             if (!r.ok)
-                throw new Error(v.error || v.message || 'خطای سرور');
+                throw Object.assign(new Error(v.error || v.message || (r.status === 503 ? 'سرور موقتاً شلوغ است؛ دوباره تلاش کنید.' : 'خطای سرور (HTTP ' + r.status + ')')), { status: r.status });
             if (ttl && epoch === _readEpoch && token === (localStorage.token || ''))
                 _cache[key] = { t: Date.now(), v, token };
             return v;
@@ -256,6 +256,8 @@ async function GET(p, opts) {
         catch (error) {
             if (controller && controller.signal.aborted)
                 throw new Error('زمان دریافت اطلاعات پایان یافت؛ دوباره تلاش کنید.');
+            if ((error === null || error === void 0 ? void 0 : error.name) === 'TypeError')
+                throw new Error('ارتباط با سرور برقرار نشد. اتصال شبکه را بررسی کنید و دوباره تلاش کنید.');
             throw error;
         }
         finally {
@@ -9391,11 +9393,16 @@ function Settings() {
     const [settingsNotice, setSettingsNotice] = useState('');
     const [settingsSaving, setSettingsSaving] = useState(false);
     const settingsLock = useRef(false);
-    useEffect(() => { let active = true; db.settings().then(value => { if (active)
-        setV(value); }).catch(error => { if (active)
-        setSettingsError(error.message || 'دریافت تنظیمات ناموفق بود'); }); return () => { active = false; }; }, []);
+    const [settingsAttempt, setSettingsAttempt] = useState(0);
+    useEffect(() => { let active = true; setSettingsError(''); db.settings(settingsAttempt ? { ttl: 0 } : undefined).then(value => { if (!active)
+        return; if (!value || typeof value !== 'object' || Array.isArray(value))
+        throw new Error('پاسخ تنظیمات معتبر نیست.'); setV(value); }).catch(error => { if (active)
+        setSettingsError(error.message || 'دریافت تنظیمات ناموفق بود'); }); return () => { active = false; }; }, [settingsAttempt]);
     if (!v)
-        return React.createElement("div", { role: settingsError ? 'alert' : 'status' }, settingsError || 'در حال بارگذاری…');
+        return React.createElement("div", { className: "card-p", style: { padding: 22, textAlign: 'center', maxWidth: 560, margin: '20px auto' }, role: settingsError ? 'alert' : 'status' },
+            React.createElement("h3", null, settingsError ? 'دریافت تنظیمات انجام نشد' : 'در حال دریافت تنظیمات'),
+            React.createElement("p", null, settingsError || 'در حال ارتباط با سرور…'),
+            settingsError && React.createElement("button", { type: "button", className: "btn p", onClick: () => setSettingsAttempt(n => n + 1) }, "\u062A\u0644\u0627\u0634 \u0645\u062C\u062F\u062F"));
     const set = (k, val) => { setSettingsNotice(''); setV(previous => ({ ...previous, [k]: val })); };
     const save = async () => { var _a; if (settingsLock.current)
         return; settingsLock.current = true; setSettingsSaving(true); setSettingsError(''); setSettingsNotice(''); try {
