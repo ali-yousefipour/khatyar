@@ -60,6 +60,11 @@ function harness(segments){
     const time=x.ts*1000;
     return time<Date.parse('2026-11-29T09:30:00Z')||time>=Date.parse('2026-11-29T13:30:00Z');
   }),'split shift break must never receive a random prompt');
+  const backendSegments=harness([{s:'07:00',e:'15:00',es:'06:30',le:'15:30'}]);
+  const backendResult=await backendSegments.ensureLocalRandomSchedule(7,open,3);
+  assert.equal(backendResult.items.length,6,'PHP ShiftCalc s/e segments must schedule all six checks');
+  assert.ok(backendResult.items.every(x=>x.request_id.startsWith('local_7_')),
+    'Every generated request must use the server-verifiable user/session prefix');
   const none=harness();
   assert.equal(await none.ensureLocalRandomSchedule(9,open,3),null,'missing shift must not fabricate an eight-hour duty');
   console.log('PASS local random presence: 6 alerts, duty window, split shifts, no duplicate, unknown shift safe');
