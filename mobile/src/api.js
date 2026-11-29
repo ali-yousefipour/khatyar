@@ -241,6 +241,53 @@ async function sendPresenceJpegMultipart(path,body,headers,timeoutMs){
     for(const uri of temp)await FileSystem.deleteAsync(uri,{idempotent:true}).catch(()=>{});
   }
 }
+// Generic transport for image-bearing JSON writes. Keep nested business
+// payloads intact using a JSON envelope and binary JPEG attachment references.
+// Legacy PHP route handlers still receive the exact original object shape.
+function containsEmbeddedImage(value){
+  if(typeof value==='string')return /^data:image\\/[a-z0-9.+-]+;base64,/i.test(value);
+  if(Array.isArray(value))return value.some(containsEmbeddedImage);
+  return !!value&&typeof value==='object'&&Object.values(value).some(containsEmbeddedImage);
+}
+async function sendImagePayloadMultipart(path,method,body,headers,timeoutMs){
+  const temp=[],attachments=[];
+  const encode=async value=>{
+    if(typeof value==='string'&&/^data:image\\/[a-z0-9.+-]+;base64,/i.test(value)){
+      const match=/^data:(image\\/[a-z0-9.+-]+);base64,([a-z0-9+/=]+)$/i.exec(value);
+      if(!match)throw new Error('فرمت پیوست تصویری نامعتبر است.');
+      if(attachments.length>=12)throw new Error('تعداد تصاویر ارسالی بیش از حد مجاز است.');
+      const field='kh_jpeg_'+attachments.length;
+      const uri=FileSystem.cacheDirectory+field+'_'+Date.now()+'_'+Math.random().toString(36).slice(2)+'.img';
+      await FileSystem.writeAsStringAsync(uri,match[2],{encoding:FileSystem.EncodingType.Base64});
+      temp.push(uri);
+      const jpg=await prepareJpegUpload(uri,match[1],field+'.jpg');
+      if(jpg.uri!==uri)temp.push(jpg.uri);
+      attachments.push({field,uri:jpg.uri});
+      return {__khatyar_upload_ref:field};
+    }
+    if(Array.isArray(value)){
+      const out=[];
+      for(const item of value)out.push(await encode(item));
+      return out;
+    }
+    if(value&&typeof value==='object'){
+      const out={};
+      for(const [key,item] of Object.entries(value))out[key]=await encode(item);
+      return out;
+    }
+    return value;
+  };
+  try{
+    const envelope=await encode(body);
+    const form=new FormData();
+    form.append('payload_json',JSON.stringify(envelope));
+    for(const file of attachments)form.append(file.field,{uri:file.uri,name:file.field+'.jpg',type:'image/jpeg'});
+    const h={...headers};delete h['content-type'];
+    return await fetchTimeout(apiBase()+path,{method,headers:h,body:form},timeoutMs);
+  }finally{
+    for(const uri of temp)await FileSystem.deleteAsync(uri,{idempotent:true}).catch(()=>{});
+  }
+}
 function isTransientPresenceDeliveryFailure(path,method,queueable,forceNetwork,status,responseReceived,error){
   if(path!=='/my/presence-check'||String(method).toUpperCase()!=='POST'||!queueable||forceNetwork)return false;
   if(status===408||status===429||status>=500&&status<=599)return true;
@@ -251,7 +298,7 @@ function isTransientPresenceDeliveryFailure(path,method,queueable,forceNetwork,s
 function isQueueableWrite(path,method){if(!['POST','PUT','PATCH','DELETE'].includes(String(method).toUpperCase()))return false;const p=String(path||'');if(/^\/session\//.test(p)||/^\/auth\//.test(p)||p.includes('radio-api-v2.php'))return false;return true}
 function eventBody(body){const now=Date.now();if(body&&typeof body==='object'&&!Array.isArray(body))return{...body,client_uuid:body.client_uuid||`q_${now.toString(36)}_${Math.random().toString(36).slice(2,10)}`,client_time:body.client_time||now,client_timestamp_ms:body.client_timestamp_ms||now};return body}
 async function queueWrite(path,body,method){const b=eventBody(body);await enqueue({path,body:b,method,type:path,client_uuid:b?.client_uuid,client_time:b?.client_time});return{queued:true,ok:true,id:b?.client_uuid||`queued_${Date.now()}`,client_uuid:b?.client_uuid,client_time:b?.client_time}}
-async function requestImpl(path,{method='GET',body,auth=true,retry=true,noStore=false,timeoutMs,queueIfOffline=true,forceNetwork=false}={}){const readEpoch=userCacheEpoch,readAttendanceEpoch=attendanceMutationEpoch.current,upper=String(method||'GET').toUpperCase(),headers={'content-type':'application/json',...(noStore?{'cache-control':'no-store, no-cache'}:{})};setLastApi({path,method:upper,started_at:new Date().toISOString()});if(auth&&accessToken){headers.Authorization=`Bearer ${accessToken}`;headers['X-Access-Token']=accessToken;}const cachePath=String(path)==='/my/shift-schedule'?'/my/shift-schedule?scope=current-month':'cache:'+path;const cacheKey=cachePath.startsWith('cache:')?cachePath:'cache:'+cachePath,hasImagePayload=typeof body==='object'&&body&&!Array.isArray(body)&&Object.values(body).some(v=>typeof v==='string'&&v.length>100000),effectiveTimeout=timeoutMs||(hasImagePayload?45000:undefined),queueable=queueIfOffline&&isQueueableWrite(path,upper),sendBody=queueable?eventBody(body):body;let responseReceived=false,responseStatus=0;try{if(queueable&&!forceNetwork){let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isConnected:true}}if(net.isConnected===false||net.isInternetReachable===false)return queueWrite(path,sendBody,upper)}const res=path==='/my/presence-check'&&upper==='POST'&&sendBody?.selfie&&sendBody?.vehicles_photo ? await sendPresenceJpegMultipart(path,sendBody,headers,effectiveTimeout||45000) : await fetchTimeout(`${apiBase()}${path}`,{method:upper,headers,body:sendBody!==undefined?JSON.stringify(sendBody):undefined},effectiveTimeout);responseReceived=true;responseStatus=res.status;if(res.status===401&&auth&&retry&&await refreshAccess())return request(path,{method:upper,body:sendBody,auth,retry:false,noStore,timeoutMs,queueIfOffline,forceNetwork});const text=await res.text();let data={};try{data=text?JSON.parse(text):{}}catch(_){throw Object.assign(new Error(res.ok?'نوع پاسخ سرور نامعتبر است.':'خطای داخلی سرور؛ پاسخ JSON دریافت نشد.'),{status:res.status})}if(!res.ok)throw Object.assign(new Error(data.error||data.message||'خطای سرور'),{status:res.status});if(upper==='GET'&&!noStore&&readEpoch===userCacheEpoch&&(!isAttendanceRead(path)||readAttendanceEpoch===attendanceMutationEpoch.current)){memCache[cacheKey]=data;const write=AsyncStorage.setItem(cacheKey,JSON.stringify({t:Date.now(),data})).catch(()=>{});pendingCacheWrites.add(write);write.finally(()=>pendingCacheWrites.delete(write)).catch(()=>{})}return data}catch(e){
+async function requestImpl(path,{method='GET',body,auth=true,retry=true,noStore=false,timeoutMs,queueIfOffline=true,forceNetwork=false}={}){const readEpoch=userCacheEpoch,readAttendanceEpoch=attendanceMutationEpoch.current,upper=String(method||'GET').toUpperCase(),headers={'content-type':'application/json',...(noStore?{'cache-control':'no-store, no-cache'}:{})};setLastApi({path,method:upper,started_at:new Date().toISOString()});if(auth&&accessToken){headers.Authorization=`Bearer ${accessToken}`;headers['X-Access-Token']=accessToken;}const cachePath=String(path)==='/my/shift-schedule'?'/my/shift-schedule?scope=current-month':'cache:'+path;const cacheKey=cachePath.startsWith('cache:')?cachePath:'cache:'+cachePath,hasImagePayload=typeof body==='object'&&body&&!Array.isArray(body)&&Object.values(body).some(v=>typeof v==='string'&&v.length>100000),effectiveTimeout=timeoutMs||(hasImagePayload?45000:undefined),queueable=queueIfOffline&&isQueueableWrite(path,upper),sendBody=queueable?eventBody(body):body;let responseReceived=false,responseStatus=0;try{if(queueable&&!forceNetwork){let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isConnected:true}}if(net.isConnected===false||net.isInternetReachable===false)return queueWrite(path,sendBody,upper)}const res=path==='/my/presence-check'&&upper==='POST'&&sendBody?.selfie&&sendBody?.vehicles_photo ? await sendPresenceJpegMultipart(path,sendBody,headers,effectiveTimeout||45000) : containsEmbeddedImage(sendBody) ? await sendImagePayloadMultipart(path,upper,sendBody,headers,effectiveTimeout||45000) : await fetchTimeout(`${apiBase()}${path}`,{method:upper,headers,body:sendBody!==undefined?JSON.stringify(sendBody):undefined},effectiveTimeout);responseReceived=true;responseStatus=res.status;if(res.status===401&&auth&&retry&&await refreshAccess())return request(path,{method:upper,body:sendBody,auth,retry:false,noStore,timeoutMs,queueIfOffline,forceNetwork});const text=await res.text();let data={};try{data=text?JSON.parse(text):{}}catch(_){throw Object.assign(new Error(res.ok?'نوع پاسخ سرور نامعتبر است.':'خطای داخلی سرور؛ پاسخ JSON دریافت نشد.'),{status:res.status})}if(!res.ok)throw Object.assign(new Error(data.error||data.message||'خطای سرور'),{status:res.status});if(upper==='GET'&&!noStore&&readEpoch===userCacheEpoch&&(!isAttendanceRead(path)||readAttendanceEpoch===attendanceMutationEpoch.current)){memCache[cacheKey]=data;const write=AsyncStorage.setItem(cacheKey,JSON.stringify({t:Date.now(),data})).catch(()=>{});pendingCacheWrites.add(write);write.finally(()=>pendingCacheWrites.delete(write)).catch(()=>{})}return data}catch(e){
     if(isTransientPresenceDeliveryFailure(path,upper,queueable,forceNetwork,responseStatus,responseReceived,e)){
       // enqueue() writes image data URIs as app-owned files. Only acknowledge
       // queued=true after that durable write succeeds.
