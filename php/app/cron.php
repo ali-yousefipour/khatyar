@@ -183,11 +183,12 @@ function cron_cleanup(&$log) {
     'pending_queue' => $result['pending_queue'] ?? null,
     'sections' => $result['sections'] ?? [],
     'error_count' => count($result['errors'] ?? []),
+    'error_details' => $result['error_details'] ?? [],
   ];
   if (empty($result['ok'])) {
     // Fail the job visibly. Never silently report success when filesystem
     // or DB cleanup failed; the administrator can retry after fixing the error.
-    error_log('Scheduled media retention cleanup had '.count($result['errors'] ?? []).' error(s)');
+    error_log('Scheduled media retention cleanup failed: '.json_encode($result['error_details'] ?? [],JSON_UNESCAPED_SLASHES));
     throw new \RuntimeException('Media retention cleanup was incomplete');
   }
 }
@@ -329,7 +330,7 @@ try {
       break;
   }
 } catch (\Throwable $e) { $cronOk = false; $cronErr = $e->getMessage(); }
-_cronlog_record($task, $cronOk ? 'ok' : 'error', $cronOk ? json_encode($log, JSON_UNESCAPED_UNICODE) : $cronErr, $isCli);
+_cronlog_record($task, $cronOk ? 'ok' : 'error', $cronOk ? json_encode($log, JSON_UNESCAPED_UNICODE) : (isset($log['cleanup']) ? json_encode(['error'=>$cronErr,'cleanup'=>$log['cleanup']],JSON_UNESCAPED_UNICODE) : $cronErr), $isCli);
 
 $out = ['ok' => $cronOk, 'task' => $task, 'at' => date('c'), 'result' => $log];
 if (!$cronOk) $out['error'] = $cronErr;

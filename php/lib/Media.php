@@ -398,7 +398,7 @@ final class MediaRetention {
       foreach($cfg as $table=>[$days,$date,$paths,$data,$mode]){
         if($only!==null&&$only!==$table)continue;
         $stage='select:'.$table;
-        $section=['days'=>$days,'candidates'=>0,'rows'=>0,'files'=>0,'candidate_bytes'=>0,'deferred'=>0];
+        $section=['days'=>$days,'candidates'=>0,'rows'=>0,'files'=>0,'candidate_bytes'=>0,'deferred'=>0,'scanned_ids'=>0];
         $out['sections'][$table]=$section;
         if($days<=0){$out['sections'][$table]['disabled']=true;continue;}
         if(microtime(true)>$deadline-4){$out['sections'][$table]['time_budget']=true;continue;}
@@ -414,10 +414,17 @@ final class MediaRetention {
         $from=self::qi($table).' f'.($company?' JOIN company_requests r ON r.id=f.request_id':'');
         $dateExpr=$company?'r.created_at':'f.'.self::qi($date);
         $cursor=$dryRun?0:(int)(self::rows($db,"SELECT last_id FROM media_retention_cursor WHERE section_name=?",[$table])[0]['last_id']??0);
-        $sql='SELECT '.implode(',',$fields). " FROM $from WHERE f.id > ".$cursor." AND $dateExpr < DATE_SUB(NOW(),INTERVAL ".(int)$days." DAY) AND (".implode(' OR ',$terms).') ORDER BY f.id LIMIT '.$limit;
+        // LIMIT on a filtered query does not bound the number of rows examined.
+        // First obtain a small primary-key window, then evaluate eligibility
+        // only inside that window. The cursor advances even on empty matches.
+        $windowSize=max(100,min(1000,$limit*10));
         if(!$dryRun)$db->beginTransaction();
         try{
-          $rows=self::rows($db,$sql.($dryRun?'':' FOR UPDATE'));
+          $ids=self::rows($db,'SELECT id FROM '.self::qi($table).' WHERE id>? ORDER BY id LIMIT '.$windowSize,[$cursor]);
+          $section['scanned_ids']=count($ids);
+          $upper=$ids?(int)$ids[count($ids)-1]['id']:$cursor;
+          $sql='SELECT '.implode(',',$fields)." FROM $from WHERE f.id>? AND f.id<=? AND $dateExpr < DATE_SUB(NOW(),INTERVAL ".(int)$days." DAY) AND (".implode(' OR ',$terms).') ORDER BY f.id LIMIT '.$limit;
+          $rows=$ids?self::rows($db,$sql.($dryRun?'':' FOR UPDATE'),[$cursor,$upper]):[];
           $stage='stage:'.$table;
           $section['candidates']=count($rows);$cut=time()-$days*86400;$last=$cursor;
           foreach($rows as $r){
@@ -444,7 +451,12 @@ final class MediaRetention {
           }
           if(!$dryRun){
             $stage='commit:'.$table;
-            self::exec($db,"INSERT INTO media_retention_cursor(section_name,last_id) VALUES(?,?) ON DUPLICATE KEY UPDATE last_id=VALUES(last_id)",[$table,$rows?$last:0]);
+            // On a full candidate batch or deadline, revisit the remainder.
+            // Otherwise the complete ID window has been considered. Reset
+            // only at the end of the table, not on a sparse/empty window.
+            $next=!$ids?0:(!empty($section['time_budget'])||count($rows)>=$limit?$last:$upper);
+            self::exec($db,"INSERT INTO media_retention_cursor(section_name,last_id) VALUES(?,?) ON DUPLICATE KEY UPDATE last_id=VALUES(last_id)",[$table,$next]);
+            $section['next_cursor']=$next;
             $db->commit();$out['cleared_rows']+=$section['rows'];
           }
         }catch(Throwable $e){if(!$dryRun&&$db->inTransaction())$db->rollBack();$section['rows']=0;$out['errors'][]=$table.':'.get_class($e);$out['error_details'][]=self::errorDetail($e,$stage);}
@@ -453,6 +465,8 @@ final class MediaRetention {
       if(!$dryRun&&!$stageOnly&&microtime(true)<$deadline-2){
         $stage='queue_read';
         $queue=self::rows($db,"SELECT path_hash,relative_path,expected_mtime,expected_bytes FROM media_retention_delete_queue WHERE next_attempt_at<=NOW() ORDER BY next_attempt_at,path_hash LIMIT ".min(250,$limit*2));
+        // A timed-out ownership check must never authorize deletion.
+        // Report the exact stage/driver code and leave the committed queue intact.
         $refs=self::referenced($db,$schema,array_column($queue,'relative_path'),$deadline-1,$stage);
         $stage='queue_unlink';
         foreach($queue as $row){
