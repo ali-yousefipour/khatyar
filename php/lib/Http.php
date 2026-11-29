@@ -214,7 +214,7 @@ class Http {
         }
         $ts=self::telemetryTimestamp($point['captured_at']);
         if($ts===null||$ts>$now+600){$out['invalid']=true;return $out;}
-        if($ts>=$cutoff)$fresh[]=$point;
+        if($ts>=$cutoff){$point['captured_at']=date('Y-m-d H:i:s',$ts);$fresh[]=$point;}
       }
       if($body['pings']&&!$fresh){$out['response']=$ack;return $out;}
       // The router fingerprints the ORIGINAL request, then gives the
@@ -227,6 +227,7 @@ class Http {
       $ts=self::telemetryTimestamp($body[$field]);
       if($ts===null||$ts>$now+600){$out['invalid']=true;return $out;}
       if($ts<$cutoff)$out['response']=$ack;
+      else $out['body'][$field]=date('Y-m-d H:i:s',$ts);
     }
     return $out;
   }
