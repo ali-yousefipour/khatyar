@@ -177,7 +177,12 @@ export async function flush(send,{force=false,paths=null}={}){if(flushPromise)re
         await removeSynced([item.client_uuid]);synced++;
       }catch(e){
         await updateItem(item,{delivery_status:deliveryStatus(e),attempts:attempts+1,last_attempt_at:Date.now(),last_error:String(e?.message||e).slice(0,500)});
-        if(isTemporaryDeliveryFailure(e))break;
+        // A disputed checkout/check-in boundary needs authoritative
+        // reconciliation before sending later attendance from this device.
+        // Continuing would generate misleading "already open" failures.
+        if(isTemporaryDeliveryFailure(e)||
+          (Number(e?.status)===409&&
+           (item.path==='/my/checkout'||item.path==='/my/checkin')))break;
         continue;
       }}return synced})();try{return await flushPromise}finally{flushPromise=null}}
 
