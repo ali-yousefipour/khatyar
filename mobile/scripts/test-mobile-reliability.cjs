@@ -204,7 +204,7 @@ async function testMultipartQueueDuplicateSafety() {
   assert.match(offline, /!item\.owner_user_id \|\| String\(item\.owner_user_id\)!==String\(owner\.id\)/);
   assert.match(offline, /if\(retryLocks\.has\(key\)\)return retryLocks\.get\(key\)/);
   assert.match(offline, /if\(flushPromise\)await flushPromise/);
-  assert.match(offline, /if\(retryLocks\.has\(String\(item\.client_uuid\)\)\)continue/);
+  assert.match(offline, /if\(retryLocks\.has\(String\(item\.client_uuid\)\)\)\{if\(item\.path==='\/my\/checkin'\|\|item\.path==='\/my\/checkout'\)break;continue;\}/);
   assert.match(api, /body:sendBody,auth,retry:false,noStore,timeoutMs,queueIfOffline,forceNetwork/);
   assert.match(api, /if\(receivedHttpResponse\)throw firstError/);
   assert.match(api,/await Promise\.allSettled\(\[\.\.\.pendingCacheWrites\]\)/,'session cleanup must drain outstanding private cache writes');
