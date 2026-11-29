@@ -600,7 +600,13 @@ async function fetchDeliveryReceipt(item){
   if(!kind)return null;
   const uuid=kind==='presence'?item.body?.request_id:item.body?.client_uuid||item.client_uuid;
   if(!uuid)return null;
-  const data=await request('/my/delivery-receipt?kind='+kind+'&uuid='+encodeURIComponent(String(uuid)),{noStore:true,forceNetwork:true,queueIfOffline:false,timeoutMs:12000});
+  let url='/my/delivery-receipt?kind='+kind+'&uuid='+encodeURIComponent(String(uuid));
+  if(kind==='checkout'){
+    const id=Number(item.body?.attendance_id||0);
+    if(Number.isSafeInteger(id)&&id>0)url+='&attendance_id='+id;
+    if(item.body?.checkin_client_uuid)url+='&entry_uuid='+encodeURIComponent(String(item.body.checkin_client_uuid));
+  }
+  const data=await request(url,{noStore:true,forceNetwork:true,queueIfOffline:false,timeoutMs:12000});
   if(data?.ok!==true||typeof data.found!=='boolean')throw Object.assign(new Error('پاسخ تطبیق رسید نامعتبر است.'),{status:502});
   if(data.found&&data.receipt?.ok!==true)throw Object.assign(new Error('رسید تطبیق نامعتبر است.'),{status:502});
   return data.found?data.receipt:null;
@@ -660,7 +666,7 @@ async function sendPersistedQueueItem(item,forceNetwork=true,{reconcileOnly=fals
       const local=JSON.parse(await AsyncStorage.getItem(key)||'null');
       const matches=Number(local?.owner_user_id)===Number(item.owner_user_id)&&local?.client_uuid===item.client_uuid;
       const linkedExit=await hasPendingCheckoutForSession(item.owner_user_id,{id:result.id,client_uuid:item.client_uuid});
-      if(!linkedExit&&(matches||!local)&&acknowledgementEpoch===attendanceMutationEpoch.current){
+      if(!result.session_closed&&!linkedExit&&(matches||!local)&&acknowledgementEpoch===attendanceMutationEpoch.current){
         const confirmed={...(matches?local:{}),...(result.open||{}),id:result.id,line_id:result.open?.line_id||result.line_id||item.body?.line_id,check_in:result.open?.check_in||result.check_in||local?.check_in||item.body?.client_time,check_out:null,client_uuid:item.client_uuid,owner_user_id:Number(item.owner_user_id)};
         if(confirmed.check_in)await AsyncStorage.setItem(key,JSON.stringify(confirmed));
       }
