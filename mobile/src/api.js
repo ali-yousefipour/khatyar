@@ -345,7 +345,7 @@ async function sendPersistedQueueItem(item,forceNetwork=true) {
   return result;
 }
 export async function flushQueuedRequests(options={}){
-  return flushOfflineQueue(item=>sendPersistedQueueItem(item,true),{force:!!options.force});
+  return flushOfflineQueue(item=>sendPersistedQueueItem(item,true),{force:!!options.force,paths:Array.isArray(options.paths)?options.paths:null});
 }
 export async function retryQueuedRequest(clientUuid){
   return retryOfflineItem(clientUuid,item=>sendPersistedQueueItem(item,true));
