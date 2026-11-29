@@ -43,6 +43,11 @@ register_shutdown_function(static function() use (&$apiRequestStart) {
   error_log('slow_api method='.$method.' route='.$path.' status='.$status.' elapsed_ms='.$ms);
 });
 
+// Liveness is PHP-only; readiness remains a real database check at /api/health.
+if ($path === '/api/live' && in_array($method,['GET','HEAD'],true)) {
+  header('Cache-Control: no-store, max-age=0');
+  Http::json(['ok'=>true,'live'=>true]);
+}
 if ($path === '/health' || $path === '/api/health') {
   header('Cache-Control: no-store, max-age=0');
   $db_ok = false;
