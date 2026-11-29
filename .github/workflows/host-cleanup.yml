@@ -1,0 +1,137 @@
+name: Khatyar Host Cleanup
+on:
+  pull_request:
+    paths: [php/lib/Media.php, php/lib/routes.php, php/app/cron.php, php/tests/media_retention_safety_test.php, php/tests/media_retention_mysql_test.php, .github/workflows/host-cleanup.yml]
+  workflow_run:
+    workflows: [Upload to Khatyar Host]
+    branches: [main]
+    types: [completed]
+  schedule:
+    - cron: '17 */2 * * *'
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Apply configured retention after successful read-only preview
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: khatyar-host-cleanup
+  cancel-in-progress: false
+jobs:
+  test:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: retention-test
+          MYSQL_DATABASE: retention_test
+        ports:
+          - 3306:3306
+        options: --health-cmd="mysqladmin ping -h localhost" --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_mysql
+          coverage: none
+      - name: Test retention safety and MySQL integration
+        env:
+          RETENTION_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=retention_test;charset=utf8mb4
+          RETENTION_TEST_USER: root
+          RETENTION_TEST_PASS: retention-test
+        run: |
+          php -l php/lib/Media.php
+          php -l php/lib/routes.php
+          php -l php/app/cron.php
+          php php/tests/media_retention_safety_test.php
+          php php/tests/media_retention_mysql_test.php
+          node php/tests/official_visit_retention_contract.cjs
+  host:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+      - name: Preview and run bounded retention on production
+        shell: bash
+        env:
+          FTP_HOST: 2870352177.cloudylink.com
+          FTP_USER: ${{ secrets.FTP_USERNAME }}
+          FTP_PASS: ${{ secrets.FTP_PASSWORD }}
+          APPLY: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_run' || inputs.apply == true }}
+        run: |
+          set -euo pipefail
+          command -v lftp >/dev/null || sudo apt-get install -y -qq lftp
+          cert="$RUNNER_TEMP/cleanup-ftp-cert.pem"
+          for attempt in 1 2 3; do
+            if timeout 25s openssl s_client -starttls ftp -connect "$FTP_HOST:21" -servername "$FTP_HOST" -showcerts </dev/null 2>/dev/null | openssl x509 -out "$cert" && test "$(openssl x509 -in "$cert" -noout -fingerprint -sha1 | cut -d= -f2)" = "89:D1:FA:62:43:86:94:55:EC:ED:41:A3:7C:82:D1:6C:DF:40:07:34"; then break; fi
+            rm -f "$cert"; sleep 2
+          done
+          test -s "$cert"
+          ftp_secure() { lftp --user "$FTP_USER" --password "$FTP_PASS" "ftp://$FTP_HOST:21" -e "set cmd:fail-exit yes; set ftp:ssl-force true; set ftp:ssl-protect-data true; set ssl:ca-file $cert; set ssl:check-hostname no; set ssl:verify-certificate yes; set ftp:prefer-epsv false; set net:timeout 25; set net:max-retries 2; $1; bye"; }
+          CODE_HASH="$(sha256sum php/lib/Media.php | cut -d' ' -f1)"
+          DEST=''
+          cleanup() { if [ -n "$DEST" ]; then ftp_secure "rm -f $DEST" >/dev/null 2>&1 || true; fi; }
+          trap cleanup EXIT
+          run_one() {
+            local mode="$1" section="$2" batch="$3" token name sha response
+            token="$(openssl rand -hex 32)"
+            name=".media-cleanup-$(openssl rand -hex 16).php"
+            sha="$(printf '%s' "$token" | sha256sum | cut -d' ' -f1)"
+            echo "::add-mask::$token"
+            echo "::add-mask::$name"
+            DEST="/khat-yar.ir/assets/$name"
+            cat > "$RUNNER_TEMP/cleanup.php" <<'PHP'
+          <?php
+          ini_set('display_errors','0');
+          header('Content-Type: application/json; charset=utf-8');
+          header('Cache-Control: no-store');
+          header('X-Robots-Tag: noindex, nofollow');
+          if(($_SERVER['REQUEST_METHOD']??'')!=='POST'||!hash_equals('__TOKEN_HASH__',hash('sha256',(string)($_SERVER['HTTP_X_KHATYAR_CLEANUP']??'')))){http_response_code(404);exit;}
+          if(time()>__EXPIRY__){@unlink(__FILE__);http_response_code(410);exit;}
+          if(!@unlink(__FILE__)){http_response_code(500);echo '{"ok":false,"error":"one_use_removal_failed"}';exit;}
+          $result=['ok'=>false];
+          try{
+            $root=dirname(__DIR__,2);
+            $media=$root.'/lib/Media.php';
+            if(!is_file($media)||!hash_equals('__CODE_HASH__',hash_file('sha256',$media)))throw new RuntimeException('deployed_media_mismatch');
+            require_once $root.'/lib/Db.php';
+            require_once $media;
+            $db=Db::pdo(false);
+            $mode='__MODE__';$section='__SECTION__';
+            $result=MediaRetention::run($db,$root.'/public/uploads',$mode==='dry',__BATCH__,$section==='all'?null:$section);
+            if($mode==='apply'){
+              $summary=json_encode(['rows'=>$result['cleared_rows'],'files'=>$result['deleted_files'],'bytes'=>$result['deleted_bytes'],'pending'=>$result['pending_queue'],'errors'=>count($result['errors'])]);
+              $st=$db->prepare("INSERT INTO cron_run_log(cron_key,last_run_at,last_status,last_message,run_count,last_source) VALUES('cleanup',NOW(),?,?,1,'http') ON DUPLICATE KEY UPDATE last_run_at=NOW(),last_status=VALUES(last_status),last_message=VALUES(last_message),run_count=run_count+1,last_source=VALUES(last_source)");
+              $st->execute([$result['ok']?'ok':'error',$summary]);
+            }
+          }catch(Throwable $e){$result['ok']=false;$result['errors'][]=$e->getMessage()==='deployed_media_mismatch'?'deployed_media_mismatch':get_class($e);}
+          echo json_encode($result,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+          PHP
+            sed -i "s/__TOKEN_HASH__/$sha/g;s/__EXPIRY__/$(($(date +%s)+300))/g;s/__CODE_HASH__/$CODE_HASH/g;s/__MODE__/$mode/g;s/__SECTION__/$section/g;s/__BATCH__/$batch/g" "$RUNNER_TEMP/cleanup.php"
+            php -l "$RUNNER_TEMP/cleanup.php"
+            ftp_secure "put $RUNNER_TEMP/cleanup.php -o $DEST" >/dev/null
+            response="$(curl --fail --silent --show-error --max-time 40 -X POST -H "X-Khatyar-Cleanup: $token" "https://khat-yar.ir/assets/$name")"
+            cleanup; DEST=''
+            echo "$mode $section"
+            printf '%s\n' "$response" | python3 -m json.tool
+            printf '%s\n' "$response" | python3 -c 'import json,sys; assert json.load(sys.stdin).get("ok") is True'
+          }
+          # Always preview first. Only configured DB records are eligible; no arbitrary rm of media.
+          run_one dry all 50
+          if [ "$APPLY" = true ]; then
+            run_one apply all 100
+            sleep 3
+            run_one apply queue 125
+            sleep 3
+            run_one dry all 50
+          fi
