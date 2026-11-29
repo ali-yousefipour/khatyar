@@ -17,7 +17,7 @@
     "build:android:release": "powershell -NoProfile -ExecutionPolicy Bypass -File .\\build-release.ps1 -NoPause",
     "validate:phase5": "node scripts/validate-phase5.js",
     "validate:babel": "node scripts/validate-babel.js",
-    "test:reliability": "node scripts/test-mobile-reliability.cjs && node scripts/test-local-presence-schedule.cjs && node scripts/test-photo-upload.cjs && node scripts/test-image-transport.cjs"
+    "test:reliability": "node scripts/test-mobile-reliability.cjs && node scripts/test-local-presence-schedule.cjs && node scripts/test-photo-upload.cjs && node scripts/test-image-transport.cjs && node scripts/test-image-paths-contract.cjs"
   },
   "dependencies": {
     "@expo/vector-icons": "15.0.2",
