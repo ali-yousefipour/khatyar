@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Image } from 'react-native';
 import * as ImageManipulator from 'expo-image-manipulator';
 
 // Read existing backend-provided app settings. Never turn unsupported files
@@ -18,9 +19,9 @@ export async function prepareJpegUpload(uri,mime,name,options={}){
   };
   const quality=numeric(setting.quality??setting.jpeg_quality??options.jpegQuality,75,20,100)/100;
   const width=numeric(setting.max_width??setting.maxWidth??options.maxWidth,1600,320,4096);
-  // First read image dimensions via the native manipulator; do not upscale.
-  const probe=await ImageManipulator.manipulateAsync(uri,[],{compress:1,format:ImageManipulator.SaveFormat.JPEG});
-  const resize=Number(probe.width)>width?[{resize:{width}}]:[];
+  // Query metadata without decoding and re-encoding the file twice.
+  const dimensions=await new Promise(resolve=>Image.getSize(uri,(w,h)=>resolve({w,h}),()=>resolve(null)));
+  const resize=dimensions?.w>width?[{resize:{width}}]:[];
   const prepared=await ImageManipulator.manipulateAsync(uri,resize,{compress:quality,format:ImageManipulator.SaveFormat.JPEG});
   const base=String(name||'image').replace(/\\.[^.]+$/,'').replace(/[^a-zA-Z0-9_-]/g,'_');
   return {uri:prepared.uri,mime:'image/jpeg',name:base+'.jpg'};
