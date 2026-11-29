@@ -26,7 +26,7 @@ $mobileApi = file_get_contents(__DIR__.'/../../mobile/src/api.js');
 $mobileAuth = file_get_contents(__DIR__.'/../../mobile/src/auth.js');
 checkAccessPolicy(str_contains($db, 'catch (PDOException $error)'), 'Optional MySQL session preferences must not prevent database access');
 checkAccessPolicy(str_contains($mobileApi, 'let renewalPromise=null'), 'Concurrent Android token renewals must be serialized');
-checkAccessPolicy(str_contains($mobileApi, 'if(renewalPromise)return renewalPromise'), 'All simultaneous token users must share renewal');
+checkAccessPolicy(str_contains($mobileApi, 'if(renewalPromise&&renewalEpoch===epoch)return renewalPromise'), 'Concurrent requests from the same session must share renewal');
 checkAccessPolicy(str_contains($mobileApi, 'r.status===401||r.status===403'), 'Revoked refresh tokens must not renew');
 checkAccessPolicy(str_contains($mobileApi, 'throw transient()'), 'Transient renewal outages must remain distinguishable from an invalid refresh token');
 checkAccessPolicy(str_contains($mobileAuth, 'const confirmedRevocation=e?.confirmedRevocation===true;'), 'Unconfirmed 401, 403 and 500 must not clear authenticated mobile sessions');
