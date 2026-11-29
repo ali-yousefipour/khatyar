@@ -29,14 +29,19 @@ const dimensionsOf=uri=>new Promise((resolve,reject)=>
 // documents with an image mime type). PDFs and audio are never transcoded.
 export async function prepareJpegUpload(uri,mime,name,options={}){
   const originalMime=String(mime||'').toLowerCase();
-  if(!uri||!originalMime.startsWith('image/'))return {uri,mime,name};
+  const unspecifiedMime=!originalMime||originalMime==='application/octet-stream';
+  const imageByName=/\\.(?:jpe?g|png|webp|gif|heic|heif|bmp)$/i.test(String(name||'').split('?')[0]);
+  if(!uri||!(originalMime.startsWith('image/')||(unspecifiedMime&&imageByName)))
+    return {uri,mime,name};
   const cfg=await latestImageSettings();
   const setting=options.imageCompression||cfg.image_compression||cfg;
   const quality=numberInRange(setting.image_quality??setting.quality??setting.jpeg_quality??options.jpegQuality,45,10,100)/100;
   const maxWidth=numberInRange(setting.image_max_width??setting.max_width??setting.maxWidth??options.maxWidth,1024,240,4096);
   const maxHeight=numberInRange(setting.image_max_height??setting.max_height??setting.maxHeight??options.maxHeight,1920,240,4096);
   const rawSize=setting.image_max_bytes??setting.max_bytes??options.maxBytes??0;
-  const maxBytes=numberInRange(rawSize,0,0,3*1024*1024);
+  // PHP validates individual uploaded images at 3 MB. A configured lower
+  // byte ceiling takes precedence; the transport ceiling always applies.
+  const maxBytes=numberInRange(rawSize,0,0,3*1024*1024)||3*1024*1024;
   const base=String(name||'image').replace(/\.[^.]+$/,'').replace(/[^a-zA-Z0-9_-]/g,'_')||'image';
   const info=await dimensionsOf(uri);
   if(!(info.width>0&&info.height>0))throw new Error('ابعاد تصویر انتخاب‌شده معتبر نیست.');
@@ -48,7 +53,7 @@ export async function prepareJpegUpload(uri,mime,name,options={}){
   // An already compressed JPEG from an existing camera flow can be reused
   // only if it meets all configured bounds, including the byte-size limit.
   if(options.alreadyCompressed&&originalMime==='image/jpeg'&&initialScale===1
-    &&(!maxBytes||(await sizeOf(uri))<=maxBytes))
+    &&(await sizeOf(uri))>0&&(await sizeOf(uri))<=maxBytes)
       return {uri,mime:'image/jpeg',name:base+'.jpg'};
   let width=Math.max(1,Math.floor(info.width*initialScale));
   let height=Math.max(1,Math.floor(info.height*initialScale));
