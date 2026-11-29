@@ -2,7 +2,8 @@
 declare(strict_types=1);
 $android = file_get_contents(__DIR__ . '/../app/radio-api-v2.php');
 $admin = file_get_contents(__DIR__ . '/../app/radio-admin-api.php');
-if ($android === false || $admin === false) throw new RuntimeException('Radio API sources missing');
+$legacy = file_get_contents(__DIR__ . '/../app/radio-api.php');
+if ($android === false || $admin === false || $legacy === false) throw new RuntimeException('Radio API sources missing');
 $assert = static function (bool $ok, string $message): void {
     if (!$ok) throw new RuntimeException($message);
 };
@@ -19,4 +20,8 @@ $monitor = substr($admin, $start, $end - $start);
 $assert(!str_contains($monitor, 'INSERT INTO radio_logs'), 'Read-only monitor still writes audit rows on every poll');
 $assert(str_contains($monitor, 'Db::all('), 'Admin monitor stopped reading messages');
 $assert(str_contains($android, 'Db::releaseIdle();'), 'Android radio long poll must release idle DB connections');
+$assert(!str_contains($legacy, "radio_setup();\n\$u=radio_user(); radio_cleanup_locks();"), 'Legacy radio still runs DDL and cleanup on every GET');
+$assert(str_contains($legacy, "if(\$method==='POST'&&\$op==='create-channel'"), 'Legacy schema bootstrap not restricted to authorized mutation');
+$assert(str_contains($legacy, "if(\$method==='POST'&&\$op==='take')radio_cleanup_locks();"), 'Legacy cleanup should not run on every poll');
+$assert(str_contains($legacy, 'Db::releaseIdle();readfile($p);'), 'Legacy audio download holds DB connection');
 echo "PASS radio GETs do not execute DDL or per-poll audit writes; guarded live polling preserved\n";
