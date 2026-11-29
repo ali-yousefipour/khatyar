@@ -43,7 +43,7 @@ function flush(){
   const id=lease,t=token();if(claims(t)?.web_idle!==id)return;
   dirty=false;pending=true;lastSent=Date.now();
   const fetcher=win.__KHATYAR_NATIVE_FETCH__||win.fetch;
-  Promise.resolve(fetcher.call(win,'/api/session/web-activity',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},body:'{}'})).then(r=>{
+  Promise.resolve(fetcher.call(win,'/api/session/web-activity',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},body:JSON.stringify({age_seconds:Math.min(30,Math.max(0,Math.floor((Date.now()-last)/1000)))})})).then(r=>{
     // A 401 can also mean access JWT expiry; the existing auth flow will
     // renew only while the server lease is still valid. Never auto-renew here.
     if(!r.ok&&lease===id)lastSent=Date.now();
