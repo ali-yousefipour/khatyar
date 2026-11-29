@@ -4,6 +4,7 @@ final class DatabaseLogRetention {
     private const POLICIES = [
         'location_pings' => ['captured_at',30,'1=1'],
         'vpn_events' => ['created_at',30,'1=1'],
+        'station_exits' => ['exited_at',30,'1=1'],
         'user_activity' => ['at',30,'1=1'],
         'mobile_device_health' => ['captured_at',7,"NOT EXISTS (SELECT 1 FROM mobile_device_health_latest l WHERE l.user_id=mobile_device_health.user_id AND l.device_key=mobile_device_health.device_key AND l.health_id=mobile_device_health.id)"],
         'activity_logs' => ['created_at',30,"event='api_action' AND CASE WHEN JSON_VALID(meta) THEN JSON_UNQUOTE(JSON_EXTRACT(meta,'$.route')) END IN ('/api/activity/telemetry','/api/activity/device-health','/api/locations')"],
