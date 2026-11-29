@@ -49,7 +49,14 @@ class Http {
     return hash('sha256',json_encode(self::canonicalPayload([$body,$query,$files]),
       JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));
   }
-  private static function respondToReceipt(array $row, string $fingerprint): void {
+  private static function domainReplaySafe(string $path, $body): bool {
+    if(in_array($path,['/api/my/checkin','/api/my/checkout'],true))
+      return function_exists('_attendance_receipts_ready')&&_attendance_receipts_ready();
+    if($path==='/api/my/presence-check')
+      return is_array($body)&&is_string($body['request_id']??null)&&$body['request_id']!=='';
+    return false;
+  }
+  private static function respondToReceipt(array $row, string $fingerprint, string $requestHash, bool $domainSafe=false): bool {
     $receipt=json_decode((string)($row['response_json']??''),true);
     if(!is_array($receipt)||!isset($receipt['fingerprint'])||
         !is_string($receipt['fingerprint'])||!hash_equals($receipt['fingerprint'],$fingerprint))
@@ -57,10 +64,20 @@ class Http {
     $status=(int)($row['status_code']??0);
     if($status>=200&&$status<300&&array_key_exists('result',$receipt))
       self::json($receipt['result'],$status);
-    // An old or failed reservation is not proof that the business write did
-    // not commit. Never delete it and replay an ambiguous mutation blindly.
-    if(!headers_sent())header('Retry-After: 3');
+    // Only the explicitly audited domain handlers can safely reconcile an
+    // uncertain write; their transactional attendance receipt or challenge
+    // lock is the source of truth. Reacquire the generic reservation by CAS.
+    $created=(string)($row['created_at']??'');
+    $age=$created!==''?time()-(strtotime($created)?:time()):0;
+    if($domainSafe&&($status>=400||($status===102&&$age>=600))&&$created!==''){
+      $won=Db::exec("UPDATE api_client_requests_v2 SET status_code=102,created_at=NOW() WHERE request_hash=? AND status_code=? AND created_at=?",[$requestHash,$status,$created]);
+      if($won===1){self::$clientRequest=[$requestHash,$fingerprint];return true;}
+    }
+    // A running reservation must be retried later, not treated as a final
+    // validation failure. Other uncertain writes remain blocked.
+    if($status===102&&!headers_sent())header('Retry-After: 3');
     self::error('نتیجه عملیات قبلی هنوز تأیید نشده است؛ درخواست باید با سرور تطبیق داده شود.',409);
+    return false;
   }
   private static function beginClientRequest($body, ?array $actor=null) {
     if (self::$clientRequestReady) return;
@@ -71,19 +88,24 @@ class Http {
     try {
       $fingerprint=self::payloadFingerprint($body);
       // The existing unique request_hash index is the reservation arbiter.
-      $row=Db::one("SELECT id,status_code,response_json FROM api_client_requests_v2 WHERE request_hash=? LIMIT 1",[$requestHash]);
-      if($row)self::respondToReceipt($row,$fingerprint);
+      $domainSafe=self::domainReplaySafe($path,$body);
+      if(in_array($path,['/api/my/checkin','/api/my/checkout'],true)&&function_exists('_attendance_receipts_ready')&&!$domainSafe){
+        if(!headers_sent())header('Retry-After: 3');
+        self::error('ساختار ثبت امن تردد هنوز آماده نیست؛ درخواست را در صف حفظ کنید.',503);
+      }
+      $row=Db::one("SELECT id,status_code,response_json,created_at FROM api_client_requests_v2 WHERE request_hash=? LIMIT 1",[$requestHash]);
+      if($row&&self::respondToReceipt($row,$fingerprint,$requestHash,$domainSafe))return;
       // Legacy receipts have no authenticated owner. Do not expose their
       // responses or silently re-execute a possibly committed mutation.
       $legacy=Db::one("SELECT id FROM api_client_requests_v2 WHERE request_hash=? LIMIT 1",[$legacyHash]);
-      if($legacy)self::error('رسید قدیمی فاقد مالک تأییدشده است؛ ابتدا وضعیت عملیات را بررسی کنید.',409);
+      if($legacy&&!$domainSafe)self::error('رسید قدیمی فاقد مالک تأییدشده است؛ ابتدا وضعیت عملیات را بررسی کنید.',409);
       try {
         Db::run("INSERT INTO api_client_requests_v2(request_hash,client_uuid,method,path,status_code,response_json) VALUES(?,?,?,?,102,?)",
           [$requestHash,$uuid,$method,$path,json_encode(['fingerprint'=>$fingerprint],JSON_THROW_ON_ERROR)]);
       } catch(PDOException $e) {
         if((int)($e->errorInfo[1]??0)!==1062)throw $e;
-        $row=Db::one("SELECT id,status_code,response_json FROM api_client_requests_v2 WHERE request_hash=? LIMIT 1",[$requestHash]);
-        if($row)self::respondToReceipt($row,$fingerprint);
+        $row=Db::one("SELECT id,status_code,response_json,created_at FROM api_client_requests_v2 WHERE request_hash=? LIMIT 1",[$requestHash]);
+        if($row&&self::respondToReceipt($row,$fingerprint,$requestHash,$domainSafe))return;
         if(!headers_sent())header('Retry-After: 3');
         self::error('این عملیات هم‌زمان در حال پردازش است.',409);
       }

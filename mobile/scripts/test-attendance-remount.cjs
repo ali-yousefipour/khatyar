@@ -13,10 +13,13 @@ const api=fs.readFileSync(process.argv[2]||path.join(root,'src/api.js'),'utf8');
 const begin=api.indexOf('async function requestImpl(');
 const end=api.indexOf('// Remove a stale GET snapshot',begin);
 assert.ok(begin>0&&end>begin);
-const region=api.slice(begin,end).replace(/export /g,'');
+const decoder=api.slice(api.indexOf('function retryAfterMilliseconds('),api.indexOf('// Multiple polling requests'));
+const fallback=api.slice(api.indexOf('function isTransientPresenceDeliveryFailure('),api.indexOf('function isQueueableWrite('));
+const region=(decoder+fallback+api.slice(begin,end)).replace(/export /g,'');
 const calls=[];const memCache={};const stored=new Map();
 const request=new Function('attendanceMutationEpoch','calls','memCache','stored',`
-let userCacheEpoch=0,accessToken='test';
+let userCacheEpoch=0,accessToken='test',latestApiObservation=null;
+const pendingCacheWrites=new Set(),CACHE_MAX_AGE_MS=600000;
 const isAttendanceRead=path=>path==='/my/checkin-config'||path==='/my/work-timer';
 const setLastApi=()=>{},apiBase=()=> 'https://test.invalid',isQueueableWrite=()=>false;
 const AsyncStorage={async setItem(k,v){stored.set(k,v)},async getItem(k){return stored.get(k)||null}};

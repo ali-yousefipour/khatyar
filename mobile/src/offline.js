@@ -85,6 +85,11 @@ export async function enqueue(item={}) {
     if(existing){
       if(!existing.owner_user_id || String(existing.owner_user_id)!==String(owner.id) || existing.path!==item.path)
         throw new Error('این شناسه عملیات قبلاً برای حساب یا مسیر دیگری ثبت شده است.');
+      const serverAt=Number(item.server_retry_at||0);
+      if(Number.isSafeInteger(serverAt)&&serverAt>Number(existing.server_retry_at||0)){
+        existing.server_retry_at=serverAt;existing.next_attempt_at=Math.max(serverAt,Number(existing.next_attempt_at||0));
+        await AsyncStorage.setItem(KEY,JSON.stringify(queue));emitQueueChanges(queue);
+      }
       return clientUuid;
     }
     let stored;
@@ -123,7 +128,7 @@ export async function hasPendingPath(path){const queue=await pending();return qu
 // immediately repeats the same failing request and amplifies the incident.
 function deliveryStatus(error) {
   const status=Number(error?.status||0);
-  if(status===409)return 'needs_reconciliation';
+  if(status===409)return Number(error?.retryAfterMs||0)>0?'retryable':'needs_reconciliation';
   if(status===401||status===403)return 'needs_authorization';
   if(status===400||status===404||status===413||status===415||status===422)return 'rejected';
   return 'retryable';
@@ -141,7 +146,7 @@ function serverRetryPending(item,now=Date.now()){
 }
 function isTemporaryDeliveryFailure(error){
   const status=Number(error?.status||0);
-  if(status===408||status===429||status>=500&&status<=599||status===401)return true;
+  if(status===408||status===429||status===409&&Number(error?.retryAfterMs||0)>0||status>=500&&status<=599||status===401)return true;
   if(status>=400&&status<500)return false;
   const message=String(error?.message||error||'');
   return /اتصال به سرور|ارتباط با سرور|زمان انتظار|زمان ارسال|Network request failed|Failed to fetch|خطای داخلی سرور|پاسخ JSON دریافت نشد|سرور موقتاً/.test(message);
@@ -187,7 +192,7 @@ export async function flush(send,{force=false,paths=null}={}){if(flushPromise)re
           String(other.client_uuid)===String(item.body.checkin_client_uuid)))
           continue;
       }
-      const attempts=Number(item.attempts||0),last=Number(item.last_attempt_at||0);const now=Date.now();const blocked=['rejected','needs_reconciliation'].includes(item.delivery_status);const next=Number(item.next_attempt_at||0)||(last?last+Math.min(15*60*1000,Math.max(30*1000,attempts*30*1000)):0);if(serverRetryPending(item,now)||(!force&&(blocked||next>now))){if(item.path==='/my/checkin'||item.path==='/my/checkout')break;continue;}if(attempted>=10)break;attempted++;try{
+      const attempts=Number(item.attempts||0),last=Number(item.last_attempt_at||0);const now=Date.now();const blocked=['rejected','needs_reconciliation'].includes(item.delivery_status);const next=Number(item.next_attempt_at||0)||(last?last+Math.min(15*60*1000,Math.max(30*1000,attempts*30*1000)):0);if(serverRetryPending(item,now)||blocked||(!force&&next>now)){if(item.path==='/my/checkin'||item.path==='/my/checkout')break;continue;}if(attempted>=10)break;attempted++;try{
         await updateItem(item,{delivery_status:'sending'});
         const res=await send(item);
         if(res?.queued){await updateItem(item,{delivery_status:'pending'});continue;}
