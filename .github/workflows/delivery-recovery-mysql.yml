@@ -4,7 +4,10 @@ on:
     paths:
       - 'php/lib/routes.php'
       - 'php/lib/Http.php'
+      - 'php/app/index.php'
+      - 'php/migrations/20261121_attendance_action_receipts.sql'
       - 'php/migrations/20261130_checklist_action_receipts.sql'
+      - '.github/workflows/deploy-php.yml'
       - 'php/tests/delivery_recovery_mysql_test.php'
       - '.github/workflows/delivery-recovery-mysql.yml'
   push:
@@ -12,6 +15,10 @@ on:
     paths:
       - 'php/lib/routes.php'
       - 'php/lib/Http.php'
+      - 'php/app/index.php'
+      - 'php/migrations/20261121_attendance_action_receipts.sql'
+      - 'php/migrations/20261130_checklist_action_receipts.sql'
+      - '.github/workflows/deploy-php.yml'
       - 'php/tests/delivery_recovery_mysql_test.php'
       - '.github/workflows/delivery-recovery-mysql.yml'
 permissions:
