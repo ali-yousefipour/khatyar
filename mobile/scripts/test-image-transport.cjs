@@ -3,7 +3,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const vm=require('node:vm');
 const source=fs.readFileSync(path.join(__dirname,'../src/api.js'),'utf8');
-const begin=source.indexOf('function containsEmbeddedImage(');
+const begin=source.indexOf('async function sendPresenceJpegMultipart(');
 const end=source.indexOf('\nfunction isTransientPresenceDeliveryFailure(',begin);
 assert.ok(begin>0&&end>begin,'multipart helper must exist');
 const code=source.slice(begin,end);
