@@ -4,7 +4,7 @@ const path=require('node:path');
 const vm=require('node:vm');
 
 const source=fs.readFileSync(path.join(__dirname,'../src/presenceLocalSchedule.js'),'utf8')
-  .replace(/^import .*;\\s*$/gm,'').replace(/^export /gm,'');
+  .replace(/^import .*;\s*$/gm,'').replace(/^export /gm,'');
 const fixedNow=Date.parse('2026-11-29T04:30:00Z'); // 08:00 Tehran
 class TestDate extends Date {
   constructor(...args){super(...(args.length?args:[fixedNow]));}
@@ -35,7 +35,7 @@ function harness(segments){
     PRESENCE_ALARM_CHANNEL:'presence',tehranGregorianParts,Date:TestDate,
     Math,Number,String,JSON,Array,Object,Promise,Intl};
   vm.createContext(ctx);
-  vm.runInContext(source+'\\nthis.presence={ensureLocalRandomSchedule,clearLocalRandomSchedule};',ctx);
+  vm.runInContext(source+'\nthis.presence={ensureLocalRandomSchedule,clearLocalRandomSchedule};',ctx);
   return {...ctx.presence,notifications,store};
 }
 (async()=>{
