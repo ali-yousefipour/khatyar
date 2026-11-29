@@ -106,7 +106,7 @@ final class FormAnswerMedia {
     if(strlen($json)>self::MAX_JSON)throw new RuntimeException('form_json_too_large');
     $decoded=json_decode($json,false,64,JSON_THROW_ON_ERROR|JSON_BIGINT_AS_STRING);
     if(is_array($decoded)&&!$decoded)return $json;
-    if(!is_object($decoded))throw new RuntimeException('form_answers_not_object');
+    if(!is_object($decoded)&&!is_array($decoded))throw new RuntimeException('form_answers_not_container');
     unset($decoded);
     $i=0;$edits=[];
     $walk=static function(?string $type,int $depth)use(&$walk,&$i,$json,$keys,$transform,&$edits):void{
@@ -125,7 +125,7 @@ final class FormAnswerMedia {
       if($ch==='['){
         $i++;self::space($json,$i);
         if($json[$i]===']'){$i++;return;}
-        while(true){$walk($type,$depth+1);self::space($json,$i);if($json[$i++]===']')return;}
+        $index=0;while(true){$walk($depth===0?($keys[$index]??null):$type,$depth+1);$index++;self::space($json,$i);if($json[$i++]===']')return;}
       }
       if($ch==='"'){
         [$start,$end,$value]=self::readString($json,$i);
