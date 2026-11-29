@@ -54,6 +54,22 @@ jobs:
                   $row=$db->query("SELECT COUNT(*) AS total, SUM(COMMAND='Sleep') AS idle FROM information_schema.PROCESSLIST WHERE USER=SUBSTRING_INDEX(CURRENT_USER(),'@',1)")->fetch(PDO::FETCH_ASSOC);
                   $out['checks']['account_connections']=['total'=>(int)($row['total']??0),'idle'=>(int)($row['idle']??0)];
               } catch(Throwable $e) { $out['checks']['account_connections']=['available'=>false,'error'=>check_error($e)]; }
+              // Attribute pressure to execution, lock waits, idle sessions and other states.
+              // Exclude the diagnostic connection itself; no SQL text, hosts or process IDs leave MySQL.
+              try {
+                  $rows=$db->query("SELECT CASE WHEN COMMAND='Sleep' THEN 'idle' WHEN LOWER(COALESCE(STATE,'')) LIKE '%lock%' THEN 'lock_related' WHEN LOWER(COALESCE(STATE,'')) LIKE '%metadata%' THEN 'metadata_related' WHEN LOWER(COALESCE(STATE,'')) LIKE '%waiting%' THEN 'waiting_other' WHEN COMMAND='Query' THEN 'query_other' WHEN COMMAND='Connect' THEN 'connecting' ELSE 'other' END AS category, COUNT(*) AS n, MAX(TIME) AS max_seconds, SUM(TIME>=5) AS at_least_5s FROM information_schema.PROCESSLIST WHERE USER=SUBSTRING_INDEX(CURRENT_USER(),'@',1) AND ID<>CONNECTION_ID() GROUP BY category")->fetchAll(PDO::FETCH_ASSOC);
+                  $states=[];
+                  foreach($rows as $row)$states[$row['category']]=['count'=>(int)$row['n'],'max_seconds'=>(int)$row['max_seconds'],'at_least_5s'=>(int)$row['at_least_5s']];
+                  $out['checks']['account_process_states']=['available'=>true,'excludes_diagnostic'=>true,'states'=>$states];
+              } catch(Throwable $e) { $out['checks']['account_process_states']=['available'=>false,'error'=>check_error($e)]; }
+              // Session grant limit may differ from the server variable. Read only
+              // the numeric limit; never emit grants, account names or credentials.
+              try {
+                  $grants=$db->query('SHOW GRANTS FOR CURRENT_USER')->fetchAll(PDO::FETCH_NUM);
+                  $limit=null;
+                  foreach($grants as $grant)if(preg_match('/\\bMAX_USER_CONNECTIONS\\s+(\\d+)/i',(string)($grant[0]??''),$m))$limit=(int)$m[1];
+                  $out['checks']['account_grant_max_user_connections']=$limit;
+              } catch(Throwable $e) { $out['checks']['account_grant_max_user_connections']=null; }
               // Capacity indicators only: no credentials, session rows or raw process list.
               foreach (['max_user_connections', 'max_connections'] as $variable) {
                   try {
@@ -297,7 +313,10 @@ jobs:
           
           $trafficCandidates=[];
           $home=dirname(__DIR__,2);
-          foreach(array_unique([$home,dirname($home)]) as $base){
+          $accountHome=getenv('HOME');
+          $bases=[$home,dirname($home)];
+          if(is_string($accountHome)&&str_starts_with($accountHome,'/'))$bases[]=$accountHome;
+          foreach(array_unique($bases) as $base){
               foreach(['access-logs','logs','domlogs'] as $dir){
                   foreach(['khat-yar.ir','khat-yar.ir-ssl_log','khat-yar.ir-access_log','khat-yar.ir-access.log','khat-yar.ir-ssl-access_log'] as $name){
                       $trafficCandidates[]=$base.'/'.$dir.'/'.$name;
@@ -309,6 +328,9 @@ jobs:
           }
           // Limit to the current domain's exact named files and a bounded byte budget.
           $out['checks']['traffic_sample']=khTrafficSample($trafficCandidates,time(),2097152);
+          // Do not retain the probe connection while serializing the response.
+          unset($db);
+          if(class_exists('Db'))Db::releaseIdle();
           echo json_encode($out, JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
           PHP
           sed -i "s/__DIAG_TOKEN__/${DIAG_TOKEN}/" "$RUNNER_TEMP/diagnose.php"
