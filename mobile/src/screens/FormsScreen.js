@@ -3,6 +3,8 @@ import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert 
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system';
 import { request, postOrQueue } from '../api';
+import { compressToDataUri } from '../img';
+import { getAppConfig } from '../appconfig';
 import { C, FONT } from '../theme';
 import ActivityIndicator from '../components/PulseLoadingIndicator';
 import SignaturePad from '../components/SignaturePad';
@@ -74,12 +76,24 @@ export default function FormsScreen({ route }) {
       const maxKb = Number(field.maxSizeKB || 2048);
       if (asset.size && asset.size > maxKb * 1024) { Alert.alert('حجم فایل زیاد است', `حداکثر حجم مجاز ${maxKb} کیلوبایت است.`); return; }
       if (!fileExtOk(asset.name, field.allowedTypes)) { Alert.alert('نوع فایل مجاز نیست', 'نوع فایل انتخاب‌شده برای این فیلد مجاز نیست.'); return; }
-      const base64 = await FileSystem.readAsStringAsync(asset.uri, { encoding: FileSystem.EncodingType.Base64 });
-      const approxKb = Math.round((base64.length * 0.73) / 1024);
-      if (approxKb > maxKb) { Alert.alert('حجم فایل زیاد است', `حداکثر حجم مجاز ${maxKb} کیلوبایت است.`); return; }
       const mime = asset.mimeType || 'application/octet-stream';
-      setA(field.key, `data:${mime};base64,${base64}`);
-      setA(field.key + '__name', asset.name || 'فایل');
+      const isImage = /^image\\//i.test(mime) || /\\.(?:jpe?g|png|webp|gif|heic)$/i.test(asset.name || '');
+      let dataUri, storedName = asset.name || 'فایل';
+      if (isImage) {
+        await getAppConfig().catch(()=>{});
+        dataUri = await compressToDataUri(asset.uri);
+        if (!dataUri?.startsWith('data:image/jpeg;base64,'))
+          throw new Error('تبدیل تصویر به JPG ناموفق بود.');
+        storedName = String(asset.name || 'photo').replace(/\\.[^.]+$/, '') + '.jpg';
+      } else {
+        const base64 = await FileSystem.readAsStringAsync(asset.uri, { encoding: FileSystem.EncodingType.Base64 });
+        dataUri = `data:${mime};base64,${base64}`;
+      }
+      const comma = dataUri.indexOf(',');
+      const approxKb = Math.ceil((dataUri.length-comma-1)*3/4/1024);
+      if (approxKb > maxKb) { Alert.alert('حجم فایل زیاد است', `حداکثر حجم مجاز ${maxKb} کیلوبایت است.`); return; }
+      setA(field.key, dataUri);
+      setA(field.key + '__name', storedName);
     } catch (e) { Alert.alert('خطا', 'انتخاب فایل ناموفق بود.'); }
     finally { setFilePicking(null); }
   }
