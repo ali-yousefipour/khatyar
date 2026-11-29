@@ -247,11 +247,83 @@ jobs:
               break;
           }
           if (!isset($out['checks']['php_log_readable'])) $out['checks']['php_log_readable'] = false;
+          function khTrafficSample(array $files, int $now, int $cap=8388608): array {
+              $minutes=[];$hours=[];$sources=[];$families=[];$codes=[];$agents=[];$routes503=[];$auth=[];$valid=0;$skipped=0;$bytes=0;$earliest=null;$latest=null;$readFiles=0;$truncated=0;$seen=[];
+              // Only predefined categories are emitted. Never output URI, IP, UA, referrer or headers.
+              $salt=random_bytes(32);
+              foreach($files as $file){
+                  $real=realpath($file);
+                  if(!$real||isset($seen[$real])||!is_file($real)||!is_readable($real))continue;
+                  $seen[$real]=true;$size=@filesize($real);$fp=@fopen($real,'rb');
+                  if(!$fp||$size===false){if($fp)fclose($fp);continue;}
+                  $readFiles++;$offset=max(0,$size-$cap);if($offset){$truncated++;fseek($fp,$offset);fgets($fp);}
+                  $remaining=$cap;
+                  while($remaining>0&&($line=fgets($fp,min(16384,$remaining+1)))!==false){
+                      $n=strlen($line);$remaining-=$n;$bytes+=$n;
+                      if(!preg_match('~^(\S+)\s+\S+\s+\S+\s+\[([^\]]+)\]\s+"([A-Z]+)\s+([^"\s]+)\s+HTTP/[^"]+"\s+(\d{3})\s+\S+(?:\s+"[^"]*"\s+"([^"]*)")?~',$line,$m)){$skipped++;continue;}
+                      $ts=DateTimeImmutable::createFromFormat('d/M/Y:H:i:s O',$m[2]);
+                      if(!$ts){$skipped++;continue;}$t=$ts->getTimestamp();
+                      if($t<$now-30*86400||$t>$now+300)continue;
+                      $ip=filter_var($m[1],FILTER_VALIDATE_IP);$source=$ip?hash_hmac('sha256',inet_pton($ip),$salt):null;
+                      $path=parse_url($m[4],PHP_URL_PATH);if(!is_string($path))$path='';
+                      $p=strtolower($path);$status=(int)$m[5];$method=$m[3];$ua=$m[6]??'';
+                      $family='other';
+                      if(preg_match('~^/(?:api/)?radio(?:[-/]|$)~',$p))$family='radio';
+                      elseif(preg_match('~^/api/(?:auth|session)/~',$p))$family='auth_session';
+                      elseif(preg_match('~^/api/(?:health|settings/public)$~',$p))$family='health_settings';
+                      elseif(preg_match('~^/api/(?:my/)?(?:attendance|presence|checkin|checkout|check-in|check-out)~',$p))$family='attendance_presence';
+                      elseif(preg_match('~^/api/(?:my/)?(?:notifications|messages|unread-counts|inbox)~',$p))$family='messages_notifications';
+                      elseif(str_starts_with($p,'/api/admin/'))$family='admin_api';
+                      elseif(str_starts_with($p,'/api/'))$family='other_api';
+                      elseif(preg_match('~^/(?:assets|uploads|vendor)/~',$p))$family='static_media';
+                      elseif(preg_match('~(?:^|/)(?:wp-login\.php|wp-admin|xmlrpc\.php|\.env|phpmyadmin|\.git)(?:/|$)~',$p))$family='generic_probe';
+                      elseif(in_array($p,['/','/login','/app','/app.html'],true))$family='page';
+                      $agent=$ua===''?'unknown':(preg_match('~bot|spider|crawler~i',$ua)?'declared_bot':(preg_match('~curl|python-requests|wget|httpclient|okhttp~i',$ua)?'http_client':(preg_match('~mozilla|chrome|safari~i',$ua)?'browser_like':'other')));
+                      $valid++;$earliest=$earliest===null?$t:min($earliest,$t);$latest=$latest===null?$t:max($latest,$t);
+                      $minute=gmdate('Y-m-d H:i',$t);$hour=gmdate('Y-m-d H:00',$t);$minutes[$minute]=($minutes[$minute]??0)+1;
+                      $hours[$hour]['requests']=($hours[$hour]['requests']??0)+1;
+                      if($status===503)$hours[$hour]['503']=($hours[$hour]['503']??0)+1;
+                      if($source!==null){$sources[$source]=($sources[$source]??0)+1;}
+                      $families[$family]=($families[$family]??0)+1;$codes[$status]=($codes[$status]??0)+1;$agents[$agent]=($agents[$agent]??0)+1;
+                      if($status===503)$routes503[$family]=($routes503[$family]??0)+1;
+                      if($family==='auth_session'){$key=$method.' '.$status;$auth[$key]=($auth[$key]??0)+1;}
+                  }
+                  fclose($fp);
+              }
+              arsort($minutes);arsort($sources);arsort($families);arsort($codes);arsort($agents);arsort($routes503);arsort($auth);ksort($hours);
+              $top=array_values(array_slice($sources,0,5,true));
+              return ['available'=>$readFiles>0&&$valid>0,'files_read'=>$readFiles,'files_tail_limited'=>$truncated,'bytes_scanned'=>$bytes,'parsed_requests'=>$valid,'unparsed_lines'=>$skipped,'from_utc'=>$earliest===null?null:gmdate('c',$earliest),'to_utc'=>$latest===null?null:gmdate('c',$latest),'unique_logged_sources'=>count($sources),'top_source_request_counts'=>$top,'top_source_share_pct'=>$valid?round(100*($top[0]??0)/$valid,2):null,'peak_minutes_utc'=>array_slice($minutes,0,10,true),'hourly_recent_utc'=>array_slice($hours,-24,null,true),'route_families'=>$families,'status_counts'=>$codes,'503_route_families'=>$routes503,'auth_method_status'=>$auth,'user_agent_classes'=>$agents,'limitations'=>'Bounded tails of readable current domain logs only; no raw addresses; logged proxy IP may mask clients; user-agent and route labels do not prove attack.'];
+          }
+          
+          $trafficCandidates=[];
+          $home=dirname(__DIR__,2);
+          foreach(array_unique([$home,dirname($home)]) as $base){
+              foreach(['access-logs','logs','domlogs'] as $dir){
+                  foreach(['khat-yar.ir','khat-yar.ir-ssl_log','khat-yar.ir-access_log','khat-yar.ir-access.log','khat-yar.ir-ssl-access_log'] as $name){
+                      $trafficCandidates[]=$base.'/'.$dir.'/'.$name;
+                  }
+              }
+          }
+          foreach(['/usr/local/apache/domlogs','/var/log/apache2/domlogs','/etc/apache2/logs/domlogs'] as $base){
+              $trafficCandidates[]=$base.'/khat-yar.ir';$trafficCandidates[]=$base.'/khat-yar.ir-ssl_log';
+          }
+          // Limit to the current domain's exact named files and a bounded byte budget.
+          $out['checks']['traffic_sample']=khTrafficSample($trafficCandidates,time(),2097152);
           echo json_encode($out, JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
           PHP
           sed -i "s/__DIAG_TOKEN__/${DIAG_TOKEN}/" "$RUNNER_TEMP/diagnose.php"
           sed -i "s/__DIAG_EXPIRY__/$(($(date +%s)+600))/" "$RUNNER_TEMP/diagnose.php"
           php -l "$RUNNER_TEMP/diagnose.php"
+          # Exercise the exact parser against synthetic combined-log entries, never production data.
+          python3 - "$RUNNER_TEMP/diagnose.php" "$RUNNER_TEMP/traffic-test.php" <<'PY'
+          import sys
+          src=open(sys.argv[1]).read()
+          a=src.index('function khTrafficSample(')
+          b=src.index('$trafficCandidates=[];',a)
+          test="""$file=tempnam(sys_get_temp_dir(),'khtraffic'); $stamp=gmdate('d/M/Y:H:i:s O'); file_put_contents($file,'192.0.2.1 - - ['.$stamp.'] "GET /api/health?token=synthetic_secret HTTP/1.1" 503 12 "-" "curl"'.PHP_EOL.'192.0.2.2 - - ['.$stamp.'] "POST /api/auth/login HTTP/1.1" 401 15 "-" "Mozilla"'.PHP_EOL); $r=khTrafficSample([$file,$file],time()); unlink($file); if($r['parsed_requests']!==2||$r['unique_logged_sources']!==2||($r['503_route_families']['health_settings']??0)!==1||($r['auth_method_status']['POST 401']??0)!==1||strpos(json_encode($r),'synthetic_secret')!==false||strpos(json_encode($r),'192.0.2.')!==false)exit(1); echo "PASS bounded traffic parser and privacy\\n";"""
+          open(sys.argv[2],'w').write('<?php\n'+src[a:b]+test)
+          PY
+          php "$RUNNER_TEMP/traffic-test.php"
 
       - name: Upload and execute one-use host diagnosis
         shell: bash
