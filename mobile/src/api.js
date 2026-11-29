@@ -227,7 +227,7 @@ async function sendPresenceJpegMultipart(path,body,headers,timeoutMs){
         const uri=FileSystem.cacheDirectory+'presence_'+Date.now()+'_'+Math.random().toString(36).slice(2)+'.img';
         await FileSystem.writeAsStringAsync(uri,match[2],{encoding:FileSystem.EncodingType.Base64});
         temp.push(uri);
-        const photo=await prepareJpegUpload(uri,match[1],key+'.jpg');
+        const photo=await prepareJpegUpload(uri,match[1],key+'.jpg',{alreadyCompressed:match[1].toLowerCase()==='image/jpeg'});
         if(photo.uri!==uri)temp.push(photo.uri);
         form.append(key,{uri:photo.uri,name:key+'.jpg',type:'image/jpeg'});
       }else if(value!==null&&value!==undefined){
@@ -260,7 +260,7 @@ async function sendImagePayloadMultipart(path,method,body,headers,timeoutMs){
       const uri=FileSystem.cacheDirectory+field+'_'+Date.now()+'_'+Math.random().toString(36).slice(2)+'.img';
       await FileSystem.writeAsStringAsync(uri,match[2],{encoding:FileSystem.EncodingType.Base64});
       temp.push(uri);
-      const jpg=await prepareJpegUpload(uri,match[1],field+'.jpg');
+      const jpg=await prepareJpegUpload(uri,match[1],field+'.jpg',{alreadyCompressed:match[1].toLowerCase()==='image/jpeg'});
       if(jpg.uri!==uri)temp.push(jpg.uri);
       attachments.push({field,uri:jpg.uri});
       return {__khatyar_upload_ref:field};
