@@ -53,5 +53,18 @@ vm.runInContext(source+'\nthis.queue={enqueue,pending,flush,retryOne};',ctx);
   assert.deepEqual(chronological,['old-exit','next-entry'],
     'an earlier session must close before a later unrelated check-in');
   assert.equal((await queue.pending()).length,0);
+  await queue.enqueue({path:'/my/checkout',client_uuid:'disputed-exit',body:{attendance_id:222}});
+  await queue.enqueue({path:'/my/checkin',client_uuid:'next-after-dispute',body:{client_uuid:'next-after-dispute'}});
+  const sentOnConflict=[];
+  await queue.flush(async item=>{
+    sentOnConflict.push(item.client_uuid);
+    if(item.path==='/my/checkout')throw Object.assign(Error('session conflict'),{status:409});
+    return {ok:true,id:345};
+  },{force:true});
+  assert.deepEqual(sentOnConflict,['disputed-exit'],
+    'a 409 must suspend later attendance instead of cascading duplicate-open errors');
+  const conflicting=await queue.pending();
+  assert.equal(conflicting.length,2);
+  assert.equal(conflicting[0].delivery_status,'needs_reconciliation');
   console.log('PASS offline check-in/checkout: dependent ACK, chronological sessions, blocked 409 cascade and manual retry');
 })().catch(err=>{console.error(err);process.exitCode=1;});
