@@ -69,6 +69,34 @@ jobs:
               'fileinfo_enabled'=>extension_loaded('fileinfo'),
               'gd_enabled'=>extension_loaded('gd'),
           ];
+          // OPcache metrics are read-only. Never expose script paths, ini paths, or cached keys.
+          $opcacheConfig = function_exists('opcache_get_configuration') ? @opcache_get_configuration() : false;
+          $opcacheStatus = function_exists('opcache_get_status') ? @opcache_get_status(false) : false;
+          $opcacheDirectives = is_array($opcacheConfig) ? ($opcacheConfig['directives'] ?? []) : [];
+          $opcacheStats = is_array($opcacheStatus) ? ($opcacheStatus['opcache_statistics'] ?? []) : [];
+          $opcacheMemory = is_array($opcacheStatus) ? ($opcacheStatus['memory_usage'] ?? []) : [];
+          $enabled = is_array($opcacheStatus) && !empty($opcacheStatus['opcache_enabled']);
+          $validate = filter_var($opcacheDirectives['opcache.validate_timestamps'] ?? false, FILTER_VALIDATE_BOOLEAN);
+          $out['checks']['opcache'] = [
+              'extension_loaded' => extension_loaded('Zend OPcache'),
+              'enabled_for_web_request' => $enabled,
+              'validate_timestamps' => $validate,
+              'revalidate_freq_seconds' => isset($opcacheDirectives['opcache.revalidate_freq']) ? (int)$opcacheDirectives['opcache.revalidate_freq'] : null,
+              'memory_limit_mib' => isset($opcacheDirectives['opcache.memory_consumption']) ? round((int)$opcacheDirectives['opcache.memory_consumption']/1048576, 1) : null,
+              'used_memory_mib' => isset($opcacheMemory['used_memory']) ? round((int)$opcacheMemory['used_memory']/1048576, 1) : null,
+              'free_memory_mib' => isset($opcacheMemory['free_memory']) ? round((int)$opcacheMemory['free_memory']/1048576, 1) : null,
+              'wasted_memory_percent' => isset($opcacheMemory['current_wasted_percentage']) ? round((float)$opcacheMemory['current_wasted_percentage'], 2) : null,
+              'hit_rate_percent' => isset($opcacheStats['opcache_hit_rate']) ? round((float)$opcacheStats['opcache_hit_rate'], 2) : null,
+              'cached_scripts' => isset($opcacheStats['num_cached_scripts']) ? (int)$opcacheStats['num_cached_scripts'] : null,
+              'restart_pending' => !empty($opcacheStatus['restart_pending']),
+              'restart_in_progress' => !empty($opcacheStatus['restart_in_progress']),
+          ];
+          $out['checks']['opcache']['warnings'] = [];
+          if (!$enabled) $out['checks']['opcache']['warnings'][] = 'not_enabled_for_web_sapi';
+          if ($enabled && !$validate) $out['checks']['opcache']['warnings'][] = 'deployment_requires_explicit_cache_invalidation';
+          if ($enabled && isset($opcacheMemory['free_memory'], $opcacheDirectives['opcache.memory_consumption']) && (int)$opcacheDirectives['opcache.memory_consumption'] > 0 && $opcacheMemory['free_memory'] / $opcacheDirectives['opcache.memory_consumption'] < 0.05) {
+              $out['checks']['opcache']['warnings'][] = 'less_than_five_percent_free_memory';
+          }
           $out['checks']['presence_modules']=[
               'challenge_guard'=>is_file(dirname(__DIR__,2).'/lib/PresenceChallengeGuard.php'),
               'media_handler'=>is_file(dirname(__DIR__,2).'/lib/Media.php'),
