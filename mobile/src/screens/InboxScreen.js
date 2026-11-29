@@ -55,7 +55,7 @@ export function InboxReportsScreen({ navigation }) {
     setRefreshing(true);
     const url = tab === 'archived' ? '/my/inbox-reports/archived' : (tab === 'forwarded' ? '/my/forwarded-reports' : (tab === 'cc' ? '/my/cc-reports' : '/my/inbox-reports'));
     try {
-      const result = await request(url);
+      const result = await request(url,{forceNetwork:true,queueIfOffline:false});
       if (!Array.isArray(result)) throw new Error('پاسخ صندوق گزارش‌ها معتبر نیست.');
       if (serial === loadSerial.current) { tabSnapshots.current[tab]=result;setData(result); setError(''); }
     } catch (e) {

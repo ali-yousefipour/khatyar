@@ -6,8 +6,8 @@ require_once __DIR__.'/SeniorityPeriods.php';
 const ADMIN = 3; // سطح ۳ و بالاتر = مدیریتی
 // از این نسخه به بعد، به‌درخواست کارفرما، شمارهٔ نسخهٔ سایت و اپ اندروید و نام فایل زیپ پروژه
 // همیشه یکسان و هماهنگ نگه داشته می‌شوند (به‌جای دو شمارندهٔ جداگانه مثل قبل).
-const SITE_VERSION = '2.0.25';   // نسخهٔ سایت — همیشه با نسخهٔ اپ و نام فایل پروژه یکی است
-const APP_VERSION = '2.0.25'; // نسخهٔ اپ اندروید — با هر تغییر افزایش می‌یابد
+const SITE_VERSION = '2.0.26';   // نسخهٔ سایت — همیشه با نسخهٔ اپ و نام فایل پروژه یکی است
+const APP_VERSION = '2.0.26'; // نسخهٔ اپ اندروید — با هر تغییر افزایش می‌یابد
 
 
 /* Phase 7.8 — زمان واقعی ثبت کلاینت برای عملیات آفلاین/آنلاین */
@@ -1098,8 +1098,11 @@ route('POST', '/api/my/presence-check', function($p,$b,$u){
   // the six-per-day cap cannot be bypassed by parallel distinct request IDs.
   $lockScope=!empty($b['random'])?'random:'.$date:$requestId;
   $lockName='pc:'.substr(hash('sha256',(int)$u['id'].'|'.$lockScope),0,60);
-  $locked=Db::one("SELECT GET_LOCK(?,12) AS acquired",[$lockName]);
-  if((int)($locked['acquired']??0)!==1)Http::error('ثبت قبلی در حال پردازش است؛ دوباره تلاش کنید.',503);
+  $locked=Db::one("SELECT GET_LOCK(?,0) AS acquired",[$lockName]);
+  if((int)($locked['acquired']??0)!==1){
+    if(!headers_sent())header('Retry-After: 3');
+    Http::error('ثبت قبلی در حال پردازش است؛ دوباره تلاش کنید.',503);
+  }
   try{
   try {
     $ex=Db::one("SELECT id,selfie_path,vehicles_photo_path FROM presence_checks WHERE user_id=? AND request_id=?",[(int)$u['id'],$requestId]);
@@ -2914,7 +2917,72 @@ function _attendance_save_reply(int $uid,string $action,string $uuid,int $attend
   Db::run('INSERT INTO attendance_action_receipts(user_id,action_name,client_uuid,attendance_id,response_json) VALUES(?,?,?,?,?)',[$uid,$action,$uuid,$attendanceId,json_encode($reply,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)]);
 }
 
+// Recover only an authenticated scoped legacy success, never an unowned
+// UUID or a guessed recent session. This also repairs missing linked-entry
+// receipts from older app versions without rewriting attendance times.
+function _attendance_scoped_legacy_reply(int $uid,string $action,string $uuid): ?array {
+  if(!in_array($action,['checkin','checkout'],true)||$uid<=0||$uuid==='')return null;
+  $path='/api/my/'.$action;
+  $hash=hash('sha256',json_encode(['scoped-v1','user:'.$uid,$uuid,'POST',$path],JSON_THROW_ON_ERROR));
+  $row=Db::one("SELECT response_json FROM api_client_requests_v2 WHERE request_hash=? AND status_code BETWEEN 200 AND 299 LIMIT 1",[$hash]);
+  $wrapped=$row?json_decode((string)$row['response_json'],true):null;
+  $reply=is_array($wrapped)?($wrapped['result']??null):null;
+  if(!is_array($reply)||empty($reply['ok']))return null;
+  $id=(int)($action==='checkin'?($reply['id']??0):($reply['attendance_id']??0));
+  if($id<=0)return null;
+  $session=Db::one("SELECT id,user_id,check_in,check_out FROM staff_attendance WHERE id=?",[$id]);
+  if(!$session||(int)$session['user_id']!==$uid)return null;
+  if($action==='checkout'&&(empty($session['check_out'])||empty($reply['check_out'])))return null;
+  return array_merge($reply,['duplicate'=>true]);
+}
+// Read-only reconciliation: authenticated owner and exact persisted identity.
+// Never infer a successful write from the current open session or a timestamp.
+function _delivery_receipt(int $uid,string $kind,string $uuid,int $sessionId=0,string $entryUuid=''): array {
+  if($uid<=0||!in_array($kind,['checkin','checkout','presence','checklist'],true)||!preg_match('/^[A-Za-z0-9._:-]{1,128}$/D',$uuid))
+    Http::error('شناسه رسید نامعتبر است.',422);
+  $receipt=null;
+  if($kind==='checkin'||$kind==='checkout'){
+    if(!_attendance_receipts_ready())Http::error('ساختار رسید تردد آماده نیست.',503);
+    $receipt=_attendance_saved_reply($uid,$kind,$uuid)??_attendance_scoped_legacy_reply($uid,$kind,$uuid);
+    if($receipt&&$kind==='checkin'&&(int)($receipt['id']??0)<=0)$receipt=null;
+    if($receipt&&$kind==='checkout'&&(empty($receipt['check_out'])||(int)($receipt['attendance_id']??0)<=0))$receipt=null;
+    if($receipt){
+      $id=(int)($kind==='checkin'?$receipt['id']:$receipt['attendance_id']);
+      $session=Db::one("SELECT id,user_id,check_in,check_out,line_id,method FROM staff_attendance WHERE id=?",[$id]);
+      if(!$session||(int)$session['user_id']!==$uid)$receipt=null;
+      elseif($kind==='checkin'){
+        $receipt['session_closed']=!empty($session['check_out']);
+        if(!$receipt['session_closed'])$receipt['open']=$session;
+      }elseif(empty($session['check_out']))$receipt=null;
+    }
+    if(!$receipt&&$kind==='checkout'&&($sessionId>0||$entryUuid!=='')){
+      // The requested goal is closure of this specific session. A closed
+      // owned session is sufficient evidence; no approximate time matching.
+      if($entryUuid!==''){
+        if(!preg_match('/^[A-Za-z0-9_-]{12,120}$/D',$entryUuid))Http::error('شناسه ورود مرتبط نامعتبر است.',422);
+        $entry=_attendance_saved_reply($uid,'checkin',$entryUuid)??_attendance_scoped_legacy_reply($uid,'checkin',$entryUuid);
+        $linked=(int)($entry['id']??0);
+        if($linked<=0||($sessionId>0&&$sessionId!==$linked))return ['ok'=>true,'found'=>false,'receipt'=>null];
+        $sessionId=$linked;
+      }
+      $session=Db::one("SELECT id,user_id,check_out FROM staff_attendance WHERE id=?",[$sessionId]);
+      if($session&&(int)$session['user_id']===$uid&&!empty($session['check_out']))
+        $receipt=['ok'=>true,'already_closed'=>true,'attendance_id'=>(int)$session['id'],'check_out'=>$session['check_out']];
+    }
+  }elseif($kind==='presence'){
+    $row=Db::one("SELECT id FROM presence_checks WHERE user_id=? AND request_id=? AND BINARY request_id=BINARY ? AND selfie_path IS NOT NULL AND selfie_path<>'' AND vehicles_photo_path IS NOT NULL AND vehicles_photo_path<>'' LIMIT 1",[$uid,$uuid,$uuid]);
+    if($row&&(int)$row['id']>0)$receipt=['ok'=>true,'id'=>(int)$row['id'],'duplicate'=>true];
+  }else{
+    if(!_checklist_receipts_ready())Http::error('ساختار رسید چک‌لیست آماده نیست.',503);
+    $receipt=_checklist_saved_reply($uid,$uuid);
+  }
+  return ['ok'=>true,'found'=>$receipt!==null,'receipt'=>$receipt];
+}
 // ثبت ورود
+route('GET','/api/my/delivery-receipt',function($p,$b,$u){
+  if(!headers_sent())header('Cache-Control: no-store, private');
+  return _delivery_receipt((int)$u['id'],(string)($_GET['kind']??''),(string)($_GET['uuid']??''),(int)($_GET['attendance_id']??0),(string)($_GET['entry_uuid']??''));
+});
 route('POST', '/api/my/checkin', function($p,$b,$u){
   $clientUuid=_attendance_request_uuid($b);
   if($replay=_attendance_saved_reply((int)$u['id'],'checkin',$clientUuid))return $replay;
@@ -3066,6 +3134,10 @@ function _attendance_checkout_target(int $uid,array $body): ?array {
   if($checkinUuid!=='') {
     if(!_attendance_receipts_ready()) Http::error('رسید ورود برای تطبیق جلسه در دسترس نیست.',409);
     $receipt=Db::one("SELECT attendance_id FROM attendance_action_receipts WHERE user_id=? AND action_name='checkin' AND client_uuid=?",[$uid,$checkinUuid]);
+    if(!$receipt){
+      $legacy=_attendance_scoped_legacy_reply($uid,'checkin',$checkinUuid);
+      if($legacy)$receipt=['attendance_id'=>(int)$legacy['id']];
+    }
     if(!$receipt) Http::error('ورود مرتبط هنوز همگام نشده است؛ ابتدا ورود را ارسال کنید.',409);
     $linkedId=(int)$receipt['attendance_id'];
     if($requestedId>0 && $linkedId!==$requestedId) Http::error('شناسه جلسه و رسید ورود یکسان نیستند.',409);
@@ -8916,7 +8988,24 @@ route('GET', '/api/checklist/template', function($p,$b,$u) {
   foreach ($items as &$it) $it['options'] = $it['options'] ? json_decode($it['options'], true) : null;
   $t['items'] = $items; return $t;
 });
-route('POST', '/api/checklist', function($p, $b, $u) {
+function _checklist_receipts_ready(): bool {
+  static $ready=null;
+  if($ready!==null)return $ready;
+  $row=Db::one("SELECT COUNT(*) n FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND ENGINE='InnoDB' AND TABLE_NAME IN ('checklist_action_receipts','checklist_submissions')");
+  return $ready=((int)($row['n']??0)===2);
+}
+function _checklist_saved_reply(int $uid,string $uuid): ?array {
+  $row=Db::one("SELECT submission_id FROM checklist_action_receipts WHERE user_id=? AND client_uuid=?",[$uid,$uuid]);
+  return $row&&(int)$row['submission_id']>0?['ok'=>true,'id'=>(int)$row['submission_id'],'duplicate'=>true]:null;
+}
+function _submit_checklist($p,$b,$u,bool $durable=false){
+  $uid=(int)$u['id'];$uuid='';
+  if($durable){
+    $uuid=(string)($b['client_uuid']??'');
+    if(!preg_match('/^[A-Za-z0-9_-]{12,120}$/D',$uuid))Http::error('شناسه یکتای چک‌لیست نامعتبر است.',422);
+    if(!_checklist_receipts_ready())Http::error('ساختار ثبت امن چک‌لیست آماده نیست.',503);
+    if($replay=_checklist_saved_reply($uid,$uuid))return $replay;
+  }
   _driver_photo_guard($b['driver_id'] ?? 0);
   // الزام درج عکس (در صورت فعال‌بودن در تنظیمات؛ پیش‌فرض: الزامی)
   $reqPhoto = Db::one("SELECT value FROM app_settings WHERE `key`='checklist_require_photo'");
@@ -8933,25 +9022,42 @@ route('POST', '/api/checklist', function($p, $b, $u) {
       $diff = (time() - strtotime($last['created_at'])) / 86400;
       if ($diff < $days) {
         $rem = ceil($days - $diff);
-        Http::error("برای این خودرو اخیراً چک‌لیست ثبت شده است. تا {$rem} روز دیگر امکان ثبت مجدد نیست.", 429);
+        Http::error("برای این خودرو اخیراً چک‌لیست ثبت شده است. تا {$rem} روز دیگر امکان ثبت مجدد نیست.", $durable?422:429);
       }
     }
   }
   $_chkPath = !empty($photo) ? Media::saveBase64($photo, 'checklists', 1280, 70) : null;
   if (!empty($photo) && !$_chkPath) Http::error('ذخیره تصویر چک‌لیست ناموفق بود؛ دوباره تلاش کنید.',503);
+  $pdo=null;$commitAttempted=false;
   try {
+    if($durable){
+      $pdo=Db::pdo();$pdo->beginTransaction();
+      Db::one("SELECT id FROM users WHERE id=? FOR UPDATE",[$uid]);
+      if($replay=_checklist_saved_reply($uid,$uuid)){
+        $pdo->rollBack();if($_chkPath)Media::delete($_chkPath);return $replay;
+      }
+    }
     $id = Db::insert("INSERT INTO checklist_submissions(template_id,driver_id,vehicle_id,user_id,answers,photo_path) VALUES(?,?,?,?,?,?)",
-      [$b['template_id'], $b['driver_id'] ?? null, $b['vehicle_id'] ?? null, $u['id'], json_encode($b['answers'] ?? [], JSON_UNESCAPED_UNICODE), $_chkPath]);
+      [$b['template_id'], $b['driver_id'] ?? null, $b['vehicle_id'] ?? null, $uid, json_encode($b['answers'] ?? [], JSON_UNESCAPED_UNICODE), $_chkPath]);
+    if($durable){
+      if((int)$id<=0)throw new RuntimeException('checklist insert not confirmed');
+      Db::run("INSERT INTO checklist_action_receipts(user_id,client_uuid,submission_id) VALUES(?,?,?)",[$uid,$uuid,$id]);
+      $commitAttempted=true;$pdo->commit();
+    }
   } catch (\Throwable $e) {
+    if($pdo&&$pdo->inTransaction())$pdo->rollBack();
+    // After an uncertain commit, the file may belong to a committed row.
+    if($durable&&!$commitAttempted&&$_chkPath)Media::delete($_chkPath);
     throw $e;
   }
   $botResult=null;
   if(!empty($b['send_bot']) && !empty($b['driver_id'])){
     try { $d=Db::one("SELECT first_name,last_name,mobile FROM drivers WHERE id=?",[(int)$b['driver_id']]); if($d && !empty($d['mobile'])){ $summary=[]; foreach(($b['answers']??[]) as $k=>$v)$summary[]=$k.': '.(is_array($v)?implode('، ',$v):$v); $msg="چک‌لیست خودرو برای ".trim(($d['first_name']??'').' '.($d['last_name']??''))." ثبت شد.\n".implode("\n",$summary); $botResult=_messenger_send_mobiles_all([$d['mobile']],$msg,'checklist',$id); } } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
   }
-  return ['id'=>$id,'messenger'=>$botResult];
-});
-
+  return ['id'=>$id,'messenger'=>$botResult]+($durable?['ok'=>true]:[]);
+}
+route('POST', '/api/checklist',fn($p,$b,$u)=>_submit_checklist($p,$b,$u,false));
+route('POST', '/api/checklist/durable',fn($p,$b,$u)=>_submit_checklist($p,$b,$u,true));
 
 // اهداف اعلان برای هشدارهای میدانی و حضور.
 // ساختار جدید تنظیمات:
@@ -10729,6 +10835,9 @@ route('GET', '/api/my/managers', function($p,$b,$u){
 function _ensure_reports_index(){
   static $done = false; if ($done) return; $done = true;
   try {
+    $verified=Db::one("SELECT value FROM app_settings WHERE `key`='report_schema_verified_v1' LIMIT 1");
+    if($verified&&json_decode((string)$verified['value'],true)===true)return;
+
     if (!Db::one("SHOW INDEX FROM reports WHERE Key_name='idx_reports_sender_created'")) {
       Db::run("ALTER TABLE reports ADD INDEX idx_reports_sender_created (sender_id, created_at)");
     }
@@ -11189,11 +11298,9 @@ route('GET', '/api/my/inbox-reports', function($p,$b,$u){
             us.first_name, us.last_name, us.id sender_id, (SELECT TRIM(CONCAT(COALESCE(own.first_name,''),' ',COALESCE(own.last_name,''))) FROM report_routes lr2 JOIN users own ON own.id=lr2.to_user_id WHERE lr2.report_id=r.id ORDER BY lr2.id DESC LIMIT 1) current_owner_name, lr.action last_action, (SELECT COUNT(*) FROM report_attachments ra WHERE ra.report_id=r.id) attachments_count
      FROM reports r
      JOIN users us ON us.id=r.sender_id
-     JOIN (SELECT rr.report_id, rr.to_user_id, rr.action
-           FROM report_routes rr
-           JOIN (SELECT report_id, MAX(id) mx FROM report_routes GROUP BY report_id) m
-             ON m.report_id=rr.report_id AND m.mx=rr.id) lr ON lr.report_id=r.id
+     JOIN report_routes lr ON lr.report_id=r.id
      WHERE lr.to_user_id = ? AND r.deleted_at IS NULL
+       AND NOT EXISTS (SELECT 1 FROM report_routes newer WHERE newer.report_id=lr.report_id AND newer.id>lr.id)
        AND NOT EXISTS (SELECT 1 FROM report_archives ra WHERE ra.report_id=r.id AND ra.user_id=?)
        AND NOT EXISTS (SELECT 1 FROM report_deletions rd WHERE rd.report_id=r.id AND rd.user_id=?)
      ORDER BY r.created_at DESC LIMIT 200", [$u['id'], $u['id'], $u['id']]);

@@ -450,6 +450,7 @@ async function queueWrite(path,body,method,error=null){const b=eventBody(body);c
 async function requestImpl(path,{method='GET',body,auth=true,retry=true,noStore=false,timeoutMs,queueIfOffline=true,forceNetwork=false}={}){const readEpoch=userCacheEpoch,readAttendanceEpoch=attendanceMutationEpoch.current,upper=String(method||'GET').toUpperCase(),headers={'content-type':'application/json',...(noStore?{'cache-control':'no-store, no-cache'}:{})};setLastApi({path,method:upper,started_at:new Date().toISOString()});if(auth&&accessToken){headers.Authorization=`Bearer ${accessToken}`;headers['X-Access-Token']=accessToken;}const cachePath=String(path)==='/my/shift-schedule'?'/my/shift-schedule?scope=current-month':'cache:'+path;const cacheKey=cachePath.startsWith('cache:')?cachePath:'cache:'+cachePath,hasImagePayload=typeof body==='object'&&body&&!Array.isArray(body)&&Object.values(body).some(v=>typeof v==='string'&&v.length>100000),effectiveTimeout=timeoutMs||(hasImagePayload?45000:undefined),queueable=queueIfOffline&&isQueueableWrite(path,upper),sendBody=queueable?eventBody(body):body;let responseReceived=false,responseStatus=0;const startedMs=Date.now(),ensureSameAccount=()=>{if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');};try{if(queueable&&!forceNetwork){let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isConnected:true}}if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(net.isConnected===false||net.isInternetReachable===false)return queueWrite(path,sendBody,upper)}const res=path==='/my/presence-check'&&upper==='POST'&&sendBody?.selfie&&sendBody?.vehicles_photo ? await sendPresenceJpegMultipart(path,sendBody,headers,effectiveTimeout||45000,ensureSameAccount) : sendBody!==undefined&&containsEmbeddedImage(sendBody) ? await sendImagePayloadMultipart(path,upper,sendBody,headers,effectiveTimeout||45000,ensureSameAccount) : await fetchTimeout(`${apiBase()}${path}`,{method:upper,headers,body:sendBody!==undefined?JSON.stringify(sendBody):undefined},effectiveTimeout);responseReceived=true;responseStatus=res.status;if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(readEpoch===userCacheEpoch)latestApiObservation={ok:res.ok,latency_ms:Date.now()-startedMs,status:res.status,observed_at:Date.now()};if(res.status===401&&auth&&retry&&((accessToken&&headers.Authorization&&headers.Authorization!=='Bearer '+accessToken)||await refreshAccess())){if(readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');return request(path,{method:upper,body:sendBody,auth,retry:false,noStore,timeoutMs,queueIfOffline,forceNetwork});}const data=await decodeApiResponse(res,{write:['POST','PUT','PATCH','DELETE'].includes(upper)});if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(upper==='GET'&&(!noStore||forceNetwork&&String(path)==='/my/shift-schedule?scope=current-month'&&Array.isArray(data?.days))&&readEpoch===userCacheEpoch&&(!isAttendanceRead(path)||readAttendanceEpoch===attendanceMutationEpoch.current)){memCache[cacheKey]=data;const write=AsyncStorage.setItem(cacheKey,JSON.stringify({t:Date.now(),data})).catch(()=>{});pendingCacheWrites.add(write);write.finally(()=>pendingCacheWrites.delete(write)).catch(()=>{})}return data}catch(e){
     if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
     if(readEpoch===userCacheEpoch&&(!responseReceived||responseStatus>=200&&responseStatus<300))latestApiObservation={ok:false,latency_ms:Date.now()-startedMs,status:Number(e?.status)||responseStatus||0,observed_at:Date.now()};
+    if(e?.capacityPaused)responseStatus=Number(e.status)||503;
     if(responseReceived&&responseStatus>=200&&responseStatus<300&&Number(e?.status)===502)responseStatus=502;
     if(queueable&&!forceNetwork&&['/locations','/activity/telemetry','/activity/vpn-status','/activity/device-health'].includes(path)&&(!responseReceived||responseStatus===408||responseStatus===429||responseStatus===409&&Number(e?.retryAfterMs||0)>0||responseStatus>=500))return await queueWrite(path,sendBody,upper,e);
     if(isTransientPresenceDeliveryFailure(path,upper,queueable,forceNetwork,responseStatus,responseReceived,e)){
@@ -469,7 +470,7 @@ async function requestImpl(path,{method='GET',body,auth=true,retry=true,noStore=
 // Avoid sending duplicate concurrent presence GETs from dashboard, check-in
 // and foreground refresh. Never merge writes or requests across auth sessions.
 const attendanceGetInflight = new Map();
-const sharedReadPaths = new Set(['/my/checkin-config','/my/work-timer','/me/full-profile','/my/app-items','/my/lines','/my/app-config','/school-service/access','/school-service/bootstrap','/weather.php','/my/inbox-sync']);
+const sharedReadPaths = new Set(['/my/checkin-config','/my/work-timer','/me/full-profile','/my/app-items','/my/lines','/my/app-config','/school-service/access','/school-service/bootstrap','/weather.php','/my/inbox-sync','/my/inbox-reports','/my/inbox-reports/archived','/my/forwarded-reports','/my/cc-reports']);
 export function request(path, options = {}) {
   const verb = String(options.method || 'GET').toUpperCase();
   // Merge only requests with identical freshness/auth semantics. A forced or
@@ -540,6 +541,24 @@ export async function invalidateCachedValue(path){
 export async function cachedShiftSnapshot(path){const epoch=userCacheEpoch;try{const raw=await AsyncStorage.getItem('cache:'+path);const entry=JSON.parse(raw||'null');if(epoch!==userCacheEpoch||!entry||!Number.isFinite(entry.t)||entry.t>Date.now()||Date.now()-entry.t>24*60*60*1000)return null;return entry;}catch{return null;}}
 export async function cachedValue(path){const key='cache:'+((String(path)==='/my/shift-schedule')?'/my/shift-schedule?scope=current-month':String(path));if(memCache[key]!==undefined)return memCache[key];try{const c=await AsyncStorage.getItem(key);if(c){const j=JSON.parse(c);return j&&j.data!==undefined?j.data:j}}catch(_){}return null}
 export async function swr(path,onData){try{const c=await cachedValue(path);if(c!==null&&c!==undefined)onData(c,true)}catch(_){}try{const fresh=await request(path);onData(fresh,false);return fresh}catch(_){return null}}
+// The new checklist contract is a durable outbox: persist the exact
+// payload first, then attempt delivery. An interrupted upload never loses
+// its original UUID or photo, and an uncertain commit is reconcilable.
+export async function submitDurableChecklist(body){
+  const epoch=userCacheEpoch;
+  const payload=eventBody(body);
+  await enqueue({path:'/checklist/durable',body:payload,method:'POST',type:'checklist',client_uuid:payload.client_uuid,client_time:payload.client_time});
+  if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
+  try{
+    const net=await Network.getNetworkStateAsync();
+    if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
+    if(net?.isConnected!==false&&net?.isInternetReachable!==false)return await retryQueuedRequest(payload.client_uuid);
+  }catch(error){
+    if(epoch!==userCacheEpoch)throw error;
+    return {ok:true,queued:true,client_uuid:payload.client_uuid,needsReview:[400,401,403,404,409,413,415,422].includes(Number(error?.status))&&!Number(error?.retryAfterMs||0)};
+  }
+  return {ok:true,queued:true,client_uuid:payload.client_uuid};
+}
 export async function postOrQueue(path,body,type=null,opts={}){const eventMs=Date.now(),sendBody=body&&typeof body==='object'&&!Array.isArray(body)?{...body,client_uuid:body.client_uuid||`q_${eventMs.toString(36)}_${Math.random().toString(36).slice(2,10)}`,client_time:body.client_time||eventMs,client_timestamp_ms:body.client_timestamp_ms||eventMs}:body;let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isInternetReachable:true}}if(net.isConnected===false||net.isInternetReachable===false){await enqueue({path,body:sendBody,type:type||path,client_uuid:sendBody?.client_uuid,client_time:eventMs});return{queued:true,ok:true,id:sendBody?.client_uuid,client_time:eventMs,client_uuid:sendBody?.client_uuid}}return request(path,{method:'POST',body:sendBody,timeoutMs:opts.timeoutMs,queueIfOffline:true,forceNetwork:path==='/my/checkin'||path==='/my/checkout'})}
 export async function hasPendingAttendanceCheckin(userId){return (await pendingOfflineItems()).some(item=>item.path==='/my/checkin'&&Number(item.owner_user_id)===Number(userId));}
 export async function hasPendingAttendanceCheckout(userId){if(!Number(userId))return false;return (await pendingOfflineItems()).some(item=>item.path==='/my/checkout'&&Number(item.owner_user_id)===Number(userId));}
@@ -576,15 +595,40 @@ async function restoreEmbeddedQueueAssets(value) {
   }
   return value;
 }
-async function sendPersistedQueueItem(item,forceNetwork=true) {
+async function fetchDeliveryReceipt(item){
+  const kind=({'/my/checkin':'checkin','/my/checkout':'checkout','/my/presence-check':'presence','/checklist/durable':'checklist'})[item.path];
+  if(!kind)return null;
+  const uuid=kind==='presence'?item.body?.request_id:item.body?.client_uuid||item.client_uuid;
+  if(!uuid)return null;
+  let url='/my/delivery-receipt?kind='+kind+'&uuid='+encodeURIComponent(String(uuid));
+  if(kind==='checkout'){
+    const id=Number(item.body?.attendance_id||0);
+    if(Number.isSafeInteger(id)&&id>0)url+='&attendance_id='+id;
+    if(item.body?.checkin_client_uuid)url+='&entry_uuid='+encodeURIComponent(String(item.body.checkin_client_uuid));
+  }
+  const data=await request(url,{noStore:true,forceNetwork:true,queueIfOffline:false,timeoutMs:12000});
+  if(data?.ok!==true||typeof data.found!=='boolean')throw Object.assign(new Error('پاسخ تطبیق رسید نامعتبر است.'),{status:502});
+  if(data.found&&data.receipt?.ok!==true)throw Object.assign(new Error('رسید تطبیق نامعتبر است.'),{status:502});
+  return data.found?data.receipt:null;
+}
+async function sendPersistedQueueItem(item,forceNetwork=true,{reconcileOnly=false}={}) {
   if(!item?.path)throw new Error('صف نامعتبر است');
   if(item.kind==='multipart')return uploadFile(item.path,item.fields||{},item.fileField||'file',
     item.fileUri||null,item.fileName||'upload.bin',item.mimeType||'application/octet-stream',
     {queueIfOffline:false,clientUuid:item.client_uuid});
-  // Queued two-photo presence evidence is transmitted directly from the
-  // durable files until the server returns the verified database receipt.
-  let body=item.path==='/my/presence-check'
-    ?(item.body||{}):await restoreEmbeddedQueueAssets(item.body||{});
+  // Check old/uncertain attempts before reading or retransmitting photos.
+  // A missing receipt never acknowledges an operation or changes its UUID.
+  const epoch=userCacheEpoch;
+  let body=item.body||{},result=null;
+  if(reconcileOnly||Number(item.attempts||0)>0||item.delivery_status==='needs_reconciliation'||item.delivery_status==='sending'){
+    try{result=await fetchDeliveryReceipt(item);}
+    catch(error){if(error?.status!==404||reconcileOnly)throw error;}
+  }
+  if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
+  if(!result&&reconcileOnly)return {queued:true,reconciliationPending:true};
+  if(!result){
+  // Queued two-photo evidence is streamed directly from durable files.
+  body=item.path==='/my/presence-check'?body:await restoreEmbeddedQueueAssets(body);
   if(body?.photo_file_uri){
     // A queued visit keeps the photo in a permanent file, never in the
     // Android AsyncStorage database (large base64 values exceed its limits).
@@ -596,7 +640,12 @@ async function sendPersistedQueueItem(item,forceNetwork=true) {
     delete body.photo_file_uri;
     delete body.photo_mime;
   }
-  const result=await request(item.path,{method:item.method||'POST',body,queueIfOffline:false,noStore:true,forceNetwork});
+  if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
+  result=await request(item.path,{method:item.method||'POST',body,queueIfOffline:false,noStore:true,forceNetwork,...(item.path==='/checklist/durable'||item.path==='/my/presence-check'?{timeoutMs:60000}:{})});
+  }
+  if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
+  if(item.path==='/checklist/durable'&&!(result?.ok===true&&Number.isSafeInteger(Number(result.id))&&Number(result.id)>0))
+    throw Object.assign(new Error('رسید معتبر چک‌لیست دریافت نشد؛ تصویر در صف محفوظ است.'),{status:502});
   // A malformed or unrelated 2xx response must not discard telemetry either.
   if(['/locations','/activity/telemetry','/activity/vpn-status','/activity/device-health'].includes(item.path)&&result?.ok!==true)
     throw Object.assign(new Error('رسید معتبر پایش از سرور دریافت نشد؛ درخواست در صف حفظ شد.'),{status:502});
@@ -617,7 +666,7 @@ async function sendPersistedQueueItem(item,forceNetwork=true) {
       const local=JSON.parse(await AsyncStorage.getItem(key)||'null');
       const matches=Number(local?.owner_user_id)===Number(item.owner_user_id)&&local?.client_uuid===item.client_uuid;
       const linkedExit=await hasPendingCheckoutForSession(item.owner_user_id,{id:result.id,client_uuid:item.client_uuid});
-      if(!linkedExit&&(matches||!local)&&acknowledgementEpoch===attendanceMutationEpoch.current){
+      if(!result.session_closed&&!linkedExit&&(matches||!local)&&acknowledgementEpoch===attendanceMutationEpoch.current){
         const confirmed={...(matches?local:{}),...(result.open||{}),id:result.id,line_id:result.open?.line_id||result.line_id||item.body?.line_id,check_in:result.open?.check_in||result.check_in||local?.check_in||item.body?.client_time,check_out:null,client_uuid:item.client_uuid,owner_user_id:Number(item.owner_user_id)};
         if(confirmed.check_in)await AsyncStorage.setItem(key,JSON.stringify(confirmed));
       }
@@ -641,7 +690,7 @@ async function sendPersistedQueueItem(item,forceNetwork=true) {
   return result;
 }
 export async function flushQueuedRequests(options={}){
-  return flushOfflineQueue(item=>sendPersistedQueueItem(item,true),{force:!!options.force,paths:Array.isArray(options.paths)?options.paths:null});
+  return flushOfflineQueue((item,mode)=>sendPersistedQueueItem(item,true,mode),{force:!!options.force,paths:Array.isArray(options.paths)?options.paths:null,reconcileConflicts:true});
 }
 export async function retryQueuedRequest(clientUuid){
   return retryOfflineItem(clientUuid,item=>sendPersistedQueueItem(item,true));

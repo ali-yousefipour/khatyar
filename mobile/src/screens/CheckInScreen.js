@@ -518,12 +518,12 @@ function CheckInCore({ viewportHeight }) {
       const next=attendanceQueueState(items,user?.id);
       if(previous?.count&&!next.count&&Number(receipt?.item?.owner_user_id)===Number(user?.id)){
         const item=receipt.item,result=receipt.result;
-        if(item.path==='/my/checkin'&&result?.ok===true&&Number(result.id)>0){
+        if(item.path==='/my/checkin'&&result?.ok===true&&!result.session_closed&&Number(result.id)>0){
           const confirmed={...(result.open||{}),id:Number(result.id),line_id:result.open?.line_id||result.line_id||item.body?.line_id,check_in:result.open?.check_in||result.check_in||item.body?.client_time,check_out:null,client_uuid:item.client_uuid};
           openRef.current=confirmed;setOpen(confirmed);
         }else if(item.path==='/my/checkout'&&result?.ok===true){
           const current=openRef.current;
-          if(!current||Number(item.body?.attendance_id||0)===Number(current.id)||item.body?.checkin_client_uuid&&item.body.checkin_client_uuid===current.client_uuid){openRef.current=null;setOpen(null);}
+          if(!current||Number(result.attendance_id||item.body?.attendance_id||0)===Number(current.id)||item.body?.checkin_client_uuid&&item.body.checkin_client_uuid===current.client_uuid){openRef.current=null;setOpen(null);}
         }
       }
       updateQueueState(items);

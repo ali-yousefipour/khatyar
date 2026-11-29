@@ -78,6 +78,8 @@ class Http {
   private static function domainReplaySafe(string $path, $body): bool {
     if(in_array($path,['/api/my/checkin','/api/my/checkout'],true))
       return function_exists('_attendance_receipts_ready')&&_attendance_receipts_ready();
+    if($path==='/api/checklist/durable')
+      return function_exists('_checklist_receipts_ready')&&_checklist_receipts_ready();
     if($path==='/api/my/presence-check')
       return is_array($body)&&is_string($body['request_id']??null)&&$body['request_id']!=='';
     return false;
@@ -340,6 +342,7 @@ class Http {
         // Other nested/form/legacy consumers keep their original contract.
         $directFields=[
           '/api/checklist'=>['photo_data'],
+          '/api/checklist/durable'=>['photo_data'],
           '/api/official-visits'=>['photo_data'],
           '/api/my/periodic-renew'=>['photo'],
           '/api/me/photo'=>['photo'],

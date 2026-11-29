@@ -1003,7 +1003,46 @@ jobs:
               if($attendanceSql===false)throw new RuntimeException('Attendance replay migration unreadable');
               $pdo->exec($attendanceSql);
               $pdo->query("SELECT user_id,action_name,client_uuid,attendance_id,response_json,created_at FROM attendance_action_receipts LIMIT 0");
+              $stage = 'checklist_receipts';
+              $checklistMigration=dirname(__DIR__,2).'/migrations/20261130_checklist_action_receipts.sql';
+              if(!is_file($checklistMigration))throw new RuntimeException('Checklist receipt migration missing');
+              $pdo->exec(file_get_contents($checklistMigration));
+              $pdo->query("SELECT user_id,client_uuid,submission_id FROM checklist_action_receipts LIMIT 0");
+              $pdo->query("SELECT id,user_id,photo_path FROM checklist_submissions LIMIT 0");
+              $stage = 'report_inbox_indexes';
+              // Add only missing index prefixes, outside the authenticated API hot path.
+              $indexRows=$pdo->query("SELECT INDEX_NAME,SEQ_IN_INDEX,COLUMN_NAME,SUB_PART FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='report_routes' ORDER BY INDEX_NAME,SEQ_IN_INDEX")->fetchAll(PDO::FETCH_ASSOC);
+              $prefixes=[];
+              foreach($indexRows as $ir){if($ir['SUB_PART']!==null)continue;$prefixes[$ir['INDEX_NAME']][(int)$ir['SEQ_IN_INDEX']]=$ir['COLUMN_NAME'];}
+              foreach(['idx_rr_recipient_report'=>['to_user_id','report_id'],'idx_rr_report_id'=>['report_id','id']] as $name=>$cols){
+                $present=false;
+                foreach($prefixes as $prefix){
+                  if(($prefix[1]??null)===$cols[0]&&(($prefix[2]??null)===$cols[1]||($cols[1]==='id'&&count($prefix)===1))){$present=true;break;}
+                }
+                if(!$present)$pdo->exec("ALTER TABLE report_routes ADD INDEX ".$name." (".implode(',',$cols)."), ALGORITHM=INPLACE, LOCK=NONE");
+              }
 
+
+              // Avoid runtime SHOW/CREATE TABLE on every inbox read once
+              // the complete legacy report schema is verified. Older installs
+              // continue their existing schema fallback until verified.
+              $stage = 'report_schema_verification';
+              try{
+                foreach([
+                  'reports'=>'id,sender_id,deleted_at,deleted_by,updated_at,priority,read_at,read_by,rejected_at,rejected_by,reject_reason,confidential_history',
+                  'report_deletions'=>'report_id,user_id,reason,created_at',
+                  'report_edits'=>'id,report_id,editor_id,old_subject,old_body,new_subject,new_body,created_at',
+                  'report_attachments'=>'id,report_id,file_name,file_path,thumbnail_path,mime_type,created_at',
+                  'report_audit'=>'id,report_id,actor_id,action,note,meta,created_at',
+                  'report_reads'=>'report_id,user_id,created_at',
+                  'report_cc'=>'id,report_id,to_user_id,added_by,note,created_at',
+                  'report_archives'=>'report_id,user_id'
+                ] as $table=>$columns)$pdo->query("SELECT ".$columns." FROM ".$table." LIMIT 0");
+                $pdo->exec("INSERT INTO app_settings (`key`,value) VALUES ('report_schema_verified_v1','true') ON DUPLICATE KEY UPDATE value=VALUES(value)");
+              }catch(Throwable $e){
+                $pdo->exec("DELETE FROM app_settings WHERE `key`='report_schema_verified_v1'");
+                error_log('Report schema verification deferred: '.get_class($e));
+              }
               if(!is_file(dirname(__DIR__,2).'/lib/school_complaint_accounts.php'))throw new RuntimeException('Scoped operator authorization module missing');
               $stage = 'employment_columns';
               foreach (['employment_start_date','employment_end_date'] as $column) {

@@ -1,0 +1,47 @@
+name: Delivery recovery MySQL integration
+on:
+  pull_request:
+    paths:
+      - 'php/lib/routes.php'
+      - 'php/lib/Http.php'
+      - 'php/migrations/20261130_checklist_action_receipts.sql'
+      - 'php/tests/delivery_recovery_mysql_test.php'
+      - '.github/workflows/delivery-recovery-mysql.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'php/lib/routes.php'
+      - 'php/lib/Http.php'
+      - 'php/tests/delivery_recovery_mysql_test.php'
+      - '.github/workflows/delivery-recovery-mysql.yml'
+permissions:
+  contents: read
+jobs:
+  mysql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: delivery-test
+          MYSQL_DATABASE: delivery_test
+        ports:
+          - 3306:3306
+        options: --health-cmd="mysqladmin ping -h localhost" --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_mysql
+          coverage: none
+      - name: Validate real MySQL reconciliation and checklist transactions
+        env:
+          DELIVERY_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=delivery_test;charset=utf8mb4
+          DELIVERY_TEST_USER: root
+          DELIVERY_TEST_PASS: delivery-test
+        run: |
+          php -l php/lib/routes.php
+          php -l php/lib/Http.php
+          php php/tests/delivery_recovery_mysql_test.php
