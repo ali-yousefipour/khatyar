@@ -20,3 +20,11 @@ CLI alternative from a trusted host with the repository and DB configuration: ph
 The generic request-receipt and offline sync ledgers remain excluded because they prevent replay of possibly committed mutations; before expiring routine receipts, enforce event age at all ingestion paths, verify maximum offline retry age and preserve business receipts and unresolved operations. Separate this from location/telemetry log expiry. The existing financial/attendance records are out of scope.
 
 No OPTIMIZE TABLE is performed automatically. Deletion makes pages reusable; physical disk reclamation requires a separate DBA-approved rebuild with sufficient disk and a maintenance window. Allocation estimates are not physical bytes reclaimed.
+
+## Phase 2: bounded replay expiry
+
+The authenticated router now acknowledges stale telemetry before receipt reservation. Location batches retain only in-window points; the original body is fingerprinted before the filtered body reaches the handler. The legacy offline location path also acknowledges expired items before creating another sync receipt and rejects old samples before timestamp normalization.
+
+After deploying and independently testing the new router, Http.php and routes.php, a trusted host operator may preview the two receipt ledgers using the CLI with --table=api_client_requests_v2 or --table=offline_sync_logs and --live-http, --live-router, --live-routes pointing to the actual deployed files. The CLI compares all three SHA-256 digests against the reviewed checkout. Add --apply only after independently verifying a current private backup and restore. The automated production raw-log job intentionally does not enable receipt purging until a separate deployment/backup verification integration is available.
+
+Only successful time-bearing q_ routine receipts older than 31 days are eligible, including a one-day replay safety margin. Business receipts, unknown/legacy UUID formats, uncertain receipts and offline conflicts/audited rows are preserved. The 31-day receipt window does not extend the raw 30-day location/activity window or seven-day health/heartbeat policy. No offline payload or receipt is exported. Verify age distribution and remaining allocations after deletion; do not infer physical space reclamation from row counts.
