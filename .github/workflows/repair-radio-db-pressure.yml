@@ -3,7 +3,11 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [.github/workflows/repair-radio-db-pressure.yml]
+    paths:
+      - '.github/workflows/repair-radio-db-pressure.yml'
+      - 'php/app/radio-api-v2.php'
+      - 'php/app/radio-admin-api.php'
+      - 'php/app/radio-api.php'
 
 permissions:
   contents: read
