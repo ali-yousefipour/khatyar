@@ -19,8 +19,10 @@ async function latestImageSettings(){
   try{api=JSON.parse(apiCache||'null');}catch{}
   try{app=JSON.parse(appCache||'null');}catch{}
   const apiData=api?.data||api;
-  return (app&&typeof app==='object'&&(!api?.t||Number(api.t)<Date.now()-10*60*1000))
-    ?app:(apiData&&typeof apiData==='object'?apiData:(app||{}));
+  // getAppConfig(force) writes the most recently fetched authoritative
+  // settings here. The independent GET cache can lag behind that refresh.
+  return app&&typeof app==='object'?app:
+    (apiData&&typeof apiData==='object'?apiData:{});
 }
 const dimensionsOf=uri=>new Promise((resolve,reject)=>
   Image.getSize(uri,(width,height)=>resolve({width,height}),reject));
