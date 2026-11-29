@@ -116,7 +116,6 @@ class Http {
   // other methods and all business paths retain the existing reservation.
   public static function compactTelemetryExpiryAt(string $method,string $path,$body,?int $now=null): ?int {
     if($method!=='POST'||!is_array($body)||!in_array($path,['/api/locations','/api/activity/telemetry','/api/activity/vpn-status','/api/activity/device-health'],true))return null;
-    if($path==='/api/activity/telemetry'&&!in_array($body['kind']??null,['online','offline','gps_on','gps_off','internet_off','internet_on','heartbeat','session_start','session_end','app_foreground','app_background'],true))return null;
     $uuid=$body['client_uuid']??null;
     if(!is_string($uuid)||!preg_match('/^q_([0-9a-z]{7,11})_[0-9a-z]{1,16}$/D',$uuid,$m))return null;
     $now=$now??time();
@@ -191,7 +190,9 @@ class Http {
       // responses or silently re-execute a possibly committed mutation.
       $legacy=Db::one("SELECT id FROM api_client_requests_v2 WHERE request_hash=? LIMIT 1",[$legacyHash]);
       if($legacy&&!$domainSafe)self::error('رسید قدیمی فاقد مالک تأییدشده است؛ ابتدا وضعیت عملیات را بررسی کنید.',409);
-      if($compact){self::reserveCompactTelemetry($requestHash,$fingerprint,$compactExpires,$body);return;}
+      if($compact&&($path!=='/api/activity/telemetry'||in_array($body['kind']??null,['online','offline','gps_on','gps_off','internet_off','internet_on','heartbeat','session_start','session_end','app_foreground','app_background','bill_pay_click'],true))){
+        self::reserveCompactTelemetry($requestHash,$fingerprint,$compactExpires,$body);return;
+      }
       try {
         Db::run("INSERT INTO api_client_requests_v2(request_hash,client_uuid,method,path,status_code,response_json) VALUES(?,?,?,?,102,?)",
           [$requestHash,$uuid,$method,$path,json_encode(['fingerprint'=>$fingerprint],JSON_THROW_ON_ERROR)]);
@@ -267,7 +268,8 @@ class Http {
     $uuid=$body['client_uuid']??null;
     if(is_string($uuid)&&preg_match('/^q_([0-9a-z]{7,11})_[0-9a-z]{1,16}$/D',$uuid,$m)){
       $ms=(float)base_convert($m[1],36,10);
-      if($ms>0&&$ms<$cutoff*1000){$out['response']=$ack;return $out;}
+      if($ms<=0||$ms>($now+600)*1000){$out['invalid']=true;return $out;}
+      if($ms<$cutoff*1000){$out['response']=$ack;return $out;}
     }
     foreach(['client_time','client_timestamp_ms'] as $field){
       if(!array_key_exists($field,$body)||$body[$field]===null||$body[$field]==='')continue;
