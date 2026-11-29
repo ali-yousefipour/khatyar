@@ -51,6 +51,11 @@ $start=strpos($source,'function _attendance_receipts_ready(): bool {');
 $end=strpos($source,'// ثبت ورود', $start);
 insist($start!==false && $end!==false,'Attendance receipt helper boundaries missing');
 eval(substr($source,$start,$end-$start));
+$checkoutHelperStart=strpos($source,'function _attendance_checkout_target(');
+$checkoutRouteStart=strpos($source,"route('POST', '/api/my/checkout'", $checkoutHelperStart);
+insist($checkoutHelperStart!==false && $checkoutRouteStart!==false,
+  'Checkout reconciliation helper boundaries missing');
+eval(substr($source,$checkoutHelperStart,$checkoutRouteStart-$checkoutHelperStart));
 $uuid='q_20261121_replay_1840';
 insist(_attendance_request_uuid(['client_uuid'=>$uuid])===$uuid,'UUID normalization failed');
 try {_attendance_request_uuid(['client_uuid'=>'bad']);throw new RuntimeException('Invalid UUID accepted');}
