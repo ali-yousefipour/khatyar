@@ -878,7 +878,17 @@ jobs:
               $stage = 'discipline_cache_smoke';
               require_once $libRoot.'/routes.php';
               $stage = 'smart_substitute_shift_seed';
-              $smartDefinition=_ensure_smart_substitute_definition();
+              // Avoid taking an eight-second advisory lock for every normal
+              // publish when the smart shift is already installed. Creation
+              // remains serialized and idempotent if this legacy seed is absent.
+              $smartDefinition=null;
+              foreach(Db::all("SELECT id,title,type,advanced FROM shifts WHERE is_active=1 AND type='advanced' ORDER BY id") as $shiftRow) {
+                  if(_is_smart_substitute_shift($shiftRow)) {
+                      $smartDefinition=['id'=>(int)$shiftRow['id'],'created'=>false];
+                      break;
+                  }
+              }
+              if(!$smartDefinition)$smartDefinition=_ensure_smart_substitute_definition();
               if((int)($smartDefinition['id']??0)<=0)throw new RuntimeException('Smart substitute shift definition unavailable');
               $stage = 'discipline_cache_smoke';
               require_once $libRoot.'/DashboardDiscipline.php';
