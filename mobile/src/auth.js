@@ -81,9 +81,11 @@ useEffect(()=>{
         }
         if(permissionsChanged || String(user.security_exempt)!==String(fresh.security_exempt)){
           applySecurityExemption(fresh);
-          await saveVerifiedUser(fresh);
           if(!permissionsChanged && alive)setUser(fresh);
         }
+        // A successful session check renews the verified offline snapshot even
+        // when role and security flags are unchanged.
+        if(alive)await saveVerifiedUser(fresh);
       }
       if(alive)setOfflineSession(false);
       if(alive)loadMobileBootstrap(user.id).then(boot=>{if(alive)applyBootstrapConfig(boot.app_config);}).catch(()=>{});

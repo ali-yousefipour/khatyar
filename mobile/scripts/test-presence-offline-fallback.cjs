@@ -55,6 +55,17 @@ async function main(){
  state.writeFails=true;await assert.rejects(req(),/ذخیره صف آفلاین ناموفق بود/);state.writeFails=false;assert.equal(state.queue.size,0,'failure to persist must not be acknowledged as queued');
  state.response={status:200,body:{ok:true,id:123}};r=await req();assert.equal(r.id,123);assert.equal(state.queue.size,0,'successful server receipt is not queued');
  state.response={status:503,body:{error:'temporarily unavailable'}};await req();await req();assert.equal(state.queue.size,1,'stable UUID prevents duplicate queue records after retry');
+ state.queue.clear();
+ const originalFetch=context.fetchTimeout;
+ let resolveResponse,started;
+ const dispatched=new Promise(resolve=>{started=resolve;});
+ context.fetchTimeout=async()=>{started();return new Promise(resolve=>{resolveResponse=resolve;});};
+ const oldRequest=req('/my/checkout');
+ await dispatched;context.userCacheEpoch++;
+ resolveResponse({status:503,ok:false,text:async()=>JSON.stringify({error:'old session'})});
+ await assert.rejects(oldRequest,/نشست تغییر کرده است/);
+ assert.equal(state.queue.size,0,'a late failure cannot enter the next account queue');
+ context.fetchTimeout=originalFetch;
  const wizard=fs.readFileSync(path.join(__dirname,'../src/PresenceCheckWizard.js'),'utf8');
  assert.match(wizard,/captureTimeRef\.current/,'original capture timestamp reused across retries');
  assert.match(wizard,/return true;\s*}\s*catch\(e\)/,'success acknowledges durable queue completion');

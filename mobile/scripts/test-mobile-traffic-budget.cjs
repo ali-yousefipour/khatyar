@@ -26,5 +26,11 @@ vm.createContext(ctx);vm.runInContext(source+'\nthis.q={enqueue,flush,pending};'
   await ctx.q.enqueue({path:'/reports',client_uuid:'report',body:{}});
   const count=await ctx.q.flush(async item=>{sent.push(item.client_uuid);return{ok:true};},{force:true});
   assert.equal(count,10);assert.deepEqual(sent.slice(0,3),['in','proof','report']);assert.equal((await ctx.q.pending()).length,13);
+  await ctx.q.enqueue({path:'/my/checkout',client_uuid:'negative-ack',body:{}});
+  await ctx.q.flush(async item=>item.client_uuid==='negative-ack'?{ok:false,error:'not committed'}:{ok:true},{force:true});
+  assert.ok((await ctx.q.pending()).some(item=>item.client_uuid==='negative-ack'),'negative ACK must retain operation');
+  await ctx.q.enqueue({path:'/my/checkin',client_uuid:'later-entry',body:{}});
+  const replay=[];await ctx.q.flush(async item=>{replay.push(item.client_uuid);return{ok:true};});
+  assert.ok(!replay.includes('later-entry'),'backoff must not let a later check-in outrun an earlier checkout');
   console.log('PASS traffic budgets, combined inbox, no health probe, one location sender, bootstrap and prioritized bounded replay');
 })().catch(e=>{console.error(e);process.exitCode=1;});

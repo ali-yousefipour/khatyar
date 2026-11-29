@@ -417,6 +417,8 @@ public final class KhatyarRadioService extends Service {
       if(initializing)endpoint+="&initialize=1";
        else endpoint+="&wait_ms=3500";
       String body = get(endpoint, token);
+      synchronized(KhatyarRadioService.class){
+      if(destroyed||p.getLong("sessionVersion",0L)!=sessionVersion||p.getLong("channelId",0L)!=channel||p.getLong("userId",0L)!=userId||p.getBoolean("listenAll",false)!=listenAll||!p.getBoolean("enabled",false)||!token.equals(p.getString("token","")))return;
       if ("__RADIO_FORBIDDEN__".equals(body)) {
         synchronized(this) { revokeRadioAccess(); }
         p.edit().putBoolean("enabled",false).putLong("sessionVersion",sessionVersion+1L).apply();
@@ -425,8 +427,6 @@ public final class KhatyarRadioService extends Service {
       }
       if (body == null || body.isEmpty()) return;
       accessDenied = false;
-      synchronized(KhatyarRadioService.class){
-      if(destroyed||p.getLong("sessionVersion",0L)!=sessionVersion||p.getLong("channelId",0L)!=channel||p.getLong("userId",0L)!=userId||p.getBoolean("listenAll",false)!=listenAll||!p.getBoolean("enabled",false))return;
       JSONObject root = new JSONObject(body);
       JSONArray messages = root.optJSONArray("messages");
       boolean initialized = p.getBoolean("initialized", false);
