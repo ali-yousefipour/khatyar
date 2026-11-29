@@ -49,10 +49,20 @@ jobs:
           git ls-files -z -- php/app/ php/lib/ > "$RUNNER_TEMP/current-files"
           git log HEAD --since=90.days --format= --name-only --diff-filter=D -- php/app/ php/lib/ > "$RUNNER_TEMP/deleted-files"
           python3 - "$RUNNER_TEMP/current-files" "$RUNNER_TEMP/deleted-files" > "$RUNNER_TEMP/manifest.b64" <<'PY'
-          import sys,json,base64,pathlib
+          import sys,json,base64,pathlib,subprocess,hashlib
           cur=set(pathlib.Path(sys.argv[1]).read_text().split("\0"))-{""}
           old=set(pathlib.Path(sys.argv[2]).read_text().splitlines())-cur-{""}
-          print(base64.b64encode(json.dumps({"current":sorted(cur),"deleted":sorted(old)},ensure_ascii=True).encode()).decode())
+          evidence={}
+          for p in sorted(old):
+              if not p.startswith(("php/app/","php/lib/")): continue
+              commit=subprocess.run(["git","log","HEAD","--diff-filter=D","-1","--format=%H","--",p],capture_output=True,text=True,check=True).stdout.strip()
+              if not commit: continue
+              prior=subprocess.run(["git","show",commit+"^:"+p],capture_output=True)
+              if prior.returncode: continue
+              name=pathlib.PurePosixPath(p).name
+              matches=subprocess.run(["git","grep","-l","-F","-e",name,"HEAD","--","php/app","php/lib","php/tools",".github"],capture_output=True,text=True)
+              evidence[p]={"previous_sha256":hashlib.sha256(prior.stdout).hexdigest(),"literal_reference_count":len(matches.stdout.splitlines()),"reference_scan_ok":matches.returncode in (0,1)}
+          print(base64.b64encode(json.dumps({"current":sorted(cur),"deleted":sorted(old),"evidence":evidence},ensure_ascii=True).encode()).decode())
           PY
           cleanup() {
             ftp_secure "rm -f $DEST" >/dev/null 2>&1 || true
@@ -123,7 +133,7 @@ jobs:
             $now=time();$deadline=microtime(true)+18;
             $imageExt=['jpg','jpeg','png','gif','webp','avif','heic','bmp','tif','tiff','svg'];
             $retentionByDir=['reports'=>$settings['attachment_retention_days'],'checklists'=>$settings['form_attachment_retention_days'],'presence'=>$settings['presence_retention_days'],'selfies'=>$settings['presence_retention_days'],'visits'=>$settings['official_visit_retention_days']??$settings['form_attachment_retention_days'],'covert'=>$settings['covert_selfie_retention_days']];
-            $seen=[];$inventory=[];$knownDeleted=['app'=>0,'lib'=>0];$knownDeletedImages=['app'=>0,'lib'=>0];
+            $staticEvidence=[];$extensionStats=[];$seen=[];$inventory=[];$knownDeleted=['app'=>0,'lib'=>0];$knownDeletedImages=['app'=>0,'lib'=>0];
             function aggregateFile(&$stats,$size,$age,$image,$days=null){
               if(!isset($stats['files']))$stats=['files'=>0,'bytes'=>0,'images'=>0,'image_bytes'=>0,'older_30d'=>0,'older_90d'=>0,'older_180d'=>0,'images_older_90d'=>0,'over_retention_by_mtime'=>null,'unknown_mtime'=>0];
               $stats['files']++;$stats['bytes']+=$size;
@@ -169,6 +179,16 @@ jobs:
                     elseif($image)$group='untracked_static_images';
                     else $group='untracked_other';
                   }
+                  if(!$isMedia&&$group!=='tracked'){
+                    $extKey=preg_match('/^[a-z0-9]{1,12}$/D',$ext)?$ext:'other';
+                    if(!isset($extensionStats[$label][$group][$extKey]))$extensionStats[$label][$group][$extKey]=['files'=>0,'bytes'=>0,'older_90d'=>0];
+                    $es=&$extensionStats[$label][$group][$extKey];$es['files']++;$es['bytes']+=$size===false?0:$size;if($age!==null&&$age>90)$es['older_90d']++;unset($es);
+                    if($group==='historically_deleted_from_repo'){
+                      $ev=$manifest['evidence'][$repoPath]??[];
+                      $actual=($size!==false&&$size<=10485760)?@hash_file('sha256',$item->getPathname()):false;
+                      $staticEvidence[]=['repo_path'=>$repoPath,'bytes'=>$size===false?null:$size,'exact_previous_blob'=>$actual!==false&&isset($ev['previous_sha256'])&&hash_equals($ev['previous_sha256'],$actual),'literal_reference_count'=>$ev['literal_reference_count']??null,'reference_scan_ok'=>$ev['reference_scan_ok']??false];
+                    }
+                  }
                   aggregateFile($groups[$group],$size===false?0:$size,$age,$image,$days);
                 }
               }
@@ -176,7 +196,7 @@ jobs:
             }
             $deletedManifestCount=['app'=>0,'lib'=>0];
             foreach($deleted as $path=>$_){if(str_starts_with($path,'php/app/'))$deletedManifestCount['app']++;elseif(str_starts_with($path,'php/lib/'))$deletedManifestCount['lib']++;}
-            $response=['ok'=>true,'settings'=>$settings,'media'=>$results,'cron'=>$crons,'host_inventory'=>$inventory,'historical_deleted_manifest'=>$deletedManifestCount,'historical_deleted_still_present'=>$knownDeleted,'historical_deleted_images_still_present'=>$knownDeletedImages,'limits'=>'Modification time is not record creation time. Untracked files may be legitimate runtime assets. No orphan status inferred; no user files deleted. History is limited to main-branch ancestry deletions in the last 90 days. Roots are prioritized so static file checks cannot be starved by media volume.'];
+            $response=['ok'=>true,'settings'=>$settings,'media'=>$results,'cron'=>$crons,'host_inventory'=>$inventory,'static_candidate_evidence'=>$staticEvidence,'untracked_extension_summary'=>$extensionStats,'historical_deleted_manifest'=>$deletedManifestCount,'historical_deleted_still_present'=>$knownDeleted,'historical_deleted_images_still_present'=>$knownDeletedImages,'limits'=>'Modification time is not record creation time. Untracked files may be legitimate runtime assets. No orphan status inferred; no user files deleted. History is limited to main-branch ancestry deletions in the last 90 days. Roots are prioritized so static file checks cannot be starved by media volume.'];
           }catch(Throwable $e){
             $response=['ok'=>false,'error_type'=>get_class($e)];
             error_log('Read-only retention audit failed: '.get_class($e));
