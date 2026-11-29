@@ -498,8 +498,11 @@ async function sendPersistedQueueItem(item,forceNetwork=true) {
     if(item.path==='/my/checkin')try{
       const key='attendance_local_open_v1';
       const local=JSON.parse(await AsyncStorage.getItem(key)||'null');
-      if(Number(local?.owner_user_id)===Number(item.owner_user_id)&&local?.client_uuid===item.client_uuid&&acknowledgementEpoch===attendanceMutationEpoch.current){
-        await AsyncStorage.setItem(key,JSON.stringify({...local,id:result.id,check_in:result.check_in||local.check_in}));
+      const matches=Number(local?.owner_user_id)===Number(item.owner_user_id)&&local?.client_uuid===item.client_uuid;
+      const linkedExit=await hasPendingCheckoutForSession(item.owner_user_id,{id:result.id,client_uuid:item.client_uuid});
+      if(!linkedExit&&(matches||!local)&&acknowledgementEpoch===attendanceMutationEpoch.current){
+        const confirmed={...(matches?local:{}),...(result.open||{}),id:result.id,line_id:result.open?.line_id||result.line_id||item.body?.line_id,check_in:result.open?.check_in||result.check_in||local?.check_in||item.body?.client_time,check_out:null,client_uuid:item.client_uuid,owner_user_id:Number(item.owner_user_id)};
+        if(confirmed.check_in)await AsyncStorage.setItem(key,JSON.stringify(confirmed));
       }
     }catch(_){}
     publishAttendanceChange();

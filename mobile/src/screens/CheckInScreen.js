@@ -110,6 +110,7 @@ function CheckInCore({ viewportHeight }) {
   const [lineId, setLineId] = useState(null);
   const [method, setMethod] = useState('gps');
   const [open, setOpen] = useState(null);          // جلسهٔ باز
+  const openRef=useRef(open);openRef.current=open;
   const [loadError, setLoadError] = useState(null);
   const [timerInfo, setTimerInfo] = useState(null);
   const [handover, setHandover] = useState(null);
@@ -511,7 +512,22 @@ function CheckInCore({ viewportHeight }) {
   useEffect(() => {
     load();
     queueStateRef.current=null;setAttendanceQueue(null);refreshAttendanceQueue();
-    const unsubscribeQueue=subscribeOfflineQueueChanges(items=>{const previous=queueStateRef.current;queueReadEpoch.current++;const next=updateQueueState(items);if(previous?.count&&!next.count)load({refreshLocation:false}).catch(()=>{});});
+    const unsubscribeQueue=subscribeOfflineQueueChanges((items,receipt)=>{
+      const previous=queueStateRef.current;queueReadEpoch.current++;
+      const next=attendanceQueueState(items,user?.id);
+      if(previous?.count&&!next.count&&Number(receipt?.item?.owner_user_id)===Number(user?.id)){
+        const item=receipt.item,result=receipt.result;
+        if(item.path==='/my/checkin'&&result?.ok===true&&Number(result.id)>0){
+          const confirmed={...(result.open||{}),id:Number(result.id),line_id:result.open?.line_id||result.line_id||item.body?.line_id,check_in:result.open?.check_in||result.check_in||item.body?.client_time,check_out:null,client_uuid:item.client_uuid};
+          openRef.current=confirmed;setOpen(confirmed);
+        }else if(item.path==='/my/checkout'&&result?.ok===true){
+          const current=openRef.current;
+          if(!current||Number(item.body?.attendance_id||0)===Number(current.id)||item.body?.checkin_client_uuid&&item.body.checkin_client_uuid===current.client_uuid){openRef.current=null;setOpen(null);}
+        }
+      }
+      updateQueueState(items);
+      if(previous?.count&&!next.count)load({refreshLocation:false}).catch(()=>{});
+    });
     const unsubscribeAttendance=subscribeAttendanceChanges(()=>{load({refreshLocation:false}).catch(()=>{});});
     let alive = true;
     let netSub = null;
@@ -826,6 +842,7 @@ function CheckInCore({ viewportHeight }) {
       if(attendanceOnline)try { if(await hasPendingAttendanceCheckout(user?.id)||await hasPendingAttendanceCheckin(user?.id))await flushQueuedRequests({force:true,paths:['/my/checkin','/my/checkout']}); } catch {}
       const outstanding=await refreshAttendanceQueue();
       if(!outstanding||outstanding.count){navigation.navigate('SendQueue');return;}
+      if(openRef.current||(!attendanceOnline&&await readLocalOpen())){Alert.alert('جلسه باز','ابتدا خروج حضور جاری را ثبت کنید.');return;}
       const previousQueuedOpen=retainQueuedOpen(await readLocalOpen(),await hasPendingAttendanceCheckin(user?.id),user?.id);
       if(previousQueuedOpen){setOpen(previousQueuedOpen);throw new Error('ورود قبلی در صف ارسال است؛ نیازی به ثبت ورود مجدد نیست.');}
       try {
@@ -912,7 +929,7 @@ function CheckInCore({ viewportHeight }) {
         // A load started while the check-in request was in flight must not replace
         // this newly-created local session with its older server snapshot.
         attendanceStateEpochRef.current += 1;
-        setOpen(localOpen);
+        openRef.current=localOpen;setOpen(localOpen);
         await persistLocalOpen(localOpen);
         publishAttendanceChange();
         setTimerInfo({ completed_sec: completedSec, elapsed_sec: completedSec });
@@ -925,7 +942,7 @@ function CheckInCore({ viewportHeight }) {
         attendanceStateEpochRef.current += 1;
         await invalidateCachedValue('/my/checkin-config');
         await invalidateCachedValue('/my/work-timer');
-        setOpen(confirmedOpen);
+        openRef.current=confirmedOpen;setOpen(confirmedOpen);
         await persistLocalOpen(confirmedOpen);
         publishAttendanceChange();
 
@@ -1303,8 +1320,8 @@ function CheckInCore({ viewportHeight }) {
       <Modal visible={scanOpen} animationType="slide" onRequestClose={() => setScanOpen(false)}>
         <View style={{ flex: 1, backgroundColor: '#000' }}>
           {perm?.granted ? (
-            {qrCameraActive?<CameraView key={qrCameraKey} style={{ flex: 1 }} barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-              onBarcodeScanned={({ data }) => { if (String(data||'').startsWith('SHIFT_HANDOVER:')) acceptHandover(data); else { setScanOpen(false); doCheckin(data); } }} />:<ActivityIndicator color={C.brand}/>}
+            qrCameraActive?<CameraView key={qrCameraKey} style={{ flex: 1 }} barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+              onBarcodeScanned={({ data }) => { if (String(data||'').startsWith('SHIFT_HANDOVER:')) acceptHandover(data); else { setScanOpen(false); doCheckin(data); } }} />:<ActivityIndicator color={C.brand}/>
           ) : <View style={s.center}><Text style={{ color: '#fff' }}>دسترسی دوربین لازم است</Text></View>}
           <TouchableOpacity style={s.scanClose} onPress={() => setScanOpen(false)}><Text style={s.scanCloseTxt}>بستن</Text></TouchableOpacity>
         </View>
