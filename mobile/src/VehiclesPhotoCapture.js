@@ -16,7 +16,7 @@ import { request, cachedValue } from './api';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {useAuth} from './auth';
 
-export default function VehiclesPhotoCapture({ onCapture, onCancel, station = null, systemCameraFirst = true, autoConfirm = false, manualSystemCamera = false }) {
+export default function VehiclesPhotoCapture({ onCapture, onCancel, station = null, systemCameraFirst = true, autoConfirm = false, manualSystemCamera = false, active = true }) {
   const {user}=useAuth();
   const [perm, requestPerm] = useCameraPermissions();
   const camRef = useRef(null);
@@ -37,7 +37,7 @@ export default function VehiclesPhotoCapture({ onCapture, onCancel, station = nu
   const autoCameraStarted = useRef(false);
   const permissionPromptStarted=useRef(false);
   const autoSubmissionStarted = useRef(false);
-  const { cameraActive, cameraKey, restartCamera } = useCameraSession(!!perm?.granted && !shot && !systemCameraOpen && useInlineCamera);
+  const { cameraActive, cameraKey, restartCamera } = useCameraSession(active && !!perm?.granted && !shot && !systemCameraOpen && useInlineCamera);
 
   useEffect(() => { if (!cameraActive) setCameraReady(false); }, [cameraActive]);
   useEffect(()=>{
@@ -81,9 +81,8 @@ export default function VehiclesPhotoCapture({ onCapture, onCancel, station = nu
   useEffect(() => () => { captureGeneration.current += 1; }, []);
 
   useEffect(() => {
-    getAppConfig(true).catch(() => {});
-    if (perm && !perm.granted && perm.canAskAgain) requestPerm().catch(() => {});
-  }, [perm?.granted]);
+    getAppConfig(false).catch(() => {});
+  }, []);
 
   function haversine(a, b, c, d) {
     const R = 6371000, t = Math.PI / 180, dl = (c - a) * t, do_ = (d - b) * t;

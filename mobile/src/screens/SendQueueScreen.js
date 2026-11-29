@@ -5,6 +5,7 @@ import { pending } from '../offline';
 import { retryQueuedRequest, flushQueuedRequests } from '../api';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { faNum } from '../num';
+import {useAuth} from '../auth';
 
 function hidden(item){
   const p=String(item?.path||'').toLowerCase();
@@ -25,6 +26,9 @@ function queueType(item){
 function label(item){
   const p=String(item?.path||'').toLowerCase();
   if(/school-service|school.*inspection|inspection.*school/.test(p)) return 'بازدید / تذکر بازرسی سرویس مدارس';
+  if(p==='/my/checkin')return 'ثبت ورود کاربر';
+  if(p==='/my/checkout')return 'ثبت خروج کاربر';
+  if(p==='/my/presence-check')return 'صحت‌سنجی حضور';
   if(/checkin|checkout|attendance|presence/.test(p)) return /driver|driver.*attendance|attendance.*driver/.test(p)?'ثبت حضور رانندگان':'ثبت حضور کاربر';
   if(/official-visits/.test(p)) return 'حضور مسئولین در خط';
   if(/complaints/.test(p)) return 'ثبت و پیگیری شکایت';
@@ -51,9 +55,10 @@ function detail(item){
   return [label(item), id ? 'شناسه: '+String(id).slice(-8) : '', item?.last_error ? 'آخرین خطا: '+item.last_error : '', item?.owner_user_id ? '' : 'حساب ثبت‌کننده در صف قدیمی مشخص نیست', p].filter(Boolean).join(' • ');
 }
 export default function SendQueueScreen(){
+ const {user}=useAuth();
  const [items,setItems]=React.useState([]),[busy,setBusy]=React.useState(false),[retrying,setRetrying]=React.useState({});
  const [loading,setLoading]=React.useState(true),[error,setError]=React.useState('');
- const load=React.useCallback(async({silent=false}={})=>{if(!silent)setLoading(true);try{const q=await pending();setItems(q.filter(x=>!hidden(x)));setError('')}catch(e){setError(e?.message||'خواندن صف ارسال ناموفق بود.')}finally{if(!silent)setLoading(false)}},[]);
+ const load=React.useCallback(async({silent=false}={})=>{if(!silent)setLoading(true);try{const q=await pending();setItems(q.filter(x=>!hidden(x)&&Number(x.owner_user_id)===Number(user?.id)));setError('')}catch(e){setError(e?.message||'خواندن صف ارسال ناموفق بود.')}finally{if(!silent)setLoading(false)}},[user?.id]);
  React.useEffect(()=>{load();const t=setInterval(()=>load({silent:true}),4000);return()=>clearInterval(t)},[load]);
  const retryOne=async id=>{setRetrying(x=>({...x,[id]:true}));try{await retryQueuedRequest(id);await load()}catch(e){Alert.alert('ارسال ناموفق',e?.message||'ارسال انجام نشد.')}finally{setRetrying(x=>({...x,[id]:false}))}};
  const confirmRetry=item=>{

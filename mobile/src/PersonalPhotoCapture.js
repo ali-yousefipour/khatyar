@@ -23,6 +23,7 @@ export default function PersonalPhotoCapture({
   autoConfirm = false,
   manualSystemCamera = false,
   compressOnConfirm = false,
+  active = true,
 }) {
   const [permission, requestPermission] = useCameraPermissions();
   const cameraRef = useRef(null);
@@ -36,7 +37,7 @@ export default function PersonalPhotoCapture({
   const [systemCameraOpen, setSystemCameraOpen] = useState(false);
   const captureGeneration = useRef(0);
   const autoCameraStarted = useRef(false);
-  const { cameraActive, cameraKey, restartCamera } = useCameraSession(!!permission?.granted && !preview && useInlineCamera && !systemCameraOpen);
+  const { cameraActive, cameraKey, restartCamera } = useCameraSession(active && !!permission?.granted && !preview && useInlineCamera && !systemCameraOpen);
   const previewRetryRef=useRef(0);
   const cameraGenerationRef=useRef(cameraKey);
   cameraGenerationRef.current=cameraKey;

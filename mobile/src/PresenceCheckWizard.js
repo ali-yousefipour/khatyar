@@ -185,8 +185,8 @@ export default function PresenceCheckWizard(){
    return <View style={s.page}><Text style={[s.title,{marginTop:80}]}>حساب کاربری تغییر کرده است</Text>
      <Text style={s.body}>برای حفظ حریم خصوصی، درخواست صحت‌سنجی حساب قبلی قابل ارسال نیست.</Text>
      <TouchableOpacity style={s.btn} onPress={closeWizard}><Text style={s.btnTxt}>بازگشت</Text></TouchableOpacity></View>;
- if(step==='selfie')return <View style={s.stage}><PersonalPhotoCapture systemCameraFirst={false} onCapture={d=>{setSelfie(d);setError('');setStep('vehicles')}}/><View pointerEvents="none" style={[s.cameraTimer,{top:Math.max(60,insets.top+48)}]}><Text style={s.cameraTimerText}>مهلت: {timeFa}</Text></View></View>;
- if(step==='vehicles')return <View style={s.stage}><VehiclesPhotoCapture systemCameraFirst={false} onCapture={(url,coords)=>{coordsRef.current=coords;return submit(url,coords)}}/><View pointerEvents="none" style={[s.cameraTimer,{top:Math.max(60,insets.top+48)}]}><Text style={s.cameraTimerText}>مهلت: {timeFa}</Text></View></View>;
+ if(step==='selfie')return <View style={s.stage}><PersonalPhotoCapture systemCameraFirst={false} active={isFocused} onCapture={d=>{setSelfie(d);setError('');setStep('vehicles')}}/><View pointerEvents="none" style={[s.cameraTimer,{top:Math.max(60,insets.top+48)}]}><Text style={s.cameraTimerText}>مهلت: {timeFa}</Text></View></View>;
+ if(step==='vehicles')return <View style={s.stage}><VehiclesPhotoCapture systemCameraFirst={false} active={isFocused} onCapture={(url,coords)=>{coordsRef.current=coords;return submit(url,coords)}}/><View pointerEvents="none" style={[s.cameraTimer,{top:Math.max(60,insets.top+48)}]}><Text style={s.cameraTimerText}>مهلت: {timeFa}</Text></View></View>;
 
  return <View style={s.page} onLayout={acknowledgeVisible}>
    <View style={[s.header,{paddingTop:Math.max(16,insets.top+8)}]}>
