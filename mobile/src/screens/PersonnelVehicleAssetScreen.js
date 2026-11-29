@@ -2,7 +2,7 @@ import React,{useEffect,useMemo,useRef,useState}from'react';
 import{Alert,Image,Modal,PanResponder,ScrollView,StyleSheet,Text,TextInput,TouchableOpacity,View}from'react-native';
 import{launchCamera,requestCameraAccess}from'../cameraLock';
 import*as ImageManipulator from'expo-image-manipulator';
-import{request,uploadFile}from'../api';import{C,FONT}from'../theme';import JDatePicker from'../components/JDatePicker';import ActivityIndicator from'../components/PulseLoadingIndicator';import{getImageConfig,compressToFile}from'../img';import{getAppConfig}from'../appconfig';
+import{request,uploadFile}from'../api';import{C,FONT}from'../theme';import JDatePicker from'../components/JDatePicker';import ActivityIndicator from'../components/PulseLoadingIndicator';import{getAppConfig}from'../appconfig';
 import{VehiclePlateInput,VehicleYearPicker}from'../components/VehicleIdentityFields';
 const fa=n=>String(n??'').replace(/\d/g,d=>'۰۱۲۳۴۵۶۷۸۹'[d]);const en=v=>String(v??'').replace(/[۰-۹]/g,d=>'۰۱۲۳۴۵۶۷۸۹'.indexOf(d)).replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d));
 const CAR_PHOTOS=[['car_front','تصویر جلوی خودرو'],['car_back','تصویر پشت خودرو'],['car_right','تصویر سمت راست خودرو'],['car_left','تصویر سمت چپ خودرو'],['license_front','روی کارت گواهینامه'],['license_back','پشت کارت گواهینامه'],['vehicle_card_front','روی کارت خودرو'],['vehicle_card_back','پشت کارت خودرو'],['technical_inspection','تصویر معاینه فنی'],['insurance','تصویر بیمه‌نامه'],['green_card','تصویر برگ سبز']];
@@ -40,14 +40,13 @@ export default function PersonnelVehicleAssetScreen(){const[phase,setPhase]=useS
    if(r?.queued)throw Error('ذخیره مشخصات در صف آفلاین قرار گرفت؛ برای ثبت هم‌زمان تصاویر به اتصال اینترنت نیاز است.');
    const assetId=Number(r?.asset?.id||r?.asset_id||r?.id||0);
    if(!assetId)throw Error(r?.error||'شناسه وسیله پس از ذخیره دریافت نشد؛ تصاویر ارسال نشدند.');
-   const cfg=getImageConfig();
    const localPhotos=Object.entries(photos).filter(([_,uri])=>/^file:|^content:|^ph:|^asset:/i.test(String(uri)));
    for(let i=0;i<localPhotos.length;i++){
     const[photo_key,sourceUri]=localPhotos[i];
     setUploadProgress(`فشرده‌سازی و ارسال تصویر ${fa(i+1)} از ${fa(localPhotos.length)}…`);
-    const compressed=await compressToFile(sourceUri,{maxW:cfg.maxWidth,quality:cfg.quality,maxBytes:cfg.maxBytes});
-    if(!compressed)throw Error(`فشرده‌سازی تصویر «${photo_key}» ناموفق بود.`);
-    const uploaded=await uploadFile('/personnel-vehicle-asset-upload.php',{asset_id:assetId,asset_type:access.asset_type,photo_key},'file',compressed,`${photo_key}.jpg`,'image/jpeg',{queueIfOffline:false,timeoutMs:90000});
+    // uploadFile performs the single canonical JPG conversion using the
+    // current backend size/quality settings; avoid a double JPEG transcode.
+    const uploaded=await uploadFile('/personnel-vehicle-asset-upload.php',{asset_id:assetId,asset_type:access.asset_type,photo_key},'file',sourceUri,`${photo_key}.jpg`,'image/jpeg',{queueIfOffline:false,timeoutMs:90000});
     if(!uploaded||uploaded.ok===false||String(uploaded.photo_key||'')!==photo_key||!uploaded.data_uri)throw Error(`سرور ذخیره تصویر «${photo_key}» را تأیید نکرد.`);
    }
    setUploadProgress('بررسی ثبت نهایی روی سرور…');
