@@ -345,6 +345,18 @@ export async function swr(path,onData){try{const c=await cachedValue(path);if(c!
 export async function postOrQueue(path,body,type=null,opts={}){const eventMs=Date.now(),sendBody=body&&typeof body==='object'&&!Array.isArray(body)?{...body,client_uuid:body.client_uuid||`q_${eventMs.toString(36)}_${Math.random().toString(36).slice(2,10)}`,client_time:body.client_time||eventMs,client_timestamp_ms:body.client_timestamp_ms||eventMs}:body;let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isInternetReachable:true}}if(net.isConnected===false||net.isInternetReachable===false){await enqueue({path,body:sendBody,type:type||path,client_uuid:sendBody?.client_uuid,client_time:eventMs});return{queued:true,ok:true,id:sendBody?.client_uuid,client_time:eventMs,client_uuid:sendBody?.client_uuid}}return request(path,{method:'POST',body:sendBody,timeoutMs:opts.timeoutMs,queueIfOffline:true,forceNetwork:path==='/my/checkin'||path==='/my/checkout'})}
 export async function hasPendingAttendanceCheckin(userId){return (await pendingOfflineItems()).some(item=>item.path==='/my/checkin'&&Number(item.owner_user_id)===Number(userId));}
 export async function hasPendingAttendanceCheckout(userId){if(!Number(userId))return false;return (await pendingOfflineItems()).some(item=>item.path==='/my/checkout'&&Number(item.owner_user_id)===Number(userId));}
+export async function hasPendingCheckoutForSession(userId,open){
+  if(!Number(userId)||!open)return false;
+  const sessionId=Number(open.id||0);
+  const sessionUuid=String(open.client_uuid||'');
+  const queue=await pendingOfflineItems();
+  return queue.some(item=>{
+    if(item.path!=='/my/checkout'||Number(item.owner_user_id)!==Number(userId))return false;
+    const body=item.body||{};
+    if(Number.isSafeInteger(sessionId)&&sessionId>0&&Number(body.attendance_id||0)===sessionId)return true;
+    return !!sessionUuid&&String(body.checkin_client_uuid||'')===sessionUuid;
+  });
+}
 async function restoreEmbeddedQueueAssets(value) {
   if(value && typeof value==='object' && typeof value.__khatyar_offline_asset==='string') {
     const info=await FileSystem.getInfoAsync(value.__khatyar_offline_asset);
