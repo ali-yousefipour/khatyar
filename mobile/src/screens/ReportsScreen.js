@@ -216,7 +216,7 @@ export default function ReportsScreen({ navigation }) {
     const picked = [];
     for (const a of (res.assets || []).slice(0, 5)) {
       const data = await compressToDataUri(a.uri);
-      if (data) picked.push({ name: a.fileName || 'photo.jpg', mime_type: 'image/jpeg', data });
+      if (data) picked.push({ name: String(a.fileName || 'photo').replace(/\.[^.]+$/,'')+'.jpg', mime_type: 'image/jpeg', data });
     }
     setAttachments((prev) => [...prev, ...picked].slice(0, 5));
   }
