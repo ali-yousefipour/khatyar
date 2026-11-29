@@ -1,7 +1,8 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
-import { View, Text, FlatList, StyleSheet, TouchableOpacity, TextInput, ScrollView, Alert, Switch, Linking, Modal, KeyboardAvoidingView, Platform, useWindowDimensions } from 'react-native';
+import { View, Text, FlatList, StyleSheet, TouchableOpacity, TextInput, ScrollView, Alert, Switch, Linking, RefreshControl, Modal, KeyboardAvoidingView, Platform, useWindowDimensions } from 'react-native';
 import { request, imageSource, cachedValue, invalidateCachedValue } from '../api';
 import { openDrawer } from '../drawerControl';
+import {faNum} from '../num';
 import { C, FONT } from '../theme';
 import { fj, inJRange } from '../jdate';
 import ImageViewer from '../components/ImageViewer';
@@ -345,13 +346,24 @@ export function ReportDetailScreen({ route, navigation }) {
   const [textModalMode, setTextModalMode] = useState(null);
   const [loadError, setLoadError] = useState('');
   const [detailLoading, setDetailLoading] = useState(true);
-  const load = useCallback(() => {
-    setDetailLoading(true);
-    request('/reports/' + id, { noStore: true }).then(result => { setR(result); setLoadError(''); }).catch(e => { setLoadError(e?.message || 'دریافت جزئیات گزارش ناموفق بود.'); }).finally(() => setDetailLoading(false));
-    refreshUnreadCounts();
-    request('/my/reports/' + id + '/flow').then(setFlow).catch(() => setFlow([]));
-  }, [id]);
-  useEffect(() => { load(); }, [load]);
+  const [flowError,setFlowError]=useState('');
+  const detailSequence=useRef(0);
+  const load = useCallback(async () => {
+    const seq=++detailSequence.current;
+    setDetailLoading(true);setLoadError('');setFlowError('');
+    try{
+      const result=await request('/reports/' + id, {noStore:true});
+      if(seq!==detailSequence.current)return;
+      if(!result||typeof result!=='object'||Array.isArray(result))throw new Error('پاسخ گزارش معتبر نیست.');
+      setR(result);
+      if(result.history_hidden_for_sender){setFlow([]);return;}
+      try{const rows=await request('/my/reports/' + id + '/flow',{noStore:true});if(seq===detailSequence.current){if(!Array.isArray(rows))throw new Error('پاسخ گردش کار معتبر نیست.');setFlow(rows);}}
+      catch(e){if(seq===detailSequence.current){setFlow([]);setFlowError(e?.message||'دریافت گردش کار ناموفق بود.');}}
+      Promise.resolve(refreshUnreadCounts()).catch(()=>{});
+    }catch(e){if(seq===detailSequence.current){setLoadError(e?.message||'دریافت جزئیات گزارش ناموفق بود.');if([401,403,404].includes(Number(e?.status))){setR(null);setFlow([]);}}}
+    finally{if(seq===detailSequence.current)setDetailLoading(false);}
+  },[id]);
+  useEffect(()=>{setR(null);setFlow([]);load();return()=>{detailSequence.current++;};},[load]);
   useEffect(() => { if (!mine) request('/my/forward-targets').then(setTargets).catch(() => setTargets([])); }, [mine]);
   // نکته: این useMemo باید پیش از هر return زودهنگام (early return) بیاید — چون قوانین
   // React (Rules of Hooks) ایجاب می‌کند تعداد و ترتیب Hook ها در هر رندر یکسان باشد. قبلاً
@@ -443,9 +455,9 @@ export function ReportDetailScreen({ route, navigation }) {
   };
 
   return (
-    <ScrollView persistentScrollbar={true} style={s.wrap} contentContainerStyle={{ padding: 14 }}>
-      <View style={s.detailHero}><View style={s.headerTitleRow}><MaterialCommunityIcons name="file-document-outline" size={27} color="#f4d99e"/><Text style={[s.premiumTitle,{flex:1}]}>جزئیات گزارش</Text></View><Text style={s.detailHeroSub}>متن، پیوست‌ها و گردش رسیدگی گزارش</Text></View>
-      <View style={s.card}>
+    <ScrollView persistentScrollbar={true} style={s.wrap} keyboardShouldPersistTaps="handled" contentContainerStyle={s.detailContent} refreshControl={<RefreshControl refreshing={detailLoading} onRefresh={load} colors={[C.brand]} />}>
+      {!!loadError&&<View style={s.detailNotice}><Text accessibilityRole="alert" style={s.detailNoticeText}>{loadError}</Text><TouchableOpacity accessibilityRole="button" onPress={load} style={s.detailRetry}><Text style={s.detailLink}>تلاش مجدد</Text></TouchableOpacity></View>}
+      <View style={s.detailCard}>
         {editing ? (<>
           <Text style={s.label}>موضوع</Text>
           <TextInput style={s.input} value={eSubject} onChangeText={setESubject} placeholder="موضوع" placeholderTextColor={C.muted} />
@@ -457,19 +469,18 @@ export function ReportDetailScreen({ route, navigation }) {
         </>) : (<>
           <View style={s.detailBadgeRow}>
             <Text style={[s.detailBadge,{backgroundColor:r.priority==='urgent'?'#fff0ed':'#eaf6ef',color:r.priority==='urgent'?'#bd3d32':C.brand}]}>{PR[r.priority]||'عادی'}</Text>
-            <Text style={[s.detailBadge,{backgroundColor:'#f0edff',color:'#6547b8'}]}>{ST[r.status]||r.status||'جدید'}</Text>
+            <Text style={[s.detailBadge,{backgroundColor:'#f0edff',color:'#6547b8'}]}>{ST[r.status]||'نامشخص'}</Text>
           </View>
-          <Text style={s.detailReportTitle}>{r.subject}</Text>
-          <Text style={s.detailNumber}>گزارش شماره: {String(id).toLocaleString('fa-IR')}</Text>
-          <Text style={s.meta}>از {r.first_name} {r.last_name} · {fj(r.created_at)} · اولویت: {PR[r.priority] || 'عادی'}</Text>
-          <View style={s.ownerRow}><MaterialCommunityIcons name="account-check-outline" size={17} color={C.brand}/><Text style={s.ownerText}>مسئول جاری: {r.current_owner_name || 'تعیین‌نشده'}</Text></View>
-          <View style={s.detailTextPanel}><Text style={s.body}>{r.body}</Text></View>
+          <Text accessibilityRole="header" style={s.detailReportTitle}>{r.subject||'گزارش بدون عنوان'}</Text>
+          <Text style={s.detailNumber}>گزارش شماره: {faNum(id)}</Text>
+          <View style={s.detailMetadata}><View style={s.detailMetaLine}><MaterialCommunityIcons name="account-outline" size={20} color={C.muted}/><Text style={s.detailMetaValue}>فرستنده: {r.first_name} {r.last_name}</Text></View><View style={s.detailMetaLine}><MaterialCommunityIcons name="clock-outline" size={20} color={C.muted}/><Text style={s.detailMetaValue}>{fj(r.created_at)}</Text></View><View style={s.detailMetaLine}><MaterialCommunityIcons name="account-check-outline" size={20} color={C.brand}/><Text style={[s.detailMetaValue,{color:C.brand}]}>مسئول جاری: {r.current_owner_name||'تعیین‌نشده'}</Text></View></View>
+          <View style={s.detailSectionHead}><MaterialCommunityIcons name="text-box-outline" size={20} color={C.brand}/><Text style={s.detailSectionTitle}>متن گزارش</Text></View>
+          <View style={s.detailTextPanel}><Text selectable style={s.detailBody}>{r.body||'متنی ثبت نشده است.'}</Text></View>
           <TouchableOpacity accessibilityRole="button" accessibilityLabel="دریافت PDF این گزارش با امضاها و یادداشت‌های گردش" disabled={pdfBusy} style={[s.btn,s.pdfButton,pdfBusy&&{opacity:.6}]} onPress={exportReportPdf}>
             <MaterialCommunityIcons name="file-pdf-box" color="#fff" size={21}/><Text style={s.btnTxt}>{pdfBusy?'در حال ساخت PDF…':'دریافت PDF گزارش با امضا و یادداشت‌ها'}</Text>
           </TouchableOpacity>
           {Number(r.confidential_history) === 1 ? <Text style={[s.hasAtt, { color: '#9a5b00', backgroundColor: '#fff8e8', padding: 8, borderRadius: 9 }]}>ارجاع محرمانه: سابقه و یادداشت‌های بعدی برای ارسال‌کننده مخفی است.</Text> : null}
-          {r.can_edit ? <TouchableOpacity style={s.archBtn} onPress={startEdit}><Text style={s.archTxt}>✎ ویرایش گزارش</Text></TouchableOpacity> : null}
-          {(mine || !r.can_edit) ? <TouchableOpacity style={[s.archBtn, { backgroundColor: '#ffecec' }]} onPress={() => { setRejectReason(''); setTextModalMode('delete'); }}><Text style={[s.archTxt, { color: C.danger }]}>🗑 حذف گزارش</Text></TouchableOpacity> : null}
+          {r.can_edit ? <TouchableOpacity accessibilityRole="button" style={s.detailOutline} disabled={busy} onPress={startEdit}><MaterialCommunityIcons name="pencil-outline" color={C.brand} size={20}/><Text style={s.detailLink}>ویرایش گزارش</Text></TouchableOpacity> : null}
         </>)}
         {(() => {
           const gallery = media.images;
@@ -523,28 +534,28 @@ export function ReportDetailScreen({ route, navigation }) {
         {r.rejected_at ? <Text style={[s.hasAtt, { color: C.danger }]}>رد شده: {r.reject_reason || '—'}</Text> : null}
       </View>
 
-      {!mine && (<>
-        <View style={s.detailSectionHead}><MaterialCommunityIcons name="layers-outline" color={C.brand} size={21}/><Text style={s.detailSectionTitle}>عملیات گزارش</Text></View>
-        <View style={s.actRow}>
-          <TouchableOpacity style={[s.btnGhost, { flex: 1 }]} disabled={busy} onPress={() => { setNote(''); setTextModalMode('note'); }}><MaterialCommunityIcons name="comment-text-outline" color={C.brand} size={19}/><Text style={s.btnGhostTxt}>نوشتن یادداشت</Text></TouchableOpacity>
-          <TouchableOpacity style={[s.btnGhost, { flex: 1 }]} disabled={busy} onPress={() => { setNote(''); setTextModalMode('reply'); }}><MaterialCommunityIcons name="reply-outline" color={C.brand} size={19}/><Text style={s.btnGhostTxt}>نوشتن پاسخ</Text></TouchableOpacity>
+      {!mine && (<View style={s.detailCard}>
+        <View style={[s.detailSectionHead,{marginTop:0}]}><MaterialCommunityIcons name="layers-outline" color={C.brand} size={21}/><Text style={s.detailSectionTitle}>عملیات گزارش</Text></View>
+        <View style={s.detailActionGrid}>
+          <TouchableOpacity accessibilityRole="button" style={[s.detailActionTile]} disabled={busy} onPress={() => { setNote(''); setTextModalMode('note'); }}><MaterialCommunityIcons name="comment-text-outline" color={C.brand} size={19}/><Text style={s.btnGhostTxt}>نوشتن یادداشت</Text></TouchableOpacity>
+          <TouchableOpacity accessibilityRole="button" style={s.detailActionTile} disabled={busy} onPress={() => { setNote(''); setTextModalMode('reply'); }}><MaterialCommunityIcons name="reply-outline" color={C.brand} size={19}/><Text style={s.btnGhostTxt}>نوشتن پاسخ</Text></TouchableOpacity>
         </View>
         <View style={{flexDirection:'row-reverse',alignItems:'center',justifyContent:'space-between',backgroundColor:'#fff8e8',borderWidth:1,borderColor:'#f0c36a',borderRadius:12,padding:10,marginTop:8}}><View style={{flex:1}}><Text style={{fontFamily:FONT.bold,color:C.ink,textAlign:'right'}}>ارجاع محرمانه</Text><Text style={{fontFamily:FONT.regular,color:C.muted,fontSize:11,textAlign:'right',marginTop:3}}>با فعال‌سازی توسط دریافت‌کننده، سوابق بعدی برای ارسال‌کننده اولیه مخفی می‌شود.</Text></View><Switch value={confidentialForward} onValueChange={setConfidentialForward}/></View>
         <TouchableOpacity style={s.btn} disabled={busy} onPress={() => act('forward')}><MaterialCommunityIcons name="sitemap-outline" color="#fff" size={19}/><Text style={s.btnTxt}>ارجاع به مسئول بالادستی</Text></TouchableOpacity>
         <TouchableOpacity style={[s.btn,s.detailSecondaryAction]} disabled={busy} onPress={() => { setPersonPickerMode('forward'); setShowPersonPicker(true); }}><MaterialCommunityIcons name="account-arrow-left-outline" color={C.brand} size={19}/><Text style={[s.btnTxt,{color:C.brand}]}>ارجاع به شخص دیگر</Text></TouchableOpacity>
         <TouchableOpacity style={[s.btn,s.detailCopyAction]} disabled={busy} onPress={() => { setPersonPickerMode('cc'); setShowPersonPicker(true); }}><MaterialCommunityIcons name="content-copy" color="#5738aa" size={19}/><Text style={[s.btnTxt,{color:'#5738aa'}]}>ارسال رونوشت به شخص دیگر</Text></TouchableOpacity>
-        <TouchableOpacity style={[s.btn,s.detailDestructiveAction]} disabled={busy} onPress={() => { setRejectReason(''); setTextModalMode('reject'); }}><MaterialCommunityIcons name="delete-outline" color={C.danger} size={19}/><Text style={[s.btnTxt,{color:C.danger}]}>رد / حذف گزارش بی‌مورد</Text></TouchableOpacity>
-      </>)}
+      </View>)}
 
-      <View style={s.detailSectionHead}><MaterialCommunityIcons name="history" color={C.brand} size={21}/><Text style={s.detailSectionTitle}>روند گردش کار</Text></View>
+      <View style={s.detailCard}><View style={[s.detailSectionHead,{marginTop:0}]}><MaterialCommunityIcons name="history" color={C.brand} size={21}/><Text style={s.detailSectionTitle}>روند گردش کار</Text></View>
       {r.history_hidden_for_sender ? <Text style={[s.meta, { color: '#9a5b00' }]}>به‌دلیل فعال بودن «اختفای سابقه و ارجاع محرمانه»، سوابق و یادداشت‌های این گزارش برای شما قابل مشاهده نیست.</Text> : null}
-      {!r.history_hidden_for_sender && flow.length === 0 && <Text style={s.meta}>هنوز اقدامی روی این گزارش ثبت نشده است.</Text>}
-      {flow.map((x, i) => {
-        const m = actMeta[x.action] || { label: x.action, color: C.muted, bg: '#f7f9fc', icon: '•' };
+      {!r.history_hidden_for_sender&&!!flowError&&<View style={s.detailNotice}><Text accessibilityRole="alert" style={s.detailNoticeText}>{flowError}</Text><TouchableOpacity accessibilityRole="button" onPress={load} style={s.detailRetry}><Text style={s.detailLink}>تلاش مجدد</Text></TouchableOpacity></View>}
+      {!r.history_hidden_for_sender&&!flowError&&!detailLoading&&flow.length===0&&<Text style={s.detailMetaValue}>هنوز اقدامی روی این گزارش ثبت نشده است.</Text>}
+      {!r.history_hidden_for_sender && flow.map((x, i) => {
+        const m = actMeta[x.action] || { label: 'اقدام ثبت‌شده', color: C.muted, bg: '#f7f9fc', icon: '•' };
         const actor = `${x.af_fn || ''} ${x.af_ln || ''}`.trim() || '—';
         const target = `${x.tu_fn || ''} ${x.tu_ln || ''}`.trim();
         return (
-          <View key={i} style={[s.flowCard, { backgroundColor: m.bg, borderColor: m.color }]}>
+          <View key={x.id??i} style={[s.flowCard,{borderRightColor:m.color}]}><View style={[s.flowDot,{backgroundColor:m.color}]}/>
             <View style={s.rowB}>
               <Text style={[s.flowAct, { color: m.color }]}>{m.icon} {m.label}</Text>
               <Text style={s.meta}>{fj(x.created_at)}</Text>
@@ -560,6 +571,12 @@ export function ReportDetailScreen({ route, navigation }) {
           </View>
         );
       })}
+      </View>
+      {<View style={s.detailCard}>
+        <Text style={s.detailSectionTitle}>عملیات حساس</Text>
+        {!mine&&<TouchableOpacity accessibilityRole="button" style={[s.detailOutline,s.detailDangerOutline]} disabled={busy} onPress={()=>{setRejectReason('');setTextModalMode('reject');}}><MaterialCommunityIcons name="close-circle-outline" color={C.danger} size={20}/><Text style={s.detailDangerText}>رد گزارش بی‌مورد</Text></TouchableOpacity>}
+        {(mine||!r.can_edit)&&<TouchableOpacity accessibilityRole="button" style={[s.detailOutline,s.detailDangerOutline]} disabled={busy} onPress={()=>{setRejectReason('');setTextModalMode('delete');}}><MaterialCommunityIcons name="delete-outline" color={C.danger} size={20}/><Text style={s.detailDangerText}>حذف گزارش</Text></TouchableOpacity>}
+      </View>}
       <ReportPersonPickerModal
         visible={showPersonPicker}
         title={personPickerMode === 'forward' ? 'انتخاب شخص برای ارجاع گزارش' : 'انتخاب شخص برای رونوشت'}
@@ -598,19 +615,29 @@ export function ReportDetailScreen({ route, navigation }) {
 }
 
 const s = StyleSheet.create({
-  inboxMenu:{width:46,height:46,borderRadius:13,backgroundColor:'rgba(255,255,255,.15)',alignItems:'center',justifyContent:'center'},
+  inboxMenu:{width:48,height:48,borderRadius:13,backgroundColor:'rgba(255,255,255,.15)',alignItems:'center',justifyContent:'center'},
   inboxTools:{flexDirection:'row-reverse',gap:8,paddingHorizontal:14,marginBottom:8,alignItems:'center'},
   inboxFilterButton:{minHeight:48,borderRadius:13,borderWidth:1,borderColor:C.line,backgroundColor:'#fff',paddingHorizontal:10,flexDirection:'row-reverse',alignItems:'center',gap:5},
   filterDot:{width:8,height:8,borderRadius:4,backgroundColor:C.brand},
   filterBackdrop:{flex:1,backgroundColor:'rgba(0,0,0,.4)',justifyContent:'flex-end'},
   filterSheet:{backgroundColor:'#fff',borderTopLeftRadius:24,borderTopRightRadius:24,paddingTop:10,paddingBottom:12,maxHeight:'92%'},
+  detailContent:{width:'100%',maxWidth:760,alignSelf:'center',padding:14,paddingBottom:30},
+  detailCard:{backgroundColor:'#fff',borderWidth:1,borderColor:'#dbe9e1',borderRadius:18,padding:15,marginBottom:12},
+  detailMetadata:{backgroundColor:'#f1f7f4',borderRadius:12,padding:12,gap:9},
+  detailMetaLine:{direction:'ltr',flexDirection:'row-reverse',alignItems:'center',gap:8},
+  detailMetaValue:{fontFamily:FONT.regular,fontSize:13,color:C.ink,textAlign:'right',flex:1},
+  detailBody:{fontFamily:FONT.regular,color:C.ink,fontSize:15,textAlign:'right',writingDirection:'rtl',lineHeight:28},
+  detailNotice:{backgroundColor:'#fff5e5',padding:12,borderRadius:12,marginBottom:10},detailNoticeText:{fontFamily:FONT.regular,color:'#8a4c11',textAlign:'right'},detailRetry:{minHeight:44,justifyContent:'center',alignSelf:'flex-end'},
+  detailActionGrid:{flexDirection:'row-reverse',flexWrap:'wrap',gap:8},detailActionTile:{flexGrow:1,flexBasis:'43%',minHeight:52,backgroundColor:'#eef6f2',borderRadius:12,padding:10,alignItems:'center',justifyContent:'center',flexDirection:'row-reverse',gap:6},
+  detailOutline:{minHeight:48,padding:10,marginTop:9,borderRadius:12,borderWidth:1,borderColor:C.line,flexDirection:'row-reverse',alignItems:'center',justifyContent:'center',gap:8},detailLink:{fontFamily:FONT.bold,color:C.brand,fontSize:13,textAlign:'right'},detailDangerOutline:{borderColor:'#f2d0d0',backgroundColor:'#fff7f7'},detailDangerText:{fontFamily:FONT.bold,color:C.danger,fontSize:13,textAlign:'right'},
+  flowDot:{position:'absolute',right:-6,top:18,width:10,height:10,borderRadius:5},
   reportBadges:{alignItems:'flex-start',gap:5,maxWidth:106,flexShrink:1},
 
   detailBadgeRow:{flexDirection:'row-reverse',alignItems:'center',gap:8,marginBottom:12},
   detailBadge:{fontFamily:FONT.bold,fontSize:11,overflow:'hidden',borderRadius:12,paddingHorizontal:12,paddingVertical:7},
   detailReportTitle:{fontFamily:FONT.bold,color:C.ink,fontSize:18,textAlign:'right',lineHeight:30},
   detailNumber:{fontFamily:FONT.regular,fontSize:12,color:C.muted,textAlign:'right',marginTop:6,marginBottom:12},
-  detailTextPanel:{backgroundColor:'#f8fbf9',borderRadius:14,paddingHorizontal:13,paddingVertical:13,marginTop:13,borderWidth:1,borderColor:'#e7efea'},
+  detailTextPanel:{backgroundColor:'#f8fbf9',borderRadius:14,paddingHorizontal:13,paddingVertical:13,marginTop:0,borderWidth:1,borderColor:'#e7efea'},
 
   senderFilterBox:{marginHorizontal:12,marginVertical:8,borderWidth:1,borderColor:'#d4e4dc',borderRadius:13,backgroundColor:'#f9fcfa'},
   senderFilterToggle:{flexDirection:'row-reverse',alignItems:'center',gap:8,paddingHorizontal:12,minHeight:47},
@@ -670,7 +697,7 @@ const s = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: C.paper },
   empty: { color: C.muted, fontFamily: FONT.regular, textAlign: 'center', marginTop: 30 },
   pageHeader:{paddingHorizontal:19,paddingTop:22,paddingBottom:20},pageTitle:{fontFamily:FONT.bold,color:C.ink,fontSize:20,textAlign:'right'},pageSubtitle:{fontFamily:FONT.regular,color:C.muted,fontSize:12,textAlign:'right',marginTop:6,lineHeight:21},searchBox:{flex:1,minWidth:0,backgroundColor:'#fff',borderWidth:1,borderColor:C.line,borderRadius:15,minHeight:49,flexDirection:'row-reverse',alignItems:'center',paddingHorizontal:13,gap:9},searchInput:{fontFamily:FONT.regular,color:C.ink,fontSize:13,flex:1,textAlign:'right',paddingVertical:9},listSummary:{paddingHorizontal:17,paddingVertical:11,flexDirection:'row-reverse',justifyContent:'space-between',alignItems:'center'},listSummaryTitle:{fontFamily:FONT.bold,color:C.ink,fontSize:14},listSummaryHint:{fontFamily:FONT.regular,color:C.muted,fontSize:11},emptyCard:{alignItems:'center',justifyContent:'center',backgroundColor:'#fff',borderRadius:20,borderWidth:1,borderColor:C.line,padding:28,marginTop:18},reportId:{fontFamily:FONT.regular,color:C.muted,fontSize:10,textAlign:'right',marginTop:5},metaRow:{flexDirection:'row-reverse',alignItems:'center',gap:5,marginTop:10},openHint:{flexDirection:'row-reverse',alignItems:'center',gap:3,marginTop:12},openHintText:{fontFamily:FONT.bold,color:C.brand,fontSize:11},
-  premiumHeader:{backgroundColor:'#075f51',borderBottomLeftRadius:24,borderBottomRightRadius:24,marginBottom:10,paddingVertical:12,elevation:1},headerTitleRow:{flexDirection:'row-reverse',alignItems:'center',gap:9},premiumTitle:{color:'#fff',fontSize:19,flex:1},premiumSub:{color:'#dfefe6'},unreadCount:{backgroundColor:'#f6dfae',paddingHorizontal:10,paddingVertical:6,borderRadius:12},unreadCountText:{fontFamily:FONT.bold,color:'#744e16',fontSize:11},
+  premiumHeader:{backgroundColor:'#075f51',borderBottomLeftRadius:24,borderBottomRightRadius:24,marginBottom:10,paddingVertical:12,elevation:1},headerTitleRow:{direction:'ltr',flexDirection:'row-reverse',alignItems:'center',gap:9},premiumTitle:{fontFamily:FONT.bold,color:'#fff',fontSize:17,flex:1,textAlign:'right',writingDirection:'rtl'},premiumSub:{color:'#dfefe6'},unreadCount:{backgroundColor:'#f6dfae',paddingHorizontal:10,paddingVertical:6,borderRadius:12},unreadCountText:{fontFamily:FONT.bold,color:'#744e16',fontSize:11},
   detailHero:{backgroundColor:'#075f51',padding:19,borderRadius:22,marginBottom:13,elevation:2},detailHeroSub:{fontFamily:FONT.regular,color:'#e5f3ec',fontSize:12,marginTop:6,textAlign:'right'},
   tabs: { flexDirection: 'row-reverse', gap: 4, paddingHorizontal: 5, paddingVertical:5, marginHorizontal:14,marginTop:0,marginBottom:9,backgroundColor:'#fff',borderRadius:20,borderWidth:1,borderColor:'#dbe9e2',elevation:2 },
   tab: { flex: 1, minWidth:0, minHeight:54, backgroundColor: '#fff', borderRadius: 15, paddingVertical: 7, paddingHorizontal:3, alignItems: 'center', justifyContent:'center',gap:5 },
@@ -704,7 +731,7 @@ const s = StyleSheet.create({
   btnTxt: { fontFamily: FONT.bold, color: '#fff', fontSize: 14 },
   archBtn: { marginTop: 10, alignSelf: 'flex-start', flexDirection:'row-reverse',alignItems:'center',gap:6,backgroundColor: '#eaf5ef', borderRadius: 11, minHeight: 48, paddingVertical: 9, paddingHorizontal: 14 },
   archTxt: { fontFamily: FONT.bold, color: C.slate, fontSize: 11.5 },
-  flowCard: { borderWidth: 1, borderRadius: 16, padding: 15, marginBottom: 10,marginRight:13,borderRightWidth:3 },
+  flowCard: {backgroundColor:'#f8fbf9',borderColor:C.line,borderWidth:1,borderRadius:12,padding:13,marginBottom:9,marginRight:6,borderRightWidth:3},
   flowAct: { fontFamily: FONT.bold, fontSize: 13 },
   flowWho: { fontFamily: FONT.regular, color: C.ink, fontSize: 13, textAlign: 'right', marginTop: 6, lineHeight: 21 },
   fwdRow: { paddingVertical: 9, borderBottomWidth: 1, borderBottomColor: C.line },

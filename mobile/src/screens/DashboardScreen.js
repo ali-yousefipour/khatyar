@@ -503,8 +503,8 @@ const s = StyleSheet.create({
   toolbarControls:{flexDirection:'row-reverse',gap:7,alignItems:'center',marginHorizontal:16,marginBottom:11},
 
   dashboardHero: { backgroundColor:'#075d4b', paddingTop:11, paddingHorizontal:14, paddingBottom:11, borderBottomLeftRadius:24, borderBottomRightRadius:24, borderBottomWidth:2, borderBottomColor:'#14a981', overflow:'hidden' },
-  dashboardBrandRow: { flexDirection:'row-reverse', alignItems:'center', gap:9, paddingHorizontal:3, paddingBottom:10 },
-  brandMenu: { width:42, height:42, borderRadius:13, backgroundColor:'rgba(255,255,255,0.13)', borderWidth:1, borderColor:'rgba(255,255,255,0.17)', alignItems:'center', justifyContent:'center' },
+  dashboardBrandRow: { direction:'ltr',flexDirection:'row-reverse', alignItems:'center', gap:9, paddingHorizontal:3, paddingBottom:10 },
+  brandMenu: { width:48, height:48, borderRadius:13, backgroundColor:'rgba(255,255,255,0.13)', borderWidth:1, borderColor:'rgba(255,255,255,0.17)', alignItems:'center', justifyContent:'center' },
   brandCopy: { flex:1, alignItems:'flex-end' },
   brandName: { color:'#fff', fontFamily:FONT.bold, fontSize:22, textAlign:'right', lineHeight:30 },
   brandSubtitle: { color:'#c8eee2', fontFamily:FONT.regular, fontSize:12, textAlign:'right' },

@@ -12,7 +12,10 @@ assert.match(header, /<Text allowFontScaling accessibilityRole="header" style=\{
 assert.doesNotMatch(header, /numberOfLines=\{2\}/, 'Shared detail title must not be cut off with large Android fonts');
 assert.match(header, /goldRule/, 'Keep the gold brand accent from approved mockups');
 assert.match(header, /backgroundColor:'#075d4b'/, 'Use the emerald header color');
-assert.match(app, /<MaterialCommunityIcons name="menu" size=\{25\} color="#fff"/, 'Global menu icon should use the consistent vector icon');
+assert.match(app,/header:\(\{navigation,options,route\}\)=><DetailPageHeader compact/,'All native stack routes share a compact React toolbar');
+assert.match(header,/<MaterialCommunityIcons name="menu" size=\{25\} color="#fff"/,'Global menu icon uses the consistent vector icon');
+assert.match(header,/direction:'ltr',flexDirection:'row-reverse'/,'Menu remains physically on the right regardless of Android layout direction');
+assert.match(app,/<OfflineBanner\/>\{children\}/,'Offline banner belongs below the status bar inset');
 assert.doesNotMatch(app, />☰<\/Text>/, 'Do not fall back to a font-dependent hamburger character');
 const accountHeader=fs.readFileSync(path.resolve(__dirname,'../src/components/AccountFormHeader.js'),'utf8');
 assert.equal((accountHeader.match(/<Text allowFontScaling/g)||[]).length,3,'account form section, heading and description must scale with Android');
