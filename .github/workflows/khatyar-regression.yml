@@ -55,3 +55,12 @@ jobs:
           node php/tests/web_idle_manual_refresh_test.cjs
           node php/tests/web_auth_test.cjs
           node php/tests/panel_polling_audit_test.cjs
+      - name: Build and validate changed panel
+        if: github.event_name == 'pull_request'
+        run: |
+          npm --prefix php install --no-save --no-package-lock typescript@5.9.3
+          bash php/tools/build_panel_bundle.sh
+          node --check php/app/assets/panel.bundle.js
+          node --check php/app/radio-admin.js
+          node --check php/app/assets/zone-chart-sync.js
+          node php/tests/panel_map_requests_test.cjs
