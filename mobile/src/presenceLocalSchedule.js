@@ -84,6 +84,43 @@ export async function localAttendanceSession(userId) {
     return Number.isFinite(start)?{user_id:Number(userId),attendance_id:String(open.id||''),start,shift_end_ms:Number(open.shift_end_ms||0)}:null;
   }catch{return null;}
 }
+// Use the already cached shift schedule: no server-generated random slots.
+function dutyTimeMinutes(raw){
+  if(typeof raw==='number')return raw>=0&&raw<1440?raw:null;
+  const m=String(raw||'').match(/^(\\d{1,2}):(\\d{2})/);
+  if(!m)return null;
+  const minutes=Number(m[1])*60+Number(m[2]);
+  return minutes>=0&&minutes<1440?minutes:null;
+}
+async function cachedDutyWindow(open){
+  try{
+    const raw=await AsyncStorage.getItem('cache:/my/shift-schedule?scope=current-month');
+    const parsed=JSON.parse(raw||'null');
+    const schedule=parsed?.data||parsed;
+    const days=Array.isArray(schedule?.days)?schedule.days:[];
+    if(!days.length)return null;
+    const parts=tehranGregorianParts(new Date(open.start));
+    const date=parts?parts.year+'-'+String(parts.month).padStart(2,'0')+'-'+String(parts.day).padStart(2,'0'):null;
+    const candidates=days.filter(day=>day?.is_today||String(day?.date||'').slice(0,10)===date);
+    const day=candidates[0];
+    if(!day||day.is_off)return null;
+    let segments=day.segments??day.day_config?.segments??day.shift_segments;
+    if(typeof segments==='string')segments=JSON.parse(segments);
+    if(!Array.isArray(segments)||!segments.length)return null;
+    const intervals=[];
+    for(const segment of segments){
+      const item=Array.isArray(segment)?{start:segment[0],end:segment[1]}:segment;
+      const from=dutyTimeMinutes(item?.start??item?.s??item?.from??item?.start_time??item?.in);
+      const to=dutyTimeMinutes(item?.end??item?.e??item?.to??item?.end_time??item?.out);
+      if(from===null||to===null)continue;
+      const base=Date.parse(date+'T00:00:00+03:30');
+      let start=base+from*60000,end=base+to*60000;
+      if(end<=start)end+=86400000;
+      if(end>open.start&&start<open.start+86400000)intervals.push({start:Math.max(start,open.start),end});
+    }
+    return intervals.length?intervals.sort((a,b)=>a.start-b.start):null;
+  }catch{return null;}
+}
 async function installLocalAlerts(schedule) {
   if(!schedule?.items?.length)return;
   await ensurePresenceChannel();
@@ -108,12 +145,12 @@ export async function ensureLocalRandomSchedule(userId,open,windowMinutes=DEFAUL
   const id=String(Math.floor(open.start/1000));
   if(Number(existing?.user_id)===Number(userId)&&existing?.attendance_id===id&&existing?.items?.length){
     const nextWindow=Math.min(10,Math.max(3,Number(windowMinutes)||DEFAULT_WINDOW_MINUTES));
-    if(!existing.suspended&&existing.notification_channel_version===2&&existing.items.every(item=>item.window_minutes===nextWindow))return existing;
+    if(!existing.suspended&&existing.notification_channel_version===3&&existing.items.every(item=>item.window_minutes===nextWindow))return existing;
     for(const item of existing.items)item.window_minutes=nextWindow;
     // Refresh pending notifications when the channel or policy window changes.
     for(const item of existing.items)if(item.notification_id){await Notifications.cancelScheduledNotificationAsync(item.notification_id).catch(()=>{});delete item.notification_id;}
     await installLocalAlerts(existing);
-    existing.notification_channel_version=2;
+    existing.notification_channel_version=3;
     existing.suspended=false;
     await AsyncStorage.setItem(PRESENCE_LOCAL_SCHEDULE_KEY,JSON.stringify(existing));
     return existing;
@@ -123,23 +160,33 @@ export async function ensureLocalRandomSchedule(userId,open,windowMinutes=DEFAUL
   // requesting six checks after a short/finished shift; the six-slot contract
   // requires a known duty end supplied by the shift schedule.
   const dutyEnd=Number(open.shift_end_ms||open.end||0);
-  const validEnd=Number.isFinite(dutyEnd)&&dutyEnd>open.start&&dutyEnd<=open.start+24*60*60*1000;
+  const validEnd=Number.isFinite(dutyEnd)&&dutyEnd>open.start&&dutyEnd<=open.start+86400000;
+  const intervals=await cachedDutyWindow(open)||(
+    validEnd?[{start:open.start,end:dutyEnd}]:null
+  );
+  // Never fabricate an eight-hour shift when duty data are unavailable.
+  if(!intervals)return null;
   const window=Math.min(10,Math.max(3,Number(windowMinutes)||DEFAULT_WINDOW_MINUTES));
-  const margin=Math.max(60*1000,window*60*1000);
-  const earliest=Math.max(open.start+margin,Date.now()+30*1000);
-  const latest=validEnd?dutyEnd-margin:open.start+2*BLOCK_MS-margin;
-  if(latest<=earliest || latest-earliest<MAX_RANDOM_PER_SESSION*window*60*1000)return null;
-  const span=latest-earliest;
+  const margin=Math.max(60000,window*60000);
+  const earliest=Math.max(open.start+margin,Date.now()+30000);
+  const available=intervals.map(x=>({start:Math.max(x.start,earliest),end:x.end-margin}))
+    .filter(x=>x.end>x.start);
+  const span=available.reduce((total,x)=>total+x.end-x.start,0);
+  if(span<MAX_RANDOM_PER_SESSION*window*60000)return null;
   const items=[];
   for(let i=0;i<MAX_RANDOM_PER_SESSION;i++){
-    // One independent slot per stratum, retaining chronological order.
-    const start=earliest+span*i/MAX_RANDOM_PER_SESSION;
-    const end=earliest+span*(i+1)/MAX_RANDOM_PER_SESSION;
-    const at=Math.floor(start+(end-start)*(.12+Math.random()*.72));
+    // Stratify across actual working minutes, excluding split-shift breaks.
+    let offset=span*(i+.12+Math.random()*.72)/MAX_RANDOM_PER_SESSION;
+    let at=available[available.length-1].start;
+    for(const interval of available){
+      const width=interval.end-interval.start;
+      if(offset<=width){at=interval.start+offset;break;}
+      offset-=width;
+    }
     const ts=Math.floor(at/1000);
     items.push({ts,slot:new Date(at).toLocaleTimeString('en-GB',{timeZone:'Asia/Tehran',hour:'2-digit',minute:'2-digit'}),request_id:'local_'+Number(userId)+'_'+id+'_'+i+'_'+ts,window_minutes:window});
   }
-  const schedule={user_id:Number(userId),attendance_id:id,start:open.start,shift_end_ms:validEnd?dutyEnd:null,items,created_at:Date.now(),notification_channel_version:2};
+  const schedule={user_id:Number(userId),attendance_id:id,start:open.start,shift_end_ms:Math.max(...intervals.map(x=>x.end)),items,created_at:Date.now(),notification_channel_version:3};
   await installLocalAlerts(schedule);
   await AsyncStorage.setItem(PRESENCE_LOCAL_SCHEDULE_KEY,JSON.stringify(schedule));
   return schedule;
