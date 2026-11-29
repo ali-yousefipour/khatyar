@@ -1,7 +1,7 @@
 name: Khatyar Host Cleanup
 on:
   pull_request:
-    paths: [php/lib/Media.php, php/lib/routes.php, php/app/cron.php, php/tests/media_retention_safety_test.php, php/tests/media_retention_mysql_test.php, .github/workflows/host-cleanup.yml]
+    paths: [php/lib/Media.php, php/lib/routes.php, php/app/cron.php, php/tests/media_retention_safety_test.php, php/tests/media_retention_mysql_test.php, php/tests/legacy_image_migration_test.php, .github/workflows/host-cleanup.yml]
   workflow_run:
     workflows: [Upload to Khatyar Host]
     branches: [main]
@@ -38,7 +38,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.2'
-          extensions: pdo_mysql
+          extensions: pdo_mysql, gd
           coverage: none
       - name: Test retention safety and MySQL integration
         env:
@@ -51,6 +51,7 @@ jobs:
           php -l php/app/cron.php
           php php/tests/media_retention_safety_test.php
           php php/tests/media_retention_mysql_test.php
+          php php/tests/legacy_image_migration_test.php
           node php/tests/official_visit_retention_contract.cjs
   host:
     needs: test

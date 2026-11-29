@@ -80,6 +80,14 @@ class Http {
     // two validated temporary uploads into the existing Media::saveBase64
     // contract, without sending base64 over the network or recompressing it.
     if (strpos($contentType, 'multipart/form-data') !== false) {
+      // PHP only automatically populates multipart arrays for POST. PHP 8.4
+      // provides a bounded parser for the existing Android PUT/PATCH uploads.
+      $verb=strtoupper((string)($_SERVER['REQUEST_METHOD']??'POST'));
+      if($verb!=='POST'&&empty($_POST)&&empty($_FILES)){
+        if(!function_exists('request_parse_body'))self::error('ارسال تصویر با این روش در نسخه PHP سرور پشتیبانی نمی‌شود.',415);
+        try{[$_POST,$_FILES]=request_parse_body(['post_max_size'=>'16M','upload_max_filesize'=>'3M','max_file_uploads'=>12]);}
+        catch(Throwable $e){self::error('ساختار درخواست چندبخشی نامعتبر است.',422);}
+      }
       $body = is_array($_POST) ? $_POST : [];
       $path = parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH);
       // Transparent binary-JPEG envelope for existing JSON handlers. Rebuild
@@ -105,6 +113,8 @@ class Http {
             if (!$tmp || !is_uploaded_file($tmp) || $size<1 || $size>3*1024*1024
                 || (new finfo(FILEINFO_MIME_TYPE))->file($tmp)!=='image/jpeg')
               self::error('تصویر ارسالی باید JPG معتبر و کم‌حجم باشد.',422);
+            $dim=@getimagesize($tmp);
+            if(!$dim||($dim[2]??0)!==IMAGETYPE_JPEG||$dim[0]<1||$dim[1]<1||$dim[0]>4096||$dim[1]>4096)self::error('ابعاد تصویر JPG معتبر نیست.',422);
             $raw=file_get_contents($tmp);
             if ($raw===false)self::error('خواندن فایل ارسالی ناموفق بود.',503);
             return 'data:image/jpeg;base64,'.base64_encode($raw);

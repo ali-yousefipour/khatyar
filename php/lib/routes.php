@@ -7885,7 +7885,8 @@ route('POST', '/api/my/periodic-renew', function($p, $b, $u) {
   if ($next === '123456') Http::error('رمز جدید نباید پیش‌فرض باشد', 400);
   if ($photo === '' || strpos($photo,'data:image') !== 0) Http::error('عکس پرسنلی جدید (از دوربین) لازم است', 400);
   $_uPhotoPath = Media::saveBase64($photo, 'users', 600, 75);
-  Db::run("UPDATE users SET photo_path=?, password_hash=?, pw_changed_at=NOW(), photo_taken_at=NOW() WHERE id=?",
+  if (!$_uPhotoPath) Http::error('ذخیره تصویر پرسنلی ناموفق بود؛ دوباره تلاش کنید.',503);
+  Db::run("UPDATE users SET photo_path=?, photo=NULL, password_hash=?, pw_changed_at=NOW(), photo_taken_at=NOW() WHERE id=?",
     [$_uPhotoPath, password_hash($next, PASSWORD_BCRYPT), $u['id']]);
   return ['ok'=>true];
 });
@@ -8740,13 +8741,12 @@ route('POST', '/api/notices', function($p, $b, $u) {
   } elseif (!empty($b['attachment_data'])) {
     try { $_noticePath = Media::saveBase64($b['attachment_data'], 'notices', 1280, 70); } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
   }
-  // ثبت تذکر — با fallback به ستون قدیمی در صورت نبود ستون attachment_path
+  if (($isMultipart || !empty($b['attachment_data'])) && !$_noticePath) Http::error('ذخیره تصویر تذکر ناموفق بود؛ دوباره تلاش کنید.',503);
   try {
     $id = Db::insert("INSERT INTO notices(driver_id,user_id,reason_id,priority,body,attachment_name,attachment_path) VALUES(?,?,?,?,?,?,?)",
       [$b['driver_id'], $u['id'], $b['reason_id'] ?? null, $b['priority'], $b['body'] ?? null, $b['attachment_name'] ?? null, $_noticePath]);
   } catch (\Throwable $e) {
-    $id = Db::insert("INSERT INTO notices(driver_id,user_id,reason_id,priority,body,attachment_name,attachment_data) VALUES(?,?,?,?,?,?,?)",
-      [$b['driver_id'], $u['id'], $b['reason_id'] ?? null, $b['priority'], $b['body'] ?? null, $b['attachment_name'] ?? null, $b['attachment_data'] ?? null]);
+    throw $e;
   }
   $smsResult = null; $smsDebug = null; $baleResult = null; $noticeMsg = null;
   // متن مشترک تذکر برای پیامک و ربات بله
@@ -8938,12 +8938,12 @@ route('POST', '/api/checklist', function($p, $b, $u) {
     }
   }
   $_chkPath = !empty($photo) ? Media::saveBase64($photo, 'checklists', 1280, 70) : null;
+  if (!empty($photo) && !$_chkPath) Http::error('ذخیره تصویر چک‌لیست ناموفق بود؛ دوباره تلاش کنید.',503);
   try {
     $id = Db::insert("INSERT INTO checklist_submissions(template_id,driver_id,vehicle_id,user_id,answers,photo_path) VALUES(?,?,?,?,?,?)",
       [$b['template_id'], $b['driver_id'] ?? null, $b['vehicle_id'] ?? null, $u['id'], json_encode($b['answers'] ?? [], JSON_UNESCAPED_UNICODE), $_chkPath]);
   } catch (\Throwable $e) {
-    $id = Db::insert("INSERT INTO checklist_submissions(template_id,driver_id,vehicle_id,user_id,answers,photo_data) VALUES(?,?,?,?,?,?)",
-      [$b['template_id'], $b['driver_id'] ?? null, $b['vehicle_id'] ?? null, $u['id'], json_encode($b['answers'] ?? [], JSON_UNESCAPED_UNICODE), $photo]);
+    throw $e;
   }
   $botResult=null;
   if(!empty($b['send_bot']) && !empty($b['driver_id'])){
@@ -10100,12 +10100,12 @@ route('POST', '/api/my/covert-selfie', function($p,$b,$u){
 route('POST', '/api/my/covert-screenshot', function($p,$b,$u){
   if (empty($b['photo'])) Http::error('تصویر ارسال نشده', 400);
   $_ssPath = Media::saveBase64($b['photo'], 'screenshots', 1280, 70);
+  if (!$_ssPath) Http::error('ذخیره تصویر ناموفق بود؛ دوباره تلاش کنید.',503);
   try {
     $id = Db::insert("INSERT INTO covert_selfies(user_id,photo_path,lat,lng,reason) VALUES(?,?,?,?,?)",
       [$u['id'], $_ssPath, $b['lat']??null, $b['lng']??null, 'screenshot']);
   } catch (\Throwable $e) {
-    $id = Db::insert("INSERT INTO covert_selfies(user_id,photo_data,lat,lng,reason) VALUES(?,?,?,?,?)",
-      [$u['id'], $b['photo'], $b['lat']??null, $b['lng']??null, 'screenshot']);
+    throw $e;
   }
   return ['id'=>$id, 'ok'=>true];
 });
@@ -10454,12 +10454,12 @@ route('POST', '/api/official-visits', function($p, $b, $u) {
     if (!$st) Http::error('شما در محدودهٔ ایستگاه خطوط مجاز خود نیستید. ثبت حضور مسئول تنها در محدودهٔ ایستگاه امکان‌پذیر است.', 403);
   }
   $_visitPath = !empty($photo) ? Media::saveBase64($photo, 'visits', 1280, 70) : null;
+  if (!empty($photo) && !$_visitPath) Http::error('ذخیره تصویر حضور ناموفق بود؛ دوباره تلاش کنید.',503);
   try {
     $id = Db::insert("INSERT INTO official_visits(official_id,recorded_by,line_id,note,lat,lng,photo_path,created_at) VALUES(?,?,?,?,?,?,?,?)",
       [$b['official_id'], $u['id'], $b['line_id'] ?? ($st['line_id'] ?? null), $b['note'] ?? null, $lat, $lng, $_visitPath, $eventAt]);
   } catch (\Throwable $e) {
-    $id = Db::insert("INSERT INTO official_visits(official_id,recorded_by,line_id,note,lat,lng,photo_data,created_at) VALUES(?,?,?,?,?,?,?,?)",
-      [$b['official_id'], $u['id'], $b['line_id'] ?? ($st['line_id'] ?? null), $b['note'] ?? null, $lat, $lng, $photo, $eventAt]);
+    throw $e;
   }
   // اعلان به مسئول که بازدید او در خط ثبت شد — بر اساس تنظیم حالت (sms / notification / both)
   try {
@@ -11834,7 +11834,8 @@ route('POST', '/api/admin/users/{id}/revoke-device', function($p,$b,$u){
 }, false, ADMIN);
 route('POST', '/api/admin/users/{id}/photo', function($p,$b,$u){
   $_pp = !empty($b['photo']) ? Media::saveBase64($b['photo'], 'users', 600, 75) : null;
-  Db::run("UPDATE users SET photo_path=? WHERE id=?", [$_pp, $p['id']]); return ['ok'=>true];
+  if (!empty($b['photo']) && !$_pp) Http::error('ذخیره تصویر پرسنلی ناموفق بود؛ دوباره تلاش کنید.',503);
+  Db::run("UPDATE users SET photo_path=?, photo=NULL WHERE id=?", [$_pp, $p['id']]); return ['ok'=>true];
 }, false, ADMIN);
 // ثبت/ویرایش امضای پرسنلی کاربر توسط مدیر (همان ستونی که کاربر از داخل برنامه امضا می‌کند)
 route('POST', '/api/admin/users/{id}/signature', function($p,$b,$u){
@@ -12627,33 +12628,11 @@ route('POST', '/api/admin/purge', function($p,$b,$u){
 
 // مهاجرت تصاویر base64 به فایل فیزیکی (از پنل، با احراز هویت مدیر) — دسته‌ای
 route('POST', '/api/admin/migrate-images', function($p,$b,$u){
-  @set_time_limit(300); @ini_set('memory_limit','768M');
-  $limit = max(20, min(300, (int)($b['limit'] ?? 100)));
-  $report = [];
-  $migrate = function($table, $dataCol, $pathCol, $type, $maxW, $q) use (&$report, $limit) {
-    $done = 0; $fail = 0;
-    try {
-      $rows = Db::all("SELECT id, `$dataCol` AS d FROM `$table`
-        WHERE `$dataCol` IS NOT NULL AND `$dataCol` <> '' AND (`$pathCol` IS NULL OR `$pathCol` = '') LIMIT $limit");
-    } catch (\Throwable $e) { $report[$table] = 'skip'; return; }
-    foreach ($rows as $r) {
-      $path = Media::saveBase64($r['d'], $type, $maxW, $q);
-      if ($path) { Db::run("UPDATE `$table` SET `$pathCol`=?, `$dataCol`=NULL WHERE id=?", [$path, $r['id']]); $done++; }
-      else { $fail++; }
-    }
-    $report[$table] = ['migrated'=>$done, 'failed'=>$fail, 'more'=> (count($rows) === $limit)];
-  };
-  $migrate('reports','attachment_data','attachment_path','reports',1280,70);
-  $migrate('notices','attachment_data','attachment_path','notices',1280,70);
-  $migrate('checklist_submissions','photo_data','photo_path','checklists',1280,70);
-  $migrate('official_visits','photo_data','photo_path','visits',1280,70);
-  $migrate('covert_selfies','photo_data','photo_path','covert',960,65);
-  $migrate('users','photo','photo_path','users',600,75);
-  $migrate('messages','attachment_data','attachment_path','messages',1280,70);
-  $migrate('presence_checks','selfie','selfie_path','presence',960,65);
-  $migrate('presence_checks','vehicles_photo','vehicles_photo_path','presence',1280,68);
-  $anyMore = false; foreach ($report as $r) { if (is_array($r) && !empty($r['more'])) $anyMore = true; }
-  return ['ok'=>true, 'report'=>$report, 'more'=>$anyMore];
+  require_once __DIR__.'/Media.php';
+  $apply=($b['apply']??false)===true;
+  $cursors=is_array($b['cursors']??null)?$b['cursors']:[];
+  $result=LegacyImageMigration::run(Db::pdo(),Media::baseDir(),$apply,$cursors,(int)($b['limit']??10),isset($b['section'])?(string)$b['section']:null);
+  return $result;
 }, false, ADMIN);
 
 // کدهای بابت مجاز برای ایمپورت فیش (پیش‌فرض ۲۰، ۲۱، ۲۲ = آبونمان)
@@ -13173,6 +13152,7 @@ route('POST', '/api/admin/messages', function($p,$b,$u){
   }
   if (!$ids) Http::error('گیرنده‌ای یافت نشد', 400);
   $_msgPath = !empty($b['attachment_data']) ? Media::saveBase64($b['attachment_data'], 'messages', 1280, 70) : null;
+  if (!empty($b['attachment_data']) && !$_msgPath) Http::error('ذخیره تصویر پیام ناموفق بود؛ دوباره تلاش کنید.',503);
   $mid = Db::insert("INSERT INTO messages(sender_id,title,body,target_type,zone_id,attachment_name,attachment_path) VALUES(?,?,?,?,?,?,?)",
     [$u['id'], $b['title'] ?? null, $b['body'], $tt, $b['zone_id'] ?? null, $b['attachment_name'] ?? null, $_msgPath]);
   foreach ($ids as $uid) Db::run("INSERT IGNORE INTO message_recipients(message_id,user_id) VALUES(?,?)", [$mid, $uid]);
@@ -13423,10 +13403,9 @@ route('POST', '/api/me/photo', function($p,$b,$u){
   if (!$path) Http::error('ذخیرهٔ تصویر ناموفق بود. دوباره تلاش کنید.', 500);
   // تلاش برای ذخیره در photo_path، fallback به photo (base64) اگر ستون نبود
   try {
-    Db::run("UPDATE users SET photo_path=? WHERE id=?", [$path, $u['id']]);
+    Db::run("UPDATE users SET photo_path=?, photo=NULL WHERE id=?", [$path, $u['id']]);
   } catch (\Throwable $e) {
-    if (!empty($b['photo'])) Db::run("UPDATE users SET photo=? WHERE id=?", [$b['photo'], $u['id']]);
-    else Http::error('ستون عکس در دیتابیس موجود نیست. upgrade.sql را اجرا کنید.', 500);
+    throw $e;
   }
   return ['ok'=>true, 'path'=>$path];
 });
@@ -14875,10 +14854,11 @@ function _phase7p8_offline_official_visit($b,$u,$uuid,$it){
   $photo = $b['photo_data'] ?? null;
   $eventAt = _app_client_time($b, $it['queued_at'] ?? null);
   $path = !empty($photo) ? Media::saveBase64($photo, 'visits', 1280, 70) : null;
+  if (!empty($photo) && !$path) throw new RuntimeException('ذخیره تصویر حضور آفلاین ناموفق بود',503);
   try {
     $id = Db::insert("INSERT INTO official_visits(official_id,recorded_by,line_id,note,lat,lng,photo_path,created_at) VALUES(?,?,?,?,?,?,?,?)", [(int)$b['official_id'],$u['id'],$b['line_id'] ?? ($st['line_id'] ?? null),$b['note'] ?? null,$lat,$lng,$path,$eventAt]);
   } catch (Throwable $e) {
-    $id = Db::insert("INSERT INTO official_visits(official_id,recorded_by,line_id,note,lat,lng,photo_data,created_at) VALUES(?,?,?,?,?,?,?,?)", [(int)$b['official_id'],$u['id'],$b['line_id'] ?? ($st['line_id'] ?? null),$b['note'] ?? null,$lat,$lng,$photo,$eventAt]);
+    throw $e;
   }
   return ['ok'=>true,'kind'=>'official_visit','id'=>$id,'created_at'=>$eventAt];
 }

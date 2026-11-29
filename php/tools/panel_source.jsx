@@ -4472,20 +4472,28 @@ function BackupSettings(){
   const [migResult,setMigResult]=useState(null);
   // مهاجرت تصاویر قدیمی از دیتابیس به فایل فیزیکی (دسته‌ای تا تمام شود)
   const runMigration=async()=>{
-    if(!confirm("تصاویر قدیمی که داخل دیتابیس هستند به فایل فیزیکی منتقل می‌شوند. این کار ممکن است چند دقیقه طول بکشد و در چند دسته انجام می‌شود. ادامه می‌دهید؟"))return;
     setBusy("migrate"); setMigResult(null);
-    let totalMig=0, rounds=0;
+    let totalMig=0, rounds=0, failed=0, skipped=0, bytes=0, cursors={};
     try{
+      const preview=await SEND("POST","/admin/migrate-images",{limit:10,apply:false});
+      if(!preview.ok)throw new Error("پیش‌نمایش مهاجرت ناموفق بود؛ وضعیت پاکسازی یا دیتابیس را بررسی کنید.");
+      const eligible=Object.values(preview.report||{}).reduce((n,r)=>n+(r?.eligible||0),0);
+      const previewBytes=Object.values(preview.report||{}).reduce((n,r)=>n+(r?.source_bytes||0),0);
+      if(!confirm("پیش‌نمایش دسته اول: "+fa(eligible)+" تصویر معتبر و "+fa(Math.round(previewBytes/1024))+" کیلوبایت داده. تصاویر پس از تأیید ذخیره فایل JPG منتقل می‌شوند؛ فایل‌های نامعتبر، اسناد و تصاویر منقضی حفظ می‌شوند. اجرای مهاجرت را تأیید می‌کنید؟"))return;
       let more=true;
       while(more && rounds<100){
-        const d=await SEND("POST","/admin/migrate-images",{limit:100});
-        rounds++;
-        for(const k in (d.report||{})){ const r=d.report[k]; if(r&&typeof r==="object"&&r.migrated) totalMig+=r.migrated; }
-        more=d.more;
-        setMigResult({running:true,total:totalMig,rounds});
+        const d=await SEND("POST","/admin/migrate-images",{limit:10,apply:true,cursors});
+        if(!d.ok)throw new Error("مهاجرت متوقف شد؛ تصاویر تأییدنشده در دیتابیس حفظ شده‌اند.");
+        rounds++; totalMig+=Number(d.migrated||0);bytes+=Number(d.source_bytes_cleared||0);
+        for(const r of Object.values(d.report||{})){failed+=Number(r?.failed||0);skipped+=Number(r?.skipped||0);}
+        more=!!d.more;
+        if(more&&JSON.stringify(cursors)===JSON.stringify(d.cursors||{}))throw new Error("مهاجرت پیشرفتی نداشت؛ برای جلوگیری از درخواست تکراری متوقف شد.");
+        cursors=d.cursors||{};
+        setMigResult({running:true,total:totalMig,rounds,failed,skipped,bytes});
+        if(more)await new Promise(resolve=>setTimeout(resolve,750));
       }
-      setMigResult({running:false,total:totalMig,rounds,done:true});
-    }catch(e){ setMigResult({running:false,error:e.message,total:totalMig}); } finally{ setBusy(""); }
+      setMigResult({running:false,total:totalMig,rounds,failed,skipped,bytes,done:!more});
+    }catch(e){ setMigResult({running:false,error:e.message,total:totalMig,failed,skipped,bytes}); } finally{ setBusy(""); }
   };
   const PURGE_OPTIONS=[
     ["reports","گزارش‌ها و گردش آن‌ها"],["notices","تذکرها"],["checklists","چک‌لیست‌ها"],
@@ -4559,7 +4567,7 @@ function BackupSettings(){
       {migResult&&<div className="card" style={{marginTop:10}}>
         {migResult.error?<p style={{color:"var(--danger)"}}>خطا: {migResult.error} (تا این لحظه {fa(migResult.total||0)} تصویر منتقل شد)</p>
          :migResult.running?<p style={{color:"var(--muted)"}}>در حال انتقال… تا کنون {fa(migResult.total)} تصویر (دور {fa(migResult.rounds)})</p>
-         :<p style={{color:"var(--brand)"}}>✅ انتقال کامل شد. مجموعاً {fa(migResult.total)} تصویر به فایل فیزیکی منتقل شد.</p>}
+         :<p style={{color:"var(--brand)"}}>{migResult.done?"پویش تصاویر واجد شرایط پایان یافت.":"سقف اجرای این نوبت رسید؛ برای ادامه دوباره اجرا کنید."} {fa(migResult.total)} تصویر منتقل شد؛ {fa(migResult.failed||0)} تصویر نامعتبر یا ذخیره‌نشده و {fa(migResult.skipped||0)} مورد تعویقی. حجم داده حذف‌شده از ستون‌ها: {fa(Math.round((migResult.bytes||0)/1024))} کیلوبایت.</p>}
       </div>}
     </div>
     {/* بازیابی */}
