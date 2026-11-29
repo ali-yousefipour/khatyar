@@ -99,28 +99,50 @@ async function cachedDutyWindow(open){
     const schedule=parsed?.data||parsed;
     const days=Array.isArray(schedule?.days)?schedule.days:[];
     if(!days.length)return null;
-    const parts=tehranGregorianParts(new Date(open.start));
-    const date=parts?parts.year+'-'+String(parts.month).padStart(2,'0')+'-'+String(parts.day).padStart(2,'0'):null;
-    const candidates=days.filter(day=>day?.is_today||String(day?.date||'').slice(0,10)===date);
-    const day=candidates[0];
-    if(!day||day.is_off)return null;
-    let segments=day.segments??day.day_config?.segments??day.shift_segments;
-    if(typeof segments==='string')segments=JSON.parse(segments);
-    if(!Array.isArray(segments)||!segments.length)return null;
-    const intervals=[];
-    for(const segment of segments){
-      const item=Array.isArray(segment)?{start:segment[0],end:segment[1]}:segment;
-      const from=dutyTimeMinutes(item?.start??item?.s??item?.from??item?.start_time??item?.in);
-      const to=dutyTimeMinutes(item?.end??item?.e??item?.to??item?.end_time??item?.out);
-      if(from===null||to===null)continue;
-      const base=Date.parse(date+'T00:00:00+03:30');
-      let start=base+from*60000,end=base+to*60000;
-      if(end<=start)end+=86400000;
-      if(end>open.start&&start<open.start+86400000)intervals.push({start:Math.max(start,open.start),end});
+    const dayString=epoch=>{
+      const parts=tehranGregorianParts(new Date(epoch));
+      return parts?parts.year+'-'+String(parts.month).padStart(2,'0')+'-'+String(parts.day).padStart(2,'0'):null;
+    };
+    const today=dayString(open.start);
+    const yesterday=dayString(open.start-86400000);
+    const candidates=days.filter(day=>day?.is_today||day?.is_yesterday||
+      [today,yesterday].includes(String(day?.date||'').slice(0,10)));
+    // Night shifts starting before midnight may belong to yesterday, even
+    // though the phone's current calendar day has already changed.
+    for(const day of candidates){
+      if(day?.is_off)continue;
+      const rawDate=String(day?.date||'').slice(0,10);
+      const dutyDate=rawDate===yesterday||day.is_yesterday?yesterday:today;
+      if(!dutyDate)continue;
+      let segments=day.segments??day.day_config?.segments??day.shift_segments;
+      if(typeof segments==='string')segments=JSON.parse(segments);
+      if(!Array.isArray(segments)||!segments.length)continue;
+      const intervals=[];
+      const base=Date.parse(dutyDate+'T00:00:00+03:30');
+      for(const segment of segments){
+        const item=Array.isArray(segment)?{start:segment[0],end:segment[1]}:segment;
+        const from=dutyTimeMinutes(item?.start??item?.s??item?.from??item?.start_time??item?.in);
+        const to=dutyTimeMinutes(item?.end??item?.e??item?.to??item?.end_time??item?.out);
+        if(from===null||to===null)continue;
+        const start=base+from*60000;
+        let end=base+to*60000;
+        if(end<=start)end+=86400000;
+        intervals.push({start,end});
+      }
+      if(!intervals.length)continue;
+      const earliestStart=Math.min(...intervals.map(x=>x.start));
+      const latestEnd=Math.max(...intervals.map(x=>x.end));
+      // Do not accidentally use tonight's shift for a check-in in the
+      // early morning that actually belongs to the preceding night.
+      if(earliestStart>open.start+3600000||latestEnd<=open.start)continue;
+      return intervals.filter(x=>x.end>open.start)
+        .map(x=>({start:Math.max(open.start,x.start),end:x.end}))
+        .sort((a,b)=>a.start-b.start);
     }
-    return intervals.length?intervals.sort((a,b)=>a.start-b.start):null;
+    return null;
   }catch{return null;}
 }
+
 async function installLocalAlerts(schedule) {
   if(!schedule?.items?.length)return;
   await ensurePresenceChannel();
