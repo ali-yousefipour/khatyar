@@ -162,9 +162,20 @@ function gps_work_effective_intervals(int $userId, array $ranges): array {
 }
 
 function gps_work_waived_ranges(int $userId, string $day): array {
-  gps_work_waiver_schema();
-  return Db::all("SELECT start_at,end_at FROM gps_work_waivers WHERE user_id=? AND start_at>=? AND start_at<?",
-    [$userId,$day.' 00:00:00',date('Y-m-d H:i:s',strtotime($day.' +1 day'))]);
+  // Report reads must not run DDL. Reuse daily evidence only within a report
+  // calculation; a new report sees new administrative waivers.
+  $read=static function()use($userId,$day){
+    try {
+      return Db::all("SELECT start_at,end_at FROM gps_work_waivers WHERE user_id=? AND start_at>=? AND start_at<?",
+        [$userId,$day.' 00:00:00',date('Y-m-d H:i:s',strtotime($day.' +1 day'))]);
+    }catch(PDOException $e){
+      if(in_array((string)$e->getCode(),['42S02','1146'],true)||(int)($e->errorInfo[1]??0)===1146)return [];
+      throw $e;
+    }
+  };
+  if(class_exists('WorkReportReadScope',false)&&WorkReportReadScope::active())
+    return WorkReportReadScope::remember('gps-waiver-day:'.$userId.':'.$day,$read);
+  return $read();
 }
 function gps_work_is_waived(int $userId, string $start, string $end): bool {
   foreach(gps_work_waived_ranges($userId,substr($start,0,10)) as $w)
