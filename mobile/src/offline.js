@@ -130,7 +130,21 @@ function isTemporaryDeliveryFailure(error){
   const message=String(error?.message||error||'');
   return /اتصال به سرور|ارتباط با سرور|زمان انتظار|زمان ارسال|Network request failed|Failed to fetch|خطای داخلی سرور|پاسخ JSON دریافت نشد|سرور موقتاً/.test(message);
 }
-export async function flush(send,{force=false}={}){if(flushPromise)return flushPromise;flushPromise=(async()=>{let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isInternetReachable:true}}if(!force&&net.isConnected===false)return 0;const queue=await pending();if(!queue.length)return 0;let synced=0;for(const item of queue){
+// Preserve FIFO within each dependent attendance stream while ensuring a
+// backlog of large report images cannot delay an employee's clock-in/out.
+// Presence proof follows attendance receipts, other writes remain FIFO.
+function orderedReplayItems(queue){
+  const priority=item=>{
+    const path=String(item?.path||'');
+    if(path==='/my/checkin'||path==='/my/checkout')return 0;
+    if(path==='/my/presence-check')return 1;
+    return 2;
+  };
+  return queue.map((item,index)=>({item,index}))
+    .sort((a,b)=>priority(a.item)-priority(b.item)||a.index-b.index)
+    .map(entry=>entry.item);
+}
+export async function flush(send,{force=false}={}){if(flushPromise)return flushPromise;flushPromise=(async()=>{let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isInternetReachable:true}}if(!force&&net.isConnected===false)return 0;const queue=await pending();if(!queue.length)return 0;let synced=0;for(const item of orderedReplayItems(queue)){
       const owner=await readVerifiedUser().catch(()=>null);
       if(!owner?.id || !item.owner_user_id || String(item.owner_user_id)!==String(owner.id))continue;
       if(retryLocks.has(String(item.client_uuid)))continue;
