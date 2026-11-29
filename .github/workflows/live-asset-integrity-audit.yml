@@ -40,9 +40,9 @@ jobs:
           for url,kind in assets:
             result=subprocess.run(['curl','-sS','-L','--max-time','15',
               '-H','Cache-Control: no-cache','--range','0-4095',
-              '-o','/tmp/kh-audit-body','-w','%{http_code} %{content_type} %{time_total} %{size_download}',
+              '-o','/tmp/kh-audit-body','-w','%{http_code}|%{content_type}|%{time_total}|%{size_download}',
               base+url],capture_output=True,text=True)
-            try:status,mime,seconds,bytes=result.stdout.split()
+            try:status,mime,seconds,bytes=result.stdout.strip().split('|')
             except ValueError:status,mime,seconds,bytes='0','unknown','0','0'
             with open('/tmp/kh-audit-body','rb') as f: prefix=f.read(512).lower()
             html=b'<html' in prefix or b'<!doctype html' in prefix
@@ -50,7 +50,7 @@ jobs:
             if kind=='javascript' and ('javascript' not in mime and 'text/plain' not in mime):ok=False
             if kind=='css' and 'css' not in mime:ok=False
             print(json.dumps({'asset':url,'ok':ok,'status':status,'mime':mime,
-              'seconds':seconds,'bytes':bytes,'html_fallback':html},ensure_ascii=False))
+              'seconds':seconds,'bytes':bytes,'html_fallback':html,'curl_exit':result.returncode,'curl_error':result.stderr[-150:] if result.returncode else ''},ensure_ascii=False))
             if not ok:errors.append(url)
             time.sleep(.2)
           if errors:raise SystemExit('Unavailable/invalid frontend assets: '+', '.join(errors))
