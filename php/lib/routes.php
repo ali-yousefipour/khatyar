@@ -10813,6 +10813,9 @@ route('GET', '/api/my/managers', function($p,$b,$u){
 function _ensure_reports_index(){
   static $done = false; if ($done) return; $done = true;
   try {
+    $verified=Db::one("SELECT value FROM app_settings WHERE `key`='report_schema_verified_v1' LIMIT 1");
+    if($verified&&json_decode((string)$verified['value'],true)===true)return;
+
     if (!Db::one("SHOW INDEX FROM reports WHERE Key_name='idx_reports_sender_created'")) {
       Db::run("ALTER TABLE reports ADD INDEX idx_reports_sender_created (sender_id, created_at)");
     }
