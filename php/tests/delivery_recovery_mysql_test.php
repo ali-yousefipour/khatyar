@@ -54,6 +54,13 @@ oldReceipt(7,'checkout',$exit,['ok'=>true,'attendance_id'=>91,'check_out'=>'2026
 oldReceipt(7,'checkin','foreign_owned_01',['ok'=>true,'id'=>92]);
 must(_delivery_receipt(7,'checkin',$entry)['receipt']['id']===91,'legacy scoped checkin recovered');
 must(_delivery_receipt(7,'checkout',$exit)['found'],'legacy scoped checkout recovered');
+must(_delivery_receipt(7,'checkin',$entry)['receipt']['session_closed']===true,'historical entry never becomes an open session');
+must(_delivery_receipt(7,'checkout','lost_checkout_001',91)['receipt']['already_closed'],'explicit closed session reconciled without receipt');
+must(!_delivery_receipt(8,'checkout','lost_checkout_001',91)['found'],'cross-account session never reconciled');
+must(!_delivery_receipt(7,'checkout','lost_checkout_001',93)['found'],'open session cannot be falsely acknowledged');
+must(!_delivery_receipt(7,'checkout','lost_checkout_001',93,$entry)['found'],'explicit and linked targets must agree');
+must(_delivery_receipt(7,'checkout','lost_checkout_001',0,$entry)['receipt']['attendance_id']===91,'linked closed session recovered');
+
 must(!_delivery_receipt(8,'checkin',$entry)['found'],'cross-account denied');
 must(!_delivery_receipt(7,'checkin','foreign_owned_01')['found'],'receipt cannot reference another account');
 must((int)_attendance_checkout_target(7,['checkin_client_uuid'=>$entry])['id']===91,'missing linked receipt recovered by exact scoped legacy proof');
