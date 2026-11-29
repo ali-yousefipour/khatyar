@@ -12,7 +12,7 @@ assert.match(camera, /requestCameraPermissionsAsync\(/);
 assert.match(camera, /finally\s*\{[\s\S]*?endSuppress\(/);
 for (const pattern of [
   /requestCameraAccess\(/, /launchCamera\(/, /capture.canceled\|\|!result\?\.uri/, /compressToDataUri\(/,
-  /maxW: width, maxH: 640, quality/, /portraitConsent/, /تأیید و ثبت تصویر/,
+  /maxW:Math\.min\(width,settings\.maxWidth\)/, /maxH:Math\.min\(640,settings\.maxHeight\)/, /quality:Math\.min\(quality,settings\.quality\/100\)/, /portraitConsent/, /تأیید و ثبت تصویر/,
   /queueIfOffline: false/, /action\.t === 'ثبت تذکر'/,
   /if \(!portrait \|\| portraitBusy \|\| portraitDraft\) return photoGate\(\)/,
   /onPress=\{\(\) => runDriverAction\(a\)\}/,
