@@ -68,7 +68,7 @@ verify(strpos($v2,"'shift-limit-set'")!==false,'Mobile global gate endpoint exis
 verify(strpos($v2,"if(!canListenAll(\$u))")!==false,'Levels 5-9 cannot change shared setting');
 verify(strpos($v2,"VALUES('radio_limit_to_shift',?)")!==false,'Mobile updates the same global key as site');
 verify(strpos($v2,"'global_shift_restricted'=>\$stored")!==false,'Mobile toggle returns confirmed global state');
-verify(strpos($v2,"'radio_limit_to_shift'=>kh_radio_shift_enabled()")!==false,'Mobile fetches the same setting as the site');
+verify(strpos($v2,"'radio_limit_to_shift'=>\$globalRestricted")!==false&&strpos($v2,'$globalRestricted=kh_radio_shift_enabled()')!==false,'Mobile fetches the same setting as the site once');
 verify(strpos($v2,'kh_radio_shift_personal_limit')===false,'No personal radio restriction remains');
 $context=file_get_contents(__DIR__.'/../../mobile/src/radio/RadioContext.js');
 verify(strpos($context,'setGlobalShiftLimit=async value')!==false,'Mobile toggle updates global setting');

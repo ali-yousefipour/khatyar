@@ -14,7 +14,7 @@ assert.match(radio, /onAccessTokenChanged\(token=>/);
 assert.match(radio, /syncNative\(\{initialized:true\}\)/);
 assert.match(radio, /lastRecentRefreshAtRef\.current>=15000/);
 assert.match(radio, /lastPresenceAtRef\.current>=20000/);
-assert.match(server, /if\(\$op==='settings'&&\$method==='POST'\) radio_schema\(\);/);
+assert.doesNotMatch(server, /radio_schema\(|CREATE TABLE|ALTER TABLE/i, 'Radio startup and settings must not run DDL');
 assert.doesNotMatch(server, /if\(in_array\(\$op,\['channels','settings'\],true\)\)/, 'Read-only channel listing must not run schema migrations');
 const dispatchStart=server.indexOf("$op=$_GET['op']");
 assert.ok(dispatchStart>0,'radio dispatch must exist');

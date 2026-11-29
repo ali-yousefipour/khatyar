@@ -72,7 +72,7 @@ function SettingToggle({ label, checked, onPress, icon, shortLabel }) {
 
 export default function RadioScreen() {
   const {
-    enabled, channels, channelId, busy: ctxBusy, speaker: ctxSpeaker, recording, status,
+    enabled, ready, channels, channelId, busy: ctxBusy, speaker: ctxSpeaker, recording, status,
     lastMessage, recentMessages, maxTalkMs, minTalkMs, loading, loadError, setEnabled,
     setChannel, startTalk, stopTalk, reloadChannels, playRecentMessage, playingMessageId,
     listenAll, listenAllAllowed, setListenAll, globalShiftLimit, shiftLimitToggleAllowed, setGlobalShiftLimit, volumePttEnabled, setVolumePttEnabled,
@@ -95,7 +95,7 @@ export default function RadioScreen() {
   const busy = recording ? false : !!ctxBusy;
   const playbackBusy = !!playingMessageId || playbackLockUntil > Date.now();
   const uploading = /تکمیل ضبط|در حال .*ارسال/.test(String(status||''));
-  const pttDisabled = !enabled || !channelId || playbackBusy || uploading;
+  const pttDisabled = !enabled || !ready || !!loadError || !channelId || playbackBusy || uploading;
   const changingDisabled = recording || uploading || loading || busy || playbackBusy;
   const maxSeconds = Math.max(1, Math.round((maxTalkMs || 25000) / 1000));
   const minSeconds = Math.max(1, Math.ceil((minTalkMs || 1500) / 1000));
@@ -146,12 +146,13 @@ export default function RadioScreen() {
       <View style={s.header}>
         <View style={s.headerText}>
           <Text style={s.heading}>بی‌سیم خطیار</Text>
-          <Text style={s.headerSub}>{enabled ? 'آماده دریافت پیام‌های کانال' : 'برای دریافت و ارسال، بی‌سیم را روشن کنید'}</Text>
+          <Text style={s.headerSub}>{enabled && !ready ? (loadError ? 'در انتظار اتصال مجدد' : 'در حال برقراری ارتباط…') : enabled && !loadError ? 'آماده دریافت پیام‌های کانال' : 'برای دریافت و ارسال، بی‌سیم را روشن کنید'}</Text>
         </View>
         <TouchableOpacity
           accessibilityRole="switch"
           accessibilityLabel="روشن یا خاموش کردن بی‌سیم"
           accessibilityState={{ checked: !!enabled }}
+          disabled={loading && enabled}
           onPress={() => setEnabled(!enabled)}
           style={[s.power, enabled && s.powerOn]}
         >
@@ -218,10 +219,10 @@ export default function RadioScreen() {
       )}
 
       <View style={s.statusCard}>
-        <View style={[s.statusDot, { backgroundColor: busy ? '#dc2626' : '#16a34a' }]} />
+        <View style={[s.statusDot, { backgroundColor: !enabled ? '#94a3b8' : loadError ? '#dc2626' : !ready ? '#d97706' : busy ? '#dc2626' : '#16a34a' }]} />
         <View style={s.statusDetails}>
           <Text style={s.caption}>وضعیت کانال</Text>
-          <Text style={s.statusText}>{!enabled ? 'بی‌سیم خاموش است' : /حضور|شیفت کاری|ورود بزنید|ورود ثبت/i.test(loadError || '') ? 'دسترسی بی‌سیم تا ثبت ورود محدود است' : !!loadError ? 'ارتباط بی‌سیم نیازمند بررسی است' : loading ? 'در حال همگام‌سازی کانال' : busy ? (ctxSpeaker?.name || 'کاربر در حال صحبت است') : 'کانال آزاد است'}</Text>
+          <Text style={s.statusText}>{!enabled ? 'بی‌سیم خاموش است' : /حضور|شیفت کاری|ورود بزنید|ورود ثبت/i.test(loadError || '') ? 'دسترسی بی‌سیم تا ثبت ورود محدود است' : !!loadError ? 'ارتباط بی‌سیم نیازمند بررسی است' : !ready ? 'در حال همگام‌سازی کانال' : busy ? (ctxSpeaker?.name || 'کاربر در حال صحبت است') : 'کانال آزاد است'}</Text>
           {!!busy && !!ctxSpeaker?.role && <Text style={s.caption}>سمت: {ctxSpeaker.role}</Text>}
           {!!busy && listenAll && !!ctxSpeaker?.channelName && <Text style={s.caption}>کانال در حال مکالمه: {ctxSpeaker.channelName}</Text>}
         </View>
