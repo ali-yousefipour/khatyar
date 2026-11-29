@@ -9,7 +9,8 @@ export async function prepareJpegUpload(uri,mime,name,options={}){
   if(!uri||!originalMime.startsWith('image/'))return {uri,mime,name};
   let cfg={};
   try{
-    const stored=JSON.parse(await AsyncStorage.getItem('cache:/my/app-config')||'null');
+    const stored=JSON.parse((await AsyncStorage.getItem('cache:/my/app-config'))
+      ||(await AsyncStorage.getItem('app_config_v1'))||'null');
     cfg=stored?.data||stored||{};
   }catch{}
   const setting=options.imageCompression||cfg.image_compression||cfg;
@@ -25,7 +26,11 @@ export async function prepareJpegUpload(uri,mime,name,options={}){
   const scale=dimensions?.w>0&&dimensions?.h>0
     ?Math.min(1,width/dimensions.w,height/dimensions.h):1;
   const resize=scale<1?[{resize:{width:Math.max(1,Math.floor(dimensions.w*scale)),height:Math.max(1,Math.floor(dimensions.h*scale))}}]:[];
-  const prepared=await ImageManipulator.manipulateAsync(uri,resize,{compress:quality,format:ImageManipulator.SaveFormat.JPEG});
   const base=String(name||'image').replace(/\.[^.]+$/,'').replace(/[^a-zA-Z0-9_-]/g,'_');
+  // compressToDataUri() has already used the backend's JPEG settings.
+  // Skip an expensive second native transcode on queued/legacy data URIs.
+  if(options.alreadyCompressed && originalMime==='image/jpeg' && resize.length===0)
+    return {uri,mime:'image/jpeg',name:base+'.jpg'};
+  const prepared=await ImageManipulator.manipulateAsync(uri,resize,{compress:quality,format:ImageManipulator.SaveFormat.JPEG});
   return {uri:prepared.uri,mime:'image/jpeg',name:base+'.jpg'};
 }
