@@ -171,7 +171,11 @@ async function _renewBrowserSession() {
     if (_browserRenewalInFlight)
         return _browserRenewalInFlight;
     _browserRenewalInFlight = (async () => {
+        var _a;
         const legacyRefresh = localStorage.getItem('refresh_token') || '';
+        const beforeToken = localStorage.token || '';
+        if (localStorage.getItem('kh_web_idle_expired') === '1' && !beforeToken)
+            throw Object.assign(new Error('نشست منقضی شده است'), { status: 401 });
         const rawFetch = window.__KHATYAR_NATIVE_FETCH__ || fetch;
         const controller = new AbortController();
         const renewalTimer = setTimeout(() => controller.abort(), 8000);
@@ -184,8 +188,11 @@ async function _renewBrowserSession() {
             const d = await _readJsonResponse(rr);
             if (!rr.ok || !d.access)
                 throw Object.assign(new Error(d.error || 'تمدید نشست ناموفق بود'), { status: rr.status });
+            if ((localStorage.token || '') !== beforeToken || localStorage.getItem('kh_web_idle_expired') === '1')
+                throw Object.assign(new Error('نشست تغییر کرده است'), { status: 401 });
             localStorage.token = d.access;
             localStorage.removeItem('refresh_token');
+            (_a = window.KhatyarWebIdle) === null || _a === void 0 ? void 0 : _a.sync();
             return d;
         }
         finally {
@@ -386,6 +393,7 @@ const db = {
     // می‌کند؛ با تست مستقیم روی سرور واقعی تأیید شد که فرم urlencoded بدون مشکل عبور می‌کند.
     webLoginConfig: () => GET('/session/web-login-config'),
     loginPassword: async (username, password) => {
+        var _a;
         const u = String(username || '').trim(), p = String(password || '');
         if (!u)
             throw new Error('نام کاربری را وارد کنید');
@@ -404,6 +412,8 @@ const db = {
             throw new Error('پاسخ ورود ناقص است: توکن دریافت نشد.');
         localStorage.token = d.access;
         localStorage.removeItem('refresh_token');
+        localStorage.removeItem('kh_web_idle_expired');
+        (_a = window.KhatyarWebIdle) === null || _a === void 0 ? void 0 : _a.sync();
         _invalidateCache();
         return d;
     },
@@ -418,6 +428,7 @@ const db = {
         return d;
     },
     webLoginOtpVerify: async (username, code) => {
+        var _a;
         const u = String(username || '').trim(), c = String(code || '').trim();
         const latin = c.replace(/[۰-۹]/g, d => '0123456789'['۰۱۲۳۴۵۶۷۸۹'.indexOf(d)]);
         if (!u)
@@ -437,11 +448,15 @@ const db = {
             throw new Error('پاسخ ورود ناقص است: توکن دریافت نشد.');
         localStorage.token = d.access;
         localStorage.removeItem('refresh_token');
+        localStorage.removeItem('kh_web_idle_expired');
+        (_a = window.KhatyarWebIdle) === null || _a === void 0 ? void 0 : _a.sync();
         _invalidateCache();
         return d;
     },
     restoreSession: async () => {
         const access = localStorage.token || '';
+        if (!access && localStorage.getItem('kh_web_idle_expired') === '1')
+            return null;
         const me = async () => {
             const r = await (window.__KHATYAR_NATIVE_FETCH__ || fetch)(API_BASE + '/auth/me', { headers: tok(), cache: 'no-store', credentials: 'same-origin' });
             const d = await _readJsonResponse(r);
@@ -1014,30 +1029,23 @@ function LiveStaffDashboard() {
     const [refreshing, setRefreshing] = useState(false);
     const [selectedStatus, setSelectedStatus] = useState(null);
     const [modalSearch, setModalSearch] = useState("");
-    const [refreshCountdown, setRefreshCountdown] = useState(60);
-    const countdownRef = useRef(60);
+    const [lastUpdated, setLastUpdated] = useState(null);
+    const requestRef = useRef(false);
     const load = () => {
+        if (requestRef.current)
+            return;
+        requestRef.current = true;
         setRefreshing(true);
         return db.liveStaffDashboard().then(x => {
             if (!x || !x.live)
                 throw new Error("اطلاعات حضور در پاسخ سرور موجود نیست.");
             setLive(x.live);
             setLoadError("");
-        }).catch(e => setLoadError((e === null || e === void 0 ? void 0 : e.message) || "دریافت وضعیت حضور ناموفق بود")).finally(() => setRefreshing(false));
+            setLastUpdated(new Date());
+        }).catch(e => setLoadError((e === null || e === void 0 ? void 0 : e.message) || "دریافت وضعیت حضور ناموفق بود")).finally(() => { requestRef.current = false; setRefreshing(false); });
     };
-    const refreshNow = () => { countdownRef.current = 60; setRefreshCountdown(60); load(); };
-    useEffect(() => {
-        load();
-        const iv = setInterval(() => {
-            countdownRef.current -= 1;
-            if (countdownRef.current <= 0) {
-                countdownRef.current = 60;
-                load();
-            }
-            setRefreshCountdown(countdownRef.current);
-        }, 1000);
-        return () => clearInterval(iv);
-    }, []);
+    const refreshNow = () => load();
+    useEffect(() => { load(); }, []);
     const methodFa = { gps: "GPS", wifi: "Wi‑Fi", manual: "دستی", gsm: "GSM" };
     const [sortConfig, setSortConfig] = useState({ key: "check_in", direction: "asc" });
     if (!live)
@@ -1097,9 +1105,8 @@ function LiveStaffDashboard() {
                         faPlain(live.jdate || "")),
                     React.createElement("span", { "aria-hidden": "true" }, "\u00B7"),
                     React.createElement("span", null,
-                        "\u0628\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0628\u0639\u062F\u06CC: ",
-                        fa(refreshCountdown),
-                        " \u062B\u0627\u0646\u06CC\u0647"))),
+                        "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u062F\u0633\u062A\u06CC",
+                        lastUpdated ? ' · آخرین دریافت: ' + lastUpdated.toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : ''))),
             React.createElement("button", { type: "button", className: "btn g dashboard-live-refresh", disabled: refreshing, onClick: refreshNow }, refreshing ? "در حال دریافت…" : "↻ بروزرسانی")),
         loadError && React.createElement("div", { className: "dashboard-live-warning", role: "status" },
             "\u0627\u0637\u0644\u0627\u0639\u0627\u062A \u0642\u0628\u0644\u06CC \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u0628\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC \u0646\u0627\u0645\u0648\u0641\u0642 \u0628\u0648\u062F: ",
@@ -2068,7 +2075,7 @@ function LiveMap() {
         liveRequestRef.current = true;
         setLiveLoading(true);
         const requestedShift = shiftFilterRef.current;
-        db.live(requestedShift).then(list => {
+        return db.live(requestedShift).then(list => {
             if (!liveMountedRef.current || requestedShift !== shiftFilterRef.current)
                 return;
             setLiveError('');
@@ -2148,11 +2155,10 @@ function LiveMap() {
                     L.polygon(g.polygon, { color: g.color, fillColor: g.color, fillOpacity: .18 }).addTo(map).bindPopup(`محدوده: ${g.name}${g.line_code ? " — خط " + g.line_code : ""}`);
             });
         }).catch(() => { });
-        drawUsers();
         setTimeout(() => map.invalidateSize(), 200);
-        const iv = setInterval(drawUsers, 15000);
-        return () => { liveMountedRef.current = false; clearInterval(iv); if (trkIv.current) {
-            clearInterval(trkIv.current);
+        const stopLivePoll = startVisiblePolling(drawUsers, 15000);
+        return () => { liveMountedRef.current = false; stopLivePoll(); if (trkIv.current) {
+            trkIv.current();
             trkIv.current = null;
         } if (pbIvRef.current) {
             clearInterval(pbIvRef.current);
@@ -2228,11 +2234,10 @@ function LiveMap() {
         }
         setMode("track");
         if (trkIv.current)
-            clearInterval(trkIv.current);
+            trkIv.current();
         const today = localIsoDate(new Date());
         const run = () => db.track(trkUser, today + " 00:00:00", today + " 23:59:59").then(r => { drawTrack(r.points); setTrkInfo({ name: r.name, count: r.count }); }).catch(() => { });
-        run();
-        trkIv.current = setInterval(run, 15000);
+        trkIv.current = startVisiblePolling(run, 15000);
     };
     // گزارش رهگیری: مسیر کاربر در بازهٔ تاریخی انتخاب‌شده
     const showReport = () => {
@@ -2245,7 +2250,7 @@ function LiveMap() {
             return;
         }
         if (trkIv.current) {
-            clearInterval(trkIv.current);
+            trkIv.current();
             trkIv.current = null;
         }
         setMode("report");
@@ -2528,7 +2533,7 @@ function LiveMap() {
         }
     };
     const stopTrack = () => { if (trkIv.current) {
-        clearInterval(trkIv.current);
+        trkIv.current();
         trkIv.current = null;
     } const map = mapRef.current; if (lineRef.current && map)
         map.removeLayer(lineRef.current); setTrkInfo(null); setTrkPts(null); setMode("live"); drawUsers(); };
@@ -7239,7 +7244,7 @@ function RadioCenter() {
     catch (e) {
         setErr(e.message);
     } };
-    useEffect(() => { loadChannels(); const t = setInterval(loadChannels, 15000); return () => clearInterval(t); }, []);
+    useEffect(() => startVisiblePolling(loadChannels, 15000), []);
     return React.createElement("div", { className: "admin-workspace-page" },
         React.createElement("div", { className: "tabbar" },
             React.createElement("button", { className: 'tabbtn' + (tab === 'live' ? ' on' : ''), onClick: () => setTab('live') }, "\u067E\u062E\u0634 \u0632\u0646\u062F\u0647"),
@@ -7251,7 +7256,7 @@ function RadioCenter() {
 }
 function RadioLiveTab({ api, channels, cid, setCid }) {
     const [items, setItems] = useState([]), [playingId, setPlayingId] = useState(0), [listening, setListening] = useState(false), [error, setError] = useState(''), [blocked, setBlocked] = useState(false);
-    const afterRef = useRef(0), channelRef = useRef(cid), queueRef = useRef([]), playingRef = useRef(false), audioElRef = useRef(null), pollingRef = useRef(null), sessionRef = useRef(0), readyRef = useRef(false), blockedRef = useRef(false);
+    const afterRef = useRef(0), channelRef = useRef(cid), queueRef = useRef([]), playingRef = useRef(false), audioElRef = useRef(null), pollingRef = useRef(null), sessionRef = useRef(0), readyRef = useRef(false), blockedRef = useRef(false), pollFailRef = useRef(0), pollRetryRef = useRef(0);
     const stopAudio = () => { var _a, _b; const audio = audioElRef.current; audioElRef.current = null; playingRef.current = false; if (audio) {
         audio.onended = null;
         audio.onerror = null;
@@ -7306,7 +7311,7 @@ function RadioLiveTab({ api, channels, cid, setCid }) {
     const poll = async () => {
         var _a;
         const channel = Number(channelRef.current), generation = sessionRef.current;
-        if (!channel || ((_a = pollingRef.current) === null || _a === void 0 ? void 0 : _a.generation) === generation)
+        if (!channel || document.hidden || Date.now() < pollRetryRef.current || ((_a = pollingRef.current) === null || _a === void 0 ? void 0 : _a.generation) === generation)
             return;
         const requestScope = { generation };
         pollingRef.current = requestScope;
@@ -7314,6 +7319,8 @@ function RadioLiveTab({ api, channels, cid, setCid }) {
             const initializing = !readyRef.current, response = await api(`monitor&channel_id=${channel}&after=${afterRef.current}${initializing ? '&initialize=1' : ''}`);
             if (generation !== sessionRef.current)
                 return;
+            pollFailRef.current = 0;
+            pollRetryRef.current = 0;
             if (initializing) {
                 const cursor = Number(response.last_message_id);
                 if (!Number.isSafeInteger(cursor) || cursor < 0)
@@ -7335,16 +7342,18 @@ function RadioLiveTab({ api, channels, cid, setCid }) {
             }
         }
         catch (failure) {
-            if (generation === sessionRef.current)
+            if (generation === sessionRef.current) {
+                pollFailRef.current++;
+                pollRetryRef.current = Date.now() + Math.min(60000, 3000 * 2 ** Math.min(5, pollFailRef.current - 1)) + Math.floor(Math.random() * 1000);
                 setError(failure.message || 'دریافت بی‌سیم ناموفق بود');
+            }
         }
         finally {
             if (pollingRef.current === requestScope)
                 pollingRef.current = null;
         }
     };
-    useEffect(() => { reset(); channelRef.current = cid; afterRef.current = 0; if (cid)
-        poll(); const timer = setInterval(poll, 1800); return () => { sessionRef.current++; readyRef.current = false; clearInterval(timer); queueRef.current = []; stopAudio(); }; }, [cid]);
+    useEffect(() => { reset(); channelRef.current = cid; afterRef.current = 0; pollFailRef.current = 0; pollRetryRef.current = 0; const stop = cid ? startVisiblePolling(poll, 1800) : () => { }; return () => { sessionRef.current++; readyRef.current = false; stop(); queueRef.current = []; stopAudio(); }; }, [cid]);
     return React.createElement(React.Fragment, null,
         React.createElement("div", { className: "panel" },
             React.createElement("div", { className: "row", style: { gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
@@ -12948,8 +12957,7 @@ function SubstituteCalendar() {
     const [lineFilter, setLineFilter] = useState('all'), [locationFilter, setLocationFilter] = useState('all'), [absentFilter, setAbsentFilter] = useState('all'), [typeFilter, setTypeFilter] = useState('all');
     const [lines, setLines] = useState([]), [locationSegment, setLocationSegment] = useState(0), [locationLine, setLocationLine] = useState(''), [locationName, setLocationName] = useState(''), [locationReason, setLocationReason] = useState(''), [savingLocation, setSavingLocation] = useState(false);
     const [data, setData] = useState({}), [busy, setBusy] = useState(false), [error, setError] = useState(''), [selected, setSelected] = useState(null);
-    useEffect(() => { if (!uid || selected || selectedDay)
-        return; const timer = setInterval(() => setReload(v => v + 1), 60000); return () => clearInterval(timer); }, [uid, selected, selectedDay]);
+    // Calendar metadata and history load on selection or manual refresh, not every minute.
     const detailRef = useRef(null);
     const [locationError, setLocationError] = useState('');
     const normalizeSearch = value => String(value !== null && value !== void 0 ? value : '').replace(/[يى]/g, 'ی').replace(/ك/g, 'ک').replace(/[\u200c\s]+/g, ' ').trim();
@@ -21741,7 +21749,7 @@ function SystemHealthDashboard() {
     } };
     useEffect(() => { load(false); }, []);
     useEffect(() => { if (!auto)
-        return; const t = setInterval(() => load(false), 30000); return () => clearInterval(t); }, [auto]);
+        return; return startVisiblePolling(() => load(false), 30000); }, [auto]);
     const badge = (st) => { const c = st === 'ok' ? 'var(--ok)' : (st === 'warning' ? '#d18b00' : 'var(--danger)'); const t = st === 'ok' ? 'سالم' : (st === 'warning' ? 'هشدار' : 'خطا'); return React.createElement("span", { className: "badge", style: { color: c, borderColor: c } }, t); };
     const meta = (v) => { try {
         return JSON.stringify(v || {}, null, 2);
@@ -24292,7 +24300,14 @@ function Login({ onLogin, brand }) {
     const [mode, setMode] = useState("request");
     const [configRetry, setConfigRetry] = useState(0);
     const [err, setErr] = useState("");
-    const [info, setInfo] = useState("");
+    const [info, setInfo] = useState(() => { try {
+        const msg = sessionStorage.getItem('kh_idle_message') || '';
+        sessionStorage.removeItem('kh_idle_message');
+        return msg;
+    }
+    catch (_) {
+        return '';
+    } });
     const [busy, setBusy] = useState(false);
     const [cooldown, setCooldown] = useState(0);
     useEffect(() => { let active = true; setLoginMethod(null); setErr(""); db.webLoginConfig().then(x => { if (!['password', 'sms_otp', 'bale_otp'].includes(x === null || x === void 0 ? void 0 : x.method))
