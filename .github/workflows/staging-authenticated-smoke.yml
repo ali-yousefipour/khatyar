@@ -1,0 +1,82 @@
+name: Authenticated isolated staging API smoke
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/staging-authenticated-smoke.yml'
+  pull_request:
+    paths:
+      - '.github/workflows/staging-authenticated-smoke.yml'
+permissions:
+  contents: read
+concurrency:
+  group: staging-authenticated-smoke
+  cancel-in-progress: false
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - name: Validate staging URL policy and run bounded authenticated reads
+        shell: bash
+        env:
+          STAGING_URL: ${{ secrets.KHATYAR_STAGING_URL }}
+          STAGING_TOKEN: ${{ secrets.KHATYAR_STAGING_TOKEN }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import concurrent.futures, json, os, statistics, time, urllib.error, urllib.parse, urllib.request
+          FORBIDDEN={'khat-yar.ir','www.khat-yar.ir','app.yousefipour.ir','yousefipour.ir','admin.yousefipour.ir'}
+          def valid(raw):
+              try:
+                  u=urllib.parse.urlsplit(raw)
+                  return (u.scheme=='https' and bool(u.hostname) and u.hostname.lower().rstrip('.') not in FORBIDDEN
+                      and not u.username and not u.password and not u.query and not u.fragment
+                      and u.path in ('','/') and u.port in (None,443))
+              except ValueError:
+                  return False
+          for bad in ('https://khat-yar.ir','https://KHAT-YAR.IR.','https://www.khat-yar.ir/','http://staging.example.org','https://app.yousefipour.ir','https://user:secret@staging.example.org','https://staging.example.org/?token=x'):
+              assert not valid(bad)
+          assert valid('https://staging.example.org')
+          print('PASS isolated staging URL policy')
+          if os.environ['EVENT']=='pull_request':
+              print('Pull request: no remote requests or staging secrets used.')
+              raise SystemExit(0)
+          base=os.environ.get('STAGING_URL','').strip()
+          token=os.environ.get('STAGING_TOKEN','').strip()
+          if not base or not token:
+              print('::notice::Authenticated staging test blocked: isolated staging URL/token not configured.')
+              print(json.dumps({'ok':False,'blocked':'missing_staging_configuration'}))
+              raise SystemExit(1)
+          if not valid(base):
+              raise SystemExit('Invalid or production staging endpoint; no credentials sent')
+          # Explicit no-redirect policy prevents bearer forwarding to another host.
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          opener=urllib.request.build_opener(NoRedirect())
+          def fetch(path):
+              start=time.monotonic()
+              status=0;shape=False
+              try:
+                  req=urllib.request.Request(base.rstrip('/')+path,headers={'Authorization':'Bearer '+token,'Accept':'application/json','Cache-Control':'no-store'})
+                  with opener.open(req,timeout=15) as r:
+                      status=r.status
+                      raw=r.read(4*1024*1024+1)
+                      if len(raw)<=4*1024*1024:
+                          data=json.loads(raw)
+                          shape=isinstance(data,dict) and bool(data) and data.get('ok') is not False and data.get('success') is not False
+              except urllib.error.HTTPError as e: status=e.code
+              except Exception: pass
+              return {'path':path,'status':status,'ok':status==200 and shape,'ms':round((time.monotonic()-start)*1000)}
+          for workers in (1,2,4):
+              paths=['/api/my/checkin-config','/api/my/work-timer','/api/auth/me']*2
+              with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+                  results=list(ex.map(fetch,paths))
+              print(json.dumps({'concurrency':workers,'requests':len(results),'failed':sum(not x['ok'] for x in results),'median_ms':statistics.median(x['ms'] for x in results),'max_ms':max(x['ms'] for x in results),'responses':results}))
+              if not all(x['ok'] for x in results): raise SystemExit('Authenticated staging read failed; escalation stopped')
+              time.sleep(2)
+          print('PASS authenticated isolated staging attendance/session reads')
+          PY
