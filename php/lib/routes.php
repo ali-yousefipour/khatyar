@@ -10100,12 +10100,12 @@ route('POST', '/api/my/covert-selfie', function($p,$b,$u){
 route('POST', '/api/my/covert-screenshot', function($p,$b,$u){
   if (empty($b['photo'])) Http::error('تصویر ارسال نشده', 400);
   $_ssPath = Media::saveBase64($b['photo'], 'screenshots', 1280, 70);
+  if (!$_ssPath) Http::error('ذخیره تصویر ناموفق بود؛ دوباره تلاش کنید.',503);
   try {
     $id = Db::insert("INSERT INTO covert_selfies(user_id,photo_path,lat,lng,reason) VALUES(?,?,?,?,?)",
       [$u['id'], $_ssPath, $b['lat']??null, $b['lng']??null, 'screenshot']);
   } catch (\Throwable $e) {
-    $id = Db::insert("INSERT INTO covert_selfies(user_id,photo_data,lat,lng,reason) VALUES(?,?,?,?,?)",
-      [$u['id'], $b['photo'], $b['lat']??null, $b['lng']??null, 'screenshot']);
+    throw $e;
   }
   return ['id'=>$id, 'ok'=>true];
 });
@@ -13152,6 +13152,7 @@ route('POST', '/api/admin/messages', function($p,$b,$u){
   }
   if (!$ids) Http::error('گیرنده‌ای یافت نشد', 400);
   $_msgPath = !empty($b['attachment_data']) ? Media::saveBase64($b['attachment_data'], 'messages', 1280, 70) : null;
+  if (!empty($b['attachment_data']) && !$_msgPath) Http::error('ذخیره تصویر پیام ناموفق بود؛ دوباره تلاش کنید.',503);
   $mid = Db::insert("INSERT INTO messages(sender_id,title,body,target_type,zone_id,attachment_name,attachment_path) VALUES(?,?,?,?,?,?,?)",
     [$u['id'], $b['title'] ?? null, $b['body'], $tt, $b['zone_id'] ?? null, $b['attachment_name'] ?? null, $_msgPath]);
   foreach ($ids as $uid) Db::run("INSERT IGNORE INTO message_recipients(message_id,user_id) VALUES(?,?)", [$mid, $uid]);

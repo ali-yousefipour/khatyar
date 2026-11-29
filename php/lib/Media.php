@@ -543,11 +543,12 @@ final class LegacyImageMigration {
     if(file_exists($full)||is_link($full))return $verify($full)?'uploads/'.implode('/',$parts).'/'.$name:null;
     $tmp=$dir.'/.migration-'.bin2hex(random_bytes(12)).'.tmp';
     $fp=@fopen($tmp,'xb');if(!$fp)return null;
+    $complete=false;
     try{
       $written=fwrite($fp,$jpeg);
-      if($written!==strlen($jpeg)||!fflush($fp))return null;
-      if(function_exists('fsync')&&!fsync($fp))return null;
-    }finally{fclose($fp);if(isset($written)&&$written!==strlen($jpeg))@unlink($tmp);}
+      $complete=$written===strlen($jpeg)&&fflush($fp)&&(!function_exists('fsync')||fsync($fp));
+    }finally{fclose($fp);if(!$complete)@unlink($tmp);}
+    if(!$complete)return null;
     try{
       if(!$verify($tmp)||file_exists($full)||is_link($full)||!@rename($tmp,$full))return null;
       @chmod($full,0644);
