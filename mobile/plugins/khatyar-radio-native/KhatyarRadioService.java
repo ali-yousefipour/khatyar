@@ -419,6 +419,8 @@ public final class KhatyarRadioService extends Service {
       String body = get(endpoint, token);
       if ("__RADIO_FORBIDDEN__".equals(body)) {
         synchronized(this) { revokeRadioAccess(); }
+        p.edit().putBoolean("enabled",false).putLong("sessionVersion",sessionVersion+1L).apply();
+        handler.post(this::stopSelf);
         return;
       }
       if (body == null || body.isEmpty()) return;

@@ -18,9 +18,9 @@ for(const [name,source] of [['Expo native service',plugin],['checked-in Android 
   assert.match(source,/if\s*\(!radioAuthorized\(\).*?getPrefs\(\)\.getLong\("channelId"/s, name+' PTT must be gated');
   assert.match(source,/if\s*\(!radioAuthorized\(\)\s*\|\|\s*player\s*!=\s*null\s*\|\|\s*pendingAudioUrls\.isEmpty\(\)\)/,name+' queue must be gated');
 }
-assert.ok(context.includes('retryPendingShift()'),'React Native must retry after the next check-in');
-assert.ok(context.includes('cancelPlayback();resyncingRef.current=true'),'React Native must cancel on revocation');
-assert.ok(context.includes("attendance_revoked")===false,'React Native should not blindly re-issue native PTT');
+assert.ok(context.includes('powerOffLocal();setLoadError'),'React Native must stop polling and playback on shift denial');
+assert.ok(context.includes("event?.source==='attendance_revoked'"),'Native revocation must switch off JS radio');
+for(const source of [plugin,android])assert.ok(source.includes('handler.post(this::stopSelf)'),'Native polling must stop on revocation');
 assert.match(php,/ORDER BY check_in DESC,id DESC LIMIT 1/,'Latest attendance wins');
 assert.match(php,/empty\(\$row\['check_out'\]\)/,'Checked-out session must not qualify');
 assert.ok(v2.includes('kh_radio_shift_require($u);'),'V2 must enforce radio shift');

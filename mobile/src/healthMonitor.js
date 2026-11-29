@@ -80,6 +80,7 @@ export async function sendHealthSnapshot(reason = 'periodic', force = false) {
   if (!force && Date.now() - lastSentAt < 30 * 60 * 1000) return null;
   running = true;
   try {
+    if(!getLatestApiObservation())return null;
     const payload = await collectSnapshot(reason);
     try {
       const response = await request('/activity/device-health', { method: 'POST', body: payload, noStore: true });

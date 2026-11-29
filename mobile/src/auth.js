@@ -42,7 +42,7 @@ else {setSecurityExempt(false);setOfflineSession(true);}}}}catch{}finally{setLoa
       try{stopTelemetry();stopVpnMonitor();stopHealthMonitor();stopNotifyPolling()}catch{}
       try{await stopTracking()}catch{}
       const previousUser = await readVerifiedUser().catch(()=>null);
-      await clearTokens().catch(()=>{});
+      await clearTokens().catch(()=>{});await clearAppConfigCache();
       await clearVerifiedUser().catch(()=>{});
       await clearAccessCache().catch(()=>{});
       await clearSchoolServiceCache().catch(()=>{});
@@ -96,7 +96,7 @@ useEffect(()=>{
   validate().catch(()=>{});
   return()=>{alive=false;clearInterval(interval);sub.remove()};
 },[user?.id]);
-async function login(username,password,remember){const device_id=await getDeviceId();const d=await loginRequest({username,password,device_id,device_type:'android',device_model:getDeviceModel()});await resetAccountCaches(d.user?.id);await setTokens(d.access,d.refresh);await SecureStore.setItemAsync('remember','1');const normalized=normalizeUser(d.user);applySecurityExemption(normalized);setUser(normalized);setOfflineSession(false);await saveVerifiedUser(normalized);beginActivity();return d.user;}async function loginOtpRequest(mobile){await requestLoginOtp(mobile)}async function loginOtpVerify(mobile,code){const device_id=await getDeviceId();const d=await verifyLoginOtp({mobile,code,device_id,device_type:'android',device_model:getDeviceModel()});await resetAccountCaches(d.user?.id);await setTokens(d.access,d.refresh);await SecureStore.setItemAsync('remember','1');const normalized=normalizeUser(d.user);applySecurityExemption(normalized);setUser(normalized);beginActivity();return d.user;}
+async function login(username,password,remember){const device_id=await getDeviceId();const d=await loginRequest({username,password,device_id,device_type:'android',device_model:getDeviceModel()});await resetAccountCaches(d.user?.id);await setTokens(d.access,d.refresh);await SecureStore.setItemAsync('remember','1');const normalized=normalizeUser(d.user);applySecurityExemption(normalized);setUser(normalized);setOfflineSession(false);await saveVerifiedUser(normalized);beginActivity();return d.user;}async function loginOtpRequest(mobile){await requestLoginOtp(mobile)}async function loginOtpVerify(mobile,code){const device_id=await getDeviceId();const d=await verifyLoginOtp({mobile,code,device_id,device_type:'android',device_model:getDeviceModel()});await resetAccountCaches(d.user?.id);await setTokens(d.access,d.refresh);await SecureStore.setItemAsync('remember','1');const normalized=normalizeUser(d.user);applySecurityExemption(normalized);setUser(normalized);setOfflineSession(false);await saveVerifiedUser(normalized);beginActivity();return d.user;}
 async function appLoginConfig(){return getAppLoginConfig()}
 async function appLoginOtpRequest(username){return requestAppLoginOtp(username,await getDeviceId())}
 async function appLoginOtpVerify(username,code){const device_id=await getDeviceId();const d=await verifyAppLoginOtp({username,code,device_id,device_type:'android',device_model:getDeviceModel()});await resetAccountCaches(d.user?.id);await setTokens(d.access,d.refresh);await SecureStore.setItemAsync('remember','1');const normalized=normalizeUser(d.user);applySecurityExemption(normalized);setUser(normalized);setOfflineSession(false);await saveVerifiedUser(normalized);beginActivity();return d.user;}async function logout(){
@@ -107,6 +107,7 @@ async function appLoginOtpVerify(username,code){const device_id=await getDeviceI
   try{await stopTracking()}catch{}
   setSecurityExempt(false);
   try{await clearTokens()}finally{
+    await clearAppConfigCache();
     await clearVerifiedUser().catch(()=>{});
     await clearAccessCache().catch(()=>{});
     await clearSchoolServiceCache().catch(()=>{});

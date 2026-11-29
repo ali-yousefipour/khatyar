@@ -38,6 +38,7 @@ import {runWorkWatchdog,WORK_WATCHDOG_INTERVAL_MS} from './src/workWatchdog';
 import * as Network from 'expo-network';
 import { request, flushQueuedRequests, loadMobileBootstrap } from './src/api';
 import {applyBootstrapConfig} from './src/appconfig';
+import {refreshSearchCache} from './src/linecache';
 import LoginScreen from './src/screens/LoginScreen';
 import DashboardScreen from './src/screens/DashboardScreen';
 import CustomFieldsScreen from './src/screens/CustomFieldsScreen';
@@ -172,6 +173,7 @@ function SchoolServicePreloader(){
         const data=await loadMobileBootstrap(user.id);
         if(!alive)return;
         applyBootstrapConfig(data.app_config);
+        refreshSearchCache(false).catch(()=>{});
         if(data.profile){await AsyncStorage.setItem('dashboard:profile:v1:'+user.id,JSON.stringify({savedAt:Date.now(),data:data.profile}));if(data.profile.photo)await cacheProfilePhoto(user.id,data.profile.photo);}
         if(Array.isArray(data.lines))await AsyncStorage.setItem('my-allowed-lines-v1:'+user.id,JSON.stringify(data.lines));
         // School master data is large: load it only for authorized users.

@@ -9,7 +9,7 @@ import {playSound} from './soundFx';
 import {subscribeAttendanceChanges} from './attendanceState';
 export const WORK_WATCHDOG_INTERVAL_MS=30*60*1000;
 let inflight=null,previous=null,attendanceChanged=false;
-subscribeAttendanceChanges(()=>{attendanceChanged=true;previous=null;});
+subscribeAttendanceChanges(()=>{attendanceChanged=true;previous=null;setTimeout(()=>runWorkWatchdog({source:'attendance_change'}).catch(()=>{}),250);});
 export function runWorkWatchdog({source='foreground_watchdog'}={}){
   if(inflight)return inflight;
   inflight=(async()=>{
@@ -43,7 +43,7 @@ export function runWorkWatchdog({source='foreground_watchdog'}={}){
       if(offline)await playSound('internetOff',{volume:1}).catch(()=>{});
       await postOrQueue('/activity/telemetry',{kind:offline?'internet_off':'internet_on',at,meta:{source,interval_minutes:30,independent_penalty:true}}).catch(()=>{});
     }
-    const result={checked:true,gpsEnabled:gps,offline,penaltyMinutes:gps===false||offline===true?30:0};
+    const result={checked:true,gpsRequired,gpsEnabled:gps,offline,penaltyMinutes:gps===false||offline===true?30:0};
     await AsyncStorage.setItem(key,String(now));previous={owner:owner.id,result};return result;
   })().finally(()=>{inflight=null;});
   return inflight;

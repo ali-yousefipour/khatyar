@@ -360,7 +360,7 @@ export function request(path, options = {}) {
 const BOOTSTRAP_TTL_MS=15*60*1000;
 const bootstrapInflight=new Map();
 export async function loadMobileBootstrap(userId,{force=false}={}){
-  const uid=Number(userId),epoch=userCacheEpoch;
+  const uid=Number(userId),epoch=userCacheEpoch,attendanceEpoch=attendanceMutationEpoch.current;
   if(!uid||!accessToken)throw new Error('حساب کاربری معتبر نیست');
   const key='cache:mobile-bootstrap:v1:'+uid;
   const inFlightKey=epoch+':'+uid;
@@ -371,7 +371,7 @@ export async function loadMobileBootstrap(userId,{force=false}={}){
     try{cached=JSON.parse(await AsyncStorage.getItem(key)||'null');}catch{}
     if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
     let value=null;
-    if(!force&&valid(cached)&&Date.now()-Number(cached.savedAt)<BOOTSTRAP_TTL_MS)value=cached;
+    if(!force&&valid(cached)&&Date.now()>=Number(cached.savedAt)&&Date.now()-Number(cached.savedAt)<BOOTSTRAP_TTL_MS)value=cached;
     if(!value){
       try{
         const response=await request('/my/mobile-bootstrap',{noStore:true,timeoutMs:20000});
@@ -387,6 +387,7 @@ export async function loadMobileBootstrap(userId,{force=false}={}){
     const sections={'/my/app-config':data.app_config,'/my/app-items':data.app_items,'/school-service/access':data.school_access,'/my/lines':data.lines,'/my/shift-schedule?scope=current-month':data.shift_schedule,'/me/full-profile':data.profile};
     // Never seed the active attendance session from a cached bootstrap; an
     // explicit fresh check-in/work-timer read remains authoritative.
+    if(value!==cached&&attendanceEpoch===attendanceMutationEpoch.current&&data.checkin_config)sections['/my/checkin-config']=data.checkin_config;
     const entries=Object.entries(sections).filter(([,v])=>v!==undefined&&v!==null);
     for(const [path,v] of entries)memCache['cache:'+path]=v;
     const writes=entries.map(([path,v])=>['cache:'+path,JSON.stringify({t:value.savedAt,data:v})]);
