@@ -56,7 +56,6 @@ $expired=hash('sha256','expired-fixture');
 $s=$db->prepare("INSERT INTO api_telemetry_receipts_v1(request_hash,fingerprint,status_code,expires_at_epoch) VALUES(UNHEX(?),UNHEX(?),102,?)");
 $s->execute([$expired,$expired,$now-1]);
 // Directly exercise the real garbage collector using the same Db adapter.
-$command=[PHP_BINARY,'-r','require '.var_export(__DIR__.'/compact_telemetry_receipt_probe.php',true).';'];
 // The probe supports a dedicated pruning action below.
 $result=compactProbe('/__test_prune',[], 'prune');
 check(($result['pruned']??0)>=1,'indexed expiry removes expired rows');
