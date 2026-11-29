@@ -51,11 +51,15 @@ if ($path === '/health' || $path === '/api/health') {
     if (method_exists('Db', 'capacityResponse')) Db::capacityResponse($e);
     error_log('health db unavailable type='.get_class($e).' driver_code='.(int)($e instanceof PDOException ? ($e->errorInfo[1] ?? 0) : 0));
   } finally { Db::releaseIdle(); }
-  $siteV = '2.0.20'; $appV = '2.0.20';
+  $siteV = '2.0.21'; $appV = '2.0.21';
   $releaseNotes = [
-    'version' => '2.0.20',
-    'title' => 'تغییرات نسخه ۲.۰.۲۰',
+    'version' => '2.0.21',
+    'title' => 'تغییرات نسخه ۲.۰.۲۱',
     'items' => [
+      'ممیزی یکپارچگی نشست و جلوگیری از انتقال پاسخ‌های دیررس حساب قبلی به حساب جدید',
+      'حفظ خروج و ورود در صف آفلاین هنگام دریافت پاسخ ناموفق و جلوگیری از سبقت گرفتن جلسات بعدی',
+      'تازه‌سازی اعتبار هویت آفلاین پس از تأیید نشست و کنترل پاسخ دیررس سرویس بی‌سیم',
+      'اصلاح رفتار نگهبان GPS بعد از بازگشایی برنامه و جلوگیری از اعمال اعلان حساب قبلی',
       'بی‌سیم با فعال‌سازی دستی و فاصله دریافت سه ثانیه؛ توقف خودکار پس از رد مجوز شیفت',
       'ادغام پیام، اعلان و شمارنده‌ها در API دو دقیقه‌ای و کاهش استعلام فرمان تصویر به سی دقیقه',
       'ارسال موقعیت از یک مسیر هر ده دقیقه و پایش مشترک GPS و اینترنت هر سی دقیقه',
@@ -111,7 +115,7 @@ if ($path === '/health' || $path === '/api/health') {
     'db' => $db_ok,
     'site_version' => $siteV,
     'app_version' => $appV,
-    'api_build' => '2026-10-12-v238-gps-work-accounting',
+    'api_build' => '2026-11-29-v2.0.21-release-integrity',
     'release_notes' => $releaseNotes,
   ], $db_ok ? 200 : 503);
 }
