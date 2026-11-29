@@ -12,7 +12,7 @@ class Db {
     $path = strtolower((string)(parse_url($uri, PHP_URL_PATH) ?: ''));
     if (preg_match('~^/(?:api/)?radio(?:[-/.]|$)~',$path)) return 'radio';
     if (preg_match('~^/api/(?:auth|session)(?:/|$)~',$path)) return 'auth_session';
-    if (in_array($path,['/health','/api/health','/api/live','/api/settings/public'],true)) return 'health_settings';
+    if (in_array($path,['/health','/api/health','/api/live','/public-stats.php','/api/settings/public'],true)) return 'health_settings';
     if (preg_match('~^/api/(?:my/)?(?:attendance|presence|checkin|checkout|check-in|check-out)~',$path)) return 'attendance_presence';
     if (preg_match('~^/api/(?:my/)?(?:notifications|messages|unread-counts|inbox)~',$path)) return 'messages_notifications';
     if (str_starts_with($path,'/api/admin/')) return 'admin_api';
@@ -26,7 +26,7 @@ class Db {
       $allowed=['poll','poll-all','channels','policy','presence','bootstrap','state','monitor','archive','audio','monitor-audio','responsible-recent','latest-three','channel-list','access','take','release','send','settings','shift-limit-get','shift-limit-set'];
       return is_string($op)&&in_array($op,$allowed,true)?'radio_'.$op:'radio_other';
     }
-    $map=['/api/live'=>'liveness','/api/health'=>'readiness','/health'=>'readiness',
+    $map=['/api/live'=>'liveness','/public-stats.php'=>'public_stats','/api/health'=>'readiness','/health'=>'readiness',
       '/api/session/app-login-config'=>'app_login_config','/api/session/web-login-config'=>'web_login_config',
       '/api/admin/settings'=>'admin_settings','/api/auth/me'=>'auth_me','/api/admin/attendance-report'=>'attendance_report',
       '/api/admin/users/full-report-export'=>'users_full_report','/api/my/mobile-bootstrap'=>'mobile_bootstrap',
