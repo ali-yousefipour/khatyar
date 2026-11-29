@@ -1003,6 +1003,25 @@ jobs:
               if($attendanceSql===false)throw new RuntimeException('Attendance replay migration unreadable');
               $pdo->exec($attendanceSql);
               $pdo->query("SELECT user_id,action_name,client_uuid,attendance_id,response_json,created_at FROM attendance_action_receipts LIMIT 0");
+              $stage = 'checklist_receipts';
+              $checklistMigration=dirname(__DIR__,2).'/migrations/20261130_checklist_action_receipts.sql';
+              if(!is_file($checklistMigration))throw new RuntimeException('Checklist receipt migration missing');
+              $pdo->exec(file_get_contents($checklistMigration));
+              $pdo->query("SELECT user_id,client_uuid,submission_id FROM checklist_action_receipts LIMIT 0");
+              $pdo->query("SELECT id,user_id,photo_path FROM checklist_submissions LIMIT 0");
+              $stage = 'report_inbox_indexes';
+              // Add only missing index prefixes, outside the authenticated API hot path.
+              $indexRows=$pdo->query("SELECT INDEX_NAME,SEQ_IN_INDEX,COLUMN_NAME,SUB_PART FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='report_routes' ORDER BY INDEX_NAME,SEQ_IN_INDEX")->fetchAll(PDO::FETCH_ASSOC);
+              $prefixes=[];
+              foreach($indexRows as $ir){if($ir['SUB_PART']!==null)continue;$prefixes[$ir['INDEX_NAME']][(int)$ir['SEQ_IN_INDEX']]=$ir['COLUMN_NAME'];}
+              foreach(['idx_rr_recipient_report'=>['to_user_id','report_id'],'idx_rr_report_id'=>['report_id','id']] as $name=>$cols){
+                $present=false;
+                foreach($prefixes as $prefix){
+                  if(($prefix[1]??null)===$cols[0]&&(($prefix[2]??null)===$cols[1]||($cols[1]==='id'&&count($prefix)===1))){$present=true;break;}
+                }
+                if(!$present)$pdo->exec("ALTER TABLE report_routes ADD INDEX ".$name." (".implode(',',$cols)."), ALGORITHM=INPLACE, LOCK=NONE");
+              }
+
 
               if(!is_file(dirname(__DIR__,2).'/lib/school_complaint_accounts.php'))throw new RuntimeException('Scoped operator authorization module missing');
               $stage = 'employment_columns';
