@@ -42,7 +42,7 @@ jobs:
               foreach (['Unknown column'=>'unknown_column', "doesn't exist"=>'missing_table', 'Access denied'=>'access_denied', 'Duplicate column'=>'duplicate_column', 'Syntax error'=>'syntax', 'Too many connections'=>'connections', 'Lock wait timeout'=>'lock_timeout', 'server has gone away'=>'connection_lost', 'SQLSTATE'=>'sql_error'] as $needle=>$label) {
                   if (stripos($message, $needle)!==false) { $category=$label; break; }
               }
-              return ['category'=>$category, 'exception'=>get_class($e), 'file'=>basename($e->getFile()), 'line'=>$e->getLine()];
+              return ['category'=>$category, 'exception'=>get_class($e), 'mysql_driver_code'=>$e instanceof PDOException ? (int)($e->errorInfo[1] ?? 0) : null, 'file'=>basename($e->getFile()), 'line'=>$e->getLine()];
           }
           try {
               require_once dirname(__DIR__, 2) . '/lib/Db.php';
