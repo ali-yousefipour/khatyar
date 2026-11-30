@@ -67,7 +67,7 @@ function capacityError(now=Date.now()){
   const remaining=capacityPauseUntil-now;
   return remaining>0?Object.assign(new Error('سرور موقتاً در دسترس نیست؛ درخواست با فاصله مجدداً ارسال می‌شود.'),{status:capacityPauseStatus,retryAfterMs:remaining,capacityPaused:true}):null;
 }
-async function fetchTimeout(url,opts={},ms=25000){
+async function fetchTimeout(url,opts={},ms=25000,transport=null){
   const ctrl=new AbortController(),epoch=userCacheEpoch;
   const gate=fetchTimeout._gate||(fetchTimeout._gate={active:0,normal:0,queue:[]});
   const urgent=/\/(?:session\/[^/?]+|auth\/[^/?]+|my\/(?:checkin|checkout|presence-check|app-items))(?:[/?]|$)/.test(String(url));
@@ -112,7 +112,7 @@ async function fetchTimeout(url,opts={},ms=25000){
       if(ctrl.signal.aborted||epoch!==userCacheEpoch){release();throw new Error('نشست تغییر کرده است');}
       const paused=capacityError();
       if(paused)throw paused;
-      const response=await fetch(url,{...opts,signal:ctrl.signal});
+      const response=await (transport?transport(ctrl.signal):fetch(url,{...opts,signal:ctrl.signal}));
       // Observe capacity even if the error body is malformed or stalls.
       observeCapacity(response);
       const body=await response.text();
@@ -122,6 +122,7 @@ async function fetchTimeout(url,opts={},ms=25000){
   }catch(e){
     if(e?.capacityPaused)throw e;
     if(ctrl.signal.aborted||e?.name==='AbortError')throw new Error('ارتباط با سرور برقرار نشد (زمان انتظار به پایان رسید).');
+    if(transport)throw Object.assign(new Error('ارسال باینری تصویر به سرور ناموفق بود؛ فایل در صف محفوظ است.'),{transportStage:'native_multipart'});
     throw new Error('اتصال به سرور ممکن نشد.');
   }finally{clearTimeout(id);if(release)release();}
 }
@@ -479,7 +480,40 @@ async function sendImagePayloadMultipart(path,method,body,headers,timeoutMs,ensu
     for(const file of attachments)form.append(file.field,{uri:file.uri,name:file.field+'.jpg',type:'image/jpeg'});
     const h={...headers};delete h['content-type'];
     ensureSameAccount();
-    return await fetchTimeout(apiBase()+path,{method,headers:h,body:form},await imageTransferTimeout(attachments.map(x=>x.uri),timeoutMs));
+    const timeout=await imageTransferTimeout(attachments.map(x=>x.uri),timeoutMs);
+    ensureSameAccount();
+    // Use the native file-system multipart uploader for a single checklist
+    // JPEG instead of RN FormData's file-URI bridge. The wire envelope, UUID,
+    // pinned JPEG and PHP upload field stay identical. Never issue a second
+    // POST on an ambiguous failure; the durable receipt handles reconciliation.
+    if(path==='/checklist/durable'&&method==='POST'&&attachments.length===1&&
+       typeof FileSystem.createUploadTask==='function'&&FileSystem.FileSystemUploadType?.MULTIPART!=null){
+      const file=attachments[0],url=apiBase()+path;
+      const nativeTransport=async signal=>{
+        ensureSameAccount();
+        if(signal.aborted)throw new Error('upload cancelled');
+        const task=FileSystem.createUploadTask(url,file.uri,{
+          httpMethod:'POST',uploadType:FileSystem.FileSystemUploadType.MULTIPART,
+          fieldName:file.field,mimeType:'image/jpeg',parameters:{payload_json:JSON.stringify(envelope)},
+          headers:h
+        });
+        const abort=()=>{Promise.resolve(task.cancelAsync()).catch(()=>{});};
+        signal.addEventListener('abort',abort,{once:true});
+        try{
+          if(signal.aborted){abort();throw new Error('upload cancelled');}
+          const response=await task.uploadAsync();
+          if(signal.aborted||!response)throw new Error('upload cancelled');
+          const status=Number(response.status);
+          if(!Number.isInteger(status)||status<100||status>599)throw new Error('invalid HTTP status');
+          const entries=Object.entries(response.headers||{});
+          return {status,ok:status>=200&&status<300,
+            headers:{get:key=>{const found=entries.find(([k])=>k.toLowerCase()===String(key).toLowerCase());return found?String(found[1]):null;}},
+            text:async()=>String(response.body??'')};
+        }finally{signal.removeEventListener('abort',abort);}
+      };
+      return await fetchTimeout(url,{method,headers:h},timeout,nativeTransport);
+    }
+    return await fetchTimeout(apiBase()+path,{method,headers:h,body:form},timeout);
   }finally{
     for(const uri of temp)await FileSystem.deleteAsync(uri,{idempotent:true}).catch(()=>{});
   }
