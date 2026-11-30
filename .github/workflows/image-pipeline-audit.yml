@@ -59,6 +59,7 @@ jobs:
           node mobile/scripts/test-private-vehicle-image.cjs
           node mobile/scripts/test-school-image-receipt.cjs
           node mobile/scripts/test-complaint-signature-image.cjs
+          node mobile/scripts/test-personnel-request-image-attachments.cjs
           node mobile/scripts/test-image-transport.cjs
           node mobile/scripts/test-image-paths-contract.cjs
           node mobile/scripts/test-image-config-cache.cjs
