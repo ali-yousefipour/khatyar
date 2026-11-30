@@ -26,8 +26,23 @@ const ctx=vm.createContext({AbortController,Promise,Date,Math,JSON,Object,Error,
       text:async()=>state.mode==='body'?new Promise(()=>{}):state.mode==='empty'?'':state.mode==='null'?'null':state.mode==='object'?'{}':state.mode==='logical'?'{"ok":false,"error":"failed"}':JSON.stringify({ok:true,id:42})};
   }
 });
-vm.runInContext(src.slice(start,end)+src.slice(src.indexOf('function imageTimeoutForBytes('),src.indexOf('function isQueuedImageAsset('))+src.slice(upStart,upEnd).replace('export async function','async function')+'\nthis.api={fetchTimeout,uploadFile,retryAfterMilliseconds,decodeApiResponse,resetCapacity:()=>{capacityPauseUntil=0}};',ctx);
+vm.runInContext(src.slice(start,end)+src.slice(src.indexOf('function imageTimeoutForBytes('),src.indexOf('function isQueuedImageAsset('))+src.slice(upStart,upEnd).replace('export async function','async function')+'\nthis.api={fetchTimeout,uploadFile,retryAfterMilliseconds,decodeApiResponse,observeConnection,getConnection:()=>connectionObservation,resetCapacity:()=>{capacityPauseUntil=0}};',ctx);
 (async()=>{
+  // A late failure from an older in-flight request cannot overwrite newer
+  // successful server evidence, and old account completions are ignored.
+  ctx.api.observeConnection(200,100,1,200);
+  ctx.api.observeConnection(0,150,1,250);
+  assert.equal(ctx.api.getConnection().ok,true);
+  ctx.api.observeConnection(503,300,1,400);
+  assert.equal(ctx.api.getConnection().failure_count,1);
+  assert.equal(ctx.api.getConnection().last_reachable_at,200);
+  ctx.api.observeConnection(503,500,1,6000);
+  assert.equal(ctx.api.getConnection().failure_count,2);
+  assert.equal(ctx.api.getConnection().failure_since,400);
+  ctx.api.observeConnection(200,7000,0,8000);
+  assert.equal(ctx.api.getConnection().ok,false,'old account must not alter banner');
+  ctx.api.observeConnection(200,7000,1,8000);
+  assert.equal(ctx.api.getConnection().failure_count,0);
   const response=await ctx.api.fetchTimeout('https://example.invalid',{},1000);
   assert.equal((await response.json()).id,42);
   for(const mode of ['headers','body']){
@@ -46,10 +61,12 @@ vm.runInContext(src.slice(start,end)+src.slice(src.indexOf('function imageTimeou
     ok:false,status:503,headers:{get:()=>null},text:async()=>'{"ok":false}'
   }));
   assert.equal(nativeResponse.status,503);
+  const beforeCapacityObservation=ctx.api.getConnection();
   await assert.rejects(ctx.api.fetchTimeout('https://example.invalid/api/checklist/durable',{},1000,async()=>{
     nativeAttempts++;throw Error('must not send during capacity pause');
   }),e=>e.capacityPaused===true);
   assert.equal(nativeAttempts,1);
+  assert.equal(ctx.api.getConnection(),beforeCapacityObservation,'synthetic capacity pause is not new network evidence');
   ctx.api.resetCapacity();
   for(const [mode,status] of [['forbidden',403],['busy',503],['empty',502],['null',502],['object',502],['logical',422],['html',502],['rate',429]]){
     ctx.api.resetCapacity();state.mode=mode;const before=state.sent;
