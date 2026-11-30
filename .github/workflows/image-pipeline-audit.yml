@@ -6,6 +6,7 @@ on:
       - 'mobile/**'
       - 'php/**'
       - '.github/workflows/image-pipeline-audit.yml'
+      - '.github/workflows/deploy-php.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -31,7 +32,6 @@ jobs:
           php -l php/app/api/personnel-vehicle-asset-upload.php
           php -l php/app/api/personnel-vehicle-asset-photo.php
           php -l php/app/api/personnel-vehicle-assets.php
-          php -l php/app/api/personnel-vehicle-asset-upload.php
       - name: Validate atomic storage and multipart JPEG transport
         working-directory: php
         run: |
@@ -54,8 +54,9 @@ jobs:
       - name: Verify image compression, transport, outbox and camera
         run: |
           set -euo pipefail
-          node mobile/scripts/test-photo-upload.cjs
+          node php/tests/deploy_line_image_compressor_contract.cjs
           node mobile/scripts/test-image-release-version.cjs
+          node mobile/scripts/test-photo-upload.cjs
           node mobile/scripts/test-private-vehicle-image.cjs
           node mobile/scripts/test-school-image-receipt.cjs
           node mobile/scripts/test-complaint-signature-image.cjs
