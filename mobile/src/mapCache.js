@@ -91,7 +91,6 @@ let tileTail=Promise.resolve(),activeTiles=0;
 const tileFlights=new Map(),tileWaiters=[];
 function tileSerial(fn){const next=tileTail.catch(()=>{}).then(fn);tileTail=next;return next;}
 function validTile(z,x,y){return Number.isInteger(z)&&z>=0&&z<=19&&Number.isInteger(x)&&Number.isInteger(y)&&x>=0&&y>=0&&x<2**z&&y<2**z;}
-function tileFile(z,x,y,provider='osm'){return TILE_DIR+provider+'/'+z+'_'+x+'_'+y+'.png';}
 function tileHeader(headers,name){return Object.entries(headers||{}).find(([key])=>key.toLowerCase()===name)?.[1]||'';}
 function tileFreshUntil(headers,now){
   const cc=String(tileHeader(headers,'cache-control'));
