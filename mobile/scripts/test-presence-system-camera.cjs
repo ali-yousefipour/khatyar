@@ -7,8 +7,8 @@ const wizard = fs.readFileSync(path.join(root, 'PresenceCheckWizard.js'), 'utf8'
 const selfie = fs.readFileSync(path.join(root, 'PersonalPhotoCapture.js'), 'utf8');
 const station = fs.readFileSync(path.join(root, 'VehiclesPhotoCapture.js'), 'utf8');
 
-assert.match(wizard, /<PersonalPhotoCapture systemCameraFirst=\{false\}/, 'wizard mounts the inline selfie CameraView directly');
-assert.match(wizard, /<VehiclesPhotoCapture systemCameraFirst=\{false\}/, 'wizard mounts the inline rear CameraView directly');
+assert.match(wizard, /<PersonalPhotoCapture systemCameraFirst=\{true\} autoConfirm=\{true\}/, 'wizard launches the phone selfie camera exclusively');
+assert.match(wizard, /<VehiclesPhotoCapture systemCameraFirst=\{true\} autoConfirm=\{true\}/, 'wizard launches the phone rear camera exclusively');
 for (const [name, component, permission] of [
   ['selfie', selfie, 'permission'],
   ['station', station, 'perm'],
@@ -29,4 +29,4 @@ assert.match(station, /processingOverlay/, 'rear photo is hidden behind a proces
 assert.doesNotMatch(station, /compressToDataUri\(shot,/, 'Station metadata may not be dropped on capture failure');
 assert.match(station, /موقعیت:.*خیابان:/, 'compact stamp retains GPS coordinates alongside the road name');
 assert.match(station, /سامانه خطیار|خطیار [|•] صحت‌سنجی حضور/, 'compact brand remains visible on station watermark');
-console.log('PASS: presence wizard directly mounts native CameraView, keeps external fallback and preserves watermark');
+console.log('PASS: presence wizard uses native phone camera and preserves automatic confirmation and watermark');
