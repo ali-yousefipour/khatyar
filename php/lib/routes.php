@@ -8149,6 +8149,18 @@ function _driver_photo_audit($driverId,$userId,$action){
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
   Db::run('INSERT INTO driver_profile_photo_audit(driver_id,user_id,action) VALUES(?,?,?)',[(int)$driverId,(int)$userId,$action]);
 }
+function _driver_photo_receipt_schema(){
+  if (_khatyar_hotpath_schema_ready(['driver_photo_operation_receipts'])) return;
+  Db::run("CREATE TABLE IF NOT EXISTS driver_photo_operation_receipts (
+    user_id INT NOT NULL, driver_id INT NOT NULL, client_uuid VARCHAR(110) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    request_sha CHAR(64) CHARACTER SET ascii NOT NULL, photo_sha CHAR(64) CHARACTER SET ascii NOT NULL,
+    photo_path VARCHAR(255) NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY(user_id,driver_id,client_uuid), KEY idx_portrait_receipt_created(created_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+}
+function _driver_photo_receipt_result($row,$uuid){
+  return ['ok'=>true,'photo'=>'/api/media?path='.urlencode($row['photo_path']).'&v='.$row['photo_sha'],'locked'=>false,'client_uuid'=>$uuid,'duplicate'=>true];
+}
 function _driver_photo_save($driverId,$u,$b,$admin=false){
   $driverId=(int)$driverId;
   if (!$admin) _driver_photo_access($driverId,$u);
@@ -8175,6 +8187,10 @@ function _driver_photo_save($driverId,$u,$b,$admin=false){
   $size=@getimagesizefromstring($raw);
   if (!$size || $size[2]!==IMAGETYPE_JPEG || $size[0]>640 || $size[1]>800 || $size[0]<160 || $size[1]<200)
     Http::error('ابعاد تصویر مجاز نیست؛ عکس را در گوشی فشرده کنید.',422);
+  $uuid=trim((string)($b['client_uuid']??''));
+  if($uuid!==''&&!preg_match('/^[a-zA-Z0-9_-]{12,110}$/D',$uuid))Http::error('شناسه عملیات تصویر نامعتبر است.',422);
+  $requestSha=hash('sha256',$raw);
+  if($uuid!=='')_driver_photo_receipt_schema();
   // Serialize all portrait writes by national ID and recognize identical binary retries.
   $lock='khatyar:portrait:'.hash('sha256',$nationalId);
   $lock=substr($lock,0,64);
@@ -8186,10 +8202,19 @@ function _driver_photo_save($driverId,$u,$b,$admin=false){
   if($duplicate)Http::error('این کد ملی قبلاً برای تصویر راننده دیگری استفاده شده است.',409);
   $path='uploads/driver-profiles/'.$nationalId.'.jpg';
   $destination=Media::fullPath($path);
+  if($uuid!==''){
+    $receipt=Db::one('SELECT request_sha,photo_sha,photo_path FROM driver_photo_operation_receipts WHERE user_id=? AND driver_id=? AND client_uuid=?',[(int)$u['id'],$driverId,$uuid]);
+    if($receipt){
+      if(!hash_equals($receipt['request_sha'],$requestSha))Http::error('شناسه عملیات قبلاً با تصویر دیگری ثبت شده است.',422);
+      return _driver_photo_receipt_result($receipt,$uuid);
+    }
+  }
   $normalized=Media::stripJpegMetadata($raw);
   if($uploaded instanceof KhatyarUploadedJpeg && $normalized!==null && $existing && $existing['photo_path']===$path && is_file($destination)
      && hash_equals(hash('sha256',$normalized),(string)hash_file('sha256',$destination))){
-    return ['ok'=>true,'photo'=>'/api/media?path='.urlencode($path).'&v='.hash('sha256',$normalized),'locked'=>false,'duplicate'=>true];
+    $photoSha=hash('sha256',$normalized);
+    if($uuid!=='')Db::run('INSERT INTO driver_photo_operation_receipts(user_id,driver_id,client_uuid,request_sha,photo_sha,photo_path) VALUES(?,?,?,?,?,?)',[(int)$u['id'],$driverId,$uuid,$requestSha,$photoSha,$path]);
+    return ['ok'=>true,'photo'=>'/api/media?path='.urlencode($path).'&v='.$photoSha,'locked'=>false,'duplicate'=>true,'client_uuid'=>$uuid];
   }
   // New multipart clients retain validated binary JPEG; only legacy clients decode Base64.
   $temporary=$uploaded instanceof KhatyarUploadedJpeg
@@ -8211,10 +8236,16 @@ function _driver_photo_save($driverId,$u,$b,$admin=false){
     Media::delete($temporary);
     Http::error('ذخیره فایل JPG ممکن نشد.',500);
   }
+  $photoSha=(string)hash_file('sha256',$destination);
+  $db=Db::pdo();
   try {
+    $db->beginTransaction();
     if ($existing) Db::run('UPDATE driver_profile_photos SET photo_path=?,updated_by=?,updated_at=NOW() WHERE driver_id=?',[$path,$u['id'],$driverId]);
     else Db::run('INSERT INTO driver_profile_photos(driver_id,photo_path,captured_by,confirmed_at) VALUES(?,?,?,NOW())',[$driverId,$path,$u['id']]);
+    if($uuid!=='')Db::run('INSERT INTO driver_photo_operation_receipts(user_id,driver_id,client_uuid,request_sha,photo_sha,photo_path) VALUES(?,?,?,?,?,?)',[(int)$u['id'],$driverId,$uuid,$requestSha,$photoSha,$path]);
+    $db->commit();
   } catch(Throwable $e) {
+    if($db->inTransaction())$db->rollBack();
     Media::delete($path);
     if ($backup) @rename($backup,$destination);
     throw $e;
@@ -8224,8 +8255,8 @@ function _driver_photo_save($driverId,$u,$b,$admin=false){
   $oldPath=(string)($existing['photo_path']??'');
   if (str_starts_with($oldPath,'uploads/driver-profiles/') && $oldPath!==$path)
     Media::delete($oldPath);
-  _driver_photo_audit($driverId,$u['id'],$existing?'replace':'create');
-  return ['ok'=>true,'photo'=>'/api/media?path='.urlencode($path).'&v='.(string)hash_file('sha256',$destination),'locked'=>false];
+  try{_driver_photo_audit($driverId,$u['id'],$existing?'replace':'create');}catch(Throwable $e){error_log('driver portrait audit write failed');}
+  return ['ok'=>true,'photo'=>'/api/media?path='.urlencode($path).'&v='.$photoSha,'locked'=>false,'client_uuid'=>$uuid];
   } finally { Db::one('SELECT RELEASE_LOCK(?) AS released',[$lock]); }
 }
 route('GET','/api/driver-photos/config',function($p,$b,$u){return ['required'=>_driver_photo_required()];});
@@ -8235,6 +8266,14 @@ route('GET','/api/driver-photos/{id}',function($p,$b,$u){
   return ['required'=>_driver_photo_required(),'photo'=>$photo?'/api/media?path='.urlencode($photo['photo_path']).'&v='.(string)@hash_file('sha256',Media::fullPath($photo['photo_path'])):null,'locked'=>false];
 });
 route('POST','/api/driver-photos/{id}',function($p,$b,$u){return _driver_photo_save($p['id'],$u,$b);});
+route('GET','/api/driver-photos/{id}/receipt',function($p,$b,$u){
+  $id=(int)$p['id'];_driver_photo_access($id,$u);
+  $uuid=(string)($_GET['uuid']??'');
+  if(!preg_match('/^[a-zA-Z0-9_-]{12,110}$/D',$uuid))Http::error('شناسه عملیات تصویر نامعتبر است.',422);
+  _driver_photo_receipt_schema();
+  $row=Db::one('SELECT request_sha,photo_sha,photo_path FROM driver_photo_operation_receipts WHERE user_id=? AND driver_id=? AND client_uuid=?',[(int)$u['id'],$id,$uuid]);
+  return ['ok'=>true,'found'=>(bool)$row,'receipt'=>$row?_driver_photo_receipt_result($row,$uuid):null];
+});
 route('DELETE','/api/driver-photos/{id}',function($p,$b,$u){
   $id=(int)$p['id']; _driver_photo_access($id,$u);
   $existing=_driver_photo_record($id);
