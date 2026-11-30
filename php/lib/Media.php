@@ -130,7 +130,7 @@ class Media {
   static function fullPath($rel) {
     if (!is_string($rel) || $rel === '') return null;
     $rel = ltrim($rel, '/');
-    if (!str_starts_with($rel, 'uploads/') || str_contains($rel, "\x00") || str_contains($rel, '\\\\')) return null;
+    if (!str_starts_with($rel, 'uploads/') || str_contains($rel, "\x00") || str_contains($rel, chr(92))) return null;
     $root = realpath(self::baseDir());
     if (!$root || !is_dir($root)) return null;
     $parts = explode('/', substr($rel, strlen('uploads/')));
