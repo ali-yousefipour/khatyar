@@ -29,14 +29,16 @@ const scoped=new Function('pendingOfflineItems',
   let reply={ok:true};
   const replay=new Function('restoreEmbeddedQueueAssets','request','AsyncStorage',
     'invalidateCachedValue','attendanceMutationEpoch','publishAttendanceChange',
-    'markManualRequestSynced','FileSystem','uploadFile','userCacheEpoch',
+    'markManualRequestSynced','FileSystem','uploadFile','userCacheEpoch','prepareQueueSession',
     api.slice(a,b)+';return sendPersistedQueueItem;')(
       async body=>body,
       async(path,options)=>{received.push({path,options});return reply;},
       {getItem:async key=>cache.get(key)||null,setItem:async(key,v)=>cache.set(key,v)},
-      async()=>{}, {current:0}, ()=>{},async()=>{}, {},async()=>{},0);
+      async()=>{}, {current:0}, ()=>{},async()=>{}, {},async()=>{},0,async owner=>owner===7);
   const item={path:'/my/presence-check',owner_user_id:7,
     client_uuid:'presence_7_local_7',body:{request_id:'local_7_1000000000_1000000500'}};
+  await assert.rejects(replay({...item,owner_user_id:8}),/نشست حساب/,'never replay using a different account');
+  assert.equal(received.length,0);
   await assert.rejects(replay(item),/رسید معتبر صحت‌سنجی/,
     'HTTP 200 without image database ID must keep the item queued');
   reply={ok:true,id:19};
