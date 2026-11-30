@@ -29,10 +29,14 @@ export function runOfflineQueueSync({allowBackground=false}={}){
     // A definite lack of network connectivity is the only negative gate.
     const network=await NetInfo.fetch().catch(()=>null);
     if(network?.isConnected===false)return 0;
-    const {prepareQueueSession,flushQueuedRequests}=await import('./api');
+    const {prepareQueueSession,flushQueuedRequests,cachedValue,setImageTransportConfig}=await import('./api');
     if(!await prepareQueueSession(owner.id))return 0;
     lastAttemptAt=Date.now();
-    const count=await flushQueuedRequests();
+    // Use the previously cached server policy in a cold headless runtime,
+    // without adding a config request to the server.
+    const policy=await cachedValue('/my/app-config');
+    if(policy)setImageTransportConfig(policy);
+    const count=await flushQueuedRequests({maxStartWindowMs:AppState.currentState==='active'?0:120000});
     failures=0;retryAfter=0;
     return count;
   })().catch(()=>{
