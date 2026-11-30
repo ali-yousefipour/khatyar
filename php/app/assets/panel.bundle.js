@@ -722,7 +722,7 @@ const db = {
     importExcel: async (kind, file) => {
         const fd = new FormData();
         fd.append('file', file);
-        return withExcelImportRequest(660000, async () => {
+        return withExcelImportRequest(3600000, async () => {
             const r = await _fetchWithAuth(API_BASE + '/admin/import/' + kind, { method: 'POST', body: fd });
             const v = await _readJsonResponse(r);
             if (!r.ok || (v === null || v === void 0 ? void 0 : v.ok) !== true)
@@ -10425,7 +10425,7 @@ function ExcelImport() {
             setProgress(Math.round(pos / total * 100));
             let r;
             try {
-                r = await withExcelImportRequest(180000, () => SEND("POST", "/admin/import-chunk/" + kind, { rows: [header, ...slice], offset: 0 }));
+                r = await withExcelImportRequest(3600000, () => SEND("POST", "/admin/import-chunk/" + kind, { rows: [header, ...slice], offset: 0 }));
                 if ((r === null || r === void 0 ? void 0 : r.ok) !== true)
                     throw new Error("رسید ثبت قطعه معتبر نیست");
             }
