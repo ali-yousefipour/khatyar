@@ -9,6 +9,7 @@ import {readVerifiedUser} from './offlineSession';
 import {markManualRequestSynced} from './manualAttendance';
 import {prepareJpegUpload} from './photoUpload';
 import { setLastApi } from './crashReporter';
+import {clearPrivateImageCache} from './mediaCache';
 let latestApiObservation=null,transportPolicy=null;
 export function setImageTransportConfig(value){transportPolicy=value&&typeof value==='object'?value:null;}
 export function getLatestApiObservation(){return latestApiObservation;}
@@ -20,10 +21,11 @@ let userCacheEpoch=0;
 const isAttendanceRead=path=>path==='/my/checkin-config'||path==='/my/work-timer';
 export async function clearUserScopedApiCache(){
   userCacheEpoch++;latestApiObservation=null;transportPolicy=null;connectionObservation=null;notifyConnectionObservation();
+  const clearingImages=clearPrivateImageCache();
   for(const key of Object.keys(memCache))delete memCache[key];
   // Complete writes issued by the previous session before removing its keys.
   // Otherwise a late AsyncStorage.setItem may restore private cached data.
-  await Promise.allSettled([...pendingCacheWrites]);
+  await Promise.allSettled([...pendingCacheWrites,clearingImages]);
   try{const keys=(await AsyncStorage.getAllKeys()).filter(key=>key.startsWith('cache:'));if(keys.length)await AsyncStorage.multiRemove(keys);}catch(_){}
 }
 
