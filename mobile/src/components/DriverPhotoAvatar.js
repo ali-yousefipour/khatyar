@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { View, Image, StyleSheet } from 'react-native';
+import { View, StyleSheet } from 'react-native';
+import Image from './CachedImage';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { imageSource, request } from '../api';
 import { C } from '../theme';
