@@ -1,4 +1,17 @@
 # اجازهٔ عبور هدر Authorization به PHP
+# The production probe reports PHP_SAPI=litespeed. LiteSpeed / LSAPI does not
+# consume this vhost's .user.ini directives, despite the file being deployed.
+# Limit the overrides to the supported handler so Apache/PHP-FPM are unaffected.
+# Keep a larger server budget than the binary-image client request deadline.
+<IfModule LiteSpeed>
+  php_value max_execution_time 180
+  php_value max_input_time 180
+</IfModule>
+<IfModule mod_lsapi.c>
+  php_value max_execution_time 180
+  php_value max_input_time 180
+</IfModule>
+
 RewriteEngine On
 # Canonical HTTPS is required for Secure/SameSite web session cookies.
 # Redirect before any route dispatch to avoid 403 origin mismatch on web-signout.

@@ -1,0 +1,18 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const root=path.resolve(__dirname,'..');
+const screen=fs.readFileSync(path.join(root,'src/screens/RequestsScreen.js'),'utf8');
+const api=fs.readFileSync(path.join(root,'src/api.js'),'utf8');
+assert.match(screen,/DocumentPicker\.getDocumentAsync\(/);
+assert.match(screen,/mime\.startsWith\('image\/'\)/);
+assert.match(screen,/compressToDataUri\(file\.uri\)/,'images use configured central JPEG converter');
+assert.match(screen,/!data\?\.startsWith\('data:image\/jpeg;base64,'\)/,'only JPEG accepted');
+assert.match(screen,/bytes>120\*1024/,'maximum image 120 KiB');
+assert.match(screen,/const name=String\(file\.name\|\|'request-photo'\)/,'JPEG name must reflect conversion');
+assert.match(screen,/8\*1024\*1024/,'PDF remains separate with size limit');
+assert.match(screen,/fileToB64\(file\.uri\)/,'PDF preserved as non-image');
+assert.match(api,/sendImagePayloadMultipart\(/,'image payload wire converted to native multipart');
+assert.match(screen,/Alert\.alert\('خطا در پیوست'/,'failure feedback with draft preservation');
+console.log('PASS personnel requests: site JPG compression ≤120 KiB, separate bounded PDF, binary transport and error handling');
