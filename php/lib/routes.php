@@ -6607,7 +6607,7 @@ route('POST', '/api/my/requests', function($p,$b,$u){
       $existingId=(int)$existingSubmission['request_id'];
       $mapped=_manual_provisional_record($existingId);
       $manualTx->commit();
-      return ['id'=>$existingId,'minutes'=>0,'provisional_attendance_id'=>(int)($mapped['attendance_id']??0),'duplicate'=>true];
+      return ['ok'=>true,'id'=>$existingId,'minutes'=>0,'provisional_attendance_id'=>(int)($mapped['attendance_id']??0),'duplicate'=>true];
     }
   }
   if($type==='manual')_req_reject_attendance_overlap((int)$u['id'],$b);
@@ -6624,12 +6624,23 @@ route('POST', '/api/my/requests', function($p,$b,$u){
     if($manualTx&&$manualTx->inTransaction())$manualTx->rollBack();
     throw $failure;
   }
-  if ($approver) Push::send([$approver],'درخواست جدید برای تأیید',['annual'=>'مرخصی استحقاقی','sick'=>'مرخصی استعلاجی','mission'=>'ماموریت','overtime'=>'اضافه‌کار','manual'=>'تردد دستی'][$type]??'درخواست',['type'=>'request','request_id'=>$id]);
+  if ($approver) {
+    try { Push::send([$approver],'درخواست جدید برای تأیید',['annual'=>'مرخصی استحقاقی','sick'=>'مرخصی استعلاجی','mission'=>'ماموریت','overtime'=>'اضافه‌کار','manual'=>'تردد دستی'][$type]??'درخواست',['type'=>'request','request_id'=>$id]); }
+    catch(Throwable $notificationError){if($type!=='manual')throw $notificationError;error_log('manual request notification failed type='.get_class($notificationError));}
+  }
   if($reservationNotification)LeaveSubstituteCoverage::sendReservation($reservationNotification);
   // The authenticated requester and substitute are notified once via sendReservation after commit.
-  return ['id'=>$id,'minutes'=>$minutes,'provisional_attendance_id'=>$provisionalAttendanceId];
+  return ['ok'=>true,'id'=>$id,'minutes'=>$minutes,'provisional_attendance_id'=>$provisionalAttendanceId];
 });
 
+// Read-only, owner-scoped reconciliation of a previously submitted manual request.
+route('GET','/api/my/manual-request-receipt',function($p,$b,$u){
+  $uuid=(string)($_GET['uuid']??'');
+  if(!preg_match('/^[a-zA-Z0-9_-]{12,110}$/D',$uuid))Http::error('شناسه ثبت تردد دستی معتبر نیست.',422);
+  _manual_provisional_schema();
+  $row=Db::one("SELECT k.request_id,p.attendance_id FROM manual_request_submission_keys k JOIN requests r ON r.id=k.request_id AND r.user_id=k.user_id AND r.type='manual' LEFT JOIN manual_attendance_provisional p ON p.request_id=r.id AND p.user_id=k.user_id WHERE k.user_id=? AND k.client_uuid=? LIMIT 1",[(int)$u['id'],$uuid]);
+  return ['ok'=>true,'found'=>!empty($row['request_id']),'receipt'=>empty($row['request_id'])?null:['ok'=>true,'id'=>(int)$row['request_id'],'minutes'=>0,'provisional_attendance_id'=>(int)($row['attendance_id']??0)]];
+});
 // درخواست‌های من
 route('GET', '/api/my/requests', function($p,$b,$u){
   try{_req_sync_specific_policy_requests(null,(int)$u['id']);}catch(Throwable $error){error_log('specific request routing refresh failed');}
