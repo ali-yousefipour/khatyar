@@ -12972,10 +12972,33 @@ route('GET', '/api/my/import-times', function($p,$b,$u){
   ];
 });
 
+// Only a validated, authorized import may hold the browser's idle lease.
+function runExcelImportWithIdleLease(array $u,int $seconds,callable $operation): array {
+  if(($u['device_type']??'')!=='web')return $operation();
+  $secret=$GLOBALS['CONFIG']['jwt_secret'];
+  $job=Jwt::webImportBegin($u,$secret,$seconds);
+  if($job===null)Http::error('نشست منقضی شده یا ورود اطلاعات دیگری در حال اجرا است.',409);
+  $finished=false;
+  // Http::error exits directly; hard timeouts must not leave an unlimited lease.
+  register_shutdown_function(static function() use(&$finished,$u,$secret,$job){
+    if(!$finished)Jwt::webImportFinish($u,$secret,$job,false);
+  });
+  try{
+    $res=$operation();
+    $finished=Jwt::webImportFinish($u,$secret,$job,($res['ok']??false)===true);
+    if($finished&&($res['ok']??false)===true)$res['web_import_activity']=true;
+    return $res;
+  }finally{
+    if(!$finished)Jwt::webImportFinish($u,$secret,$job,false);
+    $finished=true;
+  }
+}
 route('POST', '/api/admin/import/{kind}', function($p,$b,$u){
   @ini_set('memory_limit','512M'); @set_time_limit(600);
   if (empty($_FILES['file']) || ($_FILES['file']['error'] ?? 1) !== 0) Http::error('فایلی ارسال نشد یا حجم فایل از حد مجاز هاست بیشتر است', 400);
   if (!extension_loaded('zip') || !extension_loaded('xmlreader')) Http::error('افزونه‌های zip/xmlreader روی هاست فعال نیست', 500);
+  if(!in_array($p['kind'],['vehicles','drivers','lines','bills','oplic','taxilic'],true))Http::error('نوع ورود اطلاعات نامعتبر است',400);
+  return runExcelImportWithIdleLease($u,660,function() use($p){
   $dir = sys_get_temp_dir().'/taxi_imports'; @mkdir($dir, 0777, true);
   $dest = "$dir/".uniqid().'.xlsx';
   if (!move_uploaded_file($_FILES['file']['tmp_name'], $dest)) Http::error('ذخیرهٔ موقت فایل ناموفق بود', 500);
@@ -12985,6 +13008,7 @@ route('POST', '/api/admin/import/{kind}', function($p,$b,$u){
   // ثبت زمان آخرین ورود این نوع لیست
   try { Db::run("INSERT INTO app_settings(`key`,value) VALUES(?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)", ["last_import_{$p['kind']}", json_encode((new DateTimeImmutable('now', new DateTimeZone('Asia/Tehran')))->format('Y-m-d\TH:i:sP'))]); } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
   return array_merge(['ok'=>true], $res);
+  });
 }, false, ADMIN);
 // ورود قطعه‌قطعهٔ اکسل: ردیف‌ها به‌صورت JSON از مرورگر می‌آیند (برای فایل‌های حجیم)
 // بدنه: { rows: [[سلول‌ها...], ...], offset: شمارهٔ ردیف شروع این قطعه }
@@ -12996,12 +13020,15 @@ route('POST', '/api/admin/import-chunk/{kind}', function($p,$b,$u){
   // One header row is included by the client in each request.
   $maxRows = ($p['kind'] === 'bills') ? 76 : 301;
   if (count($rows) > $maxRows) Http::error('تعداد ردیف‌های قطعه بیش از حد مجاز است؛ بسته را کوچک‌تر ارسال کنید', 413);
+  if(!in_array($p['kind'],['vehicles','drivers','lines','bills','oplic','taxilic'],true)||count($rows)<2)Http::error('نوع یا ردیف‌های ورود اطلاعات نامعتبر است',400);
   $offset = (int)($b['offset'] ?? 0);
+  return runExcelImportWithIdleLease($u,180,function() use($p,$rows,$offset){
   require_once __DIR__.'/Xlsx.php';
   $res = Importer::runRows($p['kind'], $rows, $offset);
   // ثبت زمان آخرین ورود این نوع لیست (در هر قطعه به‌روزرسانی می‌شود)
   try { Db::run("INSERT INTO app_settings(`key`,value) VALUES(?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)", ["last_import_{$p['kind']}", json_encode((new DateTimeImmutable('now', new DateTimeZone('Asia/Tehran')))->format('Y-m-d\TH:i:sP'))]); } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
   return array_merge(['ok'=>true], $res);
+  });
 }, false, ADMIN);
 
 
