@@ -1,4 +1,5 @@
-import React,{useEffect,useState}from'react';import{Alert,Image,ScrollView,StyleSheet,Text,TextInput,TouchableOpacity,View}from'react-native';import{request}from'../api';import{C,FONT}from'../theme';import ActivityIndicator from'../components/PulseLoadingIndicator';
+import React,{useEffect,useState}from'react';import {Alert,ScrollView,StyleSheet,Text,TextInput,TouchableOpacity,View} from 'react-native';
+import Image from '../components/CachedImage';import{request}from'../api';import{C,FONT}from'../theme';import ActivityIndicator from'../components/PulseLoadingIndicator';
 const fa=n=>String(n??'').replace(/\d/g,d=>'۰۱۲۳۴۵۶۷۸۹'[d]);
 const CHECKS_CAR=[['identity','تطبیق مشخصات خودرو با مدارک'],['plate','صحت پلاک خودرو'],['license','صحت گواهینامه و تاریخ اعتبار'],['insurance','صحت بیمه شخص ثالث و تاریخ اعتبار'],['technical','صحت معاینه فنی و تاریخ اعتبار'],['photos','صحت چهار طرف خودرو و تصاویر مدارک'],['equipment','چراغ‌گردان، گرمایش، سرمایش و آمپلی‌فایر'],['numbers','صحت شماره شاسی، موتور و VIN']];
 const CHECKS_MOTOR=[['identity','تطبیق مشخصات موتورسیکلت با مدارک'],['plate','صحت پلاک موتورسیکلت'],['license','صحت گواهینامه و تاریخ اعتبار'],['insurance','صحت بیمه شخص ثالث و تاریخ اعتبار'],['photos','صحت چهار طرف موتورسیکلت و تصاویر مدارک'],['numbers','صحت شماره موتور و تنه/شاسی و سیستم موتور']];
