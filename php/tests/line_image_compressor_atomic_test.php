@@ -30,7 +30,27 @@ try {
     imageAssert(strlen($hash)===64,'final SHA256 verifiable');
     imageAssert(!LineImageCompressor::fromBinary(str_repeat('x',20*1024*1024+1),$dest),'reject oversized decode');
     imageAssert(hash_equals($hash,hash_file('sha256',$dest)),'failed retry retains complete previous JPEG');
-    echo "PASS: atomic JPEG compression, metadata, 120 KiB ceiling, clean rollback\n";
+    // Exercise every Android camera orientation. The output must be upright
+    // JPEG pixels with the dimensions transformed before EXIF is discarded.
+    $portrait=imagecreatetruecolor(150,250);
+    for($y=0;$y<250;$y++)for($x=0;$x<150;$x++)
+        imagesetpixel($portrait,$x,$y,imagecolorallocate($portrait,($x*73+$y*9)%255,($x*11+$y*17)%255,($x*19+$y*7)%255));
+    ob_start();imagejpeg($portrait,null,70);$plain=ob_get_clean();imagedestroy($portrait);
+    imageAssert(is_string($plain)&&str_starts_with($plain,"\xFF\xD8"),'valid portrait sample');
+    foreach(range(1,8) as $orientation){
+        $exif="Exif\x00\x00"."II"."\x2A\x00".pack('V',8)
+              .pack('v',1).pack('v',0x0112).pack('v',3).pack('V',1).pack('v',$orientation)."\x00\x00".pack('V',0);
+        $raw=substr($plain,0,2)."\xFF\xE1".pack('n',strlen($exif)+2).$exif.substr($plain,2);
+        $target=$dir.'/orientation_'.$orientation.'.jpg';
+        imageAssert(LineImageCompressor::fromBinary($raw,$target),'normalize EXIF orientation '.$orientation);
+        $shape=getimagesize($target);
+        $rotated=in_array($orientation,[5,6,7,8],true);
+        imageAssert((int)$shape[0]===($rotated?250:150)&&(int)$shape[1]===($rotated?150:250),
+                    'image rotated or mirrored to expected dimensions '.$orientation);
+        imageAssert(filesize($target)<=120*1024,'oriented compressed JPG ceiling '.$orientation);
+        imageAssert(strpos(file_get_contents($target),"Exif\x00\x00")===false,'EXIF stripped after rotation '.$orientation);
+    }
+    echo "PASS: atomic JPEG compression, EXIF orientation, metadata, 120 KiB ceiling, clean rollback\n";
 } finally {
     foreach(glob($dir.'/*')?:[] as $name)@unlink($name);
     @rmdir($dir);
