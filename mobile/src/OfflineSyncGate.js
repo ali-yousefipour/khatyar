@@ -17,7 +17,8 @@ export default function OfflineSyncGate() {
   useEffect(() => {
     flushNow();
     const unsubscribe = NetInfo.addEventListener(state => {
-      if (state?.isConnected === true && state?.isInternetReachable !== false) flushNow();
+      // The Android Internet probe may fail while the application API is reachable.
+      if (state?.isConnected === true) flushNow();
     });
     const appSub = AppState.addEventListener('change', state => {
       if (state === 'active') flushNow();
