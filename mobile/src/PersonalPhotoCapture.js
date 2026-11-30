@@ -128,10 +128,10 @@ export default function PersonalPhotoCapture({
   }
 
   useEffect(() => {
-    if (!systemCameraFirst || manualSystemCamera || !permission?.granted || autoCameraStarted.current) return;
+    if (!active || !systemCameraFirst || manualSystemCamera || !permission?.granted || autoCameraStarted.current) return;
     autoCameraStarted.current = true;
     openSystemCamera();
-  }, [systemCameraFirst, permission?.granted]);
+  }, [active, systemCameraFirst, permission?.granted]);
 
   async function confirmPhoto(){
     if(busy||!preview)return;
@@ -195,7 +195,7 @@ export default function PersonalPhotoCapture({
     <View style={styles.page}>
       {!useInlineCamera ? <View style={styles.center}>
         {busy || systemCameraOpen ? <ActivityIndicator color={C.brand} /> : null}
-        <Text style={styles.permissionText}>{message}</Text>
+        {!autoConfirm || (message && message !== instruction) ? <Text style={styles.permissionText}>{message}</Text> : null}
         <TouchableOpacity accessibilityRole="button" style={styles.primaryButton} disabled={busy || systemCameraOpen} onPress={openSystemCamera}>
           <Text style={styles.primaryButtonText}>باز کردن دوربین گوشی</Text>
         </TouchableOpacity>
