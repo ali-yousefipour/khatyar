@@ -212,7 +212,8 @@ function pva_resolve_photo_rows(array $rows,?int $assetId=null,bool $privateLink
   foreach($rows as &$photo) if(array_key_exists('data_uri',$photo)) {
     if($privateLinks&&$assetId>0&&preg_match('/^[a-z_]{3,48}$/D',(string)($photo['photo_key']??''))) {
       // The app receives an owner-checked streaming URI, not a Base64 blob.
-      $photo['data_uri']='/api/personnel-vehicle-asset-photo.php?asset_id='.$assetId.'&photo_key='.rawurlencode((string)$photo['photo_key']);
+      $revision=substr(hash('sha256',(string)$photo['data_uri'].'|'.(string)($photo['updated_at']??'')),0,16);
+      $photo['data_uri']='/api/personnel-vehicle-asset-photo.php?asset_id='.$assetId.'&photo_key='.rawurlencode((string)$photo['photo_key']).'&v='.$revision;
     } else $photo['data_uri']=pva_photo_display_value($photo['data_uri']);
   }
   unset($photo);
@@ -231,7 +232,7 @@ function pva_list(bool $photos=false): array {
       SUBSTRING_INDEX(GROUP_CONCAT(COALESCE(CONCAT(COALESCE(c.first_name,''),' ',COALESCE(c.last_name,'')),'') ORDER BY x.checked_at DESC,x.id DESC SEPARATOR '||'),'||',1) last_checker_name
       FROM personnel_vehicle_checklist_history x LEFT JOIN users c ON c.id=x.checker_id GROUP BY x.asset_id) h ON h.asset_id=a.id
     ORDER BY CASE WHEN a.status='pending' THEN 0 WHEN a.status='needs_correction' THEN 1 ELSE 2 END,a.updated_at DESC,a.id DESC");
-  foreach($rows as &$r){$r['photos']=$photos?pva_resolve_photo_rows(Db::all('SELECT photo_key,data_uri,crop_json FROM personnel_vehicle_asset_photos WHERE asset_id=? ORDER BY id',[$r['id']]),(int)$r['id'],true):[];$r['checklist_history']=[];} unset($r); return $rows;
+  foreach($rows as &$r){$r['photos']=$photos?pva_resolve_photo_rows(Db::all('SELECT photo_key,data_uri,crop_json,updated_at FROM personnel_vehicle_asset_photos WHERE asset_id=? ORDER BY id',[$r['id']]),(int)$r['id'],true):[];$r['checklist_history']=[];} unset($r); return $rows;
 }
 function pva_admin_allowed(array $u): bool { return (bool)((int)($u['is_admin']??0) || pva_is_check_authorized($u)); }
 function pva_plate(array $r): string { $stored=trim((string)($r['plate']??'')); if($stored!=='')return $stored; if(($r['asset_type']??'')==='motorcycle')return trim(($r['motorcycle_plate_top']??'').' / '.($r['motorcycle_plate_bottom']??'')); return trim(($r['plate_part_right']??'').' '.($r['plate_letter']??'').' '.($r['plate_part_left']??'').' ایران '.($r['plate_iran']??'')); }
