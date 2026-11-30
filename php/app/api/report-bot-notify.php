@@ -105,9 +105,9 @@ function rb_report_text($fallbackUser,$subject,$body,$reportId) {
   return implode("\n",$parts);
 }
 $u=rb_user();
-$raw=file_get_contents('php://input');
-$b=json_decode($raw,true);
-if(!is_array($b)) $b=$_POST;
+// Accept the same validated binary JPEG envelope as the primary reports API.
+// Authentication already completed; do not reserve another client receipt.
+$b=Http::body(false);
 $subject=trim((string)($b['subject']??''));
 $body=trim((string)($b['body']??''));
 $reportId=(int)($b['report_id']??0);
