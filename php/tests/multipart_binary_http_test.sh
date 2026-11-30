@@ -17,3 +17,14 @@ done
 curl --fail --silent --show-error -F 'payload_json={"client_uuid":"test-1","photo_data":{"__khatyar_upload_ref":"kh_jpeg_0"}}' -F "kh_jpeg_0=@$tmp/test.jpg;type=image/jpeg" http://127.0.0.1:18764/api/legacy-fixture >"$tmp/legacy.json"
 php -r '$a=json_decode(file_get_contents($argv[1]),true);$b=json_decode(file_get_contents($argv[2]),true);if(!$b["legacy"]||$b["binary"]||$a["legacy_fingerprint"]!==$b["fingerprint"])exit(1);' "$tmp/checklist.json" "$tmp/legacy.json"
 echo 'PASS real multipart JPG: binary persistence and legacy receipt compatibility'
+
+# Both presence images must be genuine binary JPGs and arrive together.
+endpoint=http://127.0.0.1:18764/api/my/presence-check
+curl --fail --silent --show-error -F 'client_uuid=presence-test' -F "selfie=@$tmp/test.jpg;type=image/jpeg" -F "vehicles_photo=@$tmp/test.jpg;type=image/jpeg" "$endpoint" >"$tmp/presence.json"
+php -r '$x=json_decode(file_get_contents($argv[1]),true,512,JSON_THROW_ON_ERROR);if(!$x["ok"]||$x["count"]!==2||$x["uuid"]!=="presence-test")exit(1);' "$tmp/presence.json"
+status=$(curl -s -o /dev/null -w '%{http_code}' -F "selfie=@$tmp/test.jpg;type=image/jpeg" "$endpoint")
+test "$status" = 422
+php -r '$im=imagecreatetruecolor(16,16);imagejpeg($im,$argv[1],75);' "$tmp/tiny.jpg"
+status=$(curl -s -o /dev/null -w '%{http_code}' -F "selfie=@$tmp/tiny.jpg;type=image/jpeg" -F "vehicles_photo=@$tmp/test.jpg;type=image/jpeg" "$endpoint")
+test "$status" = 422
+echo 'PASS real two-part presence JPG upload and rejection of missing or invalid evidence'
