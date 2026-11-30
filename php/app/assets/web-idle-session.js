@@ -2,14 +2,14 @@
 (function(win){
 'use strict';
 if(win.KhatyarWebIdle)return;
-const storage=win.localStorage, timeout=300000, spacing=15000;
+const storage=win.localStorage, timeout=300000, importTimeout=3600000, spacing=15000;
 const token=()=>storage.getItem('token')||storage.getItem('access')||storage.getItem('access_token')||'';
 function claims(t){try{const b=t.split('.')[1].replace(/-/g,'+').replace(/_/g,'/');return JSON.parse(win.atob(b));}catch(_){return null;}}
 let lease='',last=0,lastSent=0,pending=false,dirty=false,flushTimer=null,expiryTimer=null,expired=false;
 function cancel(){win.clearTimeout(flushTimer);win.clearTimeout(expiryTimer);flushTimer=expiryTimer=null;}
 function readLast(){return Number(storage.getItem('kh_idle_at_'+lease)||0);}
 const importKey=id=>'kh_idle_import_'+id;
-function readImport(id=lease){try{const job=JSON.parse(storage.getItem(importKey(id))||'null');return job&&typeof job.id==='string'&&Number.isFinite(job.until)&&job.until>Date.now()&&job.until<=Date.now()+660000?job:null;}catch(_){return null;}}
+function readImport(id=lease){try{const job=JSON.parse(storage.getItem(importKey(id))||'null');return job&&typeof job.id==='string'&&Number.isFinite(job.until)&&job.until>Date.now()&&job.until<=Date.now()+importTimeout?job:null;}catch(_){return null;}}
 function remaining(){return Math.max(timeout-(Date.now()-Math.max(last,readLast())),(readImport()?.until||0)-Date.now());}
 function expire(){
   if(expired||!lease)return;
@@ -72,7 +72,7 @@ function input(e){
 function beginImport(ms){
   sync();if(!lease||expired||Date.now()-Math.max(last,readLast())>=timeout)throw new Error('نشست منقضی شده است؛ دوباره وارد شوید.');
   if(readImport())throw new Error('ورود اطلاعات دیگری در حال اجرا است.');
-  const job={id:String(Date.now())+'-'+Math.random().toString(36).slice(2),until:Date.now()+Math.min(660000,Math.max(1000,Number(ms)||180000))};
+  const job={id:String(Date.now())+'-'+Math.random().toString(36).slice(2),until:Date.now()+Math.min(importTimeout,Math.max(1000,Number(ms)||importTimeout))};
   const owner=lease;storage.setItem(importKey(owner),JSON.stringify(job));schedule();
   let ended=false;
   return confirmed=>{

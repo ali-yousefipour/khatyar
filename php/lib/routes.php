@@ -12998,7 +12998,7 @@ route('POST', '/api/admin/import/{kind}', function($p,$b,$u){
   if (empty($_FILES['file']) || ($_FILES['file']['error'] ?? 1) !== 0) Http::error('فایلی ارسال نشد یا حجم فایل از حد مجاز هاست بیشتر است', 400);
   if (!extension_loaded('zip') || !extension_loaded('xmlreader')) Http::error('افزونه‌های zip/xmlreader روی هاست فعال نیست', 500);
   if(!in_array($p['kind'],['vehicles','drivers','lines','bills','oplic','taxilic'],true))Http::error('نوع ورود اطلاعات نامعتبر است',400);
-  return runExcelImportWithIdleLease($u,660,function() use($p){
+  return runExcelImportWithIdleLease($u,Jwt::WEB_IMPORT_IDLE_SECONDS,function() use($p){
   $dir = sys_get_temp_dir().'/taxi_imports'; @mkdir($dir, 0777, true);
   $dest = "$dir/".uniqid().'.xlsx';
   if (!move_uploaded_file($_FILES['file']['tmp_name'], $dest)) Http::error('ذخیرهٔ موقت فایل ناموفق بود', 500);
@@ -13022,7 +13022,7 @@ route('POST', '/api/admin/import-chunk/{kind}', function($p,$b,$u){
   if (count($rows) > $maxRows) Http::error('تعداد ردیف‌های قطعه بیش از حد مجاز است؛ بسته را کوچک‌تر ارسال کنید', 413);
   if(!in_array($p['kind'],['vehicles','drivers','lines','bills','oplic','taxilic'],true)||count($rows)<2)Http::error('نوع یا ردیف‌های ورود اطلاعات نامعتبر است',400);
   $offset = (int)($b['offset'] ?? 0);
-  return runExcelImportWithIdleLease($u,180,function() use($p,$rows,$offset){
+  return runExcelImportWithIdleLease($u,Jwt::WEB_IMPORT_IDLE_SECONDS,function() use($p,$rows,$offset){
   require_once __DIR__.'/Xlsx.php';
   $res = Importer::runRows($p['kind'], $rows, $offset);
   // ثبت زمان آخرین ورود این نوع لیست (در هر قطعه به‌روزرسانی می‌شود)
