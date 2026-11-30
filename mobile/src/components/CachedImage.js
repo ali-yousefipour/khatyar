@@ -32,4 +32,8 @@ const CachedImage=forwardRef(function CachedImage({source,onError,...props},ref)
   const display=eligible?(resolved?.identity===identity?resolved.value:undefined):source;
   return <Image {...props} ref={ref} source={display||undefined} onError={onError}/>;
 });
+// Preserve React Native static helpers used by crop and camera screens.
+for(const method of ['getSize','getSizeWithHeaders','prefetch','abortPrefetch','queryCache','resolveAssetSource']){
+  if(typeof Image[method]==='function')CachedImage[method]=Image[method].bind(Image);
+}
 export default CachedImage;
