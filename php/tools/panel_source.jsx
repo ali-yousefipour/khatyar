@@ -10633,7 +10633,7 @@ function SmsBillBulk(){
   const [showPrev,setShowPrev]=useState(false);
   // گیرندگان خارج از لیست
   const [extra,setExtra]=useState([]); // [{name,phone}]
-  const [exName,setExName]=useState(""); const [exPhone,setExPhone]=useState("");const [contactQuery,setContactQuery]=useState("");const [lineQuery,setLineQuery]=useState("");
+  const [exName,setExName]=useState(""); const [exPhone,setExPhone]=useState("");const [contactQuery,setContactQuery]=useState("");const [lineQuery,setLineQuery]=useState("");const contactDialog=useRef(null);const contactTrigger=useRef(null);
   const loadOpts=()=>GET("/admin/bill-sms/options").then(setOpts).catch(()=>{});
   useEffect(()=>{loadOpts();},[]);
   const toggleLine=(code)=>setSelLines(s=>s.includes(code)?s.filter(x=>x!==code):[...s,code]);
@@ -10724,11 +10724,13 @@ function SmsBillBulk(){
             <b style={{cursor:"pointer"}} onClick={()=>setExtra(extra.filter((_,j)=>j!==i))}>✕</b></span>)}
         </div>}
         {opts.contacts.length>0&&<div>
-          <span className="label">دفترچهٔ مخاطبین</span>
-          <input className="input" type="search" aria-label="جستجوی دفترچه مخاطبین" placeholder="جستجوی نام یا شماره…" value={contactQuery} onChange={e=>setContactQuery(e.target.value)}/>
-          <div className="chiprow" style={{marginTop:6,maxHeight:240,overflowY:"auto"}}>
-            {opts.contacts.filter(c=>[c.name,c.phone].some(v=>String(v||"").includes(contactQuery.trim()))).map(c=><button type="button" key={c.id} className="chip" disabled={extra.some(e=>e.phone===c.phone)} onClick={()=>addFromContact(c)}>{c.name||c.phone} ({c.phone})</button>)}
-          </div>
+          <button type="button" ref={contactTrigger} className="btn g" onClick={()=>{contactDialog.current?.showModal();}}>انتخاب از دفترچه مخاطبین</button>
+          <dialog ref={contactDialog} className="sms-contact-dialog" aria-label="دفترچه مخاطبین" onClose={()=>{contactTrigger.current?.focus();}}>
+            <div className="sms-contact-heading"><h3>انتخاب مخاطبان ذخیره‌شده</h3><button type="button" className="btn g" aria-label="بستن دفترچه" onClick={()=>contactDialog.current?.close()}>×</button></div>
+            <input autoFocus className="input" type="search" aria-label="جستجوی دفترچه مخاطبین" placeholder="جستجوی نام یا شماره…" value={contactQuery} onChange={e=>setContactQuery(e.target.value)}/>
+            <div className="sms-contact-list">{opts.contacts.filter(c=>[c.name,c.phone].some(v=>String(v||"").includes(contactQuery.trim()))).map(c=><label key={c.id} className="sms-contact-row"><input type="checkbox" checked={extra.some(e=>e.phone===c.phone)} onChange={e=>e.target.checked?setExtra(prev=>prev.some(v=>v.phone===c.phone)?prev:[...prev,{name:c.name,phone:c.phone}]):setExtra(prev=>prev.filter(v=>v.phone!==c.phone))}/><span>{c.name||"بدون نام"}</span><span dir="ltr">{c.phone}</span></label>)}</div>
+            <div className="sms-contact-heading"><button type="button" className="btn g" onClick={()=>setExtra(prev=>{const next=[...prev];for(const c of opts.contacts.filter(c=>[c.name,c.phone].some(v=>String(v||"").includes(contactQuery.trim())))){if(!next.some(v=>v.phone===c.phone))next.push({name:c.name,phone:c.phone});}return next;})}>انتخاب همه نتایج</button><button type="button" className="btn p" onClick={()=>contactDialog.current?.close()}>تأیید ({fa(extra.length)})</button></div>
+          </dialog>
         </div>}
       </div>
 
@@ -10766,7 +10768,7 @@ function SmsDrivers(){
   const filtered=q.trim()?drivers.filter(d=>(d.name||"").includes(q.trim())||(d.mobile||"").includes(q.trim())):drivers;
   const selectAll=()=>{ const ns={...sel}; filtered.forEach(d=>ns[d.id]=true); setSel(ns); };
   const addManual=()=>{ const raw=String(mInput).replace(/[۰-۹]/g,d=>"۰۱۲۳۴۵۶۷۸۹".indexOf(d)).replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d));const values=raw.split(/[\s,،;]+/).filter(Boolean);if(!values.length||values.some(m=>!/^0\d{10}$/.test(m)))return alert("شماره‌ها را به‌صورت ۱۱ رقمی و با ۰ ابتدا وارد کنید");setManual(prev=>Array.from(new Set([...prev,...values])));setMInput(""); };
-  const totalCount=chosen.length+manual.length;
+  const totalCount=new Set([...chosen.map(d=>String(d.mobile||"").replace(/\s/g,"")),...manual].filter(Boolean)).size;
   const send=async()=>{
     if(!msg.trim())return alert("متن پیامک را وارد یا قالبی انتخاب کنید");
     if(!totalCount)return alert("حداقل یک گیرنده انتخاب یا وارد کنید");
