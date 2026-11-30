@@ -3,7 +3,7 @@ import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, ScrollView,
 import { request } from '../api';
 import { refreshSearchCache, offlineSearch } from '../linecache';
 import { C, FONT } from '../theme';
-import { enNum, faNum } from '../num';
+import { enNum } from '../num';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import TaxiPlate from '../components/TaxiPlate';
 import { openDrawer } from '../drawerControl';
@@ -104,7 +104,7 @@ export default function SearchScreen({ navigation, route }) {
       {mode==='nid'?<View style={s.sectionCard}>
         <View style={s.sectionHeading}><View style={s.sectionIcon}><MaterialCommunityIcons name="account-search-outline" size={24} color={C.brand}/></View><Text style={s.sectionTitle}>استعلام مشخصات تاکسیران</Text></View>
         <Text style={s.label}>کد ملی ۱۰ رقمی تاکسیران را وارد کنید</Text>
-        <TextInput style={s.nationalInput} value={faNum(nid)} onChangeText={(v)=>setNid(faToEn(v).slice(0,10))} keyboardType="number-pad" maxLength={10} placeholder="۰۰۰۰۰۰۰۰۰۰" placeholderTextColor={C.muted} returnKeyType="search" onSubmitEditing={()=>doSearch('nid')} selectTextOnFocus />
+        <TextInput style={s.nationalInput} value={nid} onChangeText={(v)=>setNid(v.replace(/[^0-9۰-۹٠-٩]/g,'').slice(0,10))} keyboardType="number-pad" maxLength={10} placeholder="۰۰۰۰۰۰۰۰۰۰" placeholderTextColor={C.muted} returnKeyType="search" onSubmitEditing={()=>doSearch('nid')} selectTextOnFocus={false} />
         <View style={s.helpRow}><MaterialCommunityIcons name="information-outline" size={17} color={C.muted}/><Text style={s.helpText}>کد ملی باید شامل ۱۰ رقم باشد.</Text></View>
         <TouchableOpacity style={[s.btn,busy&&s.btnDisabled]} onPress={()=>doSearch('nid')} disabled={busy}>{busy?<ActivityIndicator color="#fff"/>:<><MaterialCommunityIcons name="magnify" size={22} color="#fff"/><Text style={s.btnTxt}>جستجوی تاکسیران</Text></>}</TouchableOpacity>
       </View>:<View style={s.sectionCard}>
