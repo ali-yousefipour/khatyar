@@ -28,7 +28,25 @@ jobs:
           node-version: '22'
       - name: Install locked mobile dependencies for Babel and runtime tests
         working-directory: mobile
-        run: npm ci --legacy-peer-deps --ignore-scripts --no-audit --no-fund
+        run: |
+          npm config set registry https://registry.npmjs.org/
+          node <<'NODE'
+          const fs=require('node:fs');
+          const file='package-lock.json';
+          const lock=JSON.parse(fs.readFileSync(file,'utf8'));
+          let replaced=0;
+          for(const pkg of Object.values(lock.packages||{})){
+            if(typeof pkg.resolved!=='string')continue;
+            if(pkg.resolved.startsWith('https://mirror-npm.runflare.com/')){
+              pkg.resolved='https://registry.npmjs.org/'+pkg.resolved.slice('https://mirror-npm.runflare.com/'.length);
+              replaced++;
+            }
+          }
+          if(Object.values(lock.packages||{}).some(p=>String(p.resolved||'').includes('mirror-npm.runflare.com')))throw Error('Unsupported npm mirror URL in locked dependency');
+          fs.writeFileSync(file,JSON.stringify(lock,null,2)+'\n');
+          console.log('Official npm registry selected, '+replaced+' lock tarball URLs normalized locally.');
+          NODE
+          npm ci --legacy-peer-deps --ignore-scripts --no-audit --no-fund
       - name: Run mobile regression scripts independently
         shell: bash
         run: |
