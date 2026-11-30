@@ -1566,3 +1566,10 @@ table{font-size:13px}
 .sms-workspace .sms-chip-remove{border:0;background:transparent;color:var(--danger);min-width:30px;min-height:30px;cursor:pointer;font:inherit}
 .sms-workspace button:focus-visible,.sms-workspace input:focus-visible,.sms-workspace summary:focus-visible,.sms-workspace select:focus-visible{outline:2px solid var(--brand-2);outline-offset:3px}
 @container (max-width:520px){.sms-workspace .sms-methods{grid-template-columns:repeat(2,minmax(0,1fr))}.sms-workspace .sms-actionbar .btn{width:100%;min-width:0}.sms-workspace .sms-review-stats>div{padding:7px}.sms-workspace .sms-review-stats strong{font-size:16px}}
+
+.sms-workspace .sms-contact-dialog{direction:rtl;border:1px solid var(--line);border-radius:16px;background:var(--card);color:var(--ink);width:min(560px,calc(100vw - 32px));max-height:85dvh;padding:18px;box-shadow:0 12px 48px #102e2b33}
+.sms-workspace .sms-contact-dialog::backdrop{background:#102e2b88}
+.sms-workspace .sms-contact-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:10px 0}
+.sms-workspace .sms-contact-list{display:grid;max-height:45dvh;overflow:auto;margin:12px 0}
+.sms-workspace .sms-contact-row{display:flex;align-items:center;gap:10px;padding:12px 4px;border-bottom:1px solid var(--line);min-height:44px}
+.sms-workspace .sms-contact-row span:last-child{margin-inline-start:auto}
