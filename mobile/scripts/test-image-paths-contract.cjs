@@ -5,6 +5,11 @@ const root=path.resolve(__dirname,'../..');
 const read=p=>fs.readFileSync(path.join(root,p),'utf8');
 const image=read('mobile/src/photoUpload.js');
 const api=read('mobile/src/api.js');
+const capture=read('mobile/src/img.js');
+assert.match(capture,/prepareJpegUpload\(uri,'image\/jpeg'/);
+assert.doesNotMatch(capture,/return attempts\[|\|\| uri/,'Never return original uncompressed image');
+assert.match(read('php/app/api/report-bot-notify.php'),/\$b=Http::body\(false\)/,'Report bot must decode binary multipart envelope');
+assert.match(read('mobile/src/screens/CompanyRequestsScreen.js'),/compressToDataUri\(out.uri\)/,'Cropped documents must use same strict policy');
 const http=read('php/lib/Http.php');
 const routes=read('php/lib/routes.php');
 for(const key of ['image_quality','image_max_width','image_max_height','image_max_bytes'])
@@ -27,7 +32,15 @@ for(const p of [
   'mobile/src/components/LineLocationCapture.js',
   'mobile/src/screens/FormsScreen.js',
   'mobile/src/screens/DriverScreen.js',
-  'mobile/src/PersonalPhotoCapture.js'
+  'mobile/src/PersonalPhotoCapture.js',
+  'mobile/src/VehiclesPhotoCapture.js',
+  'mobile/src/screens/ChecklistScreen.js',
+  'mobile/src/screens/NoticeScreen.js',
+  'mobile/src/screens/OfficialPresenceScreen.js',
+  'mobile/src/screens/ReportsScreen.js',
+  'mobile/src/screens/RequestsScreen.js',
+  'mobile/src/screens/SchoolServiceScreen.js',
+  'mobile/src/screens/LineVisitProgramScreen.js'
 ]) assert.match(read(p),/compressToDataUri/,'JPG producer missing: '+p);
 assert.match(read('mobile/src/CovertSelfie.js'),/base64:false/);
 assert.match(read('mobile/src/screens/FormsScreen.js'),/data:image\/jpeg;base64/);
