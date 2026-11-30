@@ -48,7 +48,12 @@ try{
                 'upload_max_filesize'=>ini_get('upload_max_filesize'),
                 'post_max_size'=>ini_get('post_max_size'),
                 'max_execution_time'=>ini_get('max_execution_time'),
-                'max_input_time'=>ini_get('max_input_time')
+                'max_input_time'=>ini_get('max_input_time'),
+                // Sanitized handler information only; never expose php.ini paths,
+                // credentials, loaded extensions or server environment variables.
+                'sapi'=>PHP_SAPI,
+                'user_ini_enabled'=>trim((string)ini_get('user_ini.filename'))!=='',
+                'user_ini_cache_ttl'=>(int)ini_get('user_ini.cache_ttl')
             ]
         ]);
     }
