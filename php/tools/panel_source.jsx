@@ -522,7 +522,7 @@ const db = {
   cleanupAttachments: ()=> SEND('POST','/admin/cleanup-attachments',{}),
   receipts: (id)=> GET('/admin/messages/'+id+'/receipts'),
   importExcel: async (kind,file)=>{ const fd=new FormData(); fd.append('file',file);
-    return withExcelImportRequest(660000,async()=>{
+    return withExcelImportRequest(3600000,async()=>{
       const r=await _fetchWithAuth(API_BASE+'/admin/import/'+kind,{method:'POST',body:fd});
       const v=await _readJsonResponse(r);if(!r.ok||v?.ok!==true)throw new Error(v?.error||v?.message||'خطا در بارگذاری فایل');
       _invalidateCache();return v;
@@ -6013,7 +6013,7 @@ function ExcelImport(){
       setStage(`در حال ثبت ردیف‌های ${fa(pos+1)} تا ${fa(pos+length)} از ${fa(total)}…`);
       setProgress(Math.round(pos/total*100));
       let r;
-      try{r=await withExcelImportRequest(180000,()=>SEND("POST","/admin/import-chunk/"+kind,{rows:[header,...slice],offset:0}));if(r?.ok!==true)throw new Error("رسید ثبت قطعه معتبر نیست");}
+      try{r=await withExcelImportRequest(3600000,()=>SEND("POST","/admin/import-chunk/"+kind,{rows:[header,...slice],offset:0}));if(r?.ok!==true)throw new Error("رسید ثبت قطعه معتبر نیست");}
       catch(e){throw new Error(`بارگذاری در ردیف ${fa(pos+1)} متوقف شد (تعداد ثبت‌شده: ${fa(imported)}). ${e.message}. برای جلوگیری از تکرار فیش‌های فاقد شناسه، بسته ناموفق خودکار ارسال نمی‌شود.`);}
       imported+=r.imported||0;skipped+=r.skipped||0;
       if(r.errors&&r.errors.length&&errors.length<8)errors.push(...r.errors.slice(0,8-errors.length));
