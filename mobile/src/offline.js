@@ -118,7 +118,7 @@ async function persistMultipartFile(item,uuid,created){
   const before=await FileSystem.getInfoAsync(item.fileUri,{md5:true});
   if(!before.exists||!before.md5||!(Number(before.size)>0))throw new Error('فایل پیوست قابل اعتبارسنجی نیست.');
   const isJpeg=String(item.mimeType||'').toLowerCase()==='image/jpeg';
-  if(isJpeg&&before.size>3*1024*1024)throw new Error('حجم تصویر بیشتر از سقف مجاز است.');
+  if(isJpeg&&before.size>120*1024)throw new Error('حجم تصویر JPG بیشتر از ۱۲۰ کیلوبایت است.');
   const sha=isJpeg?sha256Base64(await FileSystem.readAsStringAsync(item.fileUri,{encoding:FileSystem.EncodingType.Base64})):null;
   created.push(partial,uri);
   await FileSystem.copyAsync({from:item.fileUri,to:partial});
