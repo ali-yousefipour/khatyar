@@ -66,24 +66,58 @@ final class LineImageCompressor
     public static function fromBinary(string $binary, string $absolutePath): bool
     {
         if (!function_exists('imagecreatefromstring') || !function_exists('imagejpeg')) return false;
-        $cfg = self::settings();
+        // A legacy input may exceed the new wire budget, but a newly
+        // persisted JPEG never may. Bound decode memory before GD allocates it.
+        if (strlen($binary) < 16 || strlen($binary) > 20 * 1024 * 1024) return false;
+        $dimensions = @getimagesizefromstring($binary);
+        if (!is_array($dimensions) || !in_array($dimensions['mime'] ?? '', ['image/jpeg', 'image/png', 'image/webp'], true)) return false;
+        $width = (int)($dimensions[0] ?? 0);
+        $height = (int)($dimensions[1] ?? 0);
+        if ($width < 1 || $height < 1 || $width > 4096 || $height > 4096 || $width * $height > 16777216) return false;
         $src = @imagecreatefromstring($binary);
         if (!$src) return false;
-
-        $srcW = imagesx($src); $srcH = imagesy($src);
-        $scale = min(1, $cfg['max_width'] / max(1, $srcW), $cfg['max_height'] / max(1, $srcH));
-        $dstW = max(1, (int)round($srcW * $scale));
-        $dstH = max(1, (int)round($srcH * $scale));
-        $dst = imagecreatetruecolor($dstW, $dstH);
-        $white = imagecolorallocate($dst, 255, 255, 255);
-        imagefill($dst, 0, 0, $white);
-        imagecopyresampled($dst, $src, 0, 0, 0, 0, $dstW, $dstH, $srcW, $srcH);
-
+        $cfg = self::settings();
         $dir = dirname($absolutePath);
-        if (!is_dir($dir)) @mkdir($dir, 0775, true);
-        $ok = @imagejpeg($dst, $absolutePath, $cfg['enabled'] ? $cfg['quality'] : 100);
-        imagedestroy($src); imagedestroy($dst);
-        return (bool)$ok;
+        if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
+            imagedestroy($src);
+            return false;
+        }
+        // Never write to the live name before the complete JPEG has been
+        // checked. A failed retry cannot truncate an existing vehicle image.
+        $partial = $absolutePath . '.' . bin2hex(random_bytes(8)) . '.partial';
+        try {
+            $scale = min(1.0, $cfg['max_width'] / $width, $cfg['max_height'] / $height);
+            $baseQuality = $cfg['enabled'] ? $cfg['quality'] : 100;
+            for ($attempt = 0; $attempt < 9; $attempt++) {
+                $factor = $scale * pow(0.82, $attempt);
+                $dstW = max(1, (int)round($width * $factor));
+                $dstH = max(1, (int)round($height * $factor));
+                $dst = imagecreatetruecolor($dstW, $dstH);
+                if (!$dst) return false;
+                $white = imagecolorallocate($dst, 255, 255, 255);
+                imagefill($dst, 0, 0, $white);
+                $copied = imagecopyresampled($dst, $src, 0, 0, 0, 0, $dstW, $dstH, $width, $height);
+                $quality = max(28, min(100, (int)$baseQuality - $attempt * 9));
+                $saved = $copied && @imagejpeg($dst, $partial, $quality);
+                imagedestroy($dst);
+                if (!$saved) return false;
+                clearstatcache(true, $partial);
+                $size = @filesize($partial);
+                if ($size === false || $size < 4 || $size > 120 * 1024) continue;
+                $image = @getimagesize($partial);
+                if (!is_array($image) || ($image[2] ?? null) !== IMAGETYPE_JPEG) return false;
+                $hash = @hash_file('sha256', $partial);
+                if (!is_string($hash) || strlen($hash) !== 64) return false;
+                // rename() is atomic within this same directory/filesystem.
+                if (!@rename($partial, $absolutePath)) return false;
+                @chmod($absolutePath, 0644);
+                return true;
+            }
+            return false;
+        } finally {
+            @unlink($partial);
+            imagedestroy($src);
+        }
     }
 
     public static function fromUpload(string $tmp, string $absolutePath): bool
