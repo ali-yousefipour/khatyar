@@ -25,7 +25,7 @@ const run=async(config,sizeSequence,sourceMime='image/png',options={})=>{
   const ctx={AsyncStorage,Image,FileSystem,ImageManipulator};
   vm.createContext(ctx);
   vm.runInContext(source+'\nthis.prepare=prepareJpegUpload;',ctx);
-  return {result:await ctx.prepare('file:///camera.png',sourceMime,'camera.png',options),conversions,removed,prepare:ctx.prepare};
+  return {result:await ctx.prepare('file:///camera.png',sourceMime,'camera.png',options),conversions,removed,prepare:ctx.prepare,ctx};
 };
 (async()=>{
   const regular=await run({image_quality:64,image_max_width:1280,image_max_height:1920},[200000]);
@@ -46,5 +46,18 @@ const run=async(config,sizeSequence,sourceMime='image/png',options={})=>{
   const pdf=await regular.prepare('file:///doc.pdf','application/pdf','doc.pdf');
   assert.equal(pdf.uri,'file:///doc.pdf');
   assert.equal(regular.conversions.length,1,'non-image assets must never be transcoded');
+  const tight=await run({image_quality:30,image_max_width:640,image_max_height:800,image_max_bytes:8192},
+    [7000],'image/jpeg',{jpegQuality:100,maxWidth:4096,maxHeight:4096,maxBytes:999999});
+  assert.equal(tight.conversions[0].params.compress,.3,'caller cannot override server quality upwards');
+  assert.equal(tight.conversions[0].actions[0].resize.width,640);
+  assert.equal(vm.runInContext('normalizeImageSettings({image_max_bytes:8192}).maxBytes',tight.ctx),8192,'bytes are not KB');
+  assert.equal(vm.runInContext('normalizeImageSettings({image_max_kb:64}).maxBytes',tight.ctx),65536);
+  assert.equal(vm.runInContext('normalizeImageSettings({image_max_bytes:0}).maxBytes',tight.ctx),3*1024*1024);
+  vm.runInContext('setUploadImageSettings({image_quality:25,image_max_width:320,image_max_height:320,image_max_bytes:7000})',tight.ctx);
+  await tight.prepare('file:///camera.png','image/png','photo.png');
+  assert.equal(tight.conversions[1].params.compress,.25,'fresh bootstrap wins over disk settings');
+  assert.equal(tight.conversions[1].actions[0].resize.width,320);
+  await assert.rejects(run({image_max_bytes:1000},[50000]),/محدودیت حجم/,'oversize output must never be returned');
+  await assert.rejects(run({image_max_bytes:1000},[0]),/محدودیت حجم/,'unverifiable bytes must not be accepted');
   console.log('PASS JPEG settings: quality, width, height, byte cap, cleanup, non-image preservation');
 })().catch(e=>{console.error(e);process.exitCode=1;});
