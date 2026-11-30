@@ -6,6 +6,7 @@ on:
       - 'mobile/**'
       - 'php/**'
       - '.github/workflows/image-pipeline-audit.yml'
+      - '.github/workflows/deploy-php.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -52,6 +53,7 @@ jobs:
       - name: Verify image compression, transport, outbox and camera
         run: |
           set -euo pipefail
+          node php/tests/deploy_line_image_compressor_contract.cjs
           node mobile/scripts/test-photo-upload.cjs
           node mobile/scripts/test-private-vehicle-image.cjs
           node mobile/scripts/test-school-image-receipt.cjs
