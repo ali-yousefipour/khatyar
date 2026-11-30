@@ -392,7 +392,11 @@ async function sendPresenceJpegMultipart(path,body,headers,timeoutMs,ensureSameA
 // Generic transport for image-bearing JSON writes. Keep nested business
 // payloads intact using a JSON envelope and binary JPEG attachment references.
 // Legacy PHP route handlers still receive the exact original object shape.
+function isQueuedImageAsset(value){
+  return !!value&&typeof value==='object'&&typeof value.__khatyar_offline_asset==='string'&&/^image\/[a-z0-9.+-]+$/i.test(String(value.mime||''));
+}
 function containsEmbeddedImage(value){
+  if(isQueuedImageAsset(value))return true;
   if(typeof value==='string')return /^data:image\/[a-z0-9.+-]+;base64,/i.test(value);
   if(Array.isArray(value))return value.some(containsEmbeddedImage);
   return !!value&&typeof value==='object'&&Object.values(value).some(containsEmbeddedImage);
@@ -400,12 +404,28 @@ function containsEmbeddedImage(value){
 async function sendImagePayloadMultipart(path,method,body,headers,timeoutMs,ensureSameAccount=()=>{}){
   const temp=[],attachments=[];
   const encode=async value=>{
+    if(isQueuedImageAsset(value)){
+      if(attachments.length>=12)throw new Error('تعداد تصاویر ارسالی بیش از حد مجاز است.');
+      const uri=value.__khatyar_offline_asset,dir=FileSystem.documentDirectory;
+      const relative=dir&&uri.startsWith(dir)?uri.slice(dir.length):'';
+      if(!/^(?:official-visit-[a-zA-Z0-9_-]+\.jpg|offline-asset-[a-zA-Z0-9_-]+-\d+\.(?:jpg|jpeg|png|webp))$/.test(relative))
+        throw new Error('مسیر پیوست ذخیره‌شده در صف معتبر نیست.');
+      const info=await FileSystem.getInfoAsync(uri);
+      if(!info?.exists||!(Number(info.size)>0))throw new Error('تصویر ذخیره‌شده در صف یافت نشد یا خالی است؛ درخواست محفوظ ماند.');
+      const field='kh_jpeg_'+attachments.length;
+      const mime=String(value.mime).toLowerCase();
+      const jpg=await prepareJpegUpload(uri,mime,field+'.jpg',{alreadyCompressed:mime==='image/jpeg'});
+      if(jpg.uri!==uri)temp.push(jpg.uri);
+      attachments.push({field,uri:jpg.uri});
+      return {__khatyar_upload_ref:field};
+    }
     if(typeof value==='string'&&/^data:image\/[a-z0-9.+-]+;base64,/i.test(value)){
       const match=/^data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/=]+)$/i.exec(value);
       if(!match)throw new Error('فرمت پیوست تصویری نامعتبر است.');
       if(attachments.length>=12)throw new Error('تعداد تصاویر ارسالی بیش از حد مجاز است.');
       const field='kh_jpeg_'+attachments.length;
-      const uri=FileSystem.cacheDirectory+field+'_'+Date.now()+'_'+Math.random().toString(36).slice(2)+'.img';
+      const ext=match[1].toLowerCase()==='image/jpeg'?'jpg':match[1].toLowerCase()==='image/png'?'png':match[1].toLowerCase()==='image/webp'?'webp':'img';
+      const uri=FileSystem.cacheDirectory+field+'_'+Date.now()+'_'+Math.random().toString(36).slice(2)+'.'+ext;
       await FileSystem.writeAsStringAsync(uri,match[2],{encoding:FileSystem.EncodingType.Base64});
       temp.push(uri);
       const jpg=await prepareJpegUpload(uri,match[1],field+'.jpg',{alreadyCompressed:match[1].toLowerCase()==='image/jpeg'});
@@ -575,6 +595,9 @@ export async function hasPendingCheckoutForSession(userId,open){
   });
 }
 async function restoreEmbeddedQueueAssets(value) {
+  // Keep JPEG/PNG/WebP as private file references until the multipart encoder.
+  // Other assets (PDFs) retain their existing JSON data-URI contract.
+  if(isQueuedImageAsset(value))return value;
   if(value && typeof value==='object' && typeof value.__khatyar_offline_asset==='string') {
     const info=await FileSystem.getInfoAsync(value.__khatyar_offline_asset);
     if(!info.exists)throw new Error('پیوست ذخیره‌شدهٔ آفلاین یافت نشد؛ عملیات در صف باقی ماند.');
@@ -627,7 +650,7 @@ async function sendPersistedQueueItem(item,forceNetwork=true,{reconcileOnly=fals
   if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
   if(!result&&reconcileOnly)return {queued:true,reconciliationPending:true};
   if(!result){
-  // Queued two-photo evidence is streamed directly from durable files.
+  // Stream queued image evidence directly from durable files, including legacy photo_file_uri records.
   body=item.path==='/my/presence-check'?body:await restoreEmbeddedQueueAssets(body);
   if(body?.photo_file_uri){
     // A queued visit keeps the photo in a permanent file, never in the
@@ -635,8 +658,7 @@ async function sendPersistedQueueItem(item,forceNetwork=true,{reconcileOnly=fals
     const file=body.photo_file_uri;
     const info=await FileSystem.getInfoAsync(file);
     if(!info.exists)throw new Error('عکس این ثبت آفلاین در حافظه دستگاه یافت نشد. مورد در صف باقی ماند.');
-    const base64=await FileSystem.readAsStringAsync(file,{encoding:FileSystem.EncodingType.Base64});
-    body={...body,photo_data:`data:${body.photo_mime||'image/jpeg'};base64,${base64}`};
+    body={...body,photo_data:{__khatyar_offline_asset:file,mime:body.photo_mime||'image/jpeg'}};
     delete body.photo_file_uri;
     delete body.photo_mime;
   }

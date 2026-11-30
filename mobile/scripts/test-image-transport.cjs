@@ -16,7 +16,7 @@ class FormDataMock{
 }
 const FileSystem={
   cacheDirectory:'file:///cache/',documentDirectory:'file:///documents/',EncodingType:{Base64:'base64'},
-  getInfoAsync:async uri=>({exists:uri.startsWith('file:///documents/offline-asset-')}),
+  getInfoAsync:async uri=>({exists:uri.startsWith('file:///documents/offline-asset-')||uri.startsWith('file:///documents/official-visit-'),size:12000}),
   writeAsStringAsync:async(uri,data)=>{saved.push(uri);assert.ok(data.length);},
   deleteAsync:async uri=>{deleted.push(uri);}
 };
@@ -59,5 +59,33 @@ vm.runInContext(code+'\nthis.multipart={containsEmbeddedImage,sendImagePayloadMu
   assert.deepEqual(data,{name:'report',items:[{photo_data:{__khatyar_upload_ref:'kh_jpeg_0'},amount:100}],meta:{mode:'final'}});
   assert.equal(saved.length,3);
   assert.equal(sent.init.headers['content-type'],undefined);
+
+  const checklistPhoto='file:///documents/official-visit-stable.jpg';
+  const nestedPhoto='file:///documents/offline-asset-stable-1.jpeg';
+  const body={client_uuid:'stable',template_id:3,driver_id:42,answers:{brakes:'ok'},
+    photo_data:{__khatyar_offline_asset:checklistPhoto,mime:'image/jpeg'}};
+  const originalCount=saved.length;
+  ctx.prepareJpegUpload=async(uri,mime,name,options)=>{
+    assert.equal(mime,'image/jpeg');assert.equal(options.alreadyCompressed,true);
+    return {uri,mime,name};
+  };
+  assert.equal(ctx.multipart.containsEmbeddedImage(body),true);
+  await ctx.multipart.sendImagePayloadMultipart('/checklist/durable','POST',body,
+    {'content-type':'application/json',Authorization:'Bearer test'},60000);
+  assert.equal(sent.url,'https://khat-yar.ir/api/checklist/durable');
+  assert.equal(sent.timeout,60000);
+  const checkFields=sent.init.body.entries;
+  const envelope=JSON.parse(checkFields.find(([k])=>k==='payload_json')[1]);
+  assert.deepEqual(envelope,{client_uuid:'stable',template_id:3,driver_id:42,answers:{brakes:'ok'},photo_data:{__khatyar_upload_ref:'kh_jpeg_0'}});
+  assert.equal(checkFields.find(([k])=>k==='kh_jpeg_0')[1].uri,checklistPhoto);
+  assert.equal(saved.length,originalCount,'checklist replay must not rewrite JPEG via base64');
+  await ctx.multipart.sendImagePayloadMultipart('/my/reports','POST',{images:[{__khatyar_offline_asset:nestedPhoto,mime:'image/jpeg'}]}, {},60000);
+  assert.equal(sent.init.body.entries.find(([k])=>k==='kh_jpeg_0')[1].uri,nestedPhoto);
+  assert.equal(saved.length,originalCount,'nested replay must not write temporary base64 files');
+  ctx.fetchTimeout=async()=>{throw Error('network failure');};
+  await assert.rejects(ctx.multipart.sendImagePayloadMultipart('/checklist/durable','POST',body,{},60000),/network failure/);
+  assert.ok(!deleted.includes(checklistPhoto)&&!deleted.includes(nestedPhoto),'original files survive both send and transport failure');
+  await assert.rejects(ctx.multipart.sendImagePayloadMultipart('/checklist/durable','POST',{photo_data:{__khatyar_offline_asset:'file:///documents/../secret.jpg',mime:'image/jpeg'}},{},60000),/معتبر نیست/);
+  assert.match(source,/photo_data:\{__khatyar_offline_asset:file,mime:body\.photo_mime/);
   console.log('PASS multipart JPEG: presence fields, UUID, nested payload envelope, no base64 transport');
 })().catch(e=>{console.error(e);process.exitCode=1;});
