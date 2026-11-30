@@ -54,6 +54,7 @@ jobs:
           set -euo pipefail
           node mobile/scripts/test-photo-upload.cjs
           node mobile/scripts/test-private-vehicle-image.cjs
+          node mobile/scripts/test-school-image-receipt.cjs
           node mobile/scripts/test-image-transport.cjs
           node mobile/scripts/test-image-paths-contract.cjs
           node mobile/scripts/test-image-config-cache.cjs
