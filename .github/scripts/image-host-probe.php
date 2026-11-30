@@ -27,7 +27,7 @@ function imageSmokeJson(int $status,array $response): never {
     exit;
 }
 function imageSmokePath(string $rel): bool {
-    return preg_match('~^uploads/smoke/[0-9]{4}/[0-9]{2}/[a-f0-9]{24}\\.jpg$~D',$rel)===1;
+    return preg_match('~^uploads/smoke/[0-9]{4}/[0-9]{2}/[a-f0-9]{24}[.]jpg$~D',$rel)===1;
 }
 try{
     $action=(string)($_GET['action']??$_POST['action']??'');
