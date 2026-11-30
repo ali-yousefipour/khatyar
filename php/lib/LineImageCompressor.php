@@ -26,28 +26,32 @@ final class LineImageCompressor
             'max_height' => ['image_compression_max_height','image_max_height','compression_max_height'],
         ];
 
+        // One bounded, indexed query against the canonical settings table.
+        // Discovering all INFORMATION_SCHEMA tables/columns and querying
+        // every alias once per HTTP upload previously amplified DB pressure.
         try {
-            $tables = Db::all("SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE' AND TABLE_NAME LIKE '%setting%'");
-            foreach ($tables as $tr) {
-                $table = $tr['TABLE_NAME'] ?? '';
-                if (!preg_match('/^[A-Za-z0-9_]+$/', $table)) continue;
-                $cols = Db::all("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?", [$table]);
-                $names = array_map(static fn($r) => strtolower((string)($r['COLUMN_NAME'] ?? '')), $cols);
-                $keyCol = self::firstColumn($names, ['setting_key','key','name','code','slug']);
-                $valueCol = self::firstColumn($names, ['setting_value','value','val','content']);
-                if (!$keyCol || !$valueCol) continue;
-                foreach ($aliases as $target => $keys) {
-                    foreach ($keys as $key) {
-                        $row = Db::one("SELECT `$valueCol` AS v FROM `$table` WHERE `$keyCol`=? LIMIT 1", [$key]);
-                        if ($row && array_key_exists('v', $row) && $row['v'] !== '') {
-                            $out[$target] = $row['v'];
-                            break;
-                        }
+            $keys = array_values(array_unique(array_merge(...array_values($aliases))));
+            $placeholders = implode(',', array_fill(0, count($keys), '?'));
+            $rows = Db::all("SELECT `key`,value FROM app_settings WHERE `key` IN ($placeholders)", $keys);
+            $found = [];
+            foreach ($rows as $row) {
+                $key = (string)($row['key'] ?? '');
+                $value = (string)($row['value'] ?? '');
+                if ($key === '' || $value === '') continue;
+                $decoded = json_decode($value, true);
+                $found[$key] = json_last_error() === JSON_ERROR_NONE && is_scalar($decoded)
+                    ? (string)$decoded : $value;
+            }
+            foreach ($aliases as $target => $names) {
+                foreach ($names as $key) {
+                    if (isset($found[$key]) && $found[$key] !== '') {
+                        $out[$target] = $found[$key];
+                        break;
                     }
                 }
             }
         } catch (Throwable $e) {
-            // Site settings are optional; safe defaults keep station capture working.
+            // Database outage must not prevent safety-bounded image encoding.
         }
 
         $out['enabled'] = !in_array(strtolower(trim((string)$out['enabled'])), ['0','false','off','no'], true);
