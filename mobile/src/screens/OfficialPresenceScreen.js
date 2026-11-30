@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert, Image, Modal, FlatList } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert, Modal, FlatList } from 'react-native';
+import Image from '../components/CachedImage';
 import * as Location from 'expo-location';
 import { getFastPosition } from '../location';
 import { launchCamera, launchLibrary, requestCameraAccess } from '../cameraLock';
