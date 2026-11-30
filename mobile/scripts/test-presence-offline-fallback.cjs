@@ -94,7 +94,7 @@ async function main(){
  durableState.items=[];durableState.fail='disk';await assert.rejects(durable(payload),/disk full/);
  await assert.rejects(durable({...payload,vehicles_photo:null}),/دو تصویر/);
  const checklistStart=source.indexOf('export async function submitDurableChecklist(');
- const checklistEnd=source.indexOf('export async function submitDurableReport(',checklistStart);
+ const checklistEnd=source.indexOf('export async function submitDurableOfficialVisit(',checklistStart);
  const checklistState={items:[],connected:true,attempts:0,fail:null,receipt:null};
  const checklist=new Function('eventBody','enqueue','Network','pendingOfflineItems','retryQueuedRequest','fetchDeliveryReceipt','userCacheEpoch','readVerifiedUser','sha256Base64',
    source.slice(checklistStart,checklistEnd).replace('export async function','async function')+';return submitDurableChecklist;')(
@@ -118,6 +118,23 @@ async function main(){
  checklistState.fail='race';checklistState.receipt={ok:true,id:67};assert.equal((await checklist(checkPayload)).id,67);
  checklistState.receipt=null;await assert.rejects(checklist(checkPayload),/رسید چک‌لیست/);
  checklistState.fail='disk';await assert.rejects(checklist(checkPayload),/disk full/);
+ const officialStart=source.indexOf('export async function submitDurableOfficialVisit(');
+ const officialEnd=source.indexOf('export async function submitDurableReport(',officialStart);
+ const visits={items:[],network:true,attempts:0,status:0,reply:null};
+ const visit=new Function('eventBody','enqueue','Network','pendingOfflineItems','retryQueuedRequest','fetchDeliveryReceipt','userCacheEpoch','readVerifiedUser','sha256Base64',
+   source.slice(officialStart,officialEnd).replace('export async function','async function')+';return submitDurableOfficialVisit;')(
+   body=>({...body,client_time:1}),async item=>{visits.items=[item];},
+   {getNetworkStateAsync:async()=>({isConnected:visits.network})},async()=>visits.items,
+   async uuid=>{visits.attempts++;assert.equal(visits.items[0].path,'/official-visits');assert.equal(visits.items[0].expected_owner_user_id,7);assert.equal(visits.items[0].client_uuid,uuid);assert.equal(visits.items[0].body.image_receipt_version,1);if(visits.status==='race'){visits.items=[];throw Error('already delivered');}if(visits.status)throw Object.assign(Error('failed'),{status:visits.status});visits.items=[];return{ok:true,id:77};},
+   async()=>visits.reply,0,async()=>({id:7}),raw=>require('node:crypto').createHash('sha256').update(Buffer.from(raw,'base64')).digest('hex'));
+ const vp={client_uuid:'visit_stable_77',photo_data:'data:image/jpeg;base64,YWJj',official_id:3,line_id:8,note:'visit'};
+ visits.network=false;assert.equal((await visit(vp)).queued,true);assert.equal(visits.attempts,0);
+ assert.equal(visits.items[0].body.image_sha256,require('node:crypto').createHash('sha256').update('abc').digest('hex'));
+ visits.network=true;visits.status=503;assert.equal((await visit(vp)).queued,true);assert.equal(visits.items.length,1);
+ visits.status=422;assert.equal((await visit(vp)).needsReview,true);
+ visits.status=0;assert.equal((await visit(vp)).id,77);assert.equal(visits.items.length,0);
+ visits.status='race';visits.reply={ok:true,id:78};assert.equal((await visit(vp)).id,78);
+ await assert.rejects(visit({...vp,photo_data:'invalid'}),/JPG/);
  const wizard=fs.readFileSync(path.join(__dirname,'../src/PresenceCheckWizard.js'),'utf8');
  assert.match(wizard,/captureTimeRef\.current/,'original capture timestamp reused across retries');
  assert.match(wizard,/return true;\s*}\s*catch\(e\)/,'success acknowledges durable queue completion');

@@ -26,7 +26,7 @@ const ctx=vm.createContext({AbortController,Promise,Date,Math,JSON,Object,Error,
       text:async()=>state.mode==='body'?new Promise(()=>{}):state.mode==='empty'?'':state.mode==='null'?'null':state.mode==='object'?'{}':state.mode==='logical'?'{"ok":false,"error":"failed"}':JSON.stringify({ok:true,id:42})};
   }
 });
-vm.runInContext(src.slice(start,end)+src.slice(src.indexOf('function imageTimeoutForBytes('),src.indexOf('function isQueuedImageAsset('))+src.slice(upStart,upEnd).replace('export async function','async function')+'\nthis.api={fetchTimeout,uploadFile,retryAfterMilliseconds,decodeApiResponse,observeConnection,getConnection:()=>connectionObservation,resetCapacity:()=>{capacityPauseUntil=0}};',ctx);
+vm.runInContext(src.slice(start,end)+src.slice(src.indexOf('function imageTimeoutForBytes('),src.indexOf('function isQueuedImageAsset('))+src.slice(src.indexOf('async function sendJpegMultipartWire('),src.indexOf('function isTransientPresenceDeliveryFailure('))+ src.slice(upStart,upEnd).replace('export async function','async function')+'\nthis.api={fetchTimeout,uploadFile,retryAfterMilliseconds,decodeApiResponse,observeConnection,getConnection:()=>connectionObservation,resetCapacity:()=>{capacityPauseUntil=0}};',ctx);
 (async()=>{
   // A late failure from an older in-flight request cannot overwrite newer
   // successful server evidence, and old account completions are ignored.

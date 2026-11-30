@@ -145,6 +145,37 @@ function pva_asset(int $id): ?array { return Db::one('SELECT * FROM personnel_ve
 function pva_history(int $id): array { static $hasJson=null; if($hasJson===null)$hasJson=pva_column_exists('personnel_vehicle_checklist_history','checks_json'); $json=$hasJson?',h.checks_json':''; return Db::all("SELECT h.id,h.result,h.note{$json},h.checked_at,h.checker_id,CONCAT(COALESCE(u.first_name,''),' ',COALESCE(u.last_name,'')) checker_name FROM personnel_vehicle_checklist_history h LEFT JOIN users u ON u.id=h.checker_id WHERE h.asset_id=? ORDER BY h.checked_at DESC,h.id DESC",[$id]); }
 function pva_photo_keys(string $type): array { return $type==='motorcycle'?['motor_front','motor_back','motor_right','motor_left','motor_card_front','motor_card_back','green_card','insurance','license_front','license_back']:['car_front','car_back','car_right','car_left','license_front','license_back','vehicle_card_front','vehicle_card_back','technical_inspection','insurance','green_card']; }
 /**
+ * Legacy JSON image compatibility for older APKs only. Modern clients send
+ * multipart JPEG to personnel-vehicle-asset-upload.php and submit no inline
+ * image bytes in the vehicle form. Never persist an incoming Base64 value.
+ * The file candidate is unique and transaction failures remove ONLY its bytes.
+ */
+function pva_store_legacy_vehicle_photo(int $assetId,int $ownerId,string $key,string $value,array &$created): string {
+  if(strlen($value)>4*1024*1024||
+    !preg_match('~^data:image/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$~D',$value,$m))
+    throw new InvalidArgumentException('فرمت یا حجم تصویر قدیمی معتبر نیست');
+  $raw=base64_decode($m[2],true);
+  if(!is_string($raw)||strlen($raw)<32||strlen($raw)>3*1024*1024)
+    throw new InvalidArgumentException('حجم تصویر قدیمی خارج از محدوده مجاز است');
+  $expected=strtolower($m[1])==='jpg'?'image/jpeg':'image/'.strtolower($m[1]);
+  $type=(new finfo(FILEINFO_MIME_TYPE))->buffer($raw);
+  $dim=@getimagesizefromstring($raw);
+  if($type!==$expected||!is_array($dim)||($dim['mime']??'')!==$expected||
+    ($dim[0]??0)<1||($dim[1]??0)<1||$dim[0]>4096||$dim[1]>4096||
+    $dim[0]*$dim[1]>16777216)throw new InvalidArgumentException('نوع واقعی یا ابعاد تصویر قدیمی نامعتبر است');
+  require_once __DIR__.'/../../lib/LineImageCompressor.php';
+  $root=dirname(__DIR__,2).'/private/personnel-vehicle-assets/'.$ownerId;
+  if(!is_dir($root)&&!@mkdir($root,0700,true)&&!is_dir($root))
+    throw new RuntimeException('ایجاد پوشه تصاویر خصوصی ممکن نشد');
+  @chmod($root,0700);
+  $name=$assetId.'_'.$key.'_'.bin2hex(random_bytes(8)).'.jpg';
+  $target=$root.'/'.$name;
+  if(!LineImageCompressor::fromBinary($raw,$target))
+    throw new RuntimeException('فشرده‌سازی تصویر قدیمی ناموفق بود');
+  $created[]=$target;
+  return 'private-personnel-vehicle:'.$ownerId.'/'.$name;
+}
+/**
  * uploads/.htaccess deliberately blocks direct HTTP access to uploaded files.
  * Convert stored upload URLs to data URIs only after resolving the path inside
  * our own vehicle-photo directory. This lets authenticated API consumers render
@@ -153,6 +184,17 @@ function pva_photo_keys(string $type): array { return $type==='motorcycle'?['mot
 function pva_photo_display_value($value): string {
   $value=trim((string)$value);
   if($value===''||preg_match('#^data:image/(?:jpeg|jpg|png|webp);base64,#i',$value)) return $value;
+  if(preg_match('~^private-personnel-vehicle:([0-9]+)/([0-9]+)_([a-z_]{3,48})_([a-f0-9]{16})[.]jpg$~D',$value,$m)){
+    // Only administrative XLSX export uses this conversion. API lists
+    // return authenticated links and never contain inline JPEG bytes.
+    $root=realpath(dirname(__DIR__,2).'/private/personnel-vehicle-assets');
+    $file=$root?realpath($root.'/'.(int)$m[1].'/'.$m[2].'_'.$m[3].'_'.$m[4].'.jpg'):false;
+    if(!$root||!$file||!str_starts_with($file,$root.DIRECTORY_SEPARATOR)||!is_file($file))return '';
+    $bytes=@filesize($file);
+    if(!$bytes||$bytes>120*1024||(new finfo(FILEINFO_MIME_TYPE))->file($file)!=='image/jpeg')return '';
+    $raw=@file_get_contents($file);
+    return is_string($raw)?'data:image/jpeg;base64,'.base64_encode($raw):'';
+  }
   $path=parse_url($value,PHP_URL_PATH);
   if(!is_string($path)||strpos($path,'/uploads/personnel-vehicle-assets/')!==0||strpos($path,'..')!==false) return $value;
   $base=realpath(dirname(__DIR__).'/uploads/personnel-vehicle-assets');
@@ -166,12 +208,18 @@ function pva_photo_display_value($value): string {
   if(!in_array(strtolower((string)$mime),['image/jpeg','image/jpg','image/png','image/webp'],true)) return '';
   return 'data:'.$mime.';base64,'.base64_encode($bytes);
 }
-function pva_resolve_photo_rows(array $rows): array {
-  foreach($rows as &$photo) if(array_key_exists('data_uri',$photo)) $photo['data_uri']=pva_photo_display_value($photo['data_uri']);
+function pva_resolve_photo_rows(array $rows,?int $assetId=null,bool $privateLinks=false): array {
+  foreach($rows as &$photo) if(array_key_exists('data_uri',$photo)) {
+    if($privateLinks&&$assetId>0&&preg_match('/^[a-z_]{3,48}$/D',(string)($photo['photo_key']??''))) {
+      // The app receives an owner-checked streaming URI, not a Base64 blob.
+      $revision=substr(hash('sha256',(string)$photo['data_uri'].'|'.(string)($photo['updated_at']??'')),0,16);
+      $photo['data_uri']='/api/personnel-vehicle-asset-photo.php?asset_id='.$assetId.'&photo_key='.rawurlencode((string)$photo['photo_key']).'&v='.$revision;
+    } else $photo['data_uri']=pva_photo_display_value($photo['data_uri']);
+  }
   unset($photo);
   return $rows;
 }
-function pva_load(int $id,bool $photos=true): ?array { $a=pva_asset($id); if(!$a)return null; if($photos)$a['photos']=pva_resolve_photo_rows(Db::all('SELECT photo_key,data_uri,crop_json,created_at,updated_at FROM personnel_vehicle_asset_photos WHERE asset_id=? ORDER BY id',[$id])); else $a['photo_keys']=array_column(Db::all('SELECT photo_key FROM personnel_vehicle_asset_photos WHERE asset_id=? ORDER BY id',[$id]),'photo_key'); $a['checks']=Db::all('SELECT check_key,check_value,note,checker_id,updated_at FROM personnel_vehicle_asset_checks WHERE asset_id=? ORDER BY check_key',[$id]); $a['checklist_history']=pva_history($id); return $a; }
+function pva_load(int $id,bool $photos=true,bool $privateLinks=false): ?array { $a=pva_asset($id); if(!$a)return null; if($photos)$a['photos']=pva_resolve_photo_rows(Db::all('SELECT photo_key,data_uri,crop_json,created_at,updated_at FROM personnel_vehicle_asset_photos WHERE asset_id=? ORDER BY id',[$id]),$id,$privateLinks); else $a['photo_keys']=array_column(Db::all('SELECT photo_key FROM personnel_vehicle_asset_photos WHERE asset_id=? ORDER BY id',[$id]),'photo_key'); $a['checks']=Db::all('SELECT check_key,check_value,note,checker_id,updated_at FROM personnel_vehicle_asset_checks WHERE asset_id=? ORDER BY check_key',[$id]); $a['checklist_history']=pva_history($id); return $a; }
 function pva_list(bool $photos=false): array {
   $rows=Db::all("SELECT a.*,u.first_name,u.last_name,u.username,u.phone,u.national_code,r.title role_title,
     h.checklist_first_at,h.checklist_last_at,h.checklist_count,h.checklist_dates,h.last_result,h.last_checker_name
@@ -184,7 +232,7 @@ function pva_list(bool $photos=false): array {
       SUBSTRING_INDEX(GROUP_CONCAT(COALESCE(CONCAT(COALESCE(c.first_name,''),' ',COALESCE(c.last_name,'')),'') ORDER BY x.checked_at DESC,x.id DESC SEPARATOR '||'),'||',1) last_checker_name
       FROM personnel_vehicle_checklist_history x LEFT JOIN users c ON c.id=x.checker_id GROUP BY x.asset_id) h ON h.asset_id=a.id
     ORDER BY CASE WHEN a.status='pending' THEN 0 WHEN a.status='needs_correction' THEN 1 ELSE 2 END,a.updated_at DESC,a.id DESC");
-  foreach($rows as &$r){$r['photos']=$photos?pva_resolve_photo_rows(Db::all('SELECT photo_key,data_uri,crop_json FROM personnel_vehicle_asset_photos WHERE asset_id=? ORDER BY id',[$r['id']])):[];$r['checklist_history']=[];} unset($r); return $rows;
+  foreach($rows as &$r){$r['photos']=$photos?pva_resolve_photo_rows(Db::all('SELECT photo_key,data_uri,crop_json,updated_at FROM personnel_vehicle_asset_photos WHERE asset_id=? ORDER BY id',[$r['id']]),(int)$r['id'],true):[];$r['checklist_history']=[];} unset($r); return $rows;
 }
 function pva_admin_allowed(array $u): bool { return (bool)((int)($u['is_admin']??0) || pva_is_check_authorized($u)); }
 function pva_plate(array $r): string { $stored=trim((string)($r['plate']??'')); if($stored!=='')return $stored; if(($r['asset_type']??'')==='motorcycle')return trim(($r['motorcycle_plate_top']??'').' / '.($r['motorcycle_plate_bottom']??'')); return trim(($r['plate_part_right']??'').' '.($r['plate_letter']??'').' '.($r['plate_part_left']??'').' ایران '.($r['plate_iran']??'')); }
@@ -229,7 +277,7 @@ try {
   pva_ensure_schema();
   $u=pva_auth(); $op=$_GET['op']??'access';
   if($op==='access'){ $type=pva_effective_type($u); pva_json(['ok'=>true,'allowed'=>$type!==null,'asset_type'=>$type,'checklist_allowed'=>pva_is_check_authorized($u),'role_title'=>$u['role_title']??'','role_level'=>(int)($u['role_level']??0),'years'=>pva_years()]); }
-  if($op==='mine'){ $type=pva_effective_type($u); if($type===null)pva_fail('برای شما خودرو یا موتورسیکلتی تخصیص داده نشده است',403); pva_json(['ok'=>true,'asset_type'=>$type,'asset'=>($a=Db::one('SELECT id FROM personnel_vehicle_assets WHERE user_id=? AND asset_type=? LIMIT 1',[$u['id'],$type]))?pva_load((int)$a['id'],true):null]); }
+  if($op==='mine'){ $type=pva_effective_type($u); if($type===null)pva_fail('برای شما خودرو یا موتورسیکلتی تخصیص داده نشده است',403); pva_json(['ok'=>true,'asset_type'=>$type,'asset'=>($a=Db::one('SELECT id FROM personnel_vehicle_assets WHERE user_id=? AND asset_type=? LIMIT 1',[$u['id'],$type]))?pva_load((int)$a['id'],true,true):null]); }
   if($op==='assign-list'){
     if(!pva_admin_allowed($u))pva_fail('دسترسی مدیریتی لازم است',403);
     $rows=Db::all("SELECT u.id,u.first_name,u.last_name,u.username,r.title role_title,a.asset_type,a.assigned_at
@@ -247,7 +295,7 @@ try {
     pva_json(['ok'=>true,'asset_type'=>$type]);
   }
   if($op==='list'||$op==='checklist-list'){ if(!pva_admin_allowed($u))pva_fail('دسترسی مدیریتی لازم است',403); pva_json(['ok'=>true,'items'=>pva_list(false)]); }
-  if($op==='detail'){ if(!pva_admin_allowed($u))pva_fail('دسترسی مدیریتی لازم است',403); $id=(int)($_GET['id']??0);$a=pva_load($id,true);if(!$a)pva_fail('وسیله یافت نشد',404);pva_json(['ok'=>true,'asset'=>$a]); }
+  if($op==='detail'){ if(!pva_admin_allowed($u))pva_fail('دسترسی مدیریتی لازم است',403); $id=(int)($_GET['id']??0);$a=pva_load($id,true,true);if(!$a)pva_fail('وسیله یافت نشد',404);pva_json(['ok'=>true,'asset'=>$a]); }
   if($op==='save'){
     $type=pva_effective_type($u);$b=pva_body();$reqType=$b['asset_type']??'';
     if($type===null)pva_fail('برای شما خودرو یا موتورسیکلتی تخصیص داده نشده است',403);
@@ -265,14 +313,33 @@ try {
     $legacyAliases=['cylinder_count'=>'cylinders','movable_beacon'=>'mobile_beacon','heating_healthy'=>'heating_ok','cooling_healthy'=>'cooling_ok'];
     foreach($legacyAliases as $legacy=>$canonical){if(pva_column_exists('personnel_vehicle_assets',$legacy)&&!in_array($legacy,$cols,true))$cols[]=$legacy;}
     $vals=[];foreach($cols as $c){$source=$legacyAliases[$c]??$c;$v=$c==='plate'?$canonicalPlate:($b[$source]??null);if(is_string($v))$v=pva_norm($v);if(in_array($source,['model_year','cylinders','cylinder_count'],true))$v=($v===''||$v===null)?($c==='cylinder_count'?0:null):(int)pva_norm($v);elseif(in_array($source,['fixed_beacon','mobile_beacon','movable_beacon','heating_ok','heating_healthy','cooling_ok','cooling_healthy','amplifier'],true))$v=($v===''||$v===null)?0:(int)pva_norm($v);$vals[]=$v;}
+    $legacyCreatedFiles=[];
     Db::pdo()->beginTransaction(); try{
       $old=Db::one('SELECT id FROM personnel_vehicle_assets WHERE user_id=? AND asset_type=? LIMIT 1',[$u['id'],$type]);
       if($old){$sets=[];foreach($cols as $c)$sets[]="`$c`=?";$sets[]="status='pending'";$sets[]="verified_by=NULL";$sets[]="verified_at=NULL";Db::query('UPDATE personnel_vehicle_assets SET '.implode(',',$sets).' WHERE id=?',array_merge($vals,[(int)$old['id']]));$id=(int)$old['id'];}
       else{$names=implode(',',array_map(fn($x)=>"`$x`",array_merge(['user_id'],$cols)));$qs=implode(',',array_fill(0,count($vals)+1,'?'));Db::query("INSERT INTO personnel_vehicle_assets ($names,status) VALUES ($qs,'pending')",array_merge([(int)$u['id']],$vals));$id=(int)Db::lastInsertId();}
-      $allowedPhotos=array_flip(pva_photo_keys($type));$photos=$b['photos']??[];if(is_array($photos)){foreach($photos as $ph){$key=trim((string)($ph['photo_key']??''));$data=(string)($ph['data_uri']??'');if($key===''||!isset($allowedPhotos[$key])||$data==='')continue;if(strlen($data)>8000000)pva_fail('حجم یکی از تصاویر بیش از حد مجاز است');$crop=json_encode($ph['crop_meta']??null,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);Db::query("INSERT INTO personnel_vehicle_asset_photos(asset_id,photo_key,data_uri,crop_json) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE data_uri=VALUES(data_uri),crop_json=VALUES(crop_json),updated_at=CURRENT_TIMESTAMP",[$id,$key,$data,$crop]);}}
+      $allowedPhotos=array_flip(pva_photo_keys($type));$photos=$b['photos']??[];
+      if(is_array($photos))foreach($photos as $ph){
+        $key=trim((string)($ph['photo_key']??''));
+        $data=(string)($ph['data_uri']??'');
+        if($key===''||!isset($allowedPhotos[$key])||$data==='')continue;
+        // A server-provided read URL is NOT an upload and must never
+        // overwrite the original authenticated storage pointer.
+        if(str_starts_with($data,'/api/personnel-vehicle-asset-photo.php?'))continue;
+        // Only old data-URI clients enter the isolated compatibility path.
+        if(!str_starts_with($data,'data:image/'))
+          throw new InvalidArgumentException('تصویر باید از مسیر بارگذاری مستقیم JPG ثبت شود');
+        $stored=pva_store_legacy_vehicle_photo($id,(int)$u['id'],$key,$data,$legacyCreatedFiles);
+        $crop=json_encode($ph['crop_meta']??null,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+        Db::query("INSERT INTO personnel_vehicle_asset_photos(asset_id,photo_key,data_uri,crop_json) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE data_uri=VALUES(data_uri),crop_json=VALUES(crop_json),updated_at=CURRENT_TIMESTAMP",[$id,$key,$stored,$crop]);
+      }
       Db::pdo()->commit();
-    }catch(Throwable $e){if(Db::pdo()->inTransaction())Db::pdo()->rollBack();throw $e;}
-    pva_json(['ok'=>true,'asset'=>pva_load($id,true)]);
+    }catch(Throwable $e){
+      if(Db::pdo()->inTransaction())Db::pdo()->rollBack();
+      foreach($legacyCreatedFiles as $createdFile)@unlink($createdFile);
+      throw $e;
+    }
+    pva_json(['ok'=>true,'asset'=>pva_load($id,true,true)]);
   }
   if($op==='checklist-verify'){
     if(!pva_is_check_authorized($u))pva_fail('فقط کاربران سطح ۱ تا ۳، سربازرس ارشد یا مدیر سامانه دسترسی دارند',403);

@@ -8149,6 +8149,18 @@ function _driver_photo_audit($driverId,$userId,$action){
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
   Db::run('INSERT INTO driver_profile_photo_audit(driver_id,user_id,action) VALUES(?,?,?)',[(int)$driverId,(int)$userId,$action]);
 }
+function _driver_photo_receipt_schema(){
+  if (_khatyar_hotpath_schema_ready(['driver_photo_operation_receipts'])) return;
+  Db::run("CREATE TABLE IF NOT EXISTS driver_photo_operation_receipts (
+    user_id INT NOT NULL, driver_id INT NOT NULL, client_uuid VARCHAR(110) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    request_sha CHAR(64) CHARACTER SET ascii NOT NULL, photo_sha CHAR(64) CHARACTER SET ascii NOT NULL,
+    photo_path VARCHAR(255) NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY(user_id,driver_id,client_uuid), KEY idx_portrait_receipt_created(created_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+}
+function _driver_photo_receipt_result($row,$uuid){
+  return ['ok'=>true,'photo'=>'/api/media?path='.urlencode($row['photo_path']).'&v='.$row['photo_sha'],'locked'=>false,'client_uuid'=>$uuid,'duplicate'=>true];
+}
 function _driver_photo_save($driverId,$u,$b,$admin=false){
   $driverId=(int)$driverId;
   if (!$admin) _driver_photo_access($driverId,$u);
@@ -8161,15 +8173,53 @@ function _driver_photo_save($driverId,$u,$b,$admin=false){
   if ($duplicate) Http::error('این کد ملی قبلاً برای تصویر راننده دیگری استفاده شده است.',409);
   $existing=_driver_photo_record($driverId);
   if (empty($b['confirmed'])) Http::error('تأیید تصویر توسط ثبت‌کننده الزامی است.',422);
-  $image=(string)($b['photo_data']??'');
-  if (!preg_match('#^data:image/jpeg;base64,([A-Za-z0-9+/=]+)$#',$image,$m)) Http::error('فرمت تصویر باید JPEG باشد.',422);
-  $raw=base64_decode($m[1],true);
+  $uploaded=$b['photo_data']??null;
+  if ($uploaded instanceof KhatyarUploadedJpeg) {
+    $file=$uploaded->file();
+    $raw=@file_get_contents($file['tmp_name'],false,null,0,120*1024+1);
+    $image=null; // Binary uploads never enter the legacy Base64 decoder.
+  } else {
+    $image=is_string($uploaded)?$uploaded:'';
+    if (!preg_match('#^data:image/jpeg;base64,([A-Za-z0-9+/=]+)$#',$image,$m)) Http::error('فرمت تصویر باید JPEG باشد.',422);
+    $raw=base64_decode($m[1],true);
+  }
   if (!$raw || strlen($raw)>120*1024 || strlen($raw)<2000) Http::error('حجم تصویر باید بین ۲ و ۱۲۰ کیلوبایت باشد.',422);
   $size=@getimagesizefromstring($raw);
   if (!$size || $size[2]!==IMAGETYPE_JPEG || $size[0]>640 || $size[1]>800 || $size[0]<160 || $size[1]<200)
     Http::error('ابعاد تصویر مجاز نیست؛ عکس را در گوشی فشرده کنید.',422);
-  // Base64 is only the API transport. Store a real JPEG named after the driver's national ID.
-  $temporary=Media::saveBase64($image,'driver-profiles',480,35);
+  $uuid=trim((string)($b['client_uuid']??''));
+  if($uuid!==''&&!preg_match('/^[a-zA-Z0-9_-]{12,110}$/D',$uuid))Http::error('شناسه عملیات تصویر نامعتبر است.',422);
+  $requestSha=hash('sha256',$raw);
+  if($uuid!=='')_driver_photo_receipt_schema();
+  // Serialize all portrait writes by national ID and recognize identical binary retries.
+  $lock='khatyar:portrait:'.hash('sha256',$nationalId);
+  $lock=substr($lock,0,64);
+  if((int)(Db::one('SELECT GET_LOCK(?,0) AS acquired',[$lock])['acquired']??0)!==1)
+    Http::error('تصویر در حال ثبت است؛ دوباره تلاش کنید.',503);
+  try {
+  $existing=_driver_photo_record($driverId);
+  $duplicate=Db::one('SELECT driver_id FROM driver_profile_photos WHERE photo_path=? AND driver_id<>?', ['uploads/driver-profiles/'.$nationalId.'.jpg',$driverId]);
+  if($duplicate)Http::error('این کد ملی قبلاً برای تصویر راننده دیگری استفاده شده است.',409);
+  $path='uploads/driver-profiles/'.$nationalId.'.jpg';
+  $destination=Media::fullPath($path);
+  if($uuid!==''){
+    $receipt=Db::one('SELECT request_sha,photo_sha,photo_path FROM driver_photo_operation_receipts WHERE user_id=? AND driver_id=? AND client_uuid=?',[(int)$u['id'],$driverId,$uuid]);
+    if($receipt){
+      if(!hash_equals($receipt['request_sha'],$requestSha))Http::error('شناسه عملیات قبلاً با تصویر دیگری ثبت شده است.',422);
+      return _driver_photo_receipt_result($receipt,$uuid);
+    }
+  }
+  $normalized=Media::stripJpegMetadata($raw);
+  if($uploaded instanceof KhatyarUploadedJpeg && $normalized!==null && $existing && $existing['photo_path']===$path && is_file($destination)
+     && hash_equals(hash('sha256',$normalized),(string)hash_file('sha256',$destination))){
+    $photoSha=hash('sha256',$normalized);
+    if($uuid!=='')Db::run('INSERT INTO driver_photo_operation_receipts(user_id,driver_id,client_uuid,request_sha,photo_sha,photo_path) VALUES(?,?,?,?,?,?)',[(int)$u['id'],$driverId,$uuid,$requestSha,$photoSha,$path]);
+    return ['ok'=>true,'photo'=>'/api/media?path='.urlencode($path).'&v='.$photoSha,'locked'=>false,'duplicate'=>true,'client_uuid'=>$uuid];
+  }
+  // New multipart clients retain validated binary JPEG; only legacy clients decode Base64.
+  $temporary=$uploaded instanceof KhatyarUploadedJpeg
+    ? Media::saveValidatedJpegUpload($file,'driver-profiles')
+    : Media::saveBase64($image,'driver-profiles',480,35);
   if (!$temporary) Http::error('ذخیره تصویر ممکن نشد.',500);
   $path='uploads/driver-profiles/'.$nationalId.'.jpg';
   $destination=Media::fullPath($path);
@@ -8186,10 +8236,16 @@ function _driver_photo_save($driverId,$u,$b,$admin=false){
     Media::delete($temporary);
     Http::error('ذخیره فایل JPG ممکن نشد.',500);
   }
+  $photoSha=(string)hash_file('sha256',$destination);
+  $db=Db::pdo();
   try {
+    $db->beginTransaction();
     if ($existing) Db::run('UPDATE driver_profile_photos SET photo_path=?,updated_by=?,updated_at=NOW() WHERE driver_id=?',[$path,$u['id'],$driverId]);
     else Db::run('INSERT INTO driver_profile_photos(driver_id,photo_path,captured_by,confirmed_at) VALUES(?,?,?,NOW())',[$driverId,$path,$u['id']]);
+    if($uuid!=='')Db::run('INSERT INTO driver_photo_operation_receipts(user_id,driver_id,client_uuid,request_sha,photo_sha,photo_path) VALUES(?,?,?,?,?,?)',[(int)$u['id'],$driverId,$uuid,$requestSha,$photoSha,$path]);
+    $db->commit();
   } catch(Throwable $e) {
+    if($db->inTransaction())$db->rollBack();
     Media::delete($path);
     if ($backup) @rename($backup,$destination);
     throw $e;
@@ -8199,16 +8255,25 @@ function _driver_photo_save($driverId,$u,$b,$admin=false){
   $oldPath=(string)($existing['photo_path']??'');
   if (str_starts_with($oldPath,'uploads/driver-profiles/') && $oldPath!==$path)
     Media::delete($oldPath);
-  _driver_photo_audit($driverId,$u['id'],$existing?'replace':'create');
-  return ['ok'=>true,'photo'=>'/api/media?path='.urlencode($path).'&v='.time(),'locked'=>false];
+  try{_driver_photo_audit($driverId,$u['id'],$existing?'replace':'create');}catch(Throwable $e){error_log('driver portrait audit write failed');}
+  return ['ok'=>true,'photo'=>'/api/media?path='.urlencode($path).'&v='.$photoSha,'locked'=>false,'client_uuid'=>$uuid];
+  } finally { Db::one('SELECT RELEASE_LOCK(?) AS released',[$lock]); }
 }
 route('GET','/api/driver-photos/config',function($p,$b,$u){return ['required'=>_driver_photo_required()];});
 route('GET','/api/driver-photos/{id}',function($p,$b,$u){
   _driver_photo_access($p['id'],$u);
   $photo=_driver_photo_record($p['id']);
-  return ['required'=>_driver_photo_required(),'photo'=>$photo?'/api/media?path='.urlencode($photo['photo_path']).'&v='.(int)@filemtime(Media::fullPath($photo['photo_path'])):null,'locked'=>false];
+  return ['required'=>_driver_photo_required(),'photo'=>$photo?'/api/media?path='.urlencode($photo['photo_path']).'&v='.(string)@hash_file('sha256',Media::fullPath($photo['photo_path'])):null,'locked'=>false];
 });
 route('POST','/api/driver-photos/{id}',function($p,$b,$u){return _driver_photo_save($p['id'],$u,$b);});
+route('GET','/api/driver-photos/{id}/receipt',function($p,$b,$u){
+  $id=(int)$p['id'];_driver_photo_access($id,$u);
+  $uuid=(string)($_GET['uuid']??'');
+  if(!preg_match('/^[a-zA-Z0-9_-]{12,110}$/D',$uuid))Http::error('شناسه عملیات تصویر نامعتبر است.',422);
+  _driver_photo_receipt_schema();
+  $row=Db::one('SELECT request_sha,photo_sha,photo_path FROM driver_photo_operation_receipts WHERE user_id=? AND driver_id=? AND client_uuid=?',[(int)$u['id'],$id,$uuid]);
+  return ['ok'=>true,'found'=>(bool)$row,'receipt'=>$row?_driver_photo_receipt_result($row,$uuid):null];
+});
 route('DELETE','/api/driver-photos/{id}',function($p,$b,$u){
   $id=(int)$p['id']; _driver_photo_access($id,$u);
   $existing=_driver_photo_record($id);
@@ -9121,7 +9186,7 @@ route('POST', '/api/checklist',fn($p,$b,$u)=>_submit_checklist($p,$b,$u,false));
 route('POST', '/api/checklist/durable',fn($p,$b,$u)=>_submit_checklist($p,$b,$u,true));
 route('GET','/api/my/image-operation-receipt',function($p,$b,$u){
   $uuid=(string)($_GET['uuid']??'');$endpoint=(string)($_GET['endpoint']??'');
-  if(!in_array($endpoint,['/checklist/durable','/reports'],true)||!preg_match('/^[A-Za-z0-9_-]{12,120}$/D',$uuid))Http::error('شناسه رسید نامعتبر است.',422);
+  if(!in_array($endpoint,['/checklist/durable','/reports','/official-visits'],true)||!preg_match('/^[A-Za-z0-9_-]{12,120}$/D',$uuid))Http::error('شناسه رسید نامعتبر است.',422);
   if(!_image_receipt_ready())Http::error('ساختار رسید تصویری آماده نیست.',503);
   $receipt=_image_operation_receipt((int)$u['id'],$endpoint,$uuid);
   return ['ok'=>true,'found'=>$receipt!==null,'receipt'=>$receipt];
@@ -10558,7 +10623,25 @@ route('GET', '/api/officials/config', function($p,$b,$u){
 route('GET', '/api/officials', fn($p,$b,$u) => Db::all(
   "SELECT u.id,u.first_name,u.last_name,r.title role_title,r.level FROM users u JOIN roles r ON r.id=u.role_id
    WHERE u.is_active=1 AND r.title NOT IN ('ناظر خط','اپراتور') ORDER BY r.level DESC, u.last_name"));
+function _official_visit_image_receipts_ready(): bool {
+  if(!_image_receipt_ready())return false;
+  $r=Db::one("SELECT COUNT(*) n FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND ENGINE='InnoDB' AND TABLE_NAME IN ('official_visits','users')");
+  return (int)($r['n']??0)===2;
+}
 route('POST', '/api/official-visits', function($p, $b, $u) {
+  $uid=(int)$u['id'];$uuid=(string)($b['client_uuid']??'');
+  $proof=(int)($b['image_receipt_version']??0)===1;
+  $inputHash=(string)($b['image_sha256']??'');$storedHash='';$proofReply=null;
+  if($proof){
+    $uploaded=$b['photo_data']??null;
+    if(!preg_match('/^[A-Za-z0-9_-]{12,120}$/D',$uuid)||!preg_match('/^[a-f0-9]{64}$/D',$inputHash)||!($uploaded instanceof KhatyarUploadedJpeg)||!hash_equals($inputHash,(string)hash_file('sha256',$uploaded->file()['tmp_name'])))
+      Http::error('شناسه یا هش تصویر حضور مسئول نامعتبر است.',422);
+    if(!_official_visit_image_receipts_ready())Http::error('ساختار ثبت امن حضور مسئول آماده نیست.',503);
+    if($saved=_image_operation_receipt($uid,'/official-visits',$uuid)){
+      if(!hash_equals($saved['image_sha256'],$inputHash))Http::error('شناسه حضور مسئول با تصویر متفاوت استفاده شده است.',409);
+      return $saved;
+    }
+  }
   if (empty($b['official_id'])) Http::error('انتخاب مسئول الزامی است.', 400);
   if (empty(trim($b['note'] ?? ''))) Http::error('درج توضیحات الزامی است.', 422);
   // جلوگیری از ثبت تکراری حضور یک مسئول توسط یک کاربر برای بالا بردن رتبه
@@ -10571,7 +10654,7 @@ route('POST', '/api/official-visits', function($p, $b, $u) {
   // Preserve the original client event time; rate limits must not turn a
   // successful replay into a false 429 on the same payload.
   $clientUuid=trim((string)($b['client_uuid']??''));
-  if($clientUuid!=='') {
+  if(!$proof&&$clientUuid!=='') {
     if(strlen($clientUuid)>120 || !preg_match('/^[a-zA-Z0-9._:-]+$/D',$clientUuid))
       Http::error('شناسه یکتای ثبت بازدید نامعتبر است.',422);
     $prior=Db::one("SELECT id FROM official_visits WHERE recorded_by=? AND official_id=? AND line_id <=> ? AND note=? AND created_at=? LIMIT 1",[
@@ -10629,10 +10712,31 @@ route('POST', '/api/official-visits', function($p, $b, $u) {
   }
   $_visitPath = !empty($photo) ? Media::saveBase64($photo, 'visits', 1280, 70) : null;
   if (!empty($photo) && !$_visitPath) Http::error('ذخیره تصویر حضور ناموفق بود؛ دوباره تلاش کنید.',503);
+  if($proof){
+    $storedHash=(string)@hash_file('sha256',Media::fullPath($_visitPath));
+    if(!preg_match('/^[a-f0-9]{64}$/D',$storedHash)){Media::delete($_visitPath);Http::error('صحت فایل ذخیره‌شده حضور مسئول تأیید نشد.',503);}
+  }
+  $pdo=null;$commitAttempted=false;
   try {
+    if($proof){
+      $pdo=Db::pdo();$pdo->beginTransaction();
+      Db::one("SELECT id FROM users WHERE id=? FOR UPDATE",[$uid]);
+      if($saved=_image_operation_receipt($uid,'/official-visits',$uuid)){
+        $pdo->rollBack();Media::delete($_visitPath);
+        if(!hash_equals($saved['image_sha256'],$inputHash))Http::error('شناسه حضور مسئول با تصویر متفاوت استفاده شده است.',409);
+        return $saved;
+      }
+    }
     $id = Db::insert("INSERT INTO official_visits(official_id,recorded_by,line_id,note,lat,lng,photo_path,created_at) VALUES(?,?,?,?,?,?,?,?)",
       [$b['official_id'], $u['id'], $b['line_id'] ?? ($st['line_id'] ?? null), $b['note'] ?? null, $lat, $lng, $_visitPath, $eventAt]);
+    if($proof){
+      if((int)$id<=0)throw new RuntimeException('official visit insert not confirmed');
+      $proofReply=_image_receipt_save($uid,'/official-visits',$uuid,(int)$id,$inputHash,$storedHash);
+      $commitAttempted=true;$pdo->commit();
+    }
   } catch (\Throwable $e) {
+    if($pdo&&$pdo->inTransaction())$pdo->rollBack();
+    if(!$commitAttempted&&$_visitPath)Media::delete($_visitPath);
     throw $e;
   }
   // اعلان به مسئول که بازدید او در خط ثبت شد — بر اساس تنظیم حالت (sms / notification / both)
@@ -10668,7 +10772,7 @@ route('POST', '/api/official-visits', function($p, $b, $u) {
       }
     }
   } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
-  return ['id'=>$id, 'station'=>$st['name'] ?? null];
+  return ($proofReply??['ok'=>true,'id'=>$id])+['station'=>$st['name']??null];
 });
 route('GET', '/api/official-visits/summary', fn($p,$b,$u) => Db::all(
   "SELECT CONCAT(u.first_name,' ',u.last_name) name, COUNT(*) n FROM official_visits ov JOIN users u ON u.id=ov.official_id
@@ -16039,9 +16143,29 @@ function _company_card_payment_full($paymentId){
   return Db::one("SELECT cp.*,p.method,p.currency,p.status payment_status,p.rejection_reason,p.payer_note,r.tracking_code request_tracking,r.user_id request_user_id,r.status request_status,r.payment_status request_payment_status,rt.title request_title FROM company_card_payments cp JOIN company_request_payments p ON p.id=cp.payment_id JOIN company_requests r ON r.id=cp.request_id JOIN company_request_types rt ON rt.id=r.request_type_id WHERE cp.payment_id=?",[(int)$paymentId]);
 }
 function _company_card_receipt_owned($requestId,$fileId,$path=''){
-  if($fileId){$f=Db::one("SELECT * FROM company_request_files WHERE id=? AND request_id=? AND document_type='card_to_card_receipt'",[(int)$fileId,(int)$requestId]); if($f)return $f;}
-  if($path!==''){$f=Db::one("SELECT * FROM company_request_files WHERE request_id=? AND file_path=? AND document_type='card_to_card_receipt' ORDER BY id DESC LIMIT 1",[(int)$requestId,(string)$path]);if($f)return $f;}
-  return null;
+  // A database row is not a storage receipt: verify the referenced bytes,
+  // canonical path, declared MIME and current request ownership before payment.
+  $requestId=(int)$requestId;$fileId=(int)$fileId;$path=trim((string)$path);
+  if($requestId<1)return null;
+  if($fileId>0){
+    $f=Db::one("SELECT * FROM company_request_files WHERE id=? AND request_id=? AND document_type='card_to_card_receipt'",[$fileId,$requestId]);
+    if(!$f||($path!==''&&(string)$f['file_path']!==$path))return null;
+  }elseif($path!==''){
+    $f=Db::one("SELECT * FROM company_request_files WHERE request_id=? AND file_path=? AND document_type='card_to_card_receipt' ORDER BY id DESC LIMIT 1",[$requestId,$path]);
+    if(!$f)return null;
+  }else return null;
+  $rel=trim((string)($f['file_path']??''));
+  if(!preg_match('~^uploads/company_requests/[0-9]{4}/(?:0[1-9]|1[0-2])/[A-Za-z0-9._-]+[.](?:jpe?g|png|webp)$~D',$rel))return null;
+  $root=realpath(dirname(__DIR__).'/public/uploads/company_requests');
+  $full=realpath(dirname(__DIR__).'/public/'.$rel);
+  if(!$root||!$full||!str_starts_with($full,$root.DIRECTORY_SEPARATOR)||!is_file($full))return null;
+  $size=(int)(@filesize($full)?:0);
+  if($size<4||$size>10*1024*1024)return null;
+  $mime=(new finfo(FILEINFO_MIME_TYPE))->file($full);
+  $info=@getimagesize($full);
+  if(!in_array($mime,['image/jpeg','image/png','image/webp'],true)||!is_array($info)||($info['mime']??null)!==$mime)return null;
+  if((string)($f['mime_type']??'')!==''&&(string)$f['mime_type']!==$mime)return null;
+  return $f;
 }
 function _company_card_submit($req,$u,$b,$resubmitPaymentId=0){
   if(!(bool)_company_setting_get('card_payment_enabled',true)) Http::error('پرداخت کارت‌به‌کارت غیرفعال است',422);
@@ -16059,6 +16183,13 @@ function _company_card_submit($req,$u,$b,$resubmitPaymentId=0){
   $dup=Db::one("SELECT id,payment_id,request_id FROM company_card_payments WHERE tracking_number=?",[$tracking]);
   if($dup && (!$resubmitPaymentId || (int)$dup['payment_id']!==$resubmitPaymentId)) Http::error('این شماره پیگیری قبلاً ثبت شده است',409);
   $bank=trim((string)($b['bank_name']??''));$device=trim((string)($b['device_id']??''));$ip=_company_client_ip();$note=trim((string)($b['note']??''));
+  // A payment is accepted only when the payment row, card entry, request
+  // status and audit log can be committed together. A failed second insert
+  // must not leave a phantom pending receipt.
+  $pdo=Db::pdo();
+  if($pdo->inTransaction())Http::error('تداخل تراکنش در ثبت رسید پرداخت.',503);
+  $pdo->beginTransaction();
+  try{
   if($resubmitPaymentId){
     $old=Db::one("SELECT * FROM company_request_payments WHERE id=? AND request_id=? AND method='card_to_card'",[$resubmitPaymentId,(int)$req['id']]);if(!$old)Http::error('پرداخت قبلی یافت نشد',404);if(!in_array($old['status'],['rejected','pending','failed'],true))Http::error('این پرداخت قابل ارسال مجدد نیست',422);
     Db::exec("UPDATE company_request_payments SET amount=?,declared_amount=?,status='pending',tracking_code=?,receipt_file_id=?,receipt_file_path=?,paid_at=?,bank_name=?,device_id=?,submitted_ip=?,payer_note=?,rejection_reason=NULL,verified_by=NULL,verified_at=NULL,review_note=NULL,raw_payload=? WHERE id=?",[$expected,$declared,$tracking,(int)$file['id'],$file['file_path'],$paidAt?:null,$bank?:null,$device?:null,$ip?:null,$note?:null,json_encode($b,JSON_UNESCAPED_UNICODE),$resubmitPaymentId]);
@@ -16071,6 +16202,11 @@ function _company_card_submit($req,$u,$b,$resubmitPaymentId=0){
   }
   Db::exec("UPDATE company_requests SET payment_method='card_to_card',payment_status='pending',status='payment_pending' WHERE id=?",[(int)$req['id']]);
   _company_log((int)$req['id'],(int)$u['id'],$action,$desc,['payment_id'=>$pid,'tracking_code'=>$tracking,'declared_amount'=>$declared,'paid_at'=>$paidAt,'bank_name'=>$bank,'submitted_ip'=>$ip]);
+    $pdo->commit();
+  }catch(Throwable $e){
+    if($pdo->inTransaction())$pdo->rollBack();
+    throw $e;
+  }
   $fresh=_company_request_owned((int)$req['id'],$u,false); _company_notify_admins($fresh,'رسید کارت‌به‌کارت جدید','کد رهگیری درخواست: '.$fresh['tracking_code']."\n".'شماره پیگیری: '.$tracking,['event'=>$action,'payment_id'=>$pid]);
   return ['ok'=>true,'payment_id'=>$pid,'status'=>'pending','request_status'=>'payment_pending','tracking_code'=>$tracking];
 }
@@ -16118,37 +16254,94 @@ route('POST','/api/company-request/upload',function($p,$b,$u){
   $hash=hash('sha256',$bin);
   $dup=Db::one("SELECT f.id,f.file_path,f.request_id FROM company_request_files f JOIN company_requests r ON r.id=f.request_id WHERE f.sha256=? AND r.user_id=? ORDER BY f.id DESC LIMIT 1",[$hash,(int)$u['id']]);
   if($dup){
-    if((int)$dup['request_id']===$id) return ['ok'=>true,'file_id'=>(int)$dup['id'],'file_path'=>$dup['file_path'],'duplicate'=>true,'mime_type'=>$mime,'size'=>strlen($bin),'quality'=>$validation['quality']??null];
-    Http::error('این تصویر قبلاً در یکی از درخواست‌های شما ارسال شده است',422);
+    if((int)$dup['request_id']!==$id) Http::error('این تصویر قبلاً در یکی از درخواست‌های شما ارسال شده است',422);
+    // Deduplication is successful only when the previous stored file is still
+    // present, inside the permitted root, and hash-readable. A dangling DB
+    // receipt must never be treated as a successful uploaded image.
+    $dupRel=(string)($dup['file_path']??'');
+    $dupRoot=realpath(dirname(__DIR__).'/public/uploads/company_requests');
+    $dupFile=$dupRel!==''&&preg_match('~^uploads/company_requests/[0-9]{4}/(?:0[1-9]|1[0-2])/[A-Za-z0-9._-]+[.](?:jpe?g|png|webp|pdf|bin)$~D',$dupRel)
+      ?realpath(dirname(__DIR__).'/public/'.$dupRel):false;
+    if(!$dupRoot||!$dupFile||!str_starts_with($dupFile,$dupRoot.DIRECTORY_SEPARATOR)||!is_file($dupFile))
+      Http::error('فایل قبلی روی سرور قابل تأیید نیست؛ ثبت موفقیت مجدد مجاز نیست.',409);
+    $dupSize=(int)(@filesize($dupFile)?:0);
+    $dupHash=@hash_file('sha256',$dupFile);
+    if($dupSize<4||$dupSize>$max||!is_string($dupHash)||!preg_match('/^[a-f0-9]{64}$/D',$dupHash))
+      Http::error('صحت فایل ذخیره‌شده قبلی تأیید نشد.',409);
+    return ['ok'=>true,'file_id'=>(int)$dup['id'],'file_path'=>$dupRel,'duplicate'=>true,
+      'mime_type'=>(new finfo(FILEINFO_MIME_TYPE))->file($dupFile),'size'=>$dupSize,
+      'stored_sha256'=>$dupHash,'quality'=>$validation['quality']??null];
   }
   $dir=dirname(__DIR__).'/public/uploads/company_requests/'.date('Y/m'); if(!is_dir($dir)&&!mkdir($dir,0775,true)&&!is_dir($dir)) Http::error('ایجاد پوشه فایل ناموفق بود',500);
   $base='req_'.$id.'_'.preg_replace('/[^a-zA-Z0-9_-]/','_',$doc).'_'.bin2hex(random_bytes(6));
   $isImage=in_array($mime,['image/jpeg','image/png','image/webp'],true);
   $originalExt=$isImage?'jpg':($mime==='application/pdf'?'pdf':'bin');
-  $originalPayload=$bin;
+  $globalW=max(240,min(4096,(int)_subscription_setting('image_max_width',1024)));
+  $globalQ=max(10,min(95,(int)_subscription_setting('image_quality',45)));
+  $name=$base.'_processed.'.$originalExt;
+  $full=$dir.'/'.$name;
+  $rel='uploads/company_requests/'.date('Y/m').'/'.$name;
+  $thumbRel=null;
   if($isImage){
-    $globalW=(int)(_subscription_setting('image_max_width',1024)); $globalQ=(int)(_subscription_setting('image_quality',45));
-    $origJpg=_company_processed_image($bin,$mime,max(240,min(4096,$globalW)),max(10,min(95,$globalQ)));
-    if(($origJpg['mime']??'')!=='image/jpeg') Http::error('تبدیل تصویر به JPG روی سرور امکان‌پذیر نیست؛ افزونه GD را فعال کنید',500);
-    $originalPayload=$origJpg['bin'];
+    // One canonical binary JPEG is retained in the file store for both
+    // "original" and processed selectors: no duplicate large raw image.
+    // Atomic write, SHA-256 verification, EXIF normalization and 120 KiB cap.
+    require_once __DIR__.'/LineImageCompressor.php';
+    if(!LineImageCompressor::fromBinary($bin,$full,['max_width'=>$globalW,'max_height'=>1920,'quality'=>$globalQ]))
+      Http::error('فشرده‌سازی و ذخیره امن تصویر JPG در حجم ۱۲۰ کیلوبایت ناموفق بود.',413);
+    $processed=@file_get_contents($full);
+    $processedMime='image/jpeg';
+    $processedExt='jpg';
+    if(!is_string($processed)||strlen($processed)<4||strlen($processed)>120*1024){
+      @unlink($full);Http::error('صحت فایل تصویر ذخیره‌شده تأیید نشد.',503);
+    }
+    $originalRel=$rel;
+    $thumb=$dir.'/'.$base.'_thumb.jpg';
+    if(LineImageCompressor::fromBinary($processed,$thumb,['max_width'=>420,'max_height'=>420,'quality'=>76]))
+      $thumbRel='uploads/company_requests/'.date('Y/m').'/'.$base.'_thumb.jpg';
+  } else {
+    // Preserve the separate PDF contract, never transcode a document to JPG.
+    $processed=$bin;
+    $processedMime=$mime;
+    $processedExt=$originalExt;
+    $partial=$full.'.'.bin2hex(random_bytes(6)).'.partial';
+    $written=@file_put_contents($partial,$processed,LOCK_EX);
+    if($written!==strlen($processed)||
+       !hash_equals(hash('sha256',$processed),(string)@hash_file('sha256',$partial))||
+       !@rename($partial,$full)){
+       @unlink($partial);Http::error('ذخیره اتمیک فایل پیوست ناموفق بود.',503);
+    }
+    @chmod($full,0644);
+    $originalRel=$rel;
   }
-  $originalName=$base.'_original.'.$originalExt;$originalFull=$dir.'/'.$originalName;if(file_put_contents($originalFull,$originalPayload)===false)Http::error('ذخیره نسخه اصلی ناموفق بود',500);
-  $originalRel='uploads/company_requests/'.date('Y/m').'/'.$originalName;
-  $processed=$originalPayload;$processedMime=$isImage?'image/jpeg':$mime;$processedExt=$originalExt;
-  if($isImage){
-    $globalW=(int)(_subscription_setting('image_max_width',1024)); $globalQ=(int)(_subscription_setting('image_quality',45));
-    $pr=_company_processed_image($bin,$mime,max(240,min(4096,$globalW)),max(10,min(95,$globalQ)));
-    $processed=$pr['bin'];$processedMime=$pr['mime'];$processedExt=$pr['ext'];
+  // Bind the new files and request state in a single transaction. If a
+  // database write fails, the previous receipt/document row and bytes remain.
+  // Never claim success before a durable row and verified file exist.
+  $createdFiles=[$full];
+  if($thumbRel!==null)$createdFiles[]=$dir.'/'.$base.'_thumb.jpg';
+  $storedSha=@hash_file('sha256',$full);
+  if(!is_string($storedSha)||!preg_match('/^[a-f0-9]{64}$/D',$storedSha)){
+    foreach($createdFiles as $created)@unlink($created);
+    Http::error('تأیید هش فایل ذخیره‌شده ناموفق بود.',503);
   }
-  $name=$base.'_processed.'.$processedExt;$full=$dir.'/'.$name;if(file_put_contents($full,$processed)===false)Http::error('ذخیره فایل پردازش‌شده ناموفق بود',500);
-  $rel='uploads/company_requests/'.date('Y/m').'/'.$name;$thumbRel=null;
-  if(str_starts_with($processedMime,'image/')&&function_exists('imagecreatefromstring')){
-    try{$im=@imagecreatefromstring($processed);if($im){$w=imagesx($im);$h=imagesy($im);$tw=min(420,$w);$th=max(1,(int)round($h*$tw/max(1,$w)));$thumb=imagecreatetruecolor($tw,$th);$white=imagecolorallocate($thumb,255,255,255);imagefill($thumb,0,0,$white);imagecopyresampled($thumb,$im,0,0,0,0,$tw,$th,$w,$h);$tn=$base.'_thumb.jpg';imagejpeg($thumb,$dir.'/'.$tn,76);$thumbRel='uploads/company_requests/'.date('Y/m').'/'.$tn;imagedestroy($thumb);imagedestroy($im);}}catch(Throwable $e){}
+  $pdo=Db::pdo();
+  if($pdo->inTransaction()){
+    foreach($createdFiles as $created)@unlink($created);
+    Http::error('تداخل تراکنش در ذخیره پیوست درخواست.',503);
   }
-  $fid=Db::insert("INSERT INTO company_request_files(request_id,document_type,file_name,file_path,original_path,processed_path,mime_type,file_size,processed_size,crop_meta,uploaded_by,sha256,thumbnail_path,quality_score,quality_status,quality_meta,source_type) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",[$id,$doc,$b['file_name']??$name,$rel,$originalRel,$rel,$processedMime,strlen($bin),strlen($processed),json_encode($clientMeta,JSON_UNESCAPED_UNICODE),$u['id'],$hash,$thumbRel,(int)($validation['quality']['score']??100),(string)($validation['quality']['status']??'ok'),json_encode($validation['quality']??[],JSON_UNESCAPED_UNICODE),(string)($clientMeta['capture_source']??$clientMeta['source']??'unknown')]);
-  Db::exec("UPDATE company_requests SET status=IF(status='draft','documents_pending',status) WHERE id=?",[$id]);
-  _company_log($id,$u['id'],'file_uploaded','مدرک بارگذاری شد',['file_id'=>$fid,'document_type'=>$doc,'quality_score'=>$validation['quality']['score']??null,'source'=>$clientMeta['capture_source']??null]);
-  return ['ok'=>true,'file_id'=>$fid,'file_path'=>$rel,'original_path'=>$originalRel,'mime_type'=>$processedMime,'size'=>strlen($processed),'original_size'=>strlen($bin),'quality'=>$validation['quality']??null,'duplicate'=>false];
+  try{
+    $pdo->beginTransaction();
+    $fid=Db::insert("INSERT INTO company_request_files(request_id,document_type,file_name,file_path,original_path,processed_path,mime_type,file_size,processed_size,crop_meta,uploaded_by,sha256,thumbnail_path,quality_score,quality_status,quality_meta,source_type) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",[$id,$doc,$b['file_name']??$name,$rel,$originalRel,$rel,$processedMime,strlen($bin),strlen($processed),json_encode($clientMeta,JSON_UNESCAPED_UNICODE),$u['id'],$hash,$thumbRel,(int)($validation['quality']['score']??100),(string)($validation['quality']['status']??'ok'),json_encode($validation['quality']??[],JSON_UNESCAPED_UNICODE),(string)($clientMeta['capture_source']??$clientMeta['source']??'unknown')]);
+    if((int)$fid<1)throw new RuntimeException('company_file_receipt_id_missing');
+    Db::exec("UPDATE company_requests SET status=IF(status='draft','documents_pending',status) WHERE id=?",[$id]);
+    _company_log($id,$u['id'],'file_uploaded','مدرک بارگذاری شد',['file_id'=>$fid,'document_type'=>$doc,'quality_score'=>$validation['quality']['score']??null,'source'=>$clientMeta['capture_source']??null]);
+    $pdo->commit();
+  }catch(Throwable $e){
+    if($pdo->inTransaction())$pdo->rollBack();
+    foreach($createdFiles as $created)@unlink($created);
+    throw $e;
+  }
+  return ['ok'=>true,'file_id'=>(int)$fid,'file_path'=>$rel,'original_path'=>$originalRel,'mime_type'=>$processedMime,'size'=>strlen($processed),'stored_sha256'=>$storedSha,'original_size'=>strlen($bin),'quality'=>$validation['quality']??null,'duplicate'=>false];
 },false,99);
 
 
@@ -16286,9 +16479,10 @@ route('POST','/api/company-request/card-payment',function($p,$b,$u){
   $req=_company_request_owned((int)($b['request_id']??0),$u,false);$docs=_company_required_docs_state($req);if(!$docs['complete'])Http::error('ابتدا همه مدارک الزامی را بارگذاری کنید',422);return _company_card_submit($req,$u,$b,0);
 },false,99);
 route('POST','/api/company-request/upload-payment-receipt',function($p,$b,$u){
-  $b['document_type']='card_to_card_receipt';
-  // Reuse the standard upload route contract through an internal request is intentionally avoided; clients should call /upload with this document type.
-  return ['ok'=>true,'upload_endpoint'=>'/api/company-request/upload','document_type'=>'card_to_card_receipt'];
+  // Compatibility endpoint cannot claim an image was uploaded or paid when it
+  // only returns the canonical upload URL. Never return ok=true without bytes.
+  _company_request_owned((int)($b['request_id']??0),$u,false);
+  Http::error('تصویر رسید ثبت نشده است؛ فایل JPG را در مسیر /api/company-request/upload با document_type=card_to_card_receipt بارگذاری کنید.',422);
 },false,99);
 route('GET','/api/company-request/card-payment/{id}',function($p,$b,$u){
   $x=_company_card_payment_full((int)$p['id']);if(!$x)Http::error('پرداخت کارت‌به‌کارت یافت نشد',404);if((int)$x['request_user_id']!==(int)$u['id'])Http::error('دسترسی مجاز نیست',403);return ['ok'=>true,'item'=>$x];

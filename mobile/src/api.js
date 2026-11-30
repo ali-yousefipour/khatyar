@@ -2,9 +2,11 @@ import {attendanceMutationEpoch,publishAttendanceChange} from './attendanceState
 import * as SecureStore from 'expo-secure-store';
 import * as Network from 'expo-network';
 import * as FileSystem from 'expo-file-system/legacy';
+import {File as ExpoImageFile} from 'expo-file-system';
+import {fetch as expoImageFetch} from 'expo/fetch';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { apiBase } from './config';
-import { enqueue, pending as pendingOfflineItems, flush as flushOfflineQueue, hasPendingPath, retryOne as retryOfflineItem, sha256Base64, imageManifestDigest } from './offline';
+import { enqueue, pending as pendingOfflineItems, flush as flushOfflineQueue, flushPortraits, hasPendingPath, retryOne as retryOfflineItem, sha256Base64, imageManifestDigest } from './offline';
 import {readVerifiedUser} from './offlineSession';
 import {markManualRequestSynced} from './manualAttendance';
 import {prepareJpegUpload} from './photoUpload';
@@ -57,6 +59,38 @@ export async function setTokens(access,refresh,expectedEpoch=userCacheEpoch){
   });tokenWrites=task;return task;
 }
 export async function loadTokens(){accessToken=await SecureStore.getItemAsync('access');return accessToken}
+ // Local ownership check only; the server still verifies the signed credential.
+ // Headless tasks must not send an old account's queue using a new login token.
+function queueTokenOwner(token){
+  try{
+    const part=String(token||'').split('.')[1];
+    if(!part)return null;
+    const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    let value=0,bits=0,decoded='';
+    for(const c of part.replace(/-/g,'+').replace(/_/g,'/').replace(/=+$/,'')){
+      const n=alphabet.indexOf(c);if(n<0)return null;
+      value=(value<<6)|n;bits+=6;
+      if(bits>=8){bits-=8;decoded+=String.fromCharCode((value>>bits)&255);}
+    }
+    const uid=Number(JSON.parse(decoded).sub);
+    return Number.isSafeInteger(uid)&&uid>0?uid:null;
+  }catch{return null;}
+}
+export async function prepareQueueSession(ownerId){
+  const epoch=userCacheEpoch,uid=Number(ownerId);
+  if(!Number.isSafeInteger(uid)||uid<1||revocationReported)return false;
+  await tokenWrites.catch(()=>{});
+  if(epoch!==userCacheEpoch||revocationReported)return false;
+  const stored=accessToken||await SecureStore.getItemAsync('access');
+  const owner=await readVerifiedUser();
+  if(epoch!==userCacheEpoch||revocationReported||Number(owner?.id)!==uid)return false;
+  // A concurrent token renewal may have completed during the storage read.
+  const current=accessToken||stored;
+  if(queueTokenOwner(current)!==uid)return false;
+  if(!accessToken)accessToken=current;
+  return true;
+}
+
 export async function clearTokens(){revocationReported=false;accessToken=null;const clearingCache=clearUserScopedApiCache();const task=tokenWrites.catch(()=>{}).then(async()=>{await SecureStore.deleteItemAsync('access');await SecureStore.deleteItemAsync('refresh');});tokenWrites=task;await Promise.all([task,clearingCache]);}
 // Server-wide capacity backpressure for this API origin. Do not let independent
 // monitors, queue workers and screen reads immediately retry an overloaded host.
@@ -332,20 +366,25 @@ export async function uploadFile(path,fields={},fileField='file',fileUri=null,fi
   const startedMs=Date.now();
   const doFetch=async()=>{
     ensureSameAccount();
-    const fd=new FormData();
-    for(const[k,v]of Object.entries(sendFields)){if(v!=null)fd.append(k,String(v))}
-    if(fileUri)fd.append(fileField,{uri:fileUri,name:fileName,type:mimeType});
+    const transmit=async()=>{
+      ensureSameAccount();
+      const h={...(accessToken?{Authorization:'Bearer '+accessToken,'X-Access-Token':accessToken}:{}),...(opts.clientUuid?{'X-Client-UUID':opts.clientUuid}:{})};
+      const params=Object.fromEntries(Object.entries(sendFields).filter(([,v])=>v!=null).map(([k,v])=>[k,String(v)]));
+      if(fileUri&&mimeType==='image/jpeg')
+        return sendJpegMultipartWire(base+path,'POST',h,params,[{field:fileField,uri:fileUri,name:fileName}],timeout,ensureSameAccount);
+      const fd=new FormData();
+      for(const[k,v]of Object.entries(params))fd.append(k,v);
+      if(fileUri)fd.append(fileField,{uri:fileUri,name:fileName,type:mimeType});
+      return fetchTimeout(base+path,{method:'POST',headers:h,body:fd},timeout);
+    };
     const sentAccessToken=accessToken;
     networkStarted=true;
-    let r=await fetchTimeout(base+path,{method:'POST',headers:{...(accessToken?{Authorization:'Bearer '+accessToken,'X-Access-Token':accessToken}:{}),...(opts.clientUuid?{'X-Client-UUID':opts.clientUuid}:{})},body:fd},timeout);
+    let r=await transmit();
     receivedHttpResponse=true;responseStatus=r.status;
     ensureSameAccount();
     if(r.status===401&&((accessToken&&sentAccessToken&&accessToken!==sentAccessToken)||await refreshAccess())){
       ensureSameAccount();
-      const fd2=new FormData();
-      for(const[k,v]of Object.entries(sendFields)){if(v!=null)fd2.append(k,String(v))}
-      if(fileUri)fd2.append(fileField,{uri:fileUri,name:fileName,type:mimeType});
-      r=await fetchTimeout(base+path,{method:'POST',headers:{...(accessToken?{Authorization:'Bearer '+accessToken,'X-Access-Token':accessToken}:{}),...(opts.clientUuid?{'X-Client-UUID':opts.clientUuid}:{})},body:fd2},timeout);
+      r=await transmit();
     }
     ensureSameAccount();
     responseStatus=r.status;
@@ -387,8 +426,7 @@ export async function uploadFile(path,fields={},fileField='file',fileUri=null,fi
 // presence photos as binary multipart files. The backend accepts the same
 // selfie/vehicles_photo field names; the UUID remains stable across retries.
 async function sendPresenceJpegMultipart(path,body,headers,timeoutMs,ensureSameAccount=()=>{}){
-  const temp=[],uploads=[];
-  const form=new FormData();
+  const temp=[],uploads=[],attachments=[],parameters={};
   if(!body?.selfie||!body?.vehicles_photo)throw Object.assign(new Error('هر دو تصویر صحت‌سنجی الزامی است.'),{status:422});
   try{
     for(const [key,value] of Object.entries(body||{})){
@@ -419,15 +457,15 @@ async function sendPresenceJpegMultipart(path,body,headers,timeoutMs,ensureSameA
         });
         if(photo.uri!==sourceUri)temp.push(photo.uri);
         uploads.push(photo.uri);
-        form.append(key,{uri:photo.uri,name:key+'.jpg',type:'image/jpeg'});
+        attachments.push({field:key,uri:photo.uri,name:key+'.jpg'});
       }else if(value!==null&&value!==undefined){
-        form.append(key,typeof value==='object'?JSON.stringify(value):String(value));
+        parameters[key]=typeof value==='object'?JSON.stringify(value):String(value);
       }
     }
     const multipartHeaders={...headers};
     delete multipartHeaders['content-type'];
     ensureSameAccount();
-    return await fetchTimeout(apiBase()+path,{method:'POST',headers:multipartHeaders,body:form},await imageTransferTimeout(uploads,timeoutMs));
+    return await sendJpegMultipartWire(apiBase()+path,'POST',multipartHeaders,parameters,attachments,await imageTransferTimeout(uploads,timeoutMs),ensureSameAccount);
   }finally{
     for(const uri of temp)await FileSystem.deleteAsync(uri,{idempotent:true}).catch(()=>{});
   }
@@ -459,8 +497,8 @@ function containsEmbeddedImage(value){
   return !!value&&typeof value==='object'&&Object.values(value).some(containsEmbeddedImage);
 }
 async function sendImagePayloadMultipart(path,method,body,headers,timeoutMs,ensureSameAccount=()=>{}){
-  // The server accepts at most 16 MiB per multipart request and 3 MiB
-  // per JPEG. Bound the total image budget before preparing any files,
+  // The server accepts up to 12 compressed JPEGs per request, each at most
+  // 120 KiB. Non-image documents have a separate, explicitly typed contract. Bound the total image budget before preparing any files,
   // leaving room for multipart headers, JSON fields and other metadata.
   const countImages=value=>{
     if(isQueuedImageAsset(value)||typeof value==='string'&&/^data:image\/[a-z0-9.+-]+;base64,/i.test(value))return 1;
@@ -469,7 +507,7 @@ async function sendImagePayloadMultipart(path,method,body,headers,timeoutMs,ensu
   };
   const count=countImages(body);
   if(count>12)throw Object.assign(new Error('تعداد تصاویر ارسالی بیش از حد مجاز است.'),{status:413});
-  const imageBudget=Math.min(3*1024*1024,Math.floor(12*1024*1024/Math.max(1,count)));
+  const imageBudget=Math.min(120*1024,Math.floor(12*120*1024/Math.max(1,count)));
   const temp=[],attachments=[];
   const encode=async value=>{
     if(isQueuedImageAsset(value)){
@@ -484,9 +522,12 @@ async function sendImagePayloadMultipart(path,method,body,headers,timeoutMs,ensu
       const mime=String(value.mime).toLowerCase();
       // Strong receipts pin the uploaded bytes to the persisted capture. A
       // change in policy must not silently change the image under the same UUID.
-      const pinned=['/checklist/durable','/reports'].includes(path)&&Number(body.image_receipt_version)===1;
-      if(pinned&&(mime!=='image/jpeg'||!value.asset_sha256||(path==='/checklist/durable'&&value.asset_sha256!==body.image_sha256)||info.size>imageBudget))throw Object.assign(new Error('تصویر ثابت چک‌لیست با هش یا سقف مجاز سازگار نیست.'),{status:422});
-      const jpg=pinned?{uri,mime,name:field+'.jpg'}:await prepareJpegUpload(uri,mime,field+'.jpg',{alreadyCompressed:mime==='image/jpeg',maxBytes:imageBudget});
+      const pinned=['/checklist/durable','/reports','/official-visits'].includes(path)&&Number(body.image_receipt_version)===1;
+      if(pinned&&(mime!=='image/jpeg'||!value.asset_sha256||(path!=='/reports'&&value.asset_sha256!==body.image_sha256)||info.size>imageBudget))throw Object.assign(new Error('تصویر ثابت چک‌لیست با هش یا سقف مجاز سازگار نیست.'),{status:422});
+      const portrait=/^\/driver-photos\/\d+$/.test(path);
+      if(portrait&&(mime!=='image/jpeg'||!value.asset_sha256||info.size<2000||info.size>120*1024))
+        throw Object.assign(new Error('فایل تصویر راننده خارج از محدوده مجاز است؛ تصویر در صف محفوظ است.'),{status:422});
+      const jpg=pinned||portrait?{uri,mime,name:field+'.jpg'}:await prepareJpegUpload(uri,mime,field+'.jpg',{alreadyCompressed:mime==='image/jpeg',maxBytes:imageBudget});
       if(jpg.uri!==uri)temp.push(jpg.uri);
       attachments.push({field,uri:jpg.uri});
       return {__khatyar_upload_ref:field};
@@ -519,48 +560,62 @@ async function sendImagePayloadMultipart(path,method,body,headers,timeoutMs,ensu
   };
   try{
     const envelope=await encode(body);
-    const form=new FormData();
-    form.append('payload_json',JSON.stringify(envelope));
-    for(const file of attachments)form.append(file.field,{uri:file.uri,name:file.field+'.jpg',type:'image/jpeg'});
     const h={...headers};delete h['content-type'];
-    ensureSameAccount();
     const timeout=await imageTransferTimeout(attachments.map(x=>x.uri),timeoutMs);
     ensureSameAccount();
-    // Use the native file-system multipart uploader for checklist or manual attendance
-    // JPEG instead of RN FormData's file-URI bridge. The wire envelope, UUID,
-    // pinned JPEG and PHP upload field stay identical. Never issue a second
-    // POST on an ambiguous failure; the durable receipt handles reconciliation.
-    if((path==='/checklist/durable'||path==='/my/requests'&&body?.type==='manual')&&method==='POST'&&attachments.length===1&&
-       typeof FileSystem.createUploadTask==='function'&&FileSystem.FileSystemUploadType?.MULTIPART!=null){
-      const file=attachments[0],url=apiBase()+path;
-      const nativeTransport=async signal=>{
-        ensureSameAccount();
-        if(signal.aborted)throw new Error('upload cancelled');
-        const task=FileSystem.createUploadTask(url,file.uri,{
-          httpMethod:'POST',uploadType:FileSystem.FileSystemUploadType.MULTIPART,
-          fieldName:file.field,mimeType:'image/jpeg',parameters:{payload_json:JSON.stringify(envelope)},
-          headers:h
-        });
-        const abort=()=>{Promise.resolve(task.cancelAsync()).catch(()=>{});};
-        signal.addEventListener('abort',abort,{once:true});
-        try{
-          if(signal.aborted){abort();throw new Error('upload cancelled');}
-          const response=await task.uploadAsync();
-          if(signal.aborted||!response)throw new Error('upload cancelled');
-          const status=Number(response.status);
-          if(!Number.isInteger(status)||status<100||status>599)throw new Error('invalid HTTP status');
-          const entries=Object.entries(response.headers||{});
-          return {status,ok:status>=200&&status<300,
-            headers:{get:key=>{const found=entries.find(([k])=>k.toLowerCase()===String(key).toLowerCase());return found?String(found[1]):null;}},
-            text:async()=>String(response.body??'')};
-        }finally{signal.removeEventListener('abort',abort);}
-      };
-      return await fetchTimeout(url,{method,headers:h},timeout,nativeTransport);
-    }
-    return await fetchTimeout(apiBase()+path,{method,headers:h,body:form},timeout);
+    return await sendJpegMultipartWire(apiBase()+path,method,h,{payload_json:JSON.stringify(envelope)},attachments,timeout,ensureSameAccount);
   }finally{
     for(const uri of temp)await FileSystem.deleteAsync(uri,{idempotent:true}).catch(()=>{});
   }
+}
+// Shared wire transport: one file uses the Android native file uploader;
+// several files use Expo's File/Blob multipart implementation, not RN's
+// file-URI FormData bridge. The server sees the same field names and bytes.
+// Select one transport BEFORE sending; never fall back after an ambiguous POST.
+async function sendJpegMultipartWire(url,method,headers,parameters,attachments,timeout,ensureSameAccount=()=>{}){
+  const h={...headers};
+  for(const key of Object.keys(h))if(key.toLowerCase()==='content-type')delete h[key];
+  ensureSameAccount();
+  if(method==='POST'&&attachments.length===1&&typeof FileSystem.createUploadTask==='function'&&FileSystem.FileSystemUploadType?.MULTIPART!=null){
+    const file=attachments[0];
+    const nativeTransport=async signal=>{
+      ensureSameAccount();
+      if(signal.aborted)throw new Error('upload cancelled');
+      const task=FileSystem.createUploadTask(url,file.uri,{
+        httpMethod:'POST',uploadType:FileSystem.FileSystemUploadType.MULTIPART,
+        fieldName:file.field,mimeType:'image/jpeg',parameters,headers:h
+      });
+      const abort=()=>{Promise.resolve(task.cancelAsync()).catch(()=>{});};
+      signal.addEventListener('abort',abort,{once:true});
+      try{
+        if(signal.aborted){abort();throw new Error('upload cancelled');}
+        const response=await task.uploadAsync();
+        if(signal.aborted||!response)throw new Error('upload cancelled');
+        const status=Number(response.status);
+        if(!Number.isInteger(status)||status<100||status>599)throw new Error('invalid HTTP status');
+        const entries=Object.entries(response.headers||{});
+        return {status,ok:status>=200&&status<300,
+          headers:{get:key=>{const found=entries.find(([k])=>k.toLowerCase()===String(key).toLowerCase());return found?String(found[1]):null;}},
+          text:async()=>String(response.body??'')};
+      }finally{signal.removeEventListener('abort',abort);}
+    };
+    return fetchTimeout(url,{method,headers:h},timeout,nativeTransport);
+  }
+  if(attachments.length&&typeof ExpoImageFile==='function'&&typeof expoImageFetch==='function'){
+    const form=new FormData();
+    for(const [key,value] of Object.entries(parameters))form.append(key,value);
+    for(const file of attachments)form.append(file.field,new ExpoImageFile(file.uri),file.name||file.field+'.jpg');
+    return fetchTimeout(url,{method,headers:h},timeout,signal=>{
+      ensureSameAccount();
+      return expoImageFetch(url,{method,headers:h,body:form,signal});
+    });
+  }
+  // Compatibility for runtimes without the native module. No retry/fallback
+  // is performed after a transport starts.
+  const form=new FormData();
+  for(const [key,value] of Object.entries(parameters))form.append(key,value);
+  for(const file of attachments)form.append(file.field,{uri:file.uri,name:file.name||file.field+'.jpg',type:'image/jpeg'});
+  return fetchTimeout(url,{method,headers:h,body:form},timeout);
 }
 function isTransientPresenceDeliveryFailure(path,method,queueable,forceNetwork,status,responseReceived,error){
   if(path!=='/my/presence-check'||String(method).toUpperCase()!=='POST'||!queueable||forceNetwork)return false;
@@ -750,6 +805,42 @@ export async function submitDurableChecklist(body){
     return {...queued,needsReview:[400,401,403,404,409,413,415,422].includes(Number(error?.status))&&!Number(error?.retryAfterMs||0)};
   }
 }
+export async function submitDurableOfficialVisit(body){
+  const epoch=userCacheEpoch;
+  const path='/official-visits';
+  const owner=await readVerifiedUser();
+  if(!owner?.id||epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
+  const raw=typeof body?.photo_data==='string'?/^data:image\/jpeg;base64,([a-z0-9+/=\r\n]+)$/i.exec(body.photo_data):null;
+  if(!raw)throw Object.assign(new Error('تصویر حضور مسئول باید JPG معتبر باشد.'),{status:422});
+  const payload=eventBody({...body,image_receipt_version:1,image_sha256:sha256Base64(raw[1])});
+  await enqueue({path,body:payload,method:'POST',type:'official_visit',client_uuid:payload.client_uuid,client_time:payload.client_time,expected_owner_user_id:owner.id});
+  const same=()=>{if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');};
+  same();
+  const queued={ok:true,queued:true,client_uuid:payload.client_uuid};
+  try{
+    let net;
+    try{net=await Network.getNetworkStateAsync()}catch(_){}
+    same();
+    // Android's Internet probe can fail even while our API is reachable.
+    if(net?.isConnected===false)return queued;
+    const result=await retryQueuedRequest(payload.client_uuid);
+    same();
+    return result;
+  }catch(error){
+    same();
+    // The automatic worker may have acknowledged this exact item while the
+    // manual send waited for the queue lock. Never report it as pending again.
+    const items=await pendingOfflineItems();
+    same();
+    if(!items.some(x=>String(x.client_uuid)===payload.client_uuid)){
+      const receipt=await fetchDeliveryReceipt({path,body:payload,client_uuid:payload.client_uuid,owner_user_id:owner?.id});
+      same();
+      if(receipt?.ok===true&&Number.isSafeInteger(Number(receipt.id))&&Number(receipt.id)>0)return receipt;
+      throw new Error('رسید حضور مسئول قابل تأیید نیست.');
+    }
+    return {...queued,needsReview:[400,401,403,404,409,413,415,422].includes(Number(error?.status))&&!Number(error?.retryAfterMs||0)};
+  }
+}
 export async function submitDurableReport(body){
   const epoch=userCacheEpoch,path='/reports',owner=await readVerifiedUser();
   if(!owner?.id||epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
@@ -831,6 +922,12 @@ function validateImageOperationReceipt(item,receipt){
   return receipt;
 }
 async function fetchDeliveryReceipt(item){
+  if(/^\/driver-photos\/\d+$/.test(item.path)){
+    const result=await request(item.path+'/receipt?uuid='+encodeURIComponent(item.client_uuid),{noStore:true,forceNetwork:true,queueIfOffline:false,timeoutMs:12000});
+    if(result?.ok!==true||typeof result.found!=='boolean'||(result.found&&result.receipt?.client_uuid!==item.client_uuid))
+      throw Object.assign(new Error('رسید عملیات تصویر نامعتبر است.'),{status:502});
+    return result.found?result.receipt:null;
+  }
   if(Number(item.body?.image_receipt_version)===1){
     const url='/my/image-operation-receipt?endpoint='+encodeURIComponent(item.path)+'&uuid='+encodeURIComponent(String(item.client_uuid));
     const data=await request(url,{noStore:true,forceNetwork:true,queueIfOffline:false,timeoutMs:12000});
@@ -866,6 +963,7 @@ async function sendPersistedQueueItem(item,forceNetwork=true,{reconcileOnly=fals
   // A missing receipt never acknowledges an operation or changes its UUID.
   const epoch=userCacheEpoch;
   let body=item.body||{},result=null;
+  if(/^\/driver-photos\/\d+$/.test(item.path))body={...body,client_uuid:item.client_uuid};
   if(reconcileOnly||Number(item.attempts||0)>0||item.delivery_status==='needs_reconciliation'||item.delivery_status==='sending'){
     try{result=await fetchDeliveryReceipt(item);}
     catch(error){if(error?.status!==404||reconcileOnly)throw error;}
@@ -887,10 +985,15 @@ async function sendPersistedQueueItem(item,forceNetwork=true,{reconcileOnly=fals
     delete body.photo_integrity;
   }
   if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
-  result=await request(item.path,{method:item.method||'POST',body,queueIfOffline:false,noStore:true,forceNetwork,...(item.path==='/checklist/durable'||item.path==='/my/presence-check'?{timeoutMs:60000}:{})});
+  result=await request(item.path,{method:item.method||'POST',body,queueIfOffline:false,noStore:true,forceNetwork,...(item.path==='/checklist/durable'||item.path==='/my/presence-check'||/^\/driver-photos\/\d+$/.test(item.path)?{timeoutMs:60000}:{})});
   }
   if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
+  if(/^\/driver-photos\/\d+$/.test(item.path)&&!(result?.ok===true&&typeof result.photo==='string'&&result.photo.startsWith('/api/media?')&&result.client_uuid===item.client_uuid))
+    throw Object.assign(new Error('رسید معتبر تصویر راننده دریافت نشد؛ تصویر در صف محفوظ است.'),{status:502});
   if(Number(item.body?.image_receipt_version)===1)validateImageOperationReceipt(item,result);
+  if(item.path==='/official-visits'&&Number(item.body?.image_receipt_version)!==1&&Number.isSafeInteger(Number(result?.id))&&Number(result.id)>0&&result?.ok!==false)result={...result,ok:true};
+  if(item.path==='/official-visits'&&!(result?.ok===true&&Number.isSafeInteger(Number(result.id))&&Number(result.id)>0))
+    throw Object.assign(new Error('رسید معتبر حضور مسئول دریافت نشد؛ تصویر در صف محفوظ است.'),{status:502});
   if(item.path==='/checklist/durable'&&!(result?.ok===true&&Number.isSafeInteger(Number(result.id))&&Number(result.id)>0))
     throw Object.assign(new Error('رسید معتبر چک‌لیست دریافت نشد؛ تصویر در صف محفوظ است.'),{status:502});
   // A malformed or unrelated 2xx response must not discard telemetry either.
@@ -939,7 +1042,12 @@ async function sendPersistedQueueItem(item,forceNetwork=true,{reconcileOnly=fals
   return result;
 }
 export async function flushQueuedRequests(options={}){
-  return flushOfflineQueue((item,mode)=>sendPersistedQueueItem(item,true,mode),{force:!!options.force,paths:Array.isArray(options.paths)?options.paths:null,reconcileConflicts:true,config:transportPolicy||memCache['cache:/my/app-config']||{}});
+  const settings={force:!!options.force,paths:Array.isArray(options.paths)?options.paths:null,reconcileConflicts:true,config:transportPolicy||memCache['cache:/my/app-config']||{},maxStartWindowMs:options.maxStartWindowMs||0,expectedOwnerId:options.expectedOwnerId??null};
+  const send=(item,mode)=>sendPersistedQueueItem(item,true,mode);
+  // Separate workers; transport still enforces the shared network capacity budget.
+  const results=await Promise.allSettled([flushOfflineQueue(send,settings),flushPortraits(send,settings)]);
+  if(results.every(x=>x.status==='rejected'))throw results[0].reason;
+  return results.reduce((sum,x)=>sum+(x.status==='fulfilled'?Number(x.value||0):0),0);
 }
 export async function retryQueuedRequest(clientUuid){
   return retryOfflineItem(clientUuid,item=>sendPersistedQueueItem(item,true),transportPolicy||memCache['cache:/my/app-config']||{});

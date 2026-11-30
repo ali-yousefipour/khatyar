@@ -259,11 +259,39 @@ function NewRequest({ onDone, initialType, initialDate }) {
   }, [type, unit, fromJ, toJd, theDate, needsSubstitute]);
 
   const pickAttach = async () => {
-    const r = await DocumentPicker.getDocumentAsync({ type: ['image/*', 'application/pdf'], copyToCacheDirectory: true });
-    if (r.canceled) return;
-    const f = r.assets[0];
-    const b64 = await fileToB64(f.uri);
-    setAttach({ name: f.name, data: b64 });
+    try {
+      const r = await DocumentPicker.getDocumentAsync({
+        type: ['image/*','application/pdf'],copyToCacheDirectory:true,multiple:false
+      });
+      if(r.canceled||!r.assets?.[0])return;
+      const file=r.assets[0];
+      if(!file.uri)throw new Error('فایل انتخاب‌شده در دسترس نیست.');
+      const mime=String(file.mimeType||'').toLowerCase();
+      const image=mime.startsWith('image/')||/\.(?:jpe?g|png|webp|heic|heif|bmp)$/i.test(String(file.name||''));
+      if(image){
+        // Image proof must use the same site-owned quality, dimensions and
+        // strict 120 KiB JPEG ceiling as all other Android upload sources.
+        await getAppConfig().catch(()=>{});
+        const data=await compressToDataUri(file.uri);
+        const bytes=data&&data.indexOf(',')>=0?Math.floor((data.length-data.indexOf(',')-1)*3/4):0;
+        if(!data?.startsWith('data:image/jpeg;base64,')||bytes<4||bytes>120*1024)
+          throw new Error('تبدیل تصویر به JPG حداکثر ۱۲۰ کیلوبایت ناموفق بود. تصویر دیگری انتخاب کنید.');
+        const name=String(file.name||'request-photo').replace(/\.[^.]+$/,'')+'.jpg';
+        setAttach({name,data});
+      }else{
+        // Non-image documents have their own legacy PDF contract, never
+        // re-encode or advertise them as JPEG images.
+        if(mime!=='application/pdf'&&!/\.pdf$/i.test(String(file.name||'')))
+          throw new Error('تنها تصویر یا فایل PDF قابل بارگذاری است.');
+        if(Number(file.size)>8*1024*1024)throw new Error('حجم فایل PDF باید حداکثر ۸ مگابایت باشد.');
+        const data=await fileToB64(file.uri);
+        if(!/^data:application\/pdf;base64,/i.test(String(data||'')))
+          throw new Error('خواندن فایل PDF انجام نشد.');
+        setAttach({name:file.name||'request.pdf',data});
+      }
+    }catch(error){
+      Alert.alert('خطا در پیوست',error?.message||'آماده‌سازی فایل پیوست ناموفق بود.');
+    }
   };
   const takeSelfie = async () => {
     if (busy) return;

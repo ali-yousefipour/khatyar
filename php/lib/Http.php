@@ -80,6 +80,8 @@ class Http {
       return function_exists('_attendance_receipts_ready')&&_attendance_receipts_ready();
     if($path==='/api/checklist/durable')
       return function_exists('_checklist_receipts_ready')&&_checklist_receipts_ready();
+    if($path==='/api/official-visits'&&is_array($body)&&(int)($body['image_receipt_version']??0)===1)
+      return function_exists('_official_visit_image_receipts_ready')&&_official_visit_image_receipts_ready();
     if($path==='/api/reports'&&is_array($body)&&(int)($body['image_receipt_version']??0)===1)
       return function_exists('_report_image_receipts_ready')&&_report_image_receipts_ready();
     if($path==='/api/my/presence-check')
@@ -321,7 +323,7 @@ class Http {
     $tmp=(string)($file['tmp_name']??'');
     $size=(int)($file['size']??0);
     if((int)($file['error']??UPLOAD_ERR_NO_FILE)!==UPLOAD_ERR_OK||!is_uploaded_file($tmp))return 'jpeg_missing';
-    if($size<4||$size>3*1024*1024||@filesize($tmp)!==$size)return 'jpeg_size';
+    if($size<4||$size>120*1024||@filesize($tmp)!==$size)return 'jpeg_size';
     if((new finfo(FILEINFO_MIME_TYPE))->file($tmp)!=='image/jpeg')return 'jpeg_mime';
     $fp=@fopen($tmp,'rb');
     if(!$fp)return 'jpeg_read';
@@ -352,9 +354,8 @@ class Http {
     $max = strpos($contentType,'multipart/form-data')!==false
       ? 16 * 1024 * 1024 : 5 * 1024 * 1024;
     if ($len > $max) self::error('حجم درخواست بیش از حد مجاز است', 413);
-    // Presence photographs arrive as binary multipart JPEGs. Translate the
-    // two validated temporary uploads into the existing Media::saveBase64
-    // contract, without sending base64 over the network or recompressing it.
+    // Presence photographs arrive as binary multipart JPEGs. Handlers store
+    // the validated temporary uploads directly without encoding their bytes.
     if (strpos($contentType, 'multipart/form-data') !== false) {
       // PHP only automatically populates multipart arrays for POST. PHP 8.4
       // provides a bounded parser for the existing Android PUT/PATCH uploads.
@@ -379,6 +380,7 @@ class Http {
         $directFields=[
           '/api/checklist'=>['photo_data'],
           '/api/checklist/durable'=>['photo_data'],
+          '/api/school-service/inspections-with-photo'=>['photo_data'],
           '/api/official-visits'=>['photo_data'],
           '/api/my/periodic-renew'=>['photo'],
           '/api/me/photo'=>['photo'],
@@ -392,6 +394,7 @@ class Http {
         ];
         $allowedFields=$verb==='POST'?($directFields[$path]??[]):[];
         if($verb==='POST'&&preg_match('~^/api/admin/users/[0-9]+/photo$~D',(string)$path))$allowedFields=['photo'];
+        if($verb==='POST'&&preg_match('~^/api/school-service/inspections/[0-9]+/photos$~D',(string)$path))$allowedFields=['photo_data'];
         $reportAttachments=($verb==='POST'&&$path==='/api/reports')||($verb==='PUT'&&preg_match('~^/api/reports/[0-9]+$~D',(string)$path));
         if($reportAttachments)$allowedFields=['attachment_data'];
         $restore=function($value,array $keys=[]) use (&$restore,&$used,&$imageBytes,$allowedFields,$reportAttachments) {
@@ -408,7 +411,7 @@ class Http {
             $tmp=(string)$file['tmp_name'];
             if($error=self::jpegUploadError($file))self::rejectJpeg($error);
             $imageBytes+=(int)$file['size'];
-            if($imageBytes>12*1024*1024)self::rejectJpeg('jpeg_size');
+            if($imageBytes>12*120*1024)self::rejectJpeg('jpeg_size');
             if((count($keys)===1&&in_array($keys[0],$allowedFields,true))||($reportAttachments&&count($keys)===3&&$keys[0]==='attachments'&&ctype_digit((string)$keys[1])&&in_array($keys[2],['data','attachment_data'],true)))
               return KhatyarUploadedJpeg::fromValidatedUpload($file,$field);
             $raw=file_get_contents($tmp);

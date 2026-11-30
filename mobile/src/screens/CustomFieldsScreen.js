@@ -82,7 +82,7 @@ export function PrivateProfileAttachment({field,onStatus,readOnly=false}){
   };
   return <View style={{gap:8}}>
     <Text style={s.muted}>{status?.exists?'مدرک ثبت‌شده: '+(status.name||'فایل خصوصی'):'مدرکی برای این فیلد ثبت نشده است.'}</Text>
-    <Text style={s.muted}>فقط PDF، JPEG، PNG و WebP؛ حداکثر ۸ مگابایت. بارگذاری آنلاین و امن است.</Text>
+    <Text style={s.muted}>تصاویر به JPG تا سقف ۱۲۰ کیلوبایت تبدیل می‌شوند؛ فایل PDF تا ۸ مگابایت مجاز است. بارگذاری آنلاین است.</Text>
     {error?<Text accessibilityRole="alert" style={s.errorText}>{error}</Text>:null}
     {!readOnly&&<TouchableOpacity accessibilityRole="button" accessibilityState={{disabled:busy,busy}}
       disabled={busy} style={[s.btn,busy&&{opacity:.6}]} onPress={select}>

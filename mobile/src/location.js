@@ -8,6 +8,7 @@ import { FEATURES } from './config';
 import { isInShift } from './shiftCheck';
 import { requestBackgroundLocationCompat } from './androidCompat';
 import { runWorkWatchdog } from './workWatchdog';
+import {runOfflineQueueSync} from './offlineBootstrap';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 export const BG_TASK='taxi-bg-location';
 export async function getAccuratePosition({samples=2,timeoutMs=7000,desiredAccuracy=20,maxAccuracy=80}={}){let best=null;for(let i=0;i<samples;i++){try{const p=await Promise.race([Location.getCurrentPositionAsync({accuracy:Location.Accuracy.High,mayShowUserSettingsDialog:!isSecurityExempt()}),new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),timeoutMs))]);if(p?.coords){const a=p.coords.accuracy??9999;if(!best||a<(best.coords.accuracy??9999))best=p;if(a<=desiredAccuracy)break;}}catch{}}const a=best?.coords?.accuracy??9999;return best&&a<=maxAccuracy?best:null;}
@@ -35,12 +36,18 @@ async function sendLocationSample(sample){
   try{return await locationSendPromise;}finally{locationSendPromise=null;}
 }
 try{TaskManager.defineTask(BG_TASK,async({data,error})=>{
-  if(error||!data?.locations?.length)return;
-  await runWorkWatchdog({source:'location_task_watchdog'}).catch(()=>{});
-  const l=data.locations[data.locations.length-1],acc=l.coords.accuracy;
-  const providers=await Location.getProviderStatusAsync().catch(()=>null);
-  const viaGsm=providers?.gpsAvailable===false||(acc??0)>80;
-  await sendLocationSample({lat:l.coords.latitude,lng:l.coords.longitude,acc,ts:l.timestamp,viaGsm,mocked:!!(l.mocked||l.coords.mocked)}).catch(()=>{});
+  // Keep the existing location/watchdog path independent of queue upload latency.
+  try{
+    if(error||!data?.locations?.length)return;
+    await runWorkWatchdog({source:'location_task_watchdog'}).catch(()=>{});
+    const l=data.locations[data.locations.length-1],acc=l.coords.accuracy;
+    const providers=await Location.getProviderStatusAsync().catch(()=>null);
+    const viaGsm=providers?.gpsAvailable===false||(acc??0)>80;
+    await sendLocationSample({lat:l.coords.latitude,lng:l.coords.longitude,acc,ts:l.timestamp,viaGsm,mocked:!!(l.mocked||l.coords.mocked)}).catch(()=>{});
+  }finally{
+    // Even absent coordinates or off-shift, attempt the independent queue.
+    await runOfflineQueueSync({allowBackground:true});
+  }
 });}catch{}
 export async function startTracking(){
   if(trackingStartPromise)return trackingStartPromise;

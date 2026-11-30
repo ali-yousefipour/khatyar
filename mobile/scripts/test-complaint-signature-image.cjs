@@ -1,0 +1,15 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path');
+const root=path.resolve(__dirname,'../..');
+const app=fs.readFileSync(path.join(root,'mobile/src/screens/ComplaintsScreen.js'),'utf8');
+const php=fs.readFileSync(path.join(root,'php/lib/complaints_routes_extra.php'),'utf8');
+assert.match(app,/captureRef\(ref\.current,\{format:'jpg',quality:0\.65,result:'data-uri'\}\)/,'signature captured as compressed JPEG');
+assert.match(app,/120\*1024/,'client rejects oversized signature');
+assert.match(app,/r\?\.ok!==true\|\|!Number\.isSafeInteger\(Number\(r\?\.id\)\)/,'server complaint receipt validated');
+assert.match(app,/رسید معتبر ثبت شکایت و امضای تصویری/,'draft retained when receipt invalid');
+assert.match(php,/\$signatureInfo=@getimagesizefromstring\(\$bytes\)/,'PHP checks decoded image dimensions');
+assert.match(php,/new finfo\(FILEINFO_MIME_TYPE\)/,'PHP checks true MIME');
+assert.match(php,/strlen\(\$bytes\)>120\*1024/,'PHP enforces 120 KiB');
+assert.match(php,/\$signature,'received',\$receiver/,'validated image replaces raw request payload');
+console.log('PASS complaint image signature: JPEG client, MIME and size boundary, safe server receipt');

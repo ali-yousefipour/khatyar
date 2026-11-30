@@ -234,10 +234,10 @@ export default function VehiclesPhotoCapture({ onCapture, onCancel, station = nu
   }
 
   useEffect(() => {
-    if (!systemCameraFirst || manualSystemCamera || !perm?.granted || autoCameraStarted.current) return;
+    if (!active || !systemCameraFirst || manualSystemCamera || !perm?.granted || autoCameraStarted.current) return;
     autoCameraStarted.current = true;
     openSystemCamera();
-  }, [systemCameraFirst, perm?.granted]);
+  }, [active, systemCameraFirst, perm?.granted]);
 
   async function processPhoto(uri, generation) {
     if (generation !== captureGeneration.current || !uri) return;
@@ -375,7 +375,7 @@ export default function VehiclesPhotoCapture({ onCapture, onCancel, station = nu
           </View>
 
           {autoConfirm ? <View style={s.processingOverlay}>
-            <ActivityIndicator color={C.brand} />
+            {!error && <ActivityIndicator color={C.brand} />}
             <Text style={s.processingText}>{metaBusy ? 'در حال تکمیل اطلاعات موقعیت…' : 'در حال آماده‌سازی و ارسال تصویر…'}</Text>
             {error ? <><Text style={s.error}>{error}</Text><TouchableOpacity style={s.btn} onPress={confirm}><Text style={s.btnTxt}>تلاش دوباره برای ارسال</Text></TouchableOpacity></> : null}
           </View> : <>
@@ -400,7 +400,7 @@ export default function VehiclesPhotoCapture({ onCapture, onCancel, station = nu
     <View style={s.camWrap}>
       {systemCameraFirst ? <View style={s.center}>
         {busy || systemCameraOpen ? <ActivityIndicator color={C.brand} /> : null}
-        <Text style={s.hint}>برای ثبت تصویر خودروهای خط، دوربین پشت گوشی باز می‌شود.</Text>
+        {!autoConfirm && <Text style={s.hint}>برای ثبت تصویر خودروهای خط، دوربین پشت گوشی باز می‌شود.</Text>}
         {error ? <Text style={s.error}>{error}</Text> : null}
         <TouchableOpacity accessibilityRole="button" style={[s.btn,{flex:0}]} disabled={busy || systemCameraOpen} onPress={openSystemCamera}><Text style={s.btnTxt}>باز کردن دوربین گوشی</Text></TouchableOpacity>
       </View> : <>

@@ -2,6 +2,12 @@ name: project-integrity
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
+    paths:
+      - 'mobile/**'
+      - 'php/**'
+      - '.github/workflows/project-integrity.yml'
   workflow_dispatch:
 jobs:
   syntax:

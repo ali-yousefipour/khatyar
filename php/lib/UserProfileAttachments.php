@@ -26,6 +26,7 @@ final class UserProfileAttachments {
     $mime=$info?finfo_buffer($info,$bytes):false;
     if($info)finfo_close($info);
     if(!is_string($mime)||!isset(self::ALLOWED[$mime]))self::fail('فقط PDF، JPEG، PNG و WebP مجاز هستند');
+    if(str_starts_with($mime,'image/')&&$length>120*1024)self::fail('حجم تصویر باید حداکثر ۱۲۰ کیلوبایت باشد');
     if($type==='image'&&$mime==='application/pdf')self::fail('برای این فیلد فقط تصویر مجاز است');
     if($mime==='application/pdf'){
       if(substr($bytes,0,5)!=='%PDF-')self::fail('ساختار سند PDF نامعتبر است');

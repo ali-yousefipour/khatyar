@@ -26,6 +26,7 @@ function queueType(item){
 function label(item){
   const p=String(item?.path||'').toLowerCase();
   if(/school-service|school.*inspection|inspection.*school/.test(p)) return 'بازدید / تذکر بازرسی سرویس مدارس';
+  if(/\/driver-photos\//.test(p))return 'ثبت تصویر پرسنلی راننده';
   if(p==='/my/checkin')return 'ثبت ورود کاربر';
   if(p==='/my/checkout')return 'ثبت خروج کاربر';
   if(p==='/my/presence-check')return 'صحت‌سنجی حضور';
@@ -45,22 +46,38 @@ function deliveryLabel(item){
     case 'needs_authorization':return 'نیازمند بررسی دسترسی';
     case 'rejected':return 'ردشده؛ نیازمند رسیدگی';
     case 'retryable':return 'خطای موقت؛ قابل تلاش مجدد';
+    case 'manual_retry':return '۶ تلاش خودکار ناموفق؛ ارسال دستی لازم است';
     default:return 'در انتظار ارسال';
   }
 }
+function friendlyError(error){
+  const value=String(error?.message||error||'');
+  const status=Number(error?.status||error?.statusCode||value.match(/(?:HTTP|status|کد)\s*[:=]?\s*(\d{3})/i)?.[1]||0);
+  if(status===401||/unauthorized|token.*expired|نشست.*منقضی/i.test(value))return 'نشست کاربری منقضی شده است؛ دوباره وارد شوید.';
+  if(status===403||/forbidden|permission|دسترسی.*مجاز نیست/i.test(value))return 'مجوز ارسال این مورد وجود ندارد.';
+  if(status===413||/too large|حجم.*مجاز/i.test(value))return 'حجم فایل بیش از حد مجاز است.';
+  if(status===429||/rate limit|too many requests/i.test(value))return 'تعداد درخواست‌ها بیش از حد مجاز است؛ بعداً تلاش کنید.';
+  if(status>=500||/server.*unavailable|service unavailable|سرور.*در دسترس نیست/i.test(value))return 'سرور موقتاً در دسترس نیست.';
+  if(/timeout|timed out|زمان انتظار/i.test(value))return 'زمان انتظار پاسخ سرور پایان یافت.';
+  if(/network|fetch failed|اتصال|ارتباط با سرور/i.test(value))return 'ارتباط با سرور برقرار نشد.';
+  if(/json|invalid response|پاسخ.*معتبر/i.test(value))return 'پاسخ دریافتی از سرور معتبر نیست.';
+  if(/missing.*file|file.*not found|asset.*missing|فایل.*یافت نشد/i.test(value))return 'فایل پیوست در گوشی یافت نشد.';
+  if(status===409)return 'این درخواست نیازمند تطبیق با اطلاعات سرور است.';
+  if(status===422)return 'اطلاعات ارسالی معتبر نیست؛ مورد را بررسی کنید.';
+  return 'ارسال اطلاعات ناموفق بود؛ دوباره تلاش کنید یا با پشتیبانی تماس بگیرید.';
+}
 function detail(item){
   const b=item?.body||item?.fields||{};
-  const p=String(item?.path||'');
-  const id=b?.client_uuid||item?.client_uuid||'';
-  return [label(item), id ? 'شناسه: '+String(id).slice(-8) : '', item?.last_error ? 'آخرین خطا: '+item.last_error : '', item?.owner_user_id ? '' : 'حساب ثبت‌کننده در صف قدیمی مشخص نیست', p].filter(Boolean).join(' • ');
+  const id=String(b?.client_uuid||item?.client_uuid||'').match(/\d+$/)?.[0];
+  return [label(item), id ? 'شناسه: '+faNum(id.slice(-8)) : '', item?.last_error ? 'آخرین خطا: '+friendlyError(item.last_error) : '', item?.owner_user_id ? '' : 'حساب ثبت‌کننده در صف قدیمی مشخص نیست'].filter(Boolean).join(' • ');
 }
 export default function SendQueueScreen(){
  const {user}=useAuth();
  const [items,setItems]=React.useState([]),[busy,setBusy]=React.useState(false),[retrying,setRetrying]=React.useState({});
  const [loading,setLoading]=React.useState(true),[error,setError]=React.useState('');
- const load=React.useCallback(async({silent=false}={})=>{if(!silent)setLoading(true);try{const q=await pending();setItems(q.filter(x=>!hidden(x)&&Number(user?.id)>0&&Number(x.owner_user_id)===Number(user.id)));setError('')}catch(e){setError(e?.message||'خواندن صف ارسال ناموفق بود.')}finally{if(!silent)setLoading(false)}},[user?.id]);
+ const load=React.useCallback(async({silent=false}={})=>{if(!silent)setLoading(true);try{const q=await pending();setItems(q.filter(x=>!hidden(x)&&Number(user?.id)>0&&Number(x.owner_user_id)===Number(user.id)));setError('')}catch(e){setError(friendlyError(e))}finally{if(!silent)setLoading(false)}},[user?.id]);
  React.useEffect(()=>{load();const t=setInterval(()=>load({silent:true}),4000);return()=>clearInterval(t)},[load]);
- const retryOne=async id=>{if(retrying[id]||busy)return;setRetrying(x=>({...x,[id]:true}));try{await retryQueuedRequest(id);await load()}catch(e){Alert.alert('ارسال ناموفق',e?.message||'ارسال انجام نشد.')}finally{setRetrying(x=>({...x,[id]:false}))}};
+ const retryOne=async id=>{if(retrying[id]||busy)return;setRetrying(x=>({...x,[id]:true}));try{await retryQueuedRequest(id);await load()}catch(e){Alert.alert('ارسال ناموفق',friendlyError(e))}finally{setRetrying(x=>({...x,[id]:false}))}};
  const confirmRetry=item=>{
    if(item.owner_user_id)return retryOne(item.client_uuid);
    Alert.alert('بررسی ثبت قدیمی','حساب ثبت‌کننده این مورد در نسخه قدیمی ذخیره نشده است. فقط اگر مطمئن هستید این ثبت متعلق به حساب فعلی شماست، ارسال دستی را تأیید کنید.',[
@@ -68,7 +85,7 @@ export default function SendQueueScreen(){
      {text:'تأیید و ارسال',onPress:()=>retryOne(item.client_uuid)},
    ]);
  };
- const retryAll=async()=>{if(busy)return;setBusy(true);try{await flushQueuedRequests({force:true});await load()}catch(e){setError(e?.message||'ارسال موارد صف ناموفق بود.')}finally{setBusy(false)}};
+ const retryAll=async()=>{if(busy)return;setBusy(true);try{await flushQueuedRequests({force:true});await load()}catch(e){setError(friendlyError(e))}finally{setBusy(false)}};
  return <View style={s.page}>
   <View style={s.head}><View style={s.heroRow}><MaterialCommunityIcons name="cloud-sync-outline" size={28} color="#f4d99e"/><Text style={s.title}>صف ارسال</Text></View><Text style={s.sub}>{items.length?'موارد ارسال‌نشده منتظر ارسال هستند.':'صف ارسال خالی است.'}</Text></View>
   <View style={s.stats}>{[['در انتظار',items.length,'clock-outline'],['نیازمند بررسی',items.filter(x=>!!x.last_error||!x.owner_user_id).length,'alert-outline'],['آماده ارسال',items.filter(x=>!x.last_error&&!!x.owner_user_id).length,'check-circle-outline']].map(([label,n,icon])=><View key={label} style={s.stat}><MaterialCommunityIcons name={icon} size={21} color={C.brand}/><Text style={s.statNumber}>{faNum(n)}</Text><Text style={s.statLabel}>{label}</Text></View>)}</View>

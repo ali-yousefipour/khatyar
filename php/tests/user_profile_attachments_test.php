@@ -32,6 +32,15 @@ rejectAttachment('PDF rejected for image-only field',fn()=>UserProfileAttachment
 rejectAttachment('HTML rejected even with misleading pdf extension',fn()=>UserProfileAttachments::inspect('<html><script>alert(1)</script></html>','fake.pdf','file'));
 rejectAttachment('SVG rejected as an untrusted active document',fn()=>UserProfileAttachments::inspect('<svg xmlns="http://www.w3.org/2000/svg"></svg>','fake.png','image'));
 rejectAttachment('oversized upload rejected before disk write',fn()=>UserProfileAttachments::inspect(str_repeat('A',8388609),'huge.pdf','file'));
+// Real JPEG above 120 KiB must be rejected before private-disk writes.
+if(function_exists('imagecreatetruecolor')&&function_exists('imagejpeg')){
+  $im=imagecreatetruecolor(720,720);
+  mt_srand(701);
+  for($y=0;$y<720;$y++)for($x=0;$x<720;$x++)imagesetpixel($im,$x,$y,mt_rand(0,0xffffff));
+  ob_start();imagejpeg($im,null,95);$largeJpeg=ob_get_clean();imagedestroy($im);
+  checkAttachment('JPEG test fixture exceeds 120 KiB',is_string($largeJpeg)&&strlen($largeJpeg)>120*1024);
+  rejectAttachment('private image above 120 KiB rejected',fn()=>UserProfileAttachments::inspect($largeJpeg,'oversize.jpg','image'));
+}
 $png=base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScL/nwAAAABJRU5ErkJggg==',true);
 if(is_string($png)){
   $image=UserProfileAttachments::inspect($png,'profile.png','image');

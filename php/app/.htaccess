@@ -1,4 +1,17 @@
 # اجازهٔ عبور هدر Authorization به PHP
+# The production probe reports PHP_SAPI=litespeed. LiteSpeed / LSAPI does not
+# consume this vhost's .user.ini directives, despite the file being deployed.
+# Limit the overrides to the supported handler so Apache/PHP-FPM are unaffected.
+# Keep a larger server budget than the binary-image client request deadline.
+<IfModule LiteSpeed>
+  php_value max_execution_time 180
+  php_value max_input_time 180
+</IfModule>
+<IfModule mod_lsapi.c>
+  php_value max_execution_time 180
+  php_value max_input_time 180
+</IfModule>
+
 RewriteEngine On
 # Canonical HTTPS is required for Secure/SameSite web session cookies.
 # Redirect before any route dispatch to avoid 403 origin mismatch on web-signout.
@@ -51,6 +64,7 @@ RewriteRule ^api/admin/attendance-punch/([0-9]+)/?$ api/admin-attendance-punch.p
 RewriteCond %{QUERY_STRING} (^|&)op=capture-report(&|$) [NC]
 RewriteRule ^line-station-api\.php$ station-capture-report.php [QSA,L]
 RewriteRule ^line-station-api\.php$ line-station-api-v2.php [QSA,L]
+RewriteRule ^uploads/personnel-vehicle-assets(?:/|$) - [F,L,NC]
 RewriteRule ^uploads/line-locations(?:/|$) - [F,L,NC]
 RewriteRule ^uploads/radio(?:/|$) - [F,L,NC]
 RewriteCond %{REQUEST_FILENAME} -f

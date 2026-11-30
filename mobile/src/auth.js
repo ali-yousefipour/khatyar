@@ -16,6 +16,7 @@ import{saveVerifiedUser,readVerifiedUser,clearVerifiedUser}from'./offlineSession
 import{clearAccessCache}from'./accessCache';
 import { invalidateAppItems } from './appItemPermissions';
 import{clearSchoolServiceCache}from'./schoolServiceCache';
+import {registerBackgroundQueue,unregisterBackgroundQueue} from './backgroundQueue';
 async function resetAccountCaches(userId){await clearUserScopedApiCache();await clearAppConfigCache();await clearAccessCache();await clearSchoolServiceCache();if(userId)await invalidateAppItems(userId);}
 
 const AuthCtx=createContext(null);export const useAuth=()=>useContext(AuthCtx);
@@ -44,6 +45,7 @@ else {setSecurityExempt(false);setOfflineSession(true);}}}}catch{}finally{setLoa
       const previousUser = await readVerifiedUser().catch(()=>null);
       await clearTokens().catch(()=>{});await clearAppConfigCache();
       await clearVerifiedUser().catch(()=>{});
+      await unregisterBackgroundQueue().catch(()=>{});
       await clearAccessCache().catch(()=>{});
       await clearSchoolServiceCache().catch(()=>{});
       if(previousUser?.id)await invalidateAppItems(previousUser.id).catch(()=>{});
@@ -53,6 +55,15 @@ else {setSecurityExempt(false);setOfflineSession(true);}}}}catch{}finally{setLoa
   });
   return()=>{live=false;unsubscribe()};
 },[]);
+useEffect(()=>{
+  if(!user?.id)return;
+  // Register only from authenticated foreground UI. Headless loading must
+  // not replace a currently running WorkManager job.
+  const register=()=>registerBackgroundQueue().catch(error=>console.warn('background delivery registration failed',error?.message));
+  register();
+  const sub=AppState.addEventListener('change',state=>{if(state==='active')register();});
+  return()=>sub.remove();
+},[user?.id]);
 useEffect(()=>{
   if(!user?.id)return;
   let alive=true;
@@ -112,6 +123,7 @@ async function appLoginOtpVerify(username,code){const device_id=await getDeviceI
   try{await clearTokens()}finally{
     await clearAppConfigCache();
     await clearVerifiedUser().catch(()=>{});
+    await unregisterBackgroundQueue().catch(()=>{});
     await clearAccessCache().catch(()=>{});
     await clearSchoolServiceCache().catch(()=>{});
     if(user?.id)await invalidateAppItems(user.id).catch(()=>{});

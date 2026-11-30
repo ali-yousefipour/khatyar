@@ -42,6 +42,15 @@ for image in forged truncated; do
 done
 echo 'PASS AUD-B-01 MIME/signature/truncation validation'
 
+# A valid but oversized JPEG must be rejected before reaching any handler.
+php -r 'mt_srand(42);$im=imagecreatetruecolor(720,720);for($y=0;$y<720;$y++){for($x=0;$x<720;$x++){imagesetpixel($im,$x,$y,mt_rand(0,0xffffff));}}imagejpeg($im,$argv[1],95);imagedestroy($im);' "$tmp/oversized.jpg"
+test "$(wc -c < "$tmp/oversized.jpg")" -gt 122880
+status=$(curl -s -o "$tmp/rejected.json" -w '%{http_code}' -F 'payload_json={"photo_data":{"__khatyar_upload_ref":"kh_jpeg_0"}}' -F "kh_jpeg_0=@$tmp/oversized.jpg;type=image/jpeg" http://127.0.0.1:18764/api/checklist/durable)
+test "$status" = 413
+php -r '$x=json_decode(file_get_contents($argv[1]),true,512,JSON_THROW_ON_ERROR);if(($x["error_code"]??"")!=="jpeg_size")exit(1);' "$tmp/rejected.json"
+echo 'PASS oversized binary JPEG rejected with HTTP 413'
+
+
 # Inject a comment marker, then verify it is removed without changing pixels.
 php -r '$b=file_get_contents($argv[1]);$v="audit metadata";file_put_contents($argv[2],substr($b,0,2)."\xFF\xFE".pack("n",strlen($v)+2).$v.substr($b,2));' "$tmp/test.jpg" "$tmp/metadata.jpg"
 curl --fail --silent --show-error -F 'payload_json={"photo_data":{"__khatyar_upload_ref":"kh_jpeg_0"}}' -F "kh_jpeg_0=@$tmp/metadata.jpg;type=image/jpeg" http://127.0.0.1:18764/api/checklist/durable >"$tmp/metadata.json"

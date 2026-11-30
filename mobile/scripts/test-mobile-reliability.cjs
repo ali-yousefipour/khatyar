@@ -107,7 +107,9 @@ async function testOfflineReplayConcurrency() {
     sends++;
     return new Promise(resolve => {finishManual = resolve;});
   });
-  for(let i=0;i<30&&!finishManual;i++) await Promise.resolve();
+  // A queue handoff spans multiple real asynchronous storage boundaries.
+  // Wait for the worker rather than assuming it starts within 30 microtasks.
+  for(let i=0;i<30&&!finishManual;i++) await new Promise(resolve=>setImmediate(resolve));
   assert.equal(typeof finishManual, 'function', 'manual replay must begin');
   const automatic = ctx.queue.flush(async () => {sends++; return {ok:true};});
   finishManual({ok:true});
@@ -122,7 +124,9 @@ async function testOfflineReplayConcurrency() {
     sends++;
     return new Promise(resolve => {finishAutomatic = resolve;});
   }, {force:true});
-  for(let i=0;i<30&&!finishAutomatic;i++) await Promise.resolve();
+  // A queue handoff spans multiple real asynchronous storage boundaries.
+  // Wait for the worker rather than assuming it starts within 30 microtasks.
+  for(let i=0;i<30&&!finishAutomatic;i++) await new Promise(resolve=>setImmediate(resolve));
   assert.equal(typeof finishAutomatic, 'function', 'automatic replay must begin');
   const delayedManual = ctx.queue.retryOne('test-replay-24', async () => {
     sends++;
@@ -158,6 +162,20 @@ async function testOfflineReplayConcurrency() {
   await ctx.queue.flush(async()=>{retried++;return {ok:true};},{force:true});
   await assert.rejects(ctx.queue.retryOne(rateLimited.client_uuid,async()=>{retried++;return {ok:true};}),e=>e.status===429);
   assert.equal(retried,0,'forced automatic and manual replay cannot bypass server cooldown');
+  // Persistent image evidence must stop automatic replay after six failures,
+  // but remain available for an explicit, authenticated manual retry.
+  await ctx.queue.enqueue({path:'/reports',client_uuid:'bounded-jpeg-replay-23',body:{type:'photo'}});
+  let imageAttempts=0;
+  for(let n=0;n<8;n++){
+    await ctx.queue.flush(async()=>{imageAttempts++;throw Object.assign(new Error('temporary outage'),{status:500});},
+      {force:true,paths:['/reports']});
+  }
+  assert.equal(imageAttempts,6,'the global automatic retry ceiling is six');
+  const stuck=(await ctx.queue.pending()).find(x=>x.client_uuid==='bounded-jpeg-replay-23');
+  assert.equal(stuck?.delivery_status,'manual_retry','exhausted JPEG upload must remain retrievable');
+  await ctx.queue.retryOne(stuck.client_uuid,async()=>({ok:true,id:77}));
+  assert.equal((await ctx.queue.pending()).some(x=>x.client_uuid===stuck.client_uuid),false,
+    'an explicit successful manual retry clears its own immutable queue record');
 
 
 }
@@ -237,7 +255,7 @@ async function testCapacityBackpressure() {
   assert.match(offline, /if\(!owner\?\.id\)throw new Error/);
   assert.match(offline, /!item\.owner_user_id \|\| String\(item\.owner_user_id\)!==String\(owner\.id\)/);
   assert.match(offline, /if\(retryLocks\.has\(key\)\)return retryLocks\.get\(key\)/);
-  assert.match(offline, /if\(flushPromise\)await flushPromise/);
+  assert.match(offline, /if\(!isPortrait\(candidate\)&&flushPromise\)await flushPromise/,'manual retry waits for non-portrait automatic replay while portraits stay independent');
   assert.match(offline, /if\(retryLocks\.has\(String\(item\.client_uuid\)\)\)\{if\(attendance\)\{if\(!reconcileConflicts\)break;attendanceBlocked=true;\}continue;\}/);
   assert.match(api, /body:sendBody,auth,retry:false,noStore,timeoutMs,queueIfOffline,forceNetwork/);
   assert.match(api, /if\(receivedHttpResponse\)throw firstError/);

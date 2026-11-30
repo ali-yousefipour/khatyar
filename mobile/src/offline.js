@@ -2,7 +2,22 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Network from 'expo-network';
 import * as FileSystem from 'expo-file-system/legacy';
 import { readVerifiedUser } from './offlineSession';
-const KEY='offline_queue_v2';let flushPromise=null;let lastAutomaticFlushAt=0;let storageLock=Promise.resolve();const retryLocks=new Map();
+const KEY='offline_queue_v2';const PORTRAIT_KEY='offline_driver_portraits_v1';
+const MAX_AUTOMATIC_DELIVERY_ATTEMPTS=6;
+const isPortrait=item=>/^\/driver-photos\/\d+$/.test(item?.path||'');
+async function saveQueues(rows){
+  // Only write a queue when its content changed. An interrupted storage
+  // acknowledgement must be reconciled against the key that actually
+  // committed, not a preceding unrelated portrait/normal queue write.
+  // This also preserves the independent driver-portrait outbox on failure.
+  const normal=JSON.stringify(rows.filter(x=>!isPortrait(x)));
+  const portraits=JSON.stringify(rows.filter(isPortrait));
+  const [storedNormal,storedPortraits]=await Promise.all([
+    AsyncStorage.getItem(KEY),AsyncStorage.getItem(PORTRAIT_KEY)
+  ]);
+  if(normal!==storedNormal)await AsyncStorage.setItem(KEY,normal);
+  if(portraits!==storedPortraits)await AsyncStorage.setItem(PORTRAIT_KEY,portraits);
+}let flushPromise=null;let lastAutomaticFlushAt=0;let storageLock=Promise.resolve();const retryLocks=new Map();
 const queueListeners=new Set();
 export function subscribeOfflineQueueChanges(listener){queueListeners.add(listener);return()=>queueListeners.delete(listener);}
 function emitQueueChanges(items,receipt=null){for(const listener of queueListeners){try{listener(items,receipt);}catch(_){}}}
@@ -104,7 +119,7 @@ async function persistMultipartFile(item,uuid,created){
   const before=await FileSystem.getInfoAsync(item.fileUri,{md5:true});
   if(!before.exists||!before.md5||!(Number(before.size)>0))throw new Error('فایل پیوست قابل اعتبارسنجی نیست.');
   const isJpeg=String(item.mimeType||'').toLowerCase()==='image/jpeg';
-  if(isJpeg&&before.size>3*1024*1024)throw new Error('حجم تصویر بیشتر از سقف مجاز است.');
+  if(isJpeg&&before.size>120*1024)throw new Error('حجم تصویر JPG بیشتر از ۱۲۰ کیلوبایت است.');
   const sha=isJpeg?sha256Base64(await FileSystem.readAsStringAsync(item.fileUri,{encoding:FileSystem.EncodingType.Base64})):null;
   created.push(partial,uri);
   await FileSystem.copyAsync({from:item.fileUri,to:partial});
@@ -171,7 +186,7 @@ async function verifyQueuedAssets(item){
     }
     if(imageManifestDigest(hashes)!==item.body.image_sha256)throw Object.assign(new Error('هش پیوست گزارش با عملیات مطابقت ندارد.'),{status:422});
   }
-  if(Number(item.body?.image_receipt_version)===1&&item.path==='/checklist/durable'){
+  if(Number(item.body?.image_receipt_version)===1&&['/checklist/durable','/official-visits'].includes(item.path)){
     const uri=item.body.photo_file_uri;
     const raw=uri?await FileSystem.readAsStringAsync(uri,{encoding:FileSystem.EncodingType.Base64}):null;
     if(!raw||sha256Base64(raw)!==item.body.image_sha256)throw Object.assign(new Error('هش تصویر صف با عملیات مطابقت ندارد.'),{status:422});
@@ -213,6 +228,11 @@ export async function enqueue(item={}) {
     const owner=await readVerifiedUser().catch(()=>null);
     if(!owner?.id)throw new Error('برای ثبت آفلاین، ابتدا با حساب کاربری تأییدشده وارد شوید.');
     if(item.expected_owner_user_id&&String(item.expected_owner_user_id)!==String(owner.id))throw new Error('نشست تغییر کرده است');
+    const portraitPath=/^\/driver-photos\/\d+$/.test(item.path);
+    if(portraitPath){
+      const outstanding=queue.find(x=>x.path===item.path&&String(x.owner_user_id)===String(owner.id));
+      if(outstanding)return outstanding.client_uuid;
+    }
     const existing=queue.find(x=>String(x.client_uuid||'')===String(clientUuid));
     if(existing){
       if(!existing.owner_user_id || String(existing.owner_user_id)!==String(owner.id) || existing.path!==item.path)
@@ -220,7 +240,7 @@ export async function enqueue(item={}) {
       const serverAt=Number(item.server_retry_at||0);
       if(Number.isSafeInteger(serverAt)&&serverAt>Number(existing.server_retry_at||0)){
         existing.server_retry_at=serverAt;existing.next_attempt_at=Math.max(serverAt,Number(existing.next_attempt_at||0));
-        await AsyncStorage.setItem(KEY,JSON.stringify(queue));emitQueueChanges(queue);
+        await saveQueues(queue);emitQueueChanges(queue);
       }
       return clientUuid;
     }
@@ -240,7 +260,7 @@ export async function enqueue(item={}) {
     const {expected_owner_user_id:ignoredOwner,...durableStored}=stored;
     const record={...durableStored,client_uuid:clientUuid,owner_user_id:owner?.id||null,
       type:item.type||item.path||'unknown',queued_at:Number(item.queued_at||Date.now()),attempts:Number(item.attempts||0),delivery_status:'pending'};
-    try{await AsyncStorage.setItem(KEY,JSON.stringify([...queue,record]));}
+    try{await saveQueues([...queue,record]);}
     catch(error){
       // Storage may have committed despite an interrupted acknowledgement.
       // Never delete files if the persisted state cannot be established.
@@ -253,19 +273,27 @@ export async function enqueue(item={}) {
     return clientUuid;
   });
 }
-export async function pending(){const raw=await AsyncStorage.getItem(KEY);if(!raw)return[];try{const parsed=JSON.parse(raw);if(!Array.isArray(parsed)||parsed.some(x=>!x||typeof x!=='object'||!x.path))throw new Error('invalid queue');const{normalized,changed}=normalizeQueue(parsed);if(changed)await AsyncStorage.setItem(KEY,JSON.stringify(normalized));return normalized}catch(error){throw new Error('خواندن صف آفلاین ممکن نیست؛ داده‌ها برای جلوگیری از حذف ناخواسته حفظ شده‌اند.')}}
-export async function clearQueue(){
-  return withStorageLock(async()=>{
-    const queue=await pending();
-    await AsyncStorage.removeItem(KEY);
-    emitQueueChanges([]);
-    for(const item of queue)await deleteQueuedPhoto(item);
-  });
-}
-export async function removeSynced(ids=[],receipt=null){return withStorageLock(async()=>{const idSet=new Set((ids||[]).map(String));const queue=await pending();const remaining=queue.filter(item=>!idSet.has(String(item.client_uuid||'')));await AsyncStorage.setItem(KEY,JSON.stringify(remaining));emitQueueChanges(remaining,receipt);
-    for(const item of queue.filter(x=>idSet.has(String(x.client_uuid||''))))await deleteQueuedPhoto(item);
-    return queue.length-remaining.length;});}
-async function updateItem(item,patch){return withStorageLock(async()=>{const queue=await pending();const i=queue.findIndex(x=>String(x.client_uuid||'')===String(item.client_uuid||''));if(i<0)return;queue[i]={...queue[i],...patch};await AsyncStorage.setItem(KEY,JSON.stringify(queue));});}
+async function readQueue(key){const raw=await AsyncStorage.getItem(key);if(!raw)return[];const parsed=JSON.parse(raw);if(!Array.isArray(parsed)||parsed.some(x=>!x||typeof x!=='object'||!x.path))throw new Error('invalid queue');return normalizeQueue(parsed).normalized;}
+export async function pending(){try{
+  const [normal,portraits]=await Promise.all([readQueue(KEY),readQueue(PORTRAIT_KEY)]);
+  const all=new Map();for(const row of [...normal,...portraits])all.set(row.client_uuid,row);
+  return [...all.values()];
+}catch{throw new Error('خواندن صف آفلاین ممکن نیست؛ داده‌ها محفوظ هستند.');}}
+export async function clearQueue(){return withStorageLock(async()=>{
+  const queue=await pending();await saveQueues([]);emitQueueChanges([]);
+  for(const item of queue)await deleteQueuedPhoto(item);
+});}
+export async function removeSynced(ids=[],receipt=null){return withStorageLock(async()=>{
+  const idSet=new Set(ids.map(String));const queue=await pending();
+  const remaining=queue.filter(item=>!idSet.has(String(item.client_uuid||'')));
+  await saveQueues(remaining);emitQueueChanges(remaining,receipt);
+  for(const item of queue.filter(x=>idSet.has(String(x.client_uuid||''))))await deleteQueuedPhoto(item);
+  return queue.length-remaining.length;
+});}
+async function updateItem(item,patch){return withStorageLock(async()=>{
+  const queue=await pending();const i=queue.findIndex(x=>String(x.client_uuid||'')===String(item.client_uuid||''));
+  if(i<0)return;queue[i]={...queue[i],...patch};await saveQueues(queue);emitQueueChanges(queue);
+});}
 export async function hasPendingPath(path){const queue=await pending();return queue.some(item=>String(item?.path||'')===String(path||''));}
 // Stop a batch after a transport/server outage: otherwise every queued item
 // immediately repeats the same failing request and amplifies the incident.
@@ -294,6 +322,7 @@ function serverRetryPending(item,now=Date.now()){
 }
 function isTemporaryDeliveryFailure(error){
   const status=Number(error?.status||0);
+  if(error?.transportStage==='native_multipart')return true;
   if(status===408||status===429||status===409&&Number(error?.retryAfterMs||0)>0||status>=500&&status<=599||status===401)return true;
   if(status>=400&&status<500)return false;
   const message=String(error?.message||error||'');
@@ -325,8 +354,33 @@ function orderedReplayItems(queue){
     ...queue.filter(item=>item?.path!=='/my/checkin'&&item?.path!=='/my/checkout'&&item?.path!=='/my/presence-check'&&!/^\/(?:locations|activity\/)/.test(item.path)),
     ...queue.filter(item=>/^\/(?:locations|activity\/)/.test(item.path))];
 }
-export async function flush(send,{force=false,paths=null,reconcileConflicts=false,config={}}={}){const policy=deliveryPolicy(config);if(flushPromise)return flushPromise;if(!force&&Date.now()-lastAutomaticFlushAt<policy.interval)return 0;if(!force)lastAutomaticFlushAt=Date.now();flushPromise=(async()=>{let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isInternetReachable:true}}if(!force&&net.isConnected===false)return 0;const queue=await withStorageLock(async()=>{const rows=await pending();await recoverOrphanedAssets(rows).catch(()=>{});return rows;});if(!queue.length)return 0;let synced=0,attempted=0,attendanceBlocked=false;const selected=Array.isArray(paths)?new Set(paths.map(String)):null;for(const item of orderedReplayItems(queue)){if(selected&&!selected.has(String(item.path||'')))continue;
+let portraitFlush=null,lastPortraitFlush=0;
+export async function flushPortraits(send,{force=false,paths=null,config={},maxStartWindowMs=0,expectedOwnerId=null}={}){
+  if(portraitFlush)return portraitFlush;
+  if(!force&&Date.now()-lastPortraitFlush<30000)return 0;
+  const deadline=maxStartWindowMs>0?Date.now()+maxStartWindowMs:Infinity;
+  portraitFlush=(async()=>{
+    const net=await Network.getNetworkStateAsync().catch(()=>null);
+    if(net?.isConnected===false)return 0;
+    lastPortraitFlush=Date.now();
+    const rows=(await pending()).filter(isPortrait);
+    let count=0;
+    for(const item of rows){
+      if(Date.now()>=deadline)break;
+      if(paths&&!paths.includes(item.path))continue;
       const owner=await readVerifiedUser().catch(()=>null);
+      if(!owner?.id||(expectedOwnerId!=null&&String(owner.id)!==String(expectedOwnerId)))break;
+      if(String(owner.id)!==String(item.owner_user_id)||retryLocks.has(String(item.client_uuid)))continue;
+      if(Number(item.attempts||0)>=MAX_AUTOMATIC_DELIVERY_ATTEMPTS||['rejected','needs_authorization'].includes(item.delivery_status)||serverRetryPending(item)||(!force&&Number(item.next_attempt_at||0)>Date.now()))continue;
+      try{await retryOne(item.client_uuid,send,config,true);count++;}catch(e){if(isTemporaryDeliveryFailure(e))break;}
+      if(count>=2)break;
+    }
+    return count;
+  })();try{return await portraitFlush;}finally{portraitFlush=null;}
+}
+export async function flush(send,{force=false,paths=null,reconcileConflicts=false,config={},maxStartWindowMs=0,expectedOwnerId=null}={}){const deadline=Number(maxStartWindowMs)>0?Date.now()+Number(maxStartWindowMs):Infinity;const policy=deliveryPolicy(config);if(flushPromise)return flushPromise;if(!force&&Date.now()-lastAutomaticFlushAt<policy.interval)return 0;if(!force)lastAutomaticFlushAt=Date.now();flushPromise=(async()=>{let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isInternetReachable:true}}if(!force&&net.isConnected===false)return 0;const queue=await withStorageLock(async()=>{const rows=await pending();await recoverOrphanedAssets(rows).catch(()=>{});return rows;});if(!queue.length)return 0;let synced=0,attempted=0,attendanceBlocked=false;const selected=Array.isArray(paths)?new Set(paths.map(String)):null;for(const item of orderedReplayItems(queue.filter(x=>!isPortrait(x)))){if(Date.now()>=deadline)break;if(selected&&!selected.has(String(item.path||'')))continue;
+      const owner=await readVerifiedUser().catch(()=>null);
+      if(expectedOwnerId!=null&&String(owner?.id)!==String(expectedOwnerId))break;
       if(!owner?.id || !item.owner_user_id || String(item.owner_user_id)!==String(owner.id))continue;
       const attendance=item.path==='/my/checkin'||item.path==='/my/checkout';
       if(attendanceBlocked&&(attendance||item.path==='/my/presence-check'&&!item.body?.immediate))continue;
@@ -342,8 +396,13 @@ export async function flush(send,{force=false,paths=null,reconcileConflicts=fals
           String(other.client_uuid)===String(item.body.checkin_client_uuid)))
           continue;
       }
-      const attempts=Number(item.attempts||0),last=Number(item.last_attempt_at||0);const now=Date.now();const blocked=['rejected','needs_reconciliation'].includes(item.delivery_status);const next=Number(item.next_attempt_at||0)||(last?last+Math.min(15*60*1000,Math.max(30*1000,attempts*30*1000)):0);const canReconcile=reconcileConflicts&&item.delivery_status==='needs_reconciliation'&&
-        (['/my/checkin','/my/checkout','/my/presence-check','/checklist/durable'].includes(item.path)||item.path==='/my/requests'&&item.body?.type==='manual'||item.path==='/reports'&&Number(item.body?.image_receipt_version)===1)&&
+      const attempts=Number(item.attempts||0),last=Number(item.last_attempt_at||0);
+      // Portraits have their own bounded retry policy; explicit manual retry remains available.
+      // Exhausted automatic retries stay on disk; only an explicit per-item
+      // retry may resume them. Avoid endless retries during server incidents.
+      if(attempts>=MAX_AUTOMATIC_DELIVERY_ATTEMPTS)continue;
+      const now=Date.now();const blocked=['rejected','needs_reconciliation'].includes(item.delivery_status);const next=Number(item.next_attempt_at||0)||(last?last+Math.min(15*60*1000,Math.max(30*1000,attempts*30*1000)):0);const canReconcile=reconcileConflicts&&item.delivery_status==='needs_reconciliation'&&
+        (['/my/checkin','/my/checkout','/my/presence-check','/checklist/durable'].includes(item.path)||item.path==='/my/requests'&&item.body?.type==='manual'||['/reports','/official-visits'].includes(item.path)&&Number(item.body?.image_receipt_version)===1)&&
         !serverRetryPending(item,now)&&(force||Number(item.reconcile_after||0)<=now);
       if(canReconcile){
         if(attempted>=policy.batch)break;attempted++;
@@ -370,7 +429,7 @@ export async function flush(send,{force=false,paths=null,reconcileConflicts=fals
         await removeSynced([item.client_uuid],{item,result:res});synced++;
       }catch(e){
         const tried=attempts+(e?.capacityPaused?0:1);
-        await updateItem(item,{delivery_status:deliveryStatus(e),attempts:tried,last_attempt_at:Date.now(),...deliveryRetryTimes(e,Math.max(1,tried),Date.now(),policy),last_error:String(e?.message||e).slice(0,500)});
+        await updateItem(item,{delivery_status:tried>=MAX_AUTOMATIC_DELIVERY_ATTEMPTS&&deliveryStatus(e)==='retryable'?'manual_retry':deliveryStatus(e),attempts:tried,last_attempt_at:Date.now(),...deliveryRetryTimes(e,Math.max(1,tried),Date.now(),policy),last_error:String(e?.message||e).slice(0,500)});
         // A disputed checkout/check-in boundary needs authoritative
         // reconciliation before sending later attendance from this device.
         // Continuing would generate misleading "already open" failures.
@@ -379,13 +438,13 @@ export async function flush(send,{force=false,paths=null,reconcileConflicts=fals
         continue;
       }}return synced})();try{return await flushPromise}finally{flushPromise=null}}
 
-export async function retryOne(clientUuid,send,config={}){
+export async function retryOne(clientUuid,send,config={},portraitWorker=false){
   const policy=deliveryPolicy(config);
   const key=String(clientUuid||'');
   if(retryLocks.has(key))return retryLocks.get(key);
   // Wait for an active automatic flush before examining the queue. The
   // same operation must not be sent through both paths concurrently.
-  if(flushPromise)await flushPromise;
+  if(!portraitWorker){const candidate=(await pending()).find(x=>String(x.client_uuid)===key);if(!isPortrait(candidate)&&flushPromise)await flushPromise;}
   if(retryLocks.has(key))return retryLocks.get(key);
   const task=(async()=>{
     const queue=await pending();const item=queue.find(x=>String(x?.client_uuid||'')===key);
@@ -412,7 +471,7 @@ export async function retryOne(clientUuid,send,config={}){
       await removeSynced([item.client_uuid],{item,result:res});return res;
     }catch(e){
       const tried=Number(item.attempts||0)+(e?.capacityPaused?0:1);
-      await updateItem(item,{delivery_status:deliveryStatus(e),attempts:tried,last_attempt_at:Date.now(),...deliveryRetryTimes(e,Math.max(1,tried),Date.now(),policy),last_error:String(e?.message||e).slice(0,500)});
+      await updateItem(item,{delivery_status:tried>=MAX_AUTOMATIC_DELIVERY_ATTEMPTS&&deliveryStatus(e)==='retryable'?'manual_retry':deliveryStatus(e),attempts:tried,last_attempt_at:Date.now(),...deliveryRetryTimes(e,Math.max(1,tried),Date.now(),policy),last_error:String(e?.message||e).slice(0,500)});
       throw e;
     }
   })();
