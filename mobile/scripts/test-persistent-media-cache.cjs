@@ -1,0 +1,74 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),crypto=require('node:crypto');
+const read=p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8');
+const strip=s=>s.replace(/^import .*;\s*$/gm,'').replace(/^export /gm,'');
+const digest=bytes=>crypto.createHash('md5').update(bytes).digest('hex');
+const png=tag=>Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),Buffer.from(tag)]);
+let now=1700000000000,owner={id:7},reply={status:200,body:png('a'),headers:{'Content-Type':'image/png',ETag:'"a"','Cache-Control':'max-age=600'}};
+const files=new Map(),storage=new Map(),downloads=[];
+const DateMock={now:()=>now,parse:Date.parse};
+const AsyncStorage={getItem:async k=>storage.get(k)??null,setItem:async(k,v)=>storage.set(k,v),getAllKeys:async()=>[...storage.keys()],multiRemove:async keys=>keys.forEach(k=>storage.delete(k)),removeItem:async k=>storage.delete(k)};
+const FileSystem={
+ cacheDirectory:'file:///cache/',documentDirectory:'file:///docs/',EncodingType:{Base64:'base64'},
+ getInfoAsync:async uri=>({exists:files.has(uri),size:files.get(uri)?.length||0,md5:files.has(uri)?digest(files.get(uri)):null}),
+ makeDirectoryAsync:async()=>{},
+ readAsStringAsync:async uri=>{if(!files.has(uri))throw Error('missing');return files.get(uri).toString('base64');},
+ deleteAsync:async uri=>{files.delete(uri);for(const key of files.keys())if(key.startsWith(uri+'/')||uri.endsWith('/')&&key.startsWith(uri))files.delete(key);},
+ moveAsync:async({from,to})=>{if(!files.has(from))throw Error('missing');files.set(to,files.get(from));files.delete(from);},
+ downloadAsync:async(uri,tmp,options)=>{downloads.push({uri,options});if(reply.error)throw Error('network');const bytes=reply.body||Buffer.alloc(0);files.set(tmp,bytes);return{status:reply.status,headers:reply.headers||{},md5:digest(bytes)};}
+};
+const ctx={FileSystem,AsyncStorage,Date:DateMock,Math,Promise,readVerifiedUser:async()=>owner};
+vm.createContext(ctx);
+vm.runInContext(strip(read('src/mediaCache.js'))+'\nthis.media={resolvePersistentImage,clearPrivateImageCache,isPersistentImageSource};',ctx);
+const token=id=>'x.'+Buffer.from(JSON.stringify({sub:id})).toString('base64url')+'.x';
+const src=(version='1',id=7)=>({uri:'https://khat-yar.ir/api/media?path=uploads%2Fdriver-profiles%2F0012345678.jpg&v='+version,headers:{Authorization:'Bearer '+token(id)}});
+(async()=>{
+ const first=await ctx.media.resolvePersistentImage(src());
+ assert.ok(first?.uri.startsWith('file:///cache/kh-viewed-media-v1/7/'));assert.equal(downloads.length,1);
+ const local=[];assert.equal((await ctx.media.resolvePersistentImage(src(),x=>local.push(x.uri))).uri,first.uri);
+ assert.deepEqual(local,[first.uri]);assert.equal(downloads.length,1,'fresh same image never downloads again');
+ now+=300001;reply={status:304,headers:{ETag:'"a"'}};
+ assert.equal((await ctx.media.resolvePersistentImage(src())).uri,first.uri);
+ assert.equal(downloads.at(-1).options.headers['If-None-Match'],'"a"');
+ assert.ok(files.has(first.uri),'304 must preserve original bytes');
+ reply={status:200,body:png('a'),headers:{'Content-Type':'image/png',ETag:'"a"'}};
+ assert.equal((await ctx.media.resolvePersistentImage(src('2'))).uri,first.uri,'identical content must not replace cached file');
+ reply={status:200,body:png('b'),headers:{'Content-Type':'image/png',ETag:'"b"'}};
+ const next=await ctx.media.resolvePersistentImage(src('3'));
+ assert.notEqual(next.uri,first.uri);assert.ok(!files.has(first.uri));assert.ok(files.has(next.uri));
+ now+=300001;reply={error:true};assert.equal((await ctx.media.resolvePersistentImage(src('3'))).uri,next.uri,'offline keeps last valid image');
+ const count=downloads.length;
+ assert.equal(await ctx.media.resolvePersistentImage(src('3',8)),null,'token cannot access another owner cache');
+ assert.equal(downloads.length,count);
+ assert.equal(ctx.media.isPersistentImageSource({uri:'https://other.invalid/api/media?path=uploads/a.jpg',headers:src().headers}),false);
+ reply={status:404};assert.equal(await ctx.media.resolvePersistentImage(src('3')),null);assert.ok(!files.has(next.uri),'removed media invalidates local bytes');
+ reply={status:200,body:png('c'),headers:{'Content-Type':'image/png',ETag:'"c"'}};
+ const before=downloads.length;const results=await Promise.all([ctx.media.resolvePersistentImage(src('4')),ctx.media.resolvePersistentImage(src('4'))]);
+ assert.equal(results[0].uri,results[1].uri);assert.equal(downloads.length,before+1,'parallel views coalesce downloads');
+ await ctx.media.clearPrivateImageCache();assert.ok(!files.has(results[0].uri));assert.ok(![...storage.keys()].some(k=>k.startsWith('kh_viewed_media_v1:')));
+ // Map tiles are independently cached, even with no active account.
+ const m={FileSystem,AsyncStorage,Date:DateMock,Math,Promise,setTimeout};
+ vm.createContext(m);vm.runInContext(strip(read('src/mapCache.js'))+'\nthis.tile=resolveVisibleOsmTile;',m);
+ reply={status:200,body:png('map-a'),headers:{ETag:'"map-a"','Cache-Control':'max-age=600'}};
+ const start=downloads.length;const tile=await m.tile(15,21804,12835);
+ assert.ok(tile?.startsWith('data:image/png;base64,'));assert.equal(downloads.length,start+1);
+ assert.equal(await m.tile(15,21804,12835),tile);assert.equal(downloads.length,start+1,'visible tile reused without HTTP');
+ now+=600001;reply={status:304,headers:{'Cache-Control':'max-age=600'}};
+ assert.equal(await m.tile(15,21804,12835),tile);assert.equal(downloads.at(-1).options.headers['If-None-Match'],'"map-a"');
+ const off=downloads.length;assert.equal(await m.tile(15,21804,12835,{offline:true}),tile);assert.equal(downloads.length,off);
+ now+=600001;reply={status:200,body:png('map-b'),headers:{ETag:'"map-b"','Cache-Control':'max-age=600'}};
+ assert.notEqual(await m.tile(15,21804,12835),tile);
+ assert.equal(await m.tile(15,-1,12835),null,'reject invalid tile coordinates');
+ reply={status:200,body:png('no-store'),headers:{'Cache-Control':'no-store'}};
+ await m.tile(15,21804,12836);assert.equal(await m.tile(15,21804,12836,{offline:true}),null,'no-store response not retained');
+ const selfie=read('src/PersonalPhotoCapture.js'),vehicles=read('src/VehiclesPhotoCapture.js'),wizard=read('src/PresenceCheckWizard.js');
+ assert.match(selfie,/compressToDataUri\(photo\.uri\)/);
+ assert.match(selfie,/compressToDataUri\(preview\.uri\)/);
+ assert.match(vehicles,/captureRef\(shotRef,[\s\S]*?compressToDataUri\(stamped,/);
+ assert.match(wizard,/submitDurablePresence\(\{[\s\S]*?selfie,[\s\S]*?vehicles_photo:vehiclesUrl/);
+ assert.match(read('src/img.js'),/prepareJpegUpload\(uri,'image\/jpeg'/);
+ assert.match(read('src/cacheRetention.js'),/name===VIEWED_MEDIA_DIR/);
+ assert.match(read('src/screens/CheckInScreen.js'),/resolveVisibleOsmTile\(z,x,y,/);
+ assert.match(read('src/components/DriverPhotoAvatar.js'),/import Image from '\.\/CachedImage'/);
+ console.log('PASS image revalidation, unchanged bytes, changed version, deletion, account isolation, parallel views, offline map, no-store, and presence compression wiring');
+})().catch(error=>{console.error(error);process.exitCode=1;});

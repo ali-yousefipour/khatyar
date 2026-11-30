@@ -1,4 +1,6 @@
 import * as FileSystem from 'expo-file-system/legacy';
+import {VIEWED_MEDIA_DIR} from './mediaCache';
+import {VISIBLE_MAP_DIR} from './mapCache';
 
 // سیاست فایل‌های موقت محلی خطیار مستقل از تنظیمات سرور است و همیشه ۲۴ ساعت است.
 // فقط FileSystem.cacheDirectory پاک می‌شود؛ صف آفلاین و فایل‌های در انتظار ارسال
@@ -20,6 +22,8 @@ const cleanDirectory = async (uri, cutoff) => {
   }
 
   for (const name of entries) {
+    // The viewed-media cache has its own bounded LRU and account cleanup.
+    if(uri===FileSystem.cacheDirectory&&name===VIEWED_MEDIA_DIR)continue;
     const child = `${uri.replace(/\/$/, '')}/${name}`;
     let info;
     try {
@@ -30,7 +34,8 @@ const cleanDirectory = async (uri, cutoff) => {
     if (!info?.exists) continue;
 
     if (info.isDirectory) {
-      await cleanDirectory(child, cutoff);
+      const childCutoff=uri===FileSystem.cacheDirectory&&name===VISIBLE_MAP_DIR?Date.now()-30*24*60*60*1000:cutoff;
+      await cleanDirectory(child, childCutoff);
       let children = [];
       try { children = await FileSystem.readDirectoryAsync(child); } catch (_) { children = ['_keep_']; }
       if (children.length === 0) await safeDelete(child);
