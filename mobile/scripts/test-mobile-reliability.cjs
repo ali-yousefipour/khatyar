@@ -241,7 +241,7 @@ async function testCapacityBackpressure() {
   assert.match(offline, /if\(!owner\?\.id\)throw new Error/);
   assert.match(offline, /!item\.owner_user_id \|\| String\(item\.owner_user_id\)!==String\(owner\.id\)/);
   assert.match(offline, /if\(retryLocks\.has\(key\)\)return retryLocks\.get\(key\)/);
-  assert.match(offline, /if\(flushPromise\)await flushPromise/);
+  assert.match(offline, /if\(!isPortrait\(candidate\)&&flushPromise\)await flushPromise/,'manual retry waits for non-portrait automatic replay while portraits stay independent');
   assert.match(offline, /if\(retryLocks\.has\(String\(item\.client_uuid\)\)\)\{if\(attendance\)\{if\(!reconcileConflicts\)break;attendanceBlocked=true;\}continue;\}/);
   assert.match(api, /body:sendBody,auth,retry:false,noStore,timeoutMs,queueIfOffline,forceNetwork/);
   assert.match(api, /if\(receivedHttpResponse\)throw firstError/);
