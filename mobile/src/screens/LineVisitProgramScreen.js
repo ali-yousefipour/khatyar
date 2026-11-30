@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {View,Text,ScrollView,TouchableOpacity,StyleSheet,Alert,TextInput,Image,RefreshControl} from 'react-native';
+import {View,Text,ScrollView,TouchableOpacity,StyleSheet,Alert,TextInput,RefreshControl} from 'react-native';
+import Image from '../components/CachedImage';
 import {MaterialCommunityIcons} from '@expo/vector-icons';
 import {request} from '../api';
 import {useAuth} from '../auth';
