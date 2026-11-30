@@ -9110,7 +9110,7 @@ route('POST', '/api/checklist',fn($p,$b,$u)=>_submit_checklist($p,$b,$u,false));
 route('POST', '/api/checklist/durable',fn($p,$b,$u)=>_submit_checklist($p,$b,$u,true));
 route('GET','/api/my/image-operation-receipt',function($p,$b,$u){
   $uuid=(string)($_GET['uuid']??'');$endpoint=(string)($_GET['endpoint']??'');
-  if($endpoint!=='/checklist/durable'||!preg_match('/^[A-Za-z0-9_-]{12,120}$/D',$uuid))Http::error('شناسه رسید نامعتبر است.',422);
+  if(!in_array($endpoint,['/checklist/durable','/reports'],true)||!preg_match('/^[A-Za-z0-9_-]{12,120}$/D',$uuid))Http::error('شناسه رسید نامعتبر است.',422);
   if(!_image_receipt_ready())Http::error('ساختار رسید تصویری آماده نیست.',503);
   $receipt=_image_operation_receipt((int)$u['id'],$endpoint,$uuid);
   return ['ok'=>true,'found'=>$receipt!==null,'receipt'=>$receipt];
@@ -10947,8 +10947,94 @@ function _save_report_attachments($reportId,$items){
   }
   return $n;
 }
+function _report_image_receipts_ready(): bool {
+  if(!_image_receipt_ready())return false;
+  $r=Db::one("SELECT COUNT(*) n FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND ENGINE='InnoDB' AND TABLE_NAME IN ('reports','report_attachments','report_routes','report_cc','report_audit','users')");
+  return (int)($r['n']??0)===6;
+}
+function _report_digest(array $hashes): string {
+  return hash('sha256',implode('',array_map('hex2bin',$hashes)));
+}
+function _submit_durable_report(array $b,array $u): array {
+  $uid=(int)$u['id'];$uuid=(string)($b['client_uuid']??'');$endpoint='/reports';
+  if(!preg_match('/^[A-Za-z0-9_-]{12,120}$/D',$uuid)||!preg_match('/^[a-f0-9]{64}$/D',(string)($b['image_sha256']??'')))Http::error('شناسه یا هش گزارش نامعتبر است.',422);
+  if(empty($b['subject'])||empty($b['body']))Http::error('موضوع و متن گزارش الزامی است.',422);
+  if(!_report_image_receipts_ready())Http::error('ساختار ثبت امن گزارش آماده نیست.',503);
+  $items=$b['attachments']??[];
+  if(!is_array($items)||!array_is_list($items)||count($items)>5||!empty($b['attachment_data']))Http::error('پیوست‌های گزارش نامعتبر است.',422);
+  $hashes=[];
+  foreach($items as $item){
+    $photo=$item['data']??null;
+    if(!($photo instanceof KhatyarUploadedJpeg))Http::error('پیوست گزارش باید JPG باینری باشد.',422);
+    enforce_attachment('reports',$item['name']??null,$photo);
+    $digest=hash_file('sha256',$photo->file()['tmp_name']);
+    if(!$digest)Http::error('هش پیوست گزارش قابل محاسبه نیست.',422);
+    $hashes[]=$digest;
+  }
+  $inputHash=_report_digest($hashes);
+  if(!hash_equals($inputHash,$b['image_sha256']))Http::error('هش پیوست‌های گزارش مطابقت ندارد.',422);
+  if($saved=_image_operation_receipt($uid,$endpoint,$uuid)){
+    if(!hash_equals($saved['image_sha256'],$inputHash))Http::error('شناسه گزارش با پیوست متفاوت استفاده شده است.',409);
+    return $saved;
+  }
+  $staged=[];$thumbnails=[];$stored=[];$pdo=null;$commitAttempted=false;$targets=[];$ccTargets=[];
+  $eventAt=_app_client_time($b);
+  $priority=in_array(($b['priority']??'normal'),['normal','important','urgent'],true)?$b['priority']:'normal';
+  $confidential=!empty($b['confidential_history'])?1:0;
+  try{
+    // Validate and store the image files before holding a database row lock.
+    foreach($items as $item){
+      $path=Media::saveBase64($item['data'],'reports',1600,75);
+      if(!$path)throw new RuntimeException('ذخیره پیوست گزارش ناموفق بود.',503);
+      $staged[]=$path;
+      $hash=hash_file('sha256',Media::fullPath($path));
+      if(!$hash)throw new RuntimeException('صحت فایل گزارش تأیید نشد.',503);
+      $stored[]=$hash;
+      $thumbnails[]=Media::makeThumbnail($path,'report_thumbs');
+    }
+    $pdo=Db::pdo();$pdo->beginTransaction();
+    Db::one("SELECT id FROM users WHERE id=? FOR UPDATE",[$uid]);
+    if($saved=_image_operation_receipt($uid,$endpoint,$uuid)){
+      $pdo->rollBack();foreach(array_filter(array_merge($staged,$thumbnails)) as $file)Media::delete($file);$staged=[];$thumbnails=[];
+      if(!hash_equals($saved['image_sha256'],$inputHash))throw new RuntimeException('شناسه گزارش با پیوست متفاوت استفاده شده است.',409);
+      return $saved;
+    }
+    $daily=(int)_req_setting('report_daily_limit',0);
+    if($daily>0&&(int)(Db::one("SELECT COUNT(*) n FROM reports WHERE sender_id=? AND DATE(created_at)=DATE(?)",[$uid,$eventAt])['n']??0)>=$daily)throw new RuntimeException('سقف تعداد گزارش روزانه تکمیل شده است.',429);
+    $gap=(int)_req_setting('report_send_interval_min',0);
+    if($gap>0&&($last=Db::one("SELECT created_at FROM reports WHERE sender_id=? ORDER BY id DESC LIMIT 1",[$uid]))&&(strtotime($eventAt)-strtotime($last['created_at']))/60<$gap)throw new RuntimeException('فاصله زمانی مجاز ارسال گزارش رعایت نشده است.',429);
+    $id=Db::insert("INSERT INTO reports(sender_id,subject,body,priority,confidential_history,attachment_name,attachment_path,created_at) VALUES(?,?,?,?,?,?,?,?)",[$uid,$b['subject'],$b['body'],$priority,$confidential,null,null,$eventAt]);
+    if($id<=0)throw new RuntimeException('report insert not confirmed');
+    foreach($items as $i=>$item)Db::run("INSERT INTO report_attachments(report_id,file_name,file_path,thumbnail_path,mime_type) VALUES(?,?,?,?,?)",[$id,substr((string)($item['name']??'attachment'),0,220),$staged[$i],$thumbnails[$i]??null,'image/jpeg']);
+    Db::run("INSERT INTO report_audit(report_id,actor_id,action,note,meta) VALUES(?,?,?,?,?)",[$id,$uid,'create',null,json_encode(['priority'=>$priority,'confidential_history'=>$confidential])]);
+    $targets=!empty($b['to_user_id'])?[(int)$b['to_user_id']]:_user_managers($uid);
+    $targets=array_values(array_filter(array_unique(array_map('intval',$targets)),fn($v)=>$v>0&&$v!==$uid));
+    foreach($targets as $target)Db::run("INSERT INTO report_routes(report_id,to_user_id,action,actor_id) VALUES(?,?,'forward',?)",[$id,$target,$uid]);
+    $ccIds=(array)($b['cc_user_id']??[]);
+    foreach(array_unique(array_map('intval',$ccIds)) as $ccId){
+      if($ccId<=0||$ccId===$uid||!Db::one("SELECT id FROM users WHERE id=? AND is_active=1",[$ccId]))continue;
+      Db::run("INSERT INTO report_cc(report_id,to_user_id,added_by) VALUES(?,?,?)",[$id,$ccId,$uid]);$ccTargets[]=$ccId;
+    }
+    $reply=_image_receipt_save($uid,$endpoint,$uuid,$id,$inputHash,_report_digest($stored));
+    $commitAttempted=true;$pdo->commit();
+  }catch(Throwable $e){
+    if($pdo&&$pdo->inTransaction())$pdo->rollBack();
+    if(!$commitAttempted)foreach(array_filter(array_merge($staged,$thumbnails)) as $file)Media::delete($file);
+    if(in_array($e->getCode(),[409,429,503],true))Http::error($e->getMessage(),$e->getCode());
+    throw $e;
+  }
+  // External notifications occur only after commit; delivery of those
+  // notifications is not a part of the authoritative report receipt.
+  try{
+    if($targets)Push::send($targets,'گزارش جدید برای بررسی',$b['subject'],['type'=>'report','report_id'=>$id]);
+    if($targets&&class_exists('MessengerHub'))MessengerHub::sendToUserIds($targets,'گزارش جدید برای بررسی',(string)$b['subject']."\n".mb_substr((string)$b['body'],0,300),'report_notify',['type'=>'report','report_id'=>$id]);
+    foreach($ccTargets as $ccId)Push::send([$ccId],'رونوشت گزارش',$b['subject'],['type'=>'report','report_id'=>$id]);
+  }catch(Throwable $ignored){}
+  return $reply;
+}
 route('POST', '/api/reports', function($p,$b,$u){
   _ensure_reports_index();
+  if((int)($b['image_receipt_version']??0)===1)return _submit_durable_report($b,$u);
   $eventAt = _app_client_time($b);
   if (empty($b['subject']) || empty($b['body'])) Http::error('ورودی نامعتبر', 400);
   // A lost HTTP acknowledgment must not create two reports, two routing

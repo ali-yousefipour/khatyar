@@ -94,7 +94,7 @@ async function main(){
  durableState.items=[];durableState.fail='disk';await assert.rejects(durable(payload),/disk full/);
  await assert.rejects(durable({...payload,vehicles_photo:null}),/دو تصویر/);
  const checklistStart=source.indexOf('export async function submitDurableChecklist(');
- const checklistEnd=source.indexOf('export async function postOrQueue(',checklistStart);
+ const checklistEnd=source.indexOf('export async function submitDurableReport(',checklistStart);
  const checklistState={items:[],connected:true,attempts:0,fail:null,receipt:null};
  const checklist=new Function('eventBody','enqueue','Network','pendingOfflineItems','retryQueuedRequest','fetchDeliveryReceipt','userCacheEpoch','readVerifiedUser','sha256Base64',
    source.slice(checklistStart,checklistEnd).replace('export async function','async function')+';return submitDurableChecklist;')(

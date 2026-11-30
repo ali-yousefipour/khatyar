@@ -4,7 +4,7 @@ import * as Network from 'expo-network';
 import * as FileSystem from 'expo-file-system/legacy';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { apiBase } from './config';
-import { enqueue, pending as pendingOfflineItems, flush as flushOfflineQueue, hasPendingPath, retryOne as retryOfflineItem, sha256Base64 } from './offline';
+import { enqueue, pending as pendingOfflineItems, flush as flushOfflineQueue, hasPendingPath, retryOne as retryOfflineItem, sha256Base64, imageManifestDigest } from './offline';
 import {readVerifiedUser} from './offlineSession';
 import {markManualRequestSynced} from './manualAttendance';
 import {prepareJpegUpload} from './photoUpload';
@@ -446,8 +446,8 @@ async function sendImagePayloadMultipart(path,method,body,headers,timeoutMs,ensu
       const mime=String(value.mime).toLowerCase();
       // Strong receipts pin the uploaded bytes to the persisted capture. A
       // change in policy must not silently change the image under the same UUID.
-      const pinned=path==='/checklist/durable'&&Number(body.image_receipt_version)===1;
-      if(pinned&&(mime!=='image/jpeg'||value.asset_sha256!==body.image_sha256||info.size>imageBudget))throw Object.assign(new Error('تصویر ثابت چک‌لیست با هش یا سقف مجاز سازگار نیست.'),{status:422});
+      const pinned=['/checklist/durable','/reports'].includes(path)&&Number(body.image_receipt_version)===1;
+      if(pinned&&(mime!=='image/jpeg'||!value.asset_sha256||(path==='/checklist/durable'&&value.asset_sha256!==body.image_sha256)||info.size>imageBudget))throw Object.assign(new Error('تصویر ثابت چک‌لیست با هش یا سقف مجاز سازگار نیست.'),{status:422});
       const jpg=pinned?{uri,mime,name:field+'.jpg'}:await prepareJpegUpload(uri,mime,field+'.jpg',{alreadyCompressed:mime==='image/jpeg',maxBytes:imageBudget});
       if(jpg.uri!==uri)temp.push(jpg.uri);
       attachments.push({field,uri:jpg.uri});
@@ -675,6 +675,38 @@ export async function submitDurableChecklist(body){
       throw new Error('رسید چک‌لیست قابل تأیید نیست.');
     }
     return {...queued,needsReview:[400,401,403,404,409,413,415,422].includes(Number(error?.status))&&!Number(error?.retryAfterMs||0)};
+  }
+}
+export async function submitDurableReport(body){
+  const epoch=userCacheEpoch,path='/reports',owner=await readVerifiedUser();
+  if(!owner?.id||epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
+  const attachments=body?.attachments||[];
+  if(!Array.isArray(attachments)||attachments.length>5)throw new Error('حداکثر پنج پیوست گزارش مجاز است.');
+  const budget=Math.min(3*1024*1024,Math.floor(12*1024*1024/Math.max(1,attachments.length)));
+  const hashes=attachments.map(a=>{
+    const raw=typeof a?.data==='string'?/^data:image\/jpeg;base64,([a-z0-9+/=\r\n]+)$/i.exec(a.data):null;
+    if(!raw)throw new Error('پیوست گزارش باید JPG باشد.');
+    const n=Math.floor(raw[1].replace(/[=\r\n]/g,'').length*6/8);
+    if(n>budget)throw new Error('حجم پیوست گزارش بیش از سقف مجاز است؛ تصویر کوچک‌تری انتخاب کنید.');
+    return sha256Base64(raw[1]);
+  });
+  const payload=eventBody({...body,attachments,image_receipt_version:1,image_sha256:imageManifestDigest(hashes)});
+  await enqueue({path,body:payload,method:'POST',type:'report',client_uuid:payload.client_uuid,client_time:payload.client_time,expected_owner_user_id:owner.id});
+  if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
+  const queued={ok:true,queued:true,client_uuid:payload.client_uuid};
+  try{
+    const net=await Network.getNetworkStateAsync().catch(()=>null);
+    if(net?.isConnected===false)return queued;
+    return await retryQueuedRequest(payload.client_uuid);
+  }catch(error){
+    if(epoch!==userCacheEpoch)throw error;
+    const item=(await pendingOfflineItems()).find(x=>x.client_uuid===payload.client_uuid);
+    if(!item){
+      const receipt=await fetchDeliveryReceipt({path,body:payload,client_uuid:payload.client_uuid,owner_user_id:owner.id});
+      if(receipt)return receipt;
+      throw new Error('رسید گزارش قابل تأیید نیست.');
+    }
+    return {...queued,needsReview:['rejected','needs_reconciliation'].includes(item.delivery_status)};
   }
 }
 export async function postOrQueue(path,body,type=null,opts={}){const eventMs=Date.now(),sendBody=body&&typeof body==='object'&&!Array.isArray(body)?{...body,client_uuid:body.client_uuid||`q_${eventMs.toString(36)}_${Math.random().toString(36).slice(2,10)}`,client_time:body.client_time||eventMs,client_timestamp_ms:body.client_timestamp_ms||eventMs}:body;let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isInternetReachable:true}}if(net?.isConnected===false){await enqueue({path,body:sendBody,type:type||path,client_uuid:sendBody?.client_uuid,client_time:eventMs});return{queued:true,ok:true,id:sendBody?.client_uuid,client_time:eventMs,client_uuid:sendBody?.client_uuid}}return request(path,{method:'POST',body:sendBody,timeoutMs:opts.timeoutMs,queueIfOffline:true,forceNetwork:path==='/my/checkin'||path==='/my/checkout'})}

@@ -19,7 +19,7 @@ const AsyncStorage={
 };
 const context={AsyncStorage,FileSystem,Network:{getNetworkStateAsync:async()=>({isConnected:true,isInternetReachable:true})},readVerifiedUser:async()=>({id:7}),Date,Math,Promise};
 vm.createContext(context);
-vm.runInContext(source+'\nthis.queue={enqueue,pending,flush,retryOne,sha256Base64,deliveryPolicy,deliveryRetryTimes};',context);
+vm.runInContext(source+'\nthis.queue={enqueue,pending,flush,retryOne,sha256Base64,imageManifestDigest,deliveryPolicy,deliveryRetryTimes};',context);
 const PHOTO='data:image/jpeg;base64,'+'A'.repeat(10000);
 const PHOTO2='data:image/jpeg;base64,'+'B'.repeat(11000);
 async function main(){
@@ -30,6 +30,15 @@ async function main(){
  const jitter=context.queue.deliveryRetryTimes({},5,1000,policy);
  assert.ok(jitter.next_attempt_at>=21000&&jitter.next_attempt_at<=41000);
  console.log('PASS AUD-D-02 configured retry bounds, jitter and Retry-After');
+ const hashList=['a'.repeat(64),'b'.repeat(64)];
+ assert.equal(context.queue.imageManifestDigest(hashList),require('node:crypto').createHash('sha256').update(Buffer.from(hashList.join(''),'hex')).digest('hex'));
+ const report={path:'/reports',client_uuid:'report_manifest_test',body:{image_receipt_version:1,image_sha256:context.queue.imageManifestDigest([context.queue.sha256Base64('YWJj')]),attachments:[{data:'data:image/jpeg;base64,YWJj'}]}};
+ await context.queue.enqueue(report);
+ const queuedReport=(await context.queue.pending())[0];
+ assert.ok(queuedReport.body.attachments[0].data.asset_sha256);
+ await context.queue.retryOne(report.client_uuid,async()=>({ok:true,id:1}));
+ assert.equal((await context.queue.pending()).length,0);
+ console.log('PASS AUD-A-03 report manifest verified before upload');
  for(const data of ['abc','hello world','a'.repeat(65),'b'.repeat(1024)]){
    const bytes=Buffer.from(data);
    assert.equal(context.queue.sha256Base64(bytes.toString('base64')),require('node:crypto').createHash('sha256').update(bytes).digest('hex'));
@@ -95,10 +104,12 @@ async function main(){
  files.set(orphan,'partial');
  files.set(recordWithHash.body.photo_file_uri,PHOTO.split(',')[1]);
  const restarted={AsyncStorage,FileSystem,Network:context.Network,readVerifiedUser:context.readVerifiedUser,Date,Math,Promise};
- vm.createContext(restarted);vm.runInContext(source+'\nthis.queue={pending,flush};',restarted);
+ vm.createContext(restarted);vm.runInContext(source+'\nthis.queue={pending,flush,retryOne};',restarted);
  assert.equal((await restarted.queue.pending())[0].client_uuid,item.client_uuid);
  await restarted.queue.flush(async()=>({ok:true,id:25}),{force:true});
- assert.equal(files.has(orphan),false);assert.equal(files.has(recordWithHash.body.photo_file_uri),false);
+ assert.equal(files.has(orphan),false);assert.equal(files.has(recordWithHash.body.photo_file_uri),true,'rejected evidence needs explicit retry');
+ await restarted.queue.retryOne(item.client_uuid,async()=>({ok:true,id:25}));
+ assert.equal(files.has(recordWithHash.body.photo_file_uri),false);
  assert.equal((await restarted.queue.pending()).length,0);
  console.log('PASS AUD-E-02 restart preserves UUID and removes orphaned partial file');
  console.log('PASS presence offline photos: durable two-image storage, retry on 503, deduplication and cleanup after server receipt');

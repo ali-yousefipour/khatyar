@@ -109,6 +109,15 @@ async function recoverOrphanedAssets(queue){
   }
   recovered=true;
 }
+export function imageManifestDigest(hashes){
+  if(!hashes.length)return 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+  const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  let raw=[];
+  for(const hex of hashes){if(!/^[a-f0-9]{64}$/.test(hex))throw new Error('هش پیوست نامعتبر است.');for(let i=0;i<64;i+=2)raw.push(parseInt(hex.slice(i,i+2),16));}
+  let encoded='';
+  for(let i=0;i<raw.length;i+=3){const n=(raw[i]<<16)|((raw[i+1]||0)<<8)|(raw[i+2]||0);encoded+=alphabet[(n>>>18)&63]+alphabet[(n>>>12)&63]+(i+1<raw.length?alphabet[(n>>>6)&63]:'=')+(i+2<raw.length?alphabet[n&63]:'=');}
+  return sha256Base64(encoded);
+}
 async function verifyQueuedAssets(item){
   const verify=async(uri,meta)=>{
     if(!meta?.asset_md5)return; // existing records retain their legacy contract
@@ -123,7 +132,16 @@ async function verifyQueuedAssets(item){
   };
   await scan(item.body);
   if(item.body?.photo_file_uri)await verify(item.body.photo_file_uri,item.body.photo_integrity);
-  if(Number(item.body?.image_receipt_version)===1){
+  if(Number(item.body?.image_receipt_version)===1&&item.path==='/reports'){
+    const hashes=[];
+    for(const a of item.body.attachments||[]){
+      const uri=a.data?.__khatyar_offline_asset;
+      if(!uri)throw Object.assign(new Error('پیوست گزارش در صف یافت نشد.'),{status:422});
+      hashes.push(sha256Base64(await FileSystem.readAsStringAsync(uri,{encoding:FileSystem.EncodingType.Base64})));
+    }
+    if(imageManifestDigest(hashes)!==item.body.image_sha256)throw Object.assign(new Error('هش پیوست گزارش با عملیات مطابقت ندارد.'),{status:422});
+  }
+  if(Number(item.body?.image_receipt_version)===1&&item.path==='/checklist/durable'){
     const uri=item.body.photo_file_uri;
     const raw=uri?await FileSystem.readAsStringAsync(uri,{encoding:FileSystem.EncodingType.Base64}):null;
     if(!raw||sha256Base64(raw)!==item.body.image_sha256)throw Object.assign(new Error('هش تصویر صف با عملیات مطابقت ندارد.'),{status:422});
@@ -287,7 +305,7 @@ export async function flush(send,{force=false,paths=null,reconcileConflicts=fals
           continue;
       }
       const attempts=Number(item.attempts||0),last=Number(item.last_attempt_at||0);const now=Date.now();const blocked=['rejected','needs_reconciliation'].includes(item.delivery_status);const next=Number(item.next_attempt_at||0)||(last?last+Math.min(15*60*1000,Math.max(30*1000,attempts*30*1000)):0);const canReconcile=reconcileConflicts&&item.delivery_status==='needs_reconciliation'&&
-        ['/my/checkin','/my/checkout','/my/presence-check','/checklist/durable'].includes(item.path)&&
+        (['/my/checkin','/my/checkout','/my/presence-check','/checklist/durable'].includes(item.path)||item.path==='/reports'&&Number(item.body?.image_receipt_version)===1)&&
         !serverRetryPending(item,now)&&(force||Number(item.reconcile_after||0)<=now);
       if(canReconcile){
         if(attempted>=policy.batch)break;attempted++;

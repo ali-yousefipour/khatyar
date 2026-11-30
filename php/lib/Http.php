@@ -80,6 +80,8 @@ class Http {
       return function_exists('_attendance_receipts_ready')&&_attendance_receipts_ready();
     if($path==='/api/checklist/durable')
       return function_exists('_checklist_receipts_ready')&&_checklist_receipts_ready();
+    if($path==='/api/reports'&&is_array($body)&&(int)($body['image_receipt_version']??0)===1)
+      return function_exists('_report_image_receipts_ready')&&_report_image_receipts_ready();
     if($path==='/api/my/presence-check')
       return is_array($body)&&is_string($body['request_id']??null)&&$body['request_id']!=='';
     return false;

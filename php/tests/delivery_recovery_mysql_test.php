@@ -5,10 +5,12 @@ class Http { static function error($message,$code=400){throw new RuntimeExceptio
 class Db {
   static PDO $db;
   static bool $failReceipt=false;
+  static bool $failReportAttachment=false;
   static string $lastSql='';
   static array $lastParams=[];
   static function pdo(){return self::$db;}
   static function run($sql,$params=[]){
+    if(self::$failReportAttachment&&str_contains($sql,'INSERT INTO report_attachments'))throw new RuntimeException('injected report attachment failure');
     if(self::$failReceipt&&str_contains($sql,'INSERT INTO checklist_action_receipts'))throw new RuntimeException('injected receipt failure');
     self::$lastSql=$sql;self::$lastParams=$params;
     $s=self::$db->prepare($sql);$s->execute($params);return $s;
@@ -23,6 +25,7 @@ class Media {
   static function saveBase64($v,$folder,$width,$quality){return 'checklist-fixture-'.(++self::$saves).'.jpg';}
   static function delete($p){self::$deleted[]=$p;}
   static function fullPath($p){return $GLOBALS['proofFixture'];}
+  static function makeThumbnail($p,$folder){return null;}
 }
 function must($v,$message){if(!$v)throw new RuntimeException($message);}
 function _driver_photo_guard($id){}
@@ -116,3 +119,32 @@ $rows=$handler([],[],['id'=>7]);must(array_map('intval',array_column($rows,'id')
 $plan=Db::all('EXPLAIN FORMAT=JSON '.Db::$lastSql,Db::$lastParams);
 must(count($plan)===1,'real MySQL execution plan available');
 echo "PASS MySQL: authenticated legacy receipts, exact presence, durable checklist rollback/replay and inbox ownership/exclusions\n";
+
+// Exercise the actual report writer after the pre-existing inbox test.
+$db->exec("ALTER TABLE reports MODIFY id INT AUTO_INCREMENT, ADD COLUMN confidential_history TINYINT DEFAULT 0, ADD COLUMN attachment_path VARCHAR(255) NULL");
+$db->exec("ALTER TABLE report_routes MODIFY id INT AUTO_INCREMENT, ADD COLUMN actor_id INT NULL");
+$db->exec("ALTER TABLE report_attachments ADD COLUMN file_name VARCHAR(255), ADD COLUMN file_path VARCHAR(255), ADD COLUMN thumbnail_path VARCHAR(255), ADD COLUMN mime_type VARCHAR(100)");
+$db->exec("ALTER TABLE users ADD COLUMN is_active TINYINT DEFAULT 1");
+$db->exec("CREATE TABLE report_cc(report_id INT,to_user_id INT,added_by INT,PRIMARY KEY(report_id,to_user_id)) ENGINE=InnoDB");
+$db->exec("CREATE TABLE report_audit(report_id INT,actor_id INT,action VARCHAR(20),note TEXT,meta JSON) ENGINE=InnoDB");
+if(!function_exists('_app_client_time')){function _app_client_time($b){return date('Y-m-d H:i:s');}}
+function enforce_attachment($section,$name,$value){}
+function _user_managers($uid){return [8];}
+class Push { static function send(...$args){} }
+eval(extractCode($source,'function _report_image_receipts_ready(): bool {',"route('POST', '/api/reports',"));
+$reportBody=['client_uuid'=>'proof_report_001','image_receipt_version'=>1,'subject'=>'test','body'=>'body','attachments'=>[['name'=>'one.jpg','data'=>new KhatyarUploadedJpeg($GLOBALS['proofFixture'])],['name'=>'two.jpg','data'=>new KhatyarUploadedJpeg($GLOBALS['proofFixture'])]],'image_sha256'=>hash('sha256',hex2bin($hash).hex2bin($hash)),'to_user_id'=>8];
+$report=_submit_durable_report($reportBody,['id'=>7]);
+must($report['ok']&&$report['endpoint']==='/reports'&&$report['image_sha256']===$reportBody['image_sha256'],'report receipt');
+$again=_submit_durable_report($reportBody,['id'=>7]);
+must($again['duplicate']&&$again['id']===$report['id'],'report lost-response replay');
+must((int)$db->query('SELECT COUNT(*) FROM reports')->fetchColumn()===6,'one new report');
+must((int)$db->query('SELECT COUNT(*) FROM report_attachments')->fetchColumn()===2,'exactly two attachments');
+must((int)$db->query('SELECT COUNT(*) FROM report_routes WHERE report_id='.(int)$report['id'])->fetchColumn()===1,'one routing row');
+must(_image_operation_receipt(8,'/reports',$reportBody['client_uuid'])===null,'owner isolation');
+$reportBody['client_uuid']='proof_report_002';Db::$failReportAttachment=true;
+try{_submit_durable_report($reportBody,['id'=>7]);throw new LogicException('partial report accepted');}catch(RuntimeException $e){must($e->getMessage()==='injected report attachment failure','expected failure');}
+must((int)$db->query('SELECT COUNT(*) FROM reports')->fetchColumn()===6,'rollback report on attachment failure');
+must(_image_operation_receipt(7,'/reports',$reportBody['client_uuid'])===null,'no false receipt');
+Db::$failReportAttachment=false;
+must(_submit_durable_report($reportBody,['id'=>7])['ok'],'retry after rollback');
+echo "PASS AUD-A-02 atomic report and attachments, routing, owner isolation, lost response, rollback\n";
