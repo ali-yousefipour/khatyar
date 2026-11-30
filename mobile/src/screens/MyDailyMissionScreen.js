@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, ScrollView, StyleSheet, RefreshControl, TouchableOpacity } from 'react-native';
+import { View, ScrollView, StyleSheet, RefreshControl } from 'react-native';
+import { Text, TouchableOpacity } from '../components/AppText';
 import { request } from '../api';
 import { C, FONT } from '../theme';
 import { faNum } from '../num';
@@ -76,10 +77,10 @@ const s = StyleSheet.create({
   errorCard: { backgroundColor: '#fff1f1', borderColor: '#f3b8c0', borderWidth: 1, borderRadius: 14, padding: 14, margin: 16 },
   errorText: { fontFamily: FONT.regular, color: '#982b3d', textAlign: 'right', lineHeight: 22 },
   retry: { minHeight: 44, paddingHorizontal: 16, justifyContent: 'center', alignSelf: 'flex-end' }, retryText: { fontFamily: FONT.bold, color: C.brand },
-  head: { backgroundColor: '#075f51', borderRadius: 24, padding: 19, elevation: 3 }, headIcon: { alignSelf: 'flex-end', marginBottom: 5 }, headTitle: { fontFamily: FONT.bold, color: '#fff', fontSize: 20, textAlign: 'right' },
+  head: { backgroundColor: '#075f51', borderRadius: 16, padding: 16, elevation: 3 }, headIcon: { alignSelf: 'flex-end', marginBottom: 5 }, headTitle: { fontFamily: FONT.bold, color: '#fff', fontSize: 20, textAlign: 'right' },
   headSub: { fontFamily: FONT.regular, color: '#dce8f4', textAlign: 'right', marginTop: 5 }, big: { fontFamily: FONT.bold, color: '#fff', fontSize: 34, textAlign: 'center', marginTop: 10 },
   achievementRing:{alignSelf:'center',width:162,height:162,borderRadius:81,borderWidth:12,borderColor:'#a1e5cd',borderTopColor:'#f2cf89',borderRightColor:'#f2cf89',marginTop:18,alignItems:'center',justifyContent:'center'},
-  ringLabel:{fontFamily:FONT.regular,color:'#e1f5eb',fontSize:11,textAlign:'center',marginTop:5},
+  ringLabel:{fontFamily:FONT.regular,color:'#e1f5eb',fontSize:13,textAlign:'center',marginTop:5},
   summary: { flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 9, marginTop: 12 }, mini: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#dcebe3', borderRadius: 18, padding: 14, minWidth: '47%', alignItems: 'center', elevation: 1 },
   miniN: { fontFamily: FONT.bold, color: C.ink, fontSize: 18 }, miniT: { fontFamily: FONT.regular, color: C.muted, fontSize: 11 },
   mission: { backgroundColor: '#e7f5ee', borderWidth: 1, borderColor: '#d1e9da', borderRadius: 18, padding: 17, marginTop: 14 }, mTitle: { fontFamily: FONT.bold, color: C.ink, fontSize: 16, textAlign: 'right' }, mSub: { fontFamily: FONT.regular, color: C.muted, textAlign: 'right', marginTop: 5 },

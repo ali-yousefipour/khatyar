@@ -1,11 +1,30 @@
+import {faNum,enNum} from '../num';
 import React, { useState } from 'react';
-import { ScrollView, View, Text, TouchableOpacity, StyleSheet, Linking, TextInput, Alert } from 'react-native';
-import { C, FONT } from '../theme';
+import { ScrollView, View, StyleSheet, Linking, Alert } from 'react-native';
+import { Text, TextInput, TouchableOpacity } from '../components/AppText';
+import { C, FONT, TYPE, SPACE } from '../theme';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { currentVersion, checkForUpdate } from '../updater';
 import DetailPageHeader from '../components/DetailPageHeader';
 
 const SECTIONS = [
+  {title:'شروع سریع',icon:'play-circle-outline',items:[
+    ['از کجا شروع کنم؟','در صفحهٔ اصلی نام ابزار را جست‌وجو کنید یا از گروه‌های نمایشی استفاده کنید. ستاره کنار ابزار، آن را به موارد دلخواه اضافه می‌کند؛ ترتیب شخصی شما حفظ می‌شود. فقط امکانات مجاز حساب نمایش داده می‌شوند.'],
+    ['پیش از ثبت','حساب، راننده یا خط انتخاب‌شده و تاریخ را بررسی کنید. بازکردن یک فرم با ثبت آن متفاوت است؛ دکمهٔ ثبت حضور راننده مستقیماً حضور را ثبت می‌کند.'],
+    ['پس از ثبت','پیام نتیجه را بخوانید. «در صف» یعنی اطلاعات روی گوشی نگهداری شده است؛ فقط دریافت رسید سرور به معنی ثبت نهایی است. در صورت ابهام سوابق و صف ارسال را بررسی کنید، نه اینکه دوباره همان عملیات را ثبت کنید.']
+  ]},
+  {title:'خوانایی و دسترس‌پذیری',icon:'human',items:[
+    ['اندازهٔ متن','از تنظیمات نمایش Android اندازهٔ قلم را افزایش دهید. فرم‌ها را برای دیدن ادامهٔ متن و دکمهٔ پایانی پیمایش کنید؛ با بستن کیبورد نیز فضای بیشتری در دسترس است.'],
+    ['TalkBack و بازگشت','TalkBack را در تنظیمات دسترس‌پذیری Android فعال کنید. نام و وضعیت کنترل را بشنوید و برای فعال‌کردن دوبار لمس کنید. Back ابتدا کشو یا پنجرهٔ باز را می‌بندد؛ عملیات امنیتی و صحت‌سنجی ممکن است قواعد خروج مستقل داشته باشند.'],
+    ['کاهش حرکت','گزینهٔ حذف یا کاهش انیمیشن در تنظیمات دسترس‌پذیری Android برای کاهش حرکت نشانگر بارگذاری پشتیبانی می‌شود. رنگ تنها نشانهٔ وضعیت نیست؛ متن وضعیت را نیز بررسی کنید.']
+  ]},
+  {title:'واژه‌نامه و پرسش‌های متداول',icon:'help-circle-outline',items:[
+    ['صف، همگام‌سازی و رسید چه فرقی دارند؟','صف: ذخیرهٔ محلی عملیات قابل ارسال. همگام‌سازی: تلاش برای ارتباط و ارسال. رسید سرور: تأیید ثبت نهایی. دادهٔ موقعیت می‌تواند جدا از عملیات قابل مشاهدهٔ کاربر همگام شود.'],
+    ['فهرست خالی است یا ارتباط قطع شده؟','«موردی یافت نشد» پس از دریافت موفق یعنی رکوردی مطابق فیلتر نیست. پیام خطای دریافت یعنی نتیجه نامشخص است. «اطلاعات ذخیره‌شده» ممکن است قدیمی باشد؛ اتصال را بررسی و تلاش دوباره را فقط یک بار اجرا کنید.'],
+    ['اطلاعات قدیمی چیست؟','برای نمایش سریع‌تر، بعضی اطلاعات تکراری از کش خوانده می‌شوند. هنگام تازه‌سازی، دادهٔ قبلی ممکن است باقی بماند. دادهٔ قدیمی جای تأیید مجوز یا رسید عملیات حساس نیست.'],
+    ['چرا یک بخش را نمی‌بینم؟','نمایش ابزارها به مجوز حساب، نقش و تنظیمات سازمان وابسته است. گروه‌بندی و جست‌وجوی ابزارها مجوز تازه ایجاد نمی‌کنند. برای اصلاح دسترسی با مدیر سامانه هماهنگ کنید.']
+  ]},
+
   {
     title: 'شروع کار با خطیار',
     icon: 'view-dashboard-outline',
@@ -169,7 +188,7 @@ function Section({ section, open, onPress }) {
         <View style={styles.sectionBody}>
           {section.items.map(([title, text]) => (
             <View key={title} style={styles.item}>
-              <Text style={styles.itemTitle}>{title}</Text>
+              <Text accessibilityRole="header" style={styles.itemTitle}>{title}</Text>
               <Text style={styles.itemText}>{text}</Text>
             </View>
           ))}
@@ -185,9 +204,10 @@ export default function HelpScreen({ navigation }) {
   const [query, setQuery] = useState('');
   const [collapsedMatches, setCollapsedMatches] = useState([]);
   const version = currentVersion();
-  const normalizedQuery = query.trim().toLocaleLowerCase('fa-IR');
+  const normalize = value => enNum(value).replace(/[يى]/g,'ی').replace(/ك/g,'ک').trim().toLocaleLowerCase('fa-IR');
+  const normalizedQuery = normalize(query);
   const visibleSections = normalizedQuery ? SECTIONS.map((section, index) => ({
-    section: { ...section, items: section.title.toLocaleLowerCase('fa-IR').includes(normalizedQuery) ? section.items : section.items.filter(([title, description]) => `${title} ${description}`.toLocaleLowerCase('fa-IR').includes(normalizedQuery)) },
+    section: { ...section, items: normalize(section.title).includes(normalizedQuery) ? section.items : section.items.filter(([title, description]) => normalize(`${title} ${description}`).includes(normalizedQuery)) },
     index,
   })).filter(({ section }) => section.items.length) : SECTIONS.map((section, index) => ({ section, index }));
 
@@ -203,10 +223,10 @@ export default function HelpScreen({ navigation }) {
       <DetailPageHeader title="راهنمای برنامه" navigation={navigation} />
       <ScrollView style={styles.page} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
       <View style={styles.hero}>
-        <Text style={styles.brand}>خطیار</Text>
-        <Text style={styles.heroTitle}>راهنمای استفاده از برنامه</Text>
+
+        <Text accessibilityRole="header" style={styles.heroTitle}>راهنمای استفاده از برنامه</Text>
         <Text style={styles.heroText}>راهنمای امکانات، عملیات و تنظیمات سامانه مدیریت و نظارت بر ناوگان تاکسیرانی</Text>
-        <View style={styles.versionBadge}><Text style={styles.versionText}>نسخه {version}</Text></View>
+        <View style={styles.versionBadge}><Text style={styles.versionText}>نسخه {faNum(version)}</Text></View>
       </View>
 
       <View style={styles.notice}>
@@ -247,30 +267,30 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: C.paper },
   page: { flex: 1, backgroundColor: C.paper },
   content: { padding: 14, paddingBottom: 36 },
-  hero: { backgroundColor: C.brand, borderRadius: 24, padding: 23, marginBottom: 12, alignItems: 'flex-end' },
+  hero: { backgroundColor: C.brand, borderRadius: 16, padding: SPACE.lg, marginBottom: 12, alignItems: 'flex-end' },
   brand: { width: '100%', color: '#fff', fontFamily: FONT.bold, fontSize: 27, textAlign: 'right', writingDirection: 'rtl' },
   heroTitle: { width: '100%', color: '#fff', fontFamily: FONT.bold, fontSize: 17, lineHeight: 27, marginTop: 5, textAlign: 'right', writingDirection: 'rtl' },
-  heroText: { width: '100%', color: '#dcefe9', fontFamily: FONT.regular, fontSize: 12, lineHeight: 21, marginTop: 7, textAlign: 'right', writingDirection: 'rtl' },
+  heroText: { width: '100%', color: '#dcefe9', fontFamily: FONT.regular, fontSize: TYPE.label, lineHeight: 24, marginTop: 7, textAlign: 'right', writingDirection: 'rtl' },
   versionBadge: { alignSelf: 'flex-start', marginTop: 13, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.15)' },
   versionText: { color: '#fff', fontFamily: FONT.bold, fontSize: 11, textAlign: 'center', writingDirection: 'rtl' },
   notice: { backgroundColor: '#fff', borderWidth: 1, borderColor: C.line, borderRadius: 16, padding: 15, marginBottom: 10 },
-  noticeTitle: { color: C.ink, fontFamily: FONT.bold, fontSize: 14, textAlign: 'right', writingDirection: 'rtl' },
-  noticeText: { color: C.muted, fontFamily: FONT.regular, fontSize: 12, lineHeight: 21, marginTop: 6, textAlign: 'right', writingDirection: 'rtl' },
+  noticeTitle: { color: C.ink, fontFamily: FONT.bold, fontSize: TYPE.label, textAlign: 'right', writingDirection: 'rtl' },
+  noticeText: { color: C.muted, fontFamily: FONT.regular, fontSize: TYPE.label, lineHeight: 24, marginTop: 6, textAlign: 'right', writingDirection: 'rtl' },
   searchBox: { flexDirection: 'row-reverse', backgroundColor: '#fff', borderWidth: 1, borderColor: C.line, borderRadius: 14, alignItems: 'center', paddingHorizontal: 12, marginBottom: 12, minHeight: 50 },
-  searchInput: { flex: 1, fontFamily: FONT.regular, fontSize: 14, color: C.ink, textAlign: 'right', minHeight: 48 },
-  clearSearch: { minHeight: 44, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 12 },
+  searchInput: { flex: 1, fontFamily: FONT.regular, fontSize: TYPE.label, color: C.ink, textAlign: 'right', minHeight: 48 },
+  clearSearch: { minHeight: 48, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 12 },
   clearSearchText: { color: C.brand, fontFamily: FONT.bold, fontSize: 12 },
   card: { backgroundColor: '#fff', borderWidth: 1, borderColor: C.line, borderRadius: 16, marginBottom: 9, overflow: 'hidden' },
   sectionHeader: { minHeight: 64, paddingHorizontal: 14, flexDirection: 'row-reverse', alignItems: 'center', gap: 10 },
   sectionIcon: { width: 39, height: 39, borderRadius: 12, backgroundColor: C.soft, alignItems: 'center', justifyContent: 'center', marginLeft: 10 },
-  sectionTitle: { flex: 1, color: C.ink, fontFamily: FONT.bold, fontSize: 14, lineHeight: 22, textAlign: 'right', writingDirection: 'rtl' },
+  sectionTitle: { flex: 1, color: C.ink, fontFamily: FONT.bold, fontSize: TYPE.label, lineHeight: 22, textAlign: 'right', writingDirection: 'rtl' },
   sectionBody: { borderTopWidth: 1, borderTopColor: C.line, paddingHorizontal: 15, paddingBottom: 7 },
   item: { paddingVertical: 11, borderBottomWidth: 1, borderBottomColor: C.line },
-  itemTitle: { color: C.brand, fontFamily: FONT.bold, fontSize: 12, textAlign: 'right', writingDirection: 'rtl' },
-  itemText: { color: '#475569', fontFamily: FONT.regular, fontSize: 13, lineHeight: 23, marginTop: 4, textAlign: 'right', writingDirection: 'rtl' },
+  itemTitle: { color: C.brand, fontFamily: FONT.bold, fontSize: TYPE.label, textAlign: 'right', writingDirection: 'rtl' },
+  itemText: { color: '#475569', fontFamily: FONT.regular, fontSize: TYPE.body, lineHeight: 28, marginTop: 4, textAlign: 'right', writingDirection: 'rtl' },
   updateButton: { backgroundColor: C.brand, borderRadius: 14, minHeight: 50, alignItems: 'center', justifyContent: 'center', marginTop: 6 },
   updateButtonText: { color: '#fff', fontFamily: FONT.bold, fontSize: 13, textAlign: 'center', writingDirection: 'rtl' },
   supportButton: { backgroundColor: C.soft, borderWidth: 1, borderColor: C.line, borderRadius: 14, minHeight: 48, alignItems: 'center', justifyContent: 'center', marginTop: 9 },
-  supportButtonText: { color: C.brand, fontFamily: FONT.bold, fontSize: 12, textAlign: 'center', writingDirection: 'rtl' },
+  supportButtonText: { color: C.brand, fontFamily: FONT.bold, fontSize: TYPE.label, textAlign: 'center', writingDirection: 'rtl' },
   footer: { color: C.muted, fontFamily: FONT.regular, fontSize: 10, textAlign: 'center', marginTop: 17, writingDirection: 'rtl' },
 });

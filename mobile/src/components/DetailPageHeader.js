@@ -1,9 +1,10 @@
 import React from 'react';
-import { Image, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Image, Platform, StyleSheet, View } from 'react-native';
+import { Text, TouchableOpacity } from './AppText';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { openDrawer } from '../drawerControl';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { FONT } from '../theme';
+import { FONT, TYPE, SPACE } from '../theme';
 
 export default function DetailPageHeader({ title, navigation, compact=true }) {
   const insets=useSafeAreaInsets();
@@ -33,7 +34,7 @@ const s = StyleSheet.create({
   shine: { position:'absolute', top:-112, left:-35, width:245, height:165, backgroundColor:'rgba(43,209,153,.16)', borderRadius:105, transform:[{rotate:'-23deg'}] },
   shineSecondary: { position:'absolute', right:-95, bottom:-125, width:285, height:152, borderRadius:100, borderWidth:2, borderColor:'rgba(255,222,154,.25)', transform:[{rotate:'-16deg'}] },
   row: { direction:'ltr',flexDirection:'row-reverse', alignItems:'center', justifyContent:'space-between', gap:8 },
-  button: { width:48, height:48, borderRadius:15, alignItems:'center', justifyContent:'center', backgroundColor:'rgba(255,255,255,.12)', borderWidth:1, borderColor:'rgba(255,255,255,.26)' },
+  button: { width:48, height:48, borderRadius:12, alignItems:'center', justifyContent:'center', backgroundColor:'rgba(255,255,255,.12)', borderWidth:1, borderColor:'rgba(255,255,255,.26)' },
   titleGroup: { direction:'ltr',flex:1, minWidth:0, flexDirection:'row-reverse', alignItems:'center', justifyContent:'center', gap:8 },
   brandLogo: { width:30, height:30, borderRadius:9 },
   title: { flexShrink:1, textAlign:'center', fontSize:17, fontFamily:FONT.bold, color:'#fff', writingDirection:'rtl' },

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { View, PanResponder, TouchableOpacity, Text, StyleSheet } from 'react-native';
+import { View, PanResponder, StyleSheet } from 'react-native';
+import { Text, TouchableOpacity } from './AppText';
 import ViewShot, { captureRef } from 'react-native-view-shot';
 import { C, FONT } from '../theme';
 

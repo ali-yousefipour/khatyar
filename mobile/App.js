@@ -1,8 +1,9 @@
 import React from 'react';
+import { Text, TouchableOpacity } from './src/components/AppText';
 import DetailPageHeader from './src/components/DetailPageHeader';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { I18nManager, View, TouchableOpacity, Text, AppState, DeviceEventEmitter, KeyboardAvoidingView, Platform, Dimensions, StyleSheet } from 'react-native';
+import { I18nManager, View, AppState, DeviceEventEmitter, KeyboardAvoidingView, Platform, Dimensions, StyleSheet, Modal, AccessibilityInfo, findNodeHandle } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { NavigationContainer } from '@react-navigation/native';
@@ -193,11 +194,13 @@ function SchoolServicePreloader(){
 }
 function CustomDrawerOverlay(){
   const [open,setOpen]=React.useState(false);
+  const opener=React.useRef(null);
+  const close=React.useCallback(()=>{setOpen(false);requestAnimationFrame(()=>{if(opener.current)AccessibilityInfo.setAccessibilityFocus(opener.current);});},[]);
   const [flashing,setFlashing]=React.useState(false);
   const [alarmOpen,setAlarmOpen]=React.useState(false);
   const [alarmStatus,setAlarmStatus]=React.useState(null);
   const stopFlasher=React.useCallback(()=>setFlashing(false),[]);
-  React.useEffect(()=>{setDrawerControlRef({open:()=>setOpen(true),close:()=>setOpen(false)});return()=>setDrawerControlRef(null)},[]);
+  React.useEffect(()=>{setDrawerControlRef({open:target=>{opener.current=typeof target==='number'?target:target?findNodeHandle(target):null;setOpen(true)},close});return()=>setDrawerControlRef(null)},[]);
   React.useEffect(()=>{
     let mounted=true;
     const check=()=>getTheftAlarmStatus().then(s=>{if(mounted&&(s.armed||s.arming)){setAlarmStatus(s);setAlarmOpen(true)}}).catch(()=>{});
@@ -206,9 +209,9 @@ function CustomDrawerOverlay(){
     return()=>{mounted=false;clearInterval(interval)};
   },[]);
   if(!open&&!flashing&&!alarmOpen)return null;
-  const shimNav={navigate:(routeName,params)=>{try{if(routeName==='Main'&&params&&params.screen)navigationRef.navigate(params.screen);else navigationRef.navigate(routeName,params)}catch(e){}},dispatch:(action)=>{if(action&&action.type==='CLOSE_DRAWER')setOpen(false)},addListener:()=>()=>{}};
+  const shimNav={navigate:(routeName,params)=>{try{if(routeName==='Main'&&params&&params.screen)navigationRef.navigate(params.screen);else navigationRef.navigate(routeName,params)}catch(e){}},dispatch:(action)=>{if(action&&action.type==='CLOSE_DRAWER')close()},addListener:()=>()=>{}};
   return <View style={{position:'absolute',left:0,top:0,right:0,bottom:0,zIndex:9999,elevation:9999}} pointerEvents="box-none">
-    {open&&<><TouchableOpacity activeOpacity={1} onPress={()=>setOpen(false)} style={{position:'absolute',left:0,top:0,right:0,bottom:0,backgroundColor:'rgba(0,0,0,0.45)'}}/><View style={{position:'absolute',top:0,bottom:0,right:0,width:DRAWER_WIDTH,backgroundColor:C.paper,elevation:9999}}><DrawerMenuScreen navigation={shimNav} onStartFlasher={()=>{setOpen(false);setFlashing(true)}} onStartTheftAlarm={()=>{setOpen(false);setAlarmOpen(true)}}/></View></>}
+    {open&&<Modal transparent visible animationType="fade" statusBarTranslucent onRequestClose={close} onDismiss={()=>{if(opener.current)AccessibilityInfo.setAccessibilityFocus(opener.current)}}><View style={{flex:1}} accessibilityViewIsModal><TouchableOpacity accessible={false} activeOpacity={1} onPress={close} style={{position:'absolute',left:0,top:0,right:0,bottom:0,backgroundColor:'rgba(0,0,0,0.45)'}}/><View style={{position:'absolute',top:0,bottom:0,right:0,width:DRAWER_WIDTH,backgroundColor:C.paper,elevation:9999}}><DrawerMenuScreen navigation={shimNav} onStartFlasher={()=>{setOpen(false);setFlashing(true)}} onStartTheftAlarm={()=>{setOpen(false);setAlarmOpen(true)}}/></View></View></Modal>}
     {flashing&&<ScreenFlasher onClose={stopFlasher}/>}
     {alarmOpen&&<TheftAlarmOverlay initialStatus={alarmStatus} onClose={()=>{setAlarmOpen(false);setAlarmStatus(null)}}/>}
   </View>;

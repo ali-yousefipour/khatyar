@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useState, useCallback } from 'react';
 import { faNum } from '../num';
-import { View, Text, FlatList, StyleSheet, TouchableOpacity } from 'react-native';
+import { View, FlatList, StyleSheet } from 'react-native';
+import { Text, TouchableOpacity } from '../components/AppText';
 import { request } from '../api';
 import { C, FONT } from '../theme';
 import { refreshUnreadCounts } from '../unread';
@@ -90,7 +91,7 @@ const s = StyleSheet.create({
   retry: { alignSelf: 'flex-end', paddingVertical: 10, paddingHorizontal: 18, borderRadius: 10, backgroundColor: '#fff', marginTop: 8 },
   retryText: { color: C.brand, fontFamily: FONT.bold },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: C.paper },
-  head: { flexDirection:'row-reverse', alignItems:'center', justifyContent:'space-between', padding:16, marginHorizontal:16, marginTop:16, borderRadius:19, backgroundColor:'#dbf5e9', borderColor:'#b9e4d0', borderWidth:1 },
+  head: { flexDirection:'row-reverse', alignItems:'center', justifyContent:'space-between', padding:16, marginHorizontal:16, marginTop:16, borderRadius:16, backgroundColor:'#dbf5e9', borderColor:'#b9e4d0', borderWidth:1 },
   headTxt: { fontFamily: FONT.bold, color: C.ink, fontSize: 16 },
   badge: { backgroundColor: '#e8f5ef', borderRadius: 9, paddingVertical: 4, paddingHorizontal: 10 },
   badgeTxt: { fontFamily: FONT.bold, color: '#0d7a5f', fontSize: 12 },
@@ -108,5 +109,5 @@ const s = StyleSheet.create({
   preview: { fontFamily: FONT.regular, color: C.muted, textAlign: 'right', fontSize: 13 },
   fullBox: { backgroundColor:'#eaf8f2', borderRadius:12, padding:14, marginVertical:6 },
   full: { fontFamily: FONT.regular, color: C.ink, textAlign: 'right', fontSize: 14, lineHeight: 24 },
-  meta: { fontFamily: FONT.regular, color: C.muted, fontSize: 11, textAlign: 'right', marginTop: 6 },
+  meta: { fontFamily: FONT.regular, color: C.muted, fontSize: 13, textAlign: 'right', marginTop: 6 },
 });

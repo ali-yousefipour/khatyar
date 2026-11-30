@@ -1,5 +1,6 @@
 import React, { useCallback, useRef, useState } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, TextInput, StyleSheet, Alert, Modal, SafeAreaView, useWindowDimensions } from 'react-native';
+import { View, ScrollView, StyleSheet, Alert, Modal, SafeAreaView, useWindowDimensions } from 'react-native';
+import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import { useFocusEffect } from '@react-navigation/native';
 import { request } from '../api';
 import { C, FONT } from '../theme';
@@ -261,12 +262,12 @@ const styles = StyleSheet.create({
   detailHero:{backgroundColor:C.brand,borderRadius:17,padding:18,marginBottom:16},
   detailHeroPeriod:{fontFamily:FONT.bold,color:'#e1f4ec',fontSize:14,textAlign:'right'},
   detailHeroName:{fontFamily:FONT.bold,color:'#fff',fontSize:19,textAlign:'right',marginTop:8},
-  detailHeroNote:{fontFamily:FONT.regular,color:'#e1f4ec',fontSize:12,textAlign:'right',marginTop:8},
+  detailHeroNote:{fontFamily:FONT.regular,color:'#e1f4ec',fontSize:13,textAlign:'right',marginTop:8},
   detailSection:{marginBottom:18},
   detailSectionHeader:{flexDirection:'row-reverse',alignItems:'center',justifyContent:'space-between',marginBottom:11,paddingHorizontal:2},
   detailSectionTitle:{fontFamily:FONT.bold,fontSize:16,color:C.ink},
   detailSectionCount:{fontFamily:FONT.regular,fontSize:11,color:C.slate},
-  hero:{backgroundColor:C.brand,borderRadius:18,padding:18,marginBottom:14},
+  hero:{backgroundColor:C.brand,borderRadius:16,padding:16,marginBottom:14},
   heroTitle:{fontFamily:FONT.bold,fontSize:19,color:'#fff',textAlign:'right'},
   heroSubtitle:{fontFamily:FONT.bold,fontSize:13,color:'#e0f5ec',textAlign:'right',marginTop:7},
   heroDisclaimer:{fontFamily:FONT.regular,fontSize:11,lineHeight:20,color:'#e0f5ec',textAlign:'right',marginTop:10},
@@ -276,7 +277,7 @@ const styles = StyleSheet.create({
   outlineButtonText:{fontFamily:FONT.bold,color:C.brand,textAlign:'center',fontSize:12},
   summaryPanel:{flexDirection:'row-reverse',gap:10,marginBottom:14},
   summaryCell:{flex:1,backgroundColor:'#e7f3ee',borderRadius:14,padding:13,minHeight:86,justifyContent:'space-between'},
-  summaryLabel:{fontFamily:FONT.regular,fontSize:11,color:C.slate,textAlign:'right'},
+  summaryLabel:{fontFamily:FONT.regular,fontSize:13,color:C.slate,textAlign:'right'},
   summaryNumber:{fontFamily:FONT.bold,fontSize:17,color:C.brand,textAlign:'right',marginTop:9},
   summaryUnit:{fontFamily:FONT.regular,fontSize:11},
   payrollCard:{backgroundColor:'#fff',borderWidth:1,borderColor:C.line,borderRadius:17,padding:15,marginBottom:12},
@@ -286,7 +287,7 @@ const styles = StyleSheet.create({
   employeeName:{fontFamily:FONT.bold,fontSize:14,color:C.ink,textAlign:'right',marginTop:13},
   employeeRole:{fontFamily:FONT.regular,fontSize:12,color:C.slate,textAlign:'right',marginTop:4},
   payrollAmountBox:{backgroundColor:'#f3f8f6',borderRadius:12,padding:13,marginTop:13,marginBottom:12},
-  payrollAmountLabel:{fontFamily:FONT.regular,fontSize:11,color:C.slate,textAlign:'right'},
+  payrollAmountLabel:{fontFamily:FONT.regular,fontSize:13,color:C.slate,textAlign:'right'},
   payrollAmount:{fontFamily:FONT.bold,fontSize:20,color:C.brand,textAlign:'right',marginTop:5},
   payrollActions:{gap:9},
   actionButton:{flex:0,width:'100%',borderRadius:11},
@@ -309,7 +310,7 @@ const styles = StyleSheet.create({
   error: { fontFamily: FONT.regular, color: '#b42318', textAlign: 'right', paddingVertical: 12 },
   readableSlip: { marginTop: 18, padding: 16, borderRadius: 14, borderWidth: 1, borderColor: C.line, backgroundColor: '#fff', gap: 10 },
   readableTitle: { fontFamily: FONT.bold, fontSize: 18, color: C.ink, textAlign: 'right' },
-  readableNote: { fontFamily: FONT.regular, fontSize: 12, color: C.slate, textAlign: 'right' },
+  readableNote: { fontFamily: FONT.regular, fontSize: 13, color: C.slate, textAlign: 'right' },
   readableLine: { fontFamily: FONT.regular, fontSize: 15, color: C.ink, textAlign: 'right' },
   readableNet: { fontFamily: FONT.bold, fontSize: 18, color: C.brand, textAlign: 'right' },
   readableRow: { minHeight: 48, paddingVertical: 9, borderTopWidth: 1, borderTopColor: C.line, flexDirection: 'row-reverse', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
@@ -320,7 +321,7 @@ const styles = StyleSheet.create({
   slipPerson: { fontFamily: FONT.bold, textAlign: 'center', fontSize: 10, color: '#111' },
   slipGrid: { flexDirection: 'row-reverse', flexWrap: 'wrap', justifyContent: 'space-between', gap: 2 },
   slipCell: { width: '32.8%', borderWidth: 0.5, borderColor: '#aaa', padding: 2, flexDirection: 'row-reverse', justifyContent: 'space-between' },
-  slipLabel: { fontFamily: FONT.regular, fontSize: 6.5, color: '#222', flexShrink: 1, textAlign: 'right' },
+  slipLabel: { fontFamily: FONT.regular, fontSize: 13, color: '#222', flexShrink: 1, textAlign: 'right' },
   slipNumber: { fontFamily: FONT.bold, fontSize: 7, color: '#111', textAlign: 'left', flexShrink: 1 },
   signatures: { flexDirection: 'row-reverse', justifyContent: 'space-around', paddingTop: 6 },
   signature: { fontFamily: FONT.bold, fontSize: 9, color: '#222' },

@@ -22,6 +22,7 @@ let accessToken=null;const memCache={};const CACHE_MAX_AGE_MS=10*60*1000;const p
 let userCacheEpoch=0;
 const isAttendanceRead=path=>path==='/my/checkin-config'||path==='/my/work-timer';
 export async function clearUserScopedApiCache(){
+  referenceRevision++;referenceMemory.clear();
   userCacheEpoch++;latestApiObservation=null;transportPolicy=null;connectionObservation=null;notifyConnectionObservation();
   const clearingImages=clearPrivateImageCache();
   for(const key of Object.keys(memCache))delete memCache[key];
@@ -653,6 +654,50 @@ async function requestImpl(path,{method='GET',body,auth=true,retry=true,noStore=
 // and foreground refresh. Never merge writes or requests across auth sessions.
 const attendanceGetInflight = new Map();
 const sharedReadPaths = new Set(['/my/checkin-config','/my/work-timer','/me/full-profile','/my/app-items','/my/lines','/my/app-config','/school-service/access','/school-service/bootstrap','/weather.php','/my/inbox-sync','/my/inbox-reports','/my/inbox-reports/archived','/my/forwarded-reports','/my/cc-reports']);
+// Cache only reference lists; permissions, attendance, identity and financial reads stay live.
+const referenceTtls = {'/my/lines':60000,'/notice-reasons':900000,'/inventory/item-types':900000,'/my/cultural-types':900000,'/my/cultural-places':900000,'/my/welfare-items':900000,'/my/welfare-places':900000};
+const referenceMutation = path => /^\/admin\/(?:notice-reasons|cultural-(?:types|places)|welfare-(?:items|places)|inventory\/item-types|lines|users\/[^/]+\/(?:lines|checkin-lines))(?:\/|\?|$)/.test(String(path));
+const referenceMemory = new Map(), referenceInflight = new Map();
+let referenceRevision = 0;
+const referenceInvalidated=new Map();
+async function clearReferenceReads() {
+  referenceRevision++;referenceMemory.clear();
+  for(const path of Object.keys(referenceTtls))referenceInvalidated.set(path,Date.now());
+  await Promise.allSettled([...pendingCacheWrites]);
+  const keys=(await AsyncStorage.getAllKeys()).filter(key=>key.startsWith('cache:reference:v1:'));
+  if(keys.length)await AsyncStorage.multiRemove(keys);
+}
+async function referenceRead(path,options) {
+  const epoch=userCacheEpoch,revision=referenceRevision,user=await readVerifiedUser();
+  if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
+  if(!user?.id)return requestImpl(path,options);
+  const key='cache:reference:v1:'+JSON.stringify(['GET',path,user.id,user.role_id,user.level,user.is_admin,user.role_title]);
+  const flightKey=JSON.stringify([epoch,revision,key,options.timeoutMs||0,options.retry!==false]);
+  if(referenceInflight.has(flightKey))return referenceInflight.get(flightKey);
+  const task=(async()=>{
+    let entry=referenceMemory.get(key);
+    if(!entry)try{entry=JSON.parse(await AsyncStorage.getItem(key)||'null');}catch{}
+    if(epoch!==userCacheEpoch||revision!==referenceRevision)throw new Error('کش تغییر کرده است');
+    if(entry&&Array.isArray(entry.data)&&entry.t<=Date.now()&&(!referenceInvalidated.has(path)||entry.revision===revision)&&Date.now()-entry.t<referenceTtls[path]){referenceMemory.set(key,entry);return entry.data;}
+    const data=await requestImpl(path,{...options,forceNetwork:true});
+    if(epoch!==userCacheEpoch||revision!==referenceRevision)throw new Error('اطلاعات ذخیره‌شده تغییر کرده است؛ دوباره تلاش کنید.');
+    if(epoch===userCacheEpoch&&revision===referenceRevision&&Array.isArray(data)){
+      entry={t:Date.now(),data,revision};referenceMemory.set(key,entry);
+      const write=AsyncStorage.setItem(key,JSON.stringify(entry)).catch(()=>{});pendingCacheWrites.add(write);
+      write.finally(()=>pendingCacheWrites.delete(write)).catch(()=>{});
+    }
+    return data;
+  })();
+  referenceInflight.set(flightKey,task);
+  try{return await task;}finally{if(referenceInflight.get(flightKey)===task)referenceInflight.delete(flightKey);}
+}
+export async function cachedReadSnapshot(path) {
+  const epoch=userCacheEpoch;
+  try{const entry=JSON.parse(await AsyncStorage.getItem('cache:'+path)||'null');
+    if(epoch!==userCacheEpoch||!entry||!Number.isFinite(entry.t)||entry.t>Date.now()||Date.now()-entry.t>CACHE_MAX_AGE_MS)return null;
+    return entry;
+  }catch{return null;}
+}
 export function request(path, options = {}) {
   const verb = String(options.method || 'GET').toUpperCase();
   // Merge only requests with identical freshness/auth semantics. A forced or
@@ -660,7 +705,8 @@ export function request(path, options = {}) {
   const key = verb === 'GET' && sharedReadPaths.has(path)
     ? JSON.stringify([String(accessToken || ''),path,options.auth!==false,!!options.noStore,!!options.forceNetwork,options.timeoutMs||0,options.retry!==false,isAttendanceRead(path)?attendanceMutationEpoch.current:0])
     : null;
-  if (!key) return requestImpl(path, options);
+  if(verb==='GET'&&referenceTtls[path]&&!options.noStore&&!options.forceNetwork&&options.auth!==false)return referenceRead(path,options);
+  if (!key) {const call=requestImpl(path, options);return verb==='GET'?call:call.then(data=>{if(!data?.queued&&referenceMutation(path))clearReferenceReads().catch(()=>{});return data;});}
   const existing = attendanceGetInflight.get(key);
   if (existing) return existing;
   const call = requestImpl(path, options);

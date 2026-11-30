@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { View, Text, ScrollView, Switch, TextInput, TouchableOpacity, StyleSheet, Alert } from 'react-native';
+import { View, ScrollView, Switch, StyleSheet, Alert } from 'react-native';
+import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import { request } from '../api';
 import {useAuth} from '../auth';
 import {readExpiryPreferences,saveExpiryPreferences} from '../expiryDisplayPreferences';

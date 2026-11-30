@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useFocusEffect } from '@react-navigation/native';
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Alert, TextInput, Linking, RefreshControl } from 'react-native';
+import { View, StyleSheet, ScrollView, Alert, Linking, RefreshControl } from 'react-native';
+import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import Image from '../components/CachedImage';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
@@ -111,13 +112,13 @@ export function RequestInboxScreen() {
 const inboxStyle=StyleSheet.create({
  heading:{flexDirection:'row-reverse',alignItems:'center',gap:12,marginBottom:17,backgroundColor:'#075b4d',padding:18,borderRadius:23,elevation:2},
  title:{fontFamily:FONT.bold,fontSize:19,color:'#fff',textAlign:'right'},
- subtitle:{fontFamily:FONT.regular,fontSize:12,color:'#e0f1ea',textAlign:'right',marginTop:5,lineHeight:20},
+ subtitle:{fontFamily:FONT.regular,fontSize:13,color:'#e0f1ea',textAlign:'right',marginTop:5,lineHeight:20},
  count:{backgroundColor:'rgba(255,255,255,0.16)',width:50,height:50,borderRadius:16,alignItems:'center',justifyContent:'center'},
  countText:{fontFamily:FONT.bold,fontSize:19,color:'#e8bc70'},
  filterCard:{backgroundColor:'#fff',borderRadius:21,padding:16,borderWidth:1,borderColor:'#dce9e5',marginBottom:16},
  searchBox:{flexDirection:'row-reverse',alignItems:'center',borderWidth:1,borderColor:C.line,borderRadius:13,paddingHorizontal:12,minHeight:50,backgroundColor:C.paper},
  searchInput:{flex:1,fontFamily:FONT.regular,color:C.ink,textAlign:'right',paddingHorizontal:9,fontSize:13},
- label:{fontFamily:FONT.bold,color:C.ink,textAlign:'right',fontSize:12,marginTop:13,marginBottom:7},
+ label:{fontFamily:FONT.bold,color:C.ink,textAlign:'right',fontSize:13,marginTop:13,marginBottom:7},
  chip:{paddingHorizontal:12,paddingVertical:10,borderRadius:12,borderWidth:1,borderColor:C.line,backgroundColor:'#f7f9fb'},
  chipActive:{backgroundColor:C.brand,borderColor:C.brand},
  chipText:{fontFamily:FONT.bold,fontSize:12,color:C.ink},
@@ -128,7 +129,7 @@ const inboxStyle=StyleSheet.create({
  card:{backgroundColor:'#fff',borderRadius:21,padding:17,borderWidth:1,borderColor:'#dce9e5',marginBottom:14,elevation:2},
  avatar:{width:42,height:42,borderRadius:14,backgroundColor:'#e9f5f0',justifyContent:'center',alignItems:'center'},
  name:{fontFamily:FONT.bold,color:C.ink,fontSize:14,textAlign:'right'},
- meta:{fontFamily:FONT.regular,color:C.muted,fontSize:12,textAlign:'right',marginTop:10,lineHeight:20},
+ meta:{fontFamily:FONT.regular,color:C.muted,fontSize:13,textAlign:'right',marginTop:10,lineHeight:20},
  reasonBox:{backgroundColor:'#f5f7fa',borderRadius:11,padding:12,marginTop:10},
  reason:{fontFamily:FONT.regular,color:C.slate,fontSize:13,textAlign:'right',lineHeight:22},
  empty:{alignItems:'center',backgroundColor:'#fff',borderRadius:18,padding:30,borderWidth:1,borderColor:C.line},
@@ -263,11 +264,11 @@ const s = StyleSheet.create({
   workHeroMonth:{fontFamily:FONT.bold,color:'#fff',fontSize:23,textAlign:'right',marginTop:12},
   workHeroThrough:{fontFamily:FONT.regular,color:'#e3f5ef',fontSize:12,textAlign:'right',marginTop:7},
   workPercentRing:{alignSelf:'center',width:135,height:135,borderRadius:68,borderWidth:10,borderColor:'#b0e7cf',borderTopColor:'#f2cf8a',borderRightColor:'#f2cf8a',alignItems:'center',justifyContent:'center',marginVertical:12},
-  workPercentValue:{fontFamily:FONT.bold,color:'#fff',fontSize:26},workPercentLabel:{fontFamily:FONT.regular,color:'#e5f6ee',fontSize:10,textAlign:'center'},
+  workPercentValue:{fontFamily:FONT.bold,color:'#fff',fontSize:26},workPercentLabel:{fontFamily:FONT.regular,color:'#e5f6ee',fontSize:13,textAlign:'center'},
   workPrimaryGrid:{flexDirection:'row-reverse',flexWrap:'wrap',justifyContent:'space-between',gap:10,marginBottom:12},
   workPrimaryCard:{width:'48%',minWidth:0,backgroundColor:'#fff',borderRadius:19,padding:15,borderWidth:1,borderColor:'#dceae2',minHeight:112,justifyContent:'space-between',elevation:1},
   workPrimaryCardHead:{flexDirection:'row-reverse',alignItems:'center',gap:7},
-  workPrimaryLabel:{fontFamily:FONT.regular,color:C.slate,fontSize:12,textAlign:'right',flexShrink:1},
+  workPrimaryLabel:{fontFamily:FONT.regular,color:C.slate,fontSize:13,textAlign:'right',flexShrink:1},
   workPrimaryValue:{fontFamily:FONT.bold,color:C.brand,fontSize:23,textAlign:'right',marginTop:10},
   workNotice:{flexDirection:'row-reverse',gap:8,alignItems:'flex-start',backgroundColor:'#e8f5f0',borderRadius:13,padding:12,marginBottom:13},
   workNoticeText:{flex:1,fontFamily:FONT.regular,color:C.slate,fontSize:11,lineHeight:19,textAlign:'right'},
@@ -275,7 +276,7 @@ const s = StyleSheet.create({
   workGroupHeading:{flexDirection:'row-reverse',alignItems:'center',gap:8,paddingBottom:12,borderBottomWidth:1,borderBottomColor:'#e9edf0'},
   workGroupTitle:{fontFamily:FONT.bold,color:C.ink,fontSize:14,textAlign:'right'},
   workMetricRow:{flexDirection:'row-reverse',alignItems:'center',justifyContent:'space-between',gap:10,paddingVertical:12,borderBottomWidth:1,borderBottomColor:'#f0f2f4'},
-  workMetricLabel:{fontFamily:FONT.regular,color:C.slate,fontSize:12,flex:1,textAlign:'right'},
+  workMetricLabel:{fontFamily:FONT.regular,color:C.slate,fontSize:13,flex:1,textAlign:'right'},
   workMetricValue:{fontFamily:FONT.bold,color:C.ink,fontSize:14,textAlign:'left'},
   workNetRow:{backgroundColor:'#fff0f1',borderRadius:12,padding:13,flexDirection:'row-reverse',justifyContent:'space-between',alignItems:'center',gap:10,marginTop:12},
   workNetLabel:{fontFamily:FONT.bold,color:C.danger,fontSize:13},
@@ -285,7 +286,7 @@ const s = StyleSheet.create({
   card: { backgroundColor: '#fff', borderRadius: 18, padding: 16, marginBottom: 12, borderWidth: 1, borderColor: C.line, shadowColor: '#17352f', shadowOpacity: 0.04, shadowRadius: 8, elevation: 1 },
   cardT: { fontFamily: FONT.bold, color: C.ink, fontSize: 14 },
   req: { fontFamily: FONT.bold, color: C.brand, fontSize: 13 },
-  meta: { fontFamily: FONT.regular, color: C.muted, fontSize: 12, textAlign: 'right', marginTop: 5 },
+  meta: { fontFamily: FONT.regular, color: C.muted, fontSize: 13, textAlign: 'right', marginTop: 5 },
   reason: { fontFamily: FONT.regular, color: C.slate, fontSize: 13, textAlign: 'right', marginTop: 6 },
   selfie: { width: 90, height: 120, borderRadius: 8, marginTop: 8, alignSelf: 'flex-end' },
   note: { backgroundColor: C.paper, borderWidth: 1, borderColor: C.line, borderRadius: 9, padding: 9, fontFamily: FONT.regular, fontSize: 13, textAlign: 'right', color: C.ink, marginTop: 10 },
@@ -295,7 +296,7 @@ const s = StyleSheet.create({
   noT: { color: C.danger, fontFamily: FONT.bold, fontSize: 14 },
   month: { fontFamily: FONT.bold, fontSize: 18, color: C.ink, textAlign: 'center', marginBottom: 14 },
   summaryThrough: { fontFamily: FONT.bold, fontSize: 12, color: C.brand, textAlign: 'center', marginTop: -7, marginBottom: 7 },
-  summaryHint: { fontFamily: FONT.regular, fontSize: 11, lineHeight: 18, color: C.muted, textAlign: 'center', marginBottom: 12 },
+  summaryHint: { fontFamily: FONT.regular, fontSize: 13, lineHeight: 20, color: C.muted, textAlign: 'center', marginBottom: 12 },
   slipTitle: { fontFamily: FONT.bold, fontSize: 16, color: C.ink, textAlign: 'center', marginBottom: 10, marginTop: 6 },
   printBtn: { backgroundColor: C.brand, borderRadius: 13, paddingVertical: 14, alignItems: 'center', marginTop: 14 },
   printBtnTxt: { color: '#fff', fontFamily: FONT.bold, fontSize: 14 },

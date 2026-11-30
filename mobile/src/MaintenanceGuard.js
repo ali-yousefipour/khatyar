@@ -5,7 +5,8 @@
  * قابل‌ویرایش نمایش داده می‌شود و ادامهٔ استفاده از اپ مسدود می‌شود.
  */
 import React, { useEffect, useState, useCallback, useRef } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, AppState } from 'react-native';
+import { View, StyleSheet, AppState } from 'react-native';
+import { Text, TouchableOpacity } from './components/AppText';
 import { C, FONT } from './theme';
 import { useAuth } from './auth';
 import { apiBase } from './config';

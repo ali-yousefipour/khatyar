@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Alert, ScrollView, StyleSheet, View } from 'react-native';
+import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import { request } from '../api';
 import { C, FONT } from '../theme';
 import { faNum, enNum } from '../num';
@@ -240,7 +241,7 @@ const s = StyleSheet.create({
   retry: { minHeight: 44, alignSelf: 'flex-end', paddingHorizontal: 14, justifyContent: 'center' },
   retryText: { color: C.brand, fontFamily: FONT.bold },
   wrap: { flex: 1, backgroundColor: '#f3f8f6' },
-  hero:{backgroundColor:'#075f51',borderRadius:23,padding:19,marginBottom:14,elevation:2},heroRow:{flexDirection:'row-reverse',alignItems:'center',gap:10},heroTitle:{fontFamily:FONT.bold,color:'#fff',fontSize:19,textAlign:'right',flex:1},heroSub:{fontFamily:FONT.regular,color:'#e2f2e9',fontSize:12,textAlign:'right',marginTop:7},
+  hero:{backgroundColor:'#075f51',borderRadius:16,padding:16,marginBottom:14,elevation:2},heroRow:{flexDirection:'row-reverse',alignItems:'center',gap:10},heroTitle:{fontFamily:FONT.bold,color:'#fff',fontSize:19,textAlign:'right',flex:1},heroSub:{fontFamily:FONT.regular,color:'#e2f2e9',fontSize:12,textAlign:'right',marginTop:7},
   content: { padding: 14, paddingBottom: 40 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: C.paper },
   creditBox: { backgroundColor: '#e5f3ec', borderRadius: 17, padding: 16, marginBottom: 10, borderWidth:1,borderColor:'#cfe6d8' },
@@ -257,10 +258,10 @@ const s = StyleSheet.create({
   input: { borderWidth: 1, borderColor: '#cddfd4', borderRadius: 14, backgroundColor: '#fff', color: C.ink, fontFamily: FONT.regular, textAlign: 'right', paddingHorizontal: 12, paddingVertical: 11 },
   messageInput: { minHeight: 92, textAlignVertical: 'top' },
   disabledInput: { backgroundColor: '#f0f0f2', color: C.muted },
-  muted: { fontFamily: FONT.regular, color: C.muted, fontSize: 11, textAlign: 'right', marginTop: 5 },
+  muted: { fontFamily: FONT.regular, color: C.muted, fontSize: 13, textAlign: 'right', marginTop: 5 },
   sectionHeader: { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between' },
   clear: { fontFamily: FONT.bold, color: C.danger || '#b3261e', fontSize: 12 },
-  hint: { fontFamily: FONT.regular, color: C.ink, fontSize: 12, textAlign: 'right', marginBottom: 7 },
+  hint: { fontFamily: FONT.regular, color: C.ink, fontSize: 13, textAlign: 'right', marginBottom: 7 },
   linesScroll: { marginBottom: 3 },
   linesRow: { flexDirection: 'row-reverse', gap: 7 },
   lineChip: { borderWidth: 1, borderColor: C.border, backgroundColor: '#fff', borderRadius: 18, paddingHorizontal: 13, paddingVertical: 8 },

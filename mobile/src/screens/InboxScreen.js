@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
-import { View, Text, FlatList, StyleSheet, TouchableOpacity, TextInput, ScrollView, Alert, Switch, Linking, RefreshControl, Modal, KeyboardAvoidingView, Platform, useWindowDimensions } from 'react-native';
+import { View, FlatList, StyleSheet, ScrollView, Alert, Switch, Linking, RefreshControl, Modal, KeyboardAvoidingView, Platform, useWindowDimensions } from 'react-native';
+import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import { request, imageSource, cachedValue, invalidateCachedValue } from '../api';
 import { openDrawer } from '../drawerControl';
 import {faNum} from '../num';
@@ -660,9 +661,9 @@ const s = StyleSheet.create({
   filterTitleGroup:{flexDirection:'row-reverse',alignItems:'center',gap:8},
   filterHeadingTitle:{fontFamily:FONT.bold,color:C.ink,fontSize:14},
   filterHeadingEnd:{flexDirection:'row-reverse',alignItems:'center',gap:6},
-  filterActiveLabel:{fontFamily:FONT.regular,color:C.brand,fontSize:11},
+  filterActiveLabel:{fontFamily:FONT.regular,color:C.brand,fontSize:13},
   filterContent:{paddingBottom:12,borderTopWidth:1,borderTopColor:'#edf2ef'},
-  filterHint:{fontFamily:FONT.regular,textAlign:'right',color:C.muted,fontSize:11,paddingHorizontal:14,paddingTop:13,paddingBottom:5},
+  filterHint:{fontFamily:FONT.regular,textAlign:'right',color:C.muted,fontSize:13,paddingHorizontal:14,paddingTop:13,paddingBottom:5},
   filterFooter:{flexDirection:'row-reverse',justifyContent:'space-between',alignItems:'center',gap:10,marginHorizontal:13,marginTop:12,paddingTop:12,borderTopWidth:1,borderTopColor:'#e6eeeb'},
   filterReset:{flexDirection:'row-reverse',alignItems:'center',gap:5,minHeight:43,paddingHorizontal:8},
   filterResetText:{fontFamily:FONT.bold,color:C.brand,fontSize:12},
@@ -697,7 +698,7 @@ const s = StyleSheet.create({
   wrap: { flex: 1, backgroundColor: '#f3f8f6' },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: C.paper },
   empty: { color: C.muted, fontFamily: FONT.regular, textAlign: 'center', marginTop: 30 },
-  pageHeader:{paddingHorizontal:19,paddingTop:22,paddingBottom:20},pageTitle:{fontFamily:FONT.bold,color:C.ink,fontSize:20,textAlign:'right'},pageSubtitle:{fontFamily:FONT.regular,color:C.muted,fontSize:12,textAlign:'right',marginTop:6,lineHeight:21},searchBox:{flex:1,minWidth:0,backgroundColor:'#fff',borderWidth:1,borderColor:C.line,borderRadius:15,minHeight:49,flexDirection:'row-reverse',alignItems:'center',paddingHorizontal:13,gap:9},searchInput:{fontFamily:FONT.regular,color:C.ink,fontSize:13,flex:1,textAlign:'right',paddingVertical:9},listSummary:{paddingHorizontal:17,paddingVertical:11,flexDirection:'row-reverse',justifyContent:'space-between',alignItems:'center'},listSummaryTitle:{fontFamily:FONT.bold,color:C.ink,fontSize:14},listSummaryHint:{fontFamily:FONT.regular,color:C.muted,fontSize:11},emptyCard:{alignItems:'center',justifyContent:'center',backgroundColor:'#fff',borderRadius:20,borderWidth:1,borderColor:C.line,padding:28,marginTop:18},reportId:{fontFamily:FONT.regular,color:C.muted,fontSize:10,textAlign:'right',marginTop:5},metaRow:{flexDirection:'row-reverse',alignItems:'center',gap:5,marginTop:10},openHint:{flexDirection:'row-reverse',alignItems:'center',gap:3,marginTop:12},openHintText:{fontFamily:FONT.bold,color:C.brand,fontSize:11},
+  pageHeader:{paddingHorizontal:19,paddingTop:22,paddingBottom:20},pageTitle:{fontFamily:FONT.bold,color:C.ink,fontSize:20,textAlign:'right'},pageSubtitle:{fontFamily:FONT.regular,color:C.muted,fontSize:13,textAlign:'right',marginTop:6,lineHeight:21},searchBox:{flex:1,minWidth:0,backgroundColor:'#fff',borderWidth:1,borderColor:C.line,borderRadius:15,minHeight:49,flexDirection:'row-reverse',alignItems:'center',paddingHorizontal:13,gap:9},searchInput:{fontFamily:FONT.regular,color:C.ink,fontSize:13,flex:1,textAlign:'right',paddingVertical:9},listSummary:{paddingHorizontal:17,paddingVertical:11,flexDirection:'row-reverse',justifyContent:'space-between',alignItems:'center'},listSummaryTitle:{fontFamily:FONT.bold,color:C.ink,fontSize:14},listSummaryHint:{fontFamily:FONT.regular,color:C.muted,fontSize:13},emptyCard:{alignItems:'center',justifyContent:'center',backgroundColor:'#fff',borderRadius:20,borderWidth:1,borderColor:C.line,padding:28,marginTop:18},reportId:{fontFamily:FONT.regular,color:C.muted,fontSize:10,textAlign:'right',marginTop:5},metaRow:{flexDirection:'row-reverse',alignItems:'center',gap:5,marginTop:10},openHint:{flexDirection:'row-reverse',alignItems:'center',gap:3,marginTop:12},openHintText:{fontFamily:FONT.bold,color:C.brand,fontSize:13},
   premiumHeader:{backgroundColor:'#075f51',borderBottomLeftRadius:24,borderBottomRightRadius:24,marginBottom:10,paddingVertical:12,elevation:1},headerTitleRow:{direction:'ltr',flexDirection:'row-reverse',alignItems:'center',gap:9},premiumTitle:{fontFamily:FONT.bold,color:'#fff',fontSize:17,flex:1,textAlign:'right',writingDirection:'rtl'},premiumSub:{color:'#dfefe6'},unreadCount:{backgroundColor:'#f6dfae',paddingHorizontal:10,paddingVertical:6,borderRadius:12},unreadCountText:{fontFamily:FONT.bold,color:'#744e16',fontSize:11},
   detailHero:{backgroundColor:'#075f51',padding:19,borderRadius:22,marginBottom:13,elevation:2},detailHeroSub:{fontFamily:FONT.regular,color:'#e5f3ec',fontSize:12,marginTop:6,textAlign:'right'},
   tabs: { flexDirection: 'row-reverse', gap: 4, paddingHorizontal: 5, paddingVertical:5, marginHorizontal:14,marginTop:0,marginBottom:9,backgroundColor:'#fff',borderRadius:20,borderWidth:1,borderColor:'#dbe9e2',elevation:2 },
@@ -718,7 +719,7 @@ const s = StyleSheet.create({
   rowB: { flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'flex-start',gap:10 },
   title: { fontFamily: FONT.bold, color: C.ink, textAlign: 'right', flex: 1 },
   badge: { fontFamily: FONT.bold, fontSize: 10, borderWidth: 1, borderRadius: 11, paddingHorizontal: 9, paddingVertical: 6,overflow:'hidden',flexShrink:0 },
-  meta: { fontFamily: FONT.regular, color: C.muted, fontSize: 11, textAlign: 'right', flex:1,lineHeight:19 },
+  meta: { fontFamily: FONT.regular, color: C.muted, fontSize: 13, textAlign: 'right', flex:1,lineHeight:20 },
   snippet: { fontFamily: FONT.regular, color: C.ink, fontSize: 13, textAlign: 'right', marginTop: 12,lineHeight:23 },
   hasAtt: { fontFamily: FONT.regular, color: C.brand, fontSize: 11.5, textAlign: 'right', marginTop: 5 },
   body: { fontFamily: FONT.regular, color: C.ink, fontSize: 14, textAlign: 'right', marginTop: 8, lineHeight: 22 },

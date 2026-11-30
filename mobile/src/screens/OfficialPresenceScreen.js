@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert, Modal, FlatList } from 'react-native';
+import { View, StyleSheet, ScrollView, Alert, Modal, FlatList } from 'react-native';
+import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import Image from '../components/CachedImage';
 import * as Location from 'expo-location';
 import { getFastPosition } from '../location';
@@ -252,7 +253,7 @@ export default function OfficialPresenceScreen() {
 
       <View style={s.sectionRow}><MaterialCommunityIcons name="camera-outline" size={20} color={C.brand}/><Text style={s.label}>۴. عکس حضور مسئول {reqPhoto || usingOfflineSnapshot ? '(الزامی)' : '(اختیاری)'}</Text></View>
       <TouchableOpacity accessibilityRole="button" accessibilityLabel={photo ? 'گرفتن دوباره عکس حضور مسئول' : 'گرفتن عکس حضور مسئول'} style={s.photoBtn} onPress={takePhoto}>
-        <Text style={s.photoBtnTxt}>{photo ? '✓ عکس گرفته شد (تعویض)' : '📷 گرفتن عکس'}</Text>
+        <Text style={s.photoBtnTxt}>{photo ? '✓ عکس گرفته شد (تعویض)' : 'گرفتن عکس'}</Text>
       </TouchableOpacity>
       {photo ? <Image source={{ uri: photo }} style={{ width: '100%', height: 170, borderRadius: 12, marginTop: 8 }} resizeMode="cover" /> : null}
 
@@ -301,10 +302,10 @@ const s = StyleSheet.create({
   retryLoad: { minHeight: 48, minWidth: 150, backgroundColor: C.brand, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   retryLoadText: { fontFamily: FONT.bold, color: '#fff', fontSize: 13 },
   label: { fontFamily: FONT.bold, color: C.ink, fontSize: 13.5, textAlign: 'right', flexShrink:1 },
-  hero:{backgroundColor:'#075f51',borderRadius:24,padding:20,marginBottom:15,elevation:3},
+  hero:{backgroundColor:'#075f51',borderRadius:16,padding:16,marginBottom:15,elevation:3},
   heroRow:{flexDirection:'row-reverse',alignItems:'center',gap:10},
   heroTitle:{fontFamily:FONT.bold,fontSize:20,color:'#fff',textAlign:'right'},
-  heroSubtitle:{fontFamily:FONT.regular,fontSize:12,color:'#e3f4ed',textAlign:'right',marginTop:9,lineHeight:21},
+  heroSubtitle:{fontFamily:FONT.regular,fontSize:13,color:'#e3f4ed',textAlign:'right',marginTop:9,lineHeight:21},
   formCard:{backgroundColor:'#fff',borderWidth:1,borderColor:'#dceae2',borderRadius:21,padding:16,elevation:1},
   sectionRow:{flexDirection:'row-reverse',alignItems:'center',gap:7,marginTop:13,marginBottom:9},
   noteInput:{minHeight:100},
@@ -341,6 +342,6 @@ const s = StyleSheet.create({
   empty: { color: C.muted, fontFamily: FONT.regular, textAlign: 'center', paddingVertical: 12 },
   histCard: { backgroundColor: '#fff', borderColor: '#dceae2', borderWidth: 1, borderRadius: 18, padding: 16, marginBottom: 9, elevation: 1 },
   histTitle: { fontFamily: FONT.bold, color: C.ink, textAlign: 'right' },
-  histNote: { fontFamily: FONT.regular, color: C.ink, fontSize: 12.5, textAlign: 'right', marginTop: 2 },
+  histNote: { fontFamily: FONT.regular, color: C.ink, fontSize: 13, textAlign: 'right', marginTop: 2 },
   histTime: { fontFamily: FONT.regular, color: C.muted, fontSize: 11, textAlign: 'right', marginTop: 4 },
 });

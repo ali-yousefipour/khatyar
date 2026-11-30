@@ -1,5 +1,6 @@
 import React, { useCallback, useRef, useState } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { RefreshControl, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
+import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useFocusEffect } from '@react-navigation/native';
 import { request } from '../api';
@@ -89,12 +90,12 @@ export default function MyStationsScreen({ navigation }) {
 
 const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: '#f3f8f6' }, content: { paddingTop: 16, paddingBottom: 44, alignSelf: 'center', width: '100%', maxWidth: 760 },
-  head: { backgroundColor: '#075f51', borderRadius: 25, padding: 20, marginBottom: 15, elevation: 3 },headIcon:{alignSelf:'flex-end',marginBottom:8},
+  head: { backgroundColor: '#075f51', borderRadius: 16, padding: 16, marginBottom: 15, elevation: 3 },headIcon:{alignSelf:'flex-end',marginBottom:8},
   title: { fontFamily: FONT.bold, color: '#fff', fontSize: 19, textAlign: 'right' },
   headSub: { fontFamily: FONT.regular, color: '#e0f2e9', fontSize: 13, textAlign: 'right', marginTop: 6 },
   searchBox:{flexDirection:'row-reverse',alignItems:'center',gap:9,backgroundColor:'#fff',borderRadius:16,borderWidth:1,borderColor:'#dce9e3',paddingHorizontal:13,marginBottom:14,minHeight:52,elevation:1},
   searchInput:{flex:1,fontFamily:FONT.regular,color:C.ink,textAlign:'right',fontSize:13,paddingVertical:12},clearSearch:{minWidth:44,minHeight:48,alignItems:'center',justifyContent:'center'},
-  muted: { fontFamily: FONT.regular, color: C.muted, fontSize: 12, textAlign: 'right', lineHeight: 20 },
+  muted: { fontFamily: FONT.regular, color: C.muted, fontSize: 13, textAlign: 'right', lineHeight: 20 },
   card: { backgroundColor: '#fff', borderRadius: 20, padding: 17, marginBottom: 11, borderWidth: 1, borderColor: '#dce9e3', minHeight: 96, elevation: 1 },
   row: { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', gap: 12 },lineHead:{flexDirection:'row-reverse',alignItems:'center',gap:5,flexShrink:1},
   line: { fontFamily: FONT.bold, color: C.ink, fontSize: 16, flexShrink: 1, textAlign: 'right' },

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, StyleSheet } from 'react-native';
+import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import { setApiBase, apiBase } from '../config';
 import { C, FONT } from '../theme';
 import ActivityIndicator from '../components/PulseLoadingIndicator';
@@ -63,5 +64,5 @@ const s = StyleSheet.create({
   msg: { fontFamily: FONT.bold, textAlign: 'center', marginTop: 14 },
   btn: { backgroundColor: C.brand, borderRadius: 14, padding: 15, alignItems: 'center', marginTop: 18 },
   btnTxt: { color: '#fff', fontFamily: FONT.bold, fontSize: 15 },
-  note: { color: C.muted, fontSize: 11, textAlign: 'center', marginTop: 16, fontFamily: FONT.regular },
+  note: { color: C.muted, fontSize: 13, textAlign: 'center', marginTop: 16, fontFamily: FONT.regular },
 });

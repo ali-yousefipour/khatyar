@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Modal, View, Image, TouchableOpacity, Text, StyleSheet, FlatList, useWindowDimensions } from 'react-native';
+import { Modal, View, Image, StyleSheet, FlatList, useWindowDimensions } from 'react-native';
+import { Text, TouchableOpacity } from './AppText';
 import { imageSource } from '../api';
 import HistoricalMediaImage from './HistoricalMediaImage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';

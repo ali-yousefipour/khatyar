@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Alert, Linking, ScrollView, useWindowDimensions } from 'react-native';
+import { View, StyleSheet, Alert, Linking, ScrollView, useWindowDimensions } from 'react-native';
+import { Text, TouchableOpacity } from '../components/AppText';
 import { request } from '../api';
 import { C, FONT } from '../theme';
 import ActivityIndicator from '../components/PulseLoadingIndicator';

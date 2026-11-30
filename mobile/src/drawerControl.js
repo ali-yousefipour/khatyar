@@ -8,5 +8,5 @@
    صدا می‌زدند (مثل هدر سفارشی داشبورد)، بتوانند بدون نیاز به navigation prop، منو را باز کنند. */
 let ref = null;
 export function setDrawerControlRef(r) { ref = r; }
-export function openDrawer() { try { ref && ref.open && ref.open(); } catch (e) {} }
+export function openDrawer(event) { try { ref && ref.open && ref.open(event?.currentTarget||event?.nativeEvent?.target); } catch (e) {} }
 export function closeDrawer() { try { ref && ref.close && ref.close(); } catch (e) {} }

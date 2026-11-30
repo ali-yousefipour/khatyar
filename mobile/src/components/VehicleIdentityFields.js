@@ -1,5 +1,6 @@
 import React,{useMemo,useRef,useState} from 'react';
-import {Modal,ScrollView,StyleSheet,Text,TextInput,TouchableOpacity,View} from 'react-native';
+import { Modal, ScrollView, StyleSheet, View } from 'react-native';
+import { Text, TextInput, TouchableOpacity } from './AppText';
 import {C,FONT} from '../theme';
 import ModalKeyboardView from './ModalKeyboardView';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';

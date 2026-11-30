@@ -7,7 +7,8 @@ import { getAppConfig } from './appconfig';
  * به‌جای صفحهٔ سفید کامل، یک modal کوچک لودینگ نمایش داده می‌شود.
  */
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-import { View, Text, Modal, StyleSheet } from 'react-native';
+import { View, Modal, StyleSheet } from 'react-native';
+import { Text } from './components/AppText';
 import * as Location from 'expo-location';
 import { request } from './api';
 import { onCovertTrigger } from './covertTrigger';

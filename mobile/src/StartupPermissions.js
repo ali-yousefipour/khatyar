@@ -1,5 +1,6 @@
 import React,{useCallback,useEffect,useState}from'react';
-import{Linking,Platform,ScrollView,StyleSheet,Text,TouchableOpacity,View}from'react-native';
+import { Linking, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Text, TouchableOpacity } from './components/AppText';
 import*as Notifications from'expo-notifications';
 import*as ImagePicker from'expo-image-picker';
 import*as Audio from'expo-audio';

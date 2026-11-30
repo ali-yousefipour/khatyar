@@ -1,6 +1,7 @@
 import React, { useState, useCallback, useLayoutEffect, useMemo } from 'react';
 import { enNum, faNum } from '../num';
-import { View, Text, FlatList, TouchableOpacity, StyleSheet, Alert, RefreshControl, TextInput, useWindowDimensions } from 'react-native';
+import { View, FlatList, StyleSheet, Alert, RefreshControl, useWindowDimensions } from 'react-native';
+import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import { useFocusEffect } from '@react-navigation/native';
 import { request } from '../api';
 import { C, FONT } from '../theme';
@@ -115,7 +116,7 @@ const s=StyleSheet.create({
  center:{flex:1,alignItems:'center',justifyContent:'center',backgroundColor:C.paper},
  screen:{flex:1,backgroundColor:'#edf8f5'},
  listContent:{paddingTop:16,paddingBottom:36},
- hero:{flexDirection:'row-reverse',alignItems:'center',gap:11,marginBottom:15,backgroundColor:'#075d4b',borderRadius:20,padding:16,borderWidth:1,borderColor:'#1fba8c'},
+ hero:{flexDirection:'row-reverse',alignItems:'center',gap:11,marginBottom:15,backgroundColor:'#075d4b',borderRadius:16,padding:16,borderWidth:1,borderColor:'#1fba8c'},
  heroIcon:{width:52,height:52,borderRadius:16,backgroundColor:'rgba(255,255,255,.13)',alignItems:'center',justifyContent:'center'},
  heroCopy:{flex:1,alignItems:'flex-end'},
  headTxt:{fontFamily:FONT.bold,color:'#fff',fontSize:18,textAlign:'right'},
@@ -124,7 +125,7 @@ const s=StyleSheet.create({
  statIcon:{width:47,height:47,borderRadius:14,backgroundColor:'#e7f5ed',alignItems:'center',justifyContent:'center'},
  statCopy:{flex:1,alignItems:'flex-end'},
  statValue:{fontFamily:FONT.bold,color:C.brand,fontSize:25},
- statLabel:{fontFamily:FONT.regular,color:C.muted,fontSize:12,marginTop:2},
+ statLabel:{fontFamily:FONT.regular,color:C.muted,fontSize:13,marginTop:2},
  livePill:{flexDirection:'row-reverse',alignItems:'center',gap:6,backgroundColor:'#e8f6ee',borderRadius:10,paddingVertical:8,paddingHorizontal:10},
  liveDot:{width:7,height:7,borderRadius:4,backgroundColor:C.brand},
  liveText:{fontFamily:FONT.bold,color:C.brand,fontSize:11},
@@ -143,7 +144,7 @@ const s=StyleSheet.create({
  presentText:{fontFamily:FONT.bold,color:C.brand,fontSize:11},
  plateSection:{marginTop:12,padding:11,borderRadius:14,backgroundColor:'#f7faf9',borderWidth:1,borderColor:'#e4ebe8',gap:9},
  plateHeader:{flexDirection:'row-reverse',alignItems:'center',gap:6},
- plateLabel:{fontFamily:FONT.bold,color:C.slate,fontSize:12,textAlign:'right'},
+ plateLabel:{fontFamily:FONT.bold,color:C.slate,fontSize:13,textAlign:'right'},
  plateList:{flexDirection:'row-reverse',flexWrap:'wrap',gap:9,justifyContent:'flex-start'},
  plateWrap:{width:'100%',maxWidth:310,alignSelf:'flex-end'},
  plateFallback:{fontFamily:FONT.bold,fontSize:15,color:C.ink,textAlign:'center',padding:12,backgroundColor:'#ffedaa',borderRadius:9,borderWidth:1,borderColor:'#d4a62b'},

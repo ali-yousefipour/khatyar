@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, AppState, Platform } from 'react-native';
+import { View, StyleSheet, AppState, Platform } from 'react-native';
+import { Text, TouchableOpacity } from './components/AppText';
 import * as IntentLauncher from 'expo-intent-launcher';
 import { runtimeSecurityCheck } from './device';
 import { useAuth } from './auth';

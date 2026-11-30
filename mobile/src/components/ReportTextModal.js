@@ -1,5 +1,6 @@
 import React from 'react';
-import { Modal, View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet } from 'react-native';
+import { Modal, View, ScrollView, StyleSheet } from 'react-native';
+import { Text, TextInput, TouchableOpacity } from './AppText';
 import ModalKeyboardView from './ModalKeyboardView';
 import { C, FONT } from '../theme';
 

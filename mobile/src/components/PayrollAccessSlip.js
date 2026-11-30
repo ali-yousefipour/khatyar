@@ -1,5 +1,6 @@
 import React from 'react';
-import { View, Text, Image } from 'react-native';
+import { View, Image } from 'react-native';
+import { Text } from './AppText';
 import { FONT } from '../theme';
 import { faNum } from '../num';
 import layout from '../../assets/payroll-access-layout.json';

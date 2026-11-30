@@ -18,7 +18,7 @@ assert.match(header,/direction:'ltr',flexDirection:'row-reverse'/,'Menu remains 
 assert.match(app,/<OfflineBanner\/>\{children\}/,'Offline banner belongs below the status bar inset');
 assert.doesNotMatch(app, />☰<\/Text>/, 'Do not fall back to a font-dependent hamburger character');
 const accountHeader=fs.readFileSync(path.resolve(__dirname,'../src/components/AccountFormHeader.js'),'utf8');
-assert.equal((accountHeader.match(/<Text allowFontScaling/g)||[]).length,3,'account form section, heading and description must scale with Android');
+assert.equal((accountHeader.match(/<Text allowFontScaling/g)||[]).length,2,'account form heading and description scale without a duplicate eyebrow');
 assert.doesNotMatch(accountHeader,/lineHeight: 23/,'account form description should expand line height with system scaling');
 const alertHost=fs.readFileSync(path.resolve(__dirname,'../src/components/AppAlertHost.js'),'utf8');
 assert.match(alertHost,/useSafeAreaInsets\(\)/,'alert modal must respect system bars');

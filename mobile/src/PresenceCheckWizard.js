@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState}from'react';
-import{Alert,AppState,BackHandler,ScrollView,StyleSheet,Text,TouchableOpacity,View}from'react-native';
+import { Alert, AppState, BackHandler, ScrollView, StyleSheet, View } from 'react-native';
+import { Text, TouchableOpacity } from './components/AppText';
 import{useNavigation,useRoute,useIsFocused}from'@react-navigation/native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import AsyncStorage from'@react-native-async-storage/async-storage';

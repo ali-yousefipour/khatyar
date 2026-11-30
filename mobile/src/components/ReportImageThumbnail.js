@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Image, StyleSheet, View } from 'react-native';
+import { Text, TouchableOpacity } from './AppText';
 import { imageSource } from '../api';
 import { C, FONT } from '../theme';
 import { MaterialCommunityIcons } from '@expo/vector-icons';

@@ -1,5 +1,7 @@
+import { userQueueItems } from './queuePresentation';
 import React from 'react';
-import { Alert, Image, Modal, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, Image, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { Text, TouchableOpacity } from './components/AppText';
 import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
@@ -42,13 +44,6 @@ function roleAllowsVehicle(role) {
   return r.includes('گشت خودرویی') || r.includes('گشت موتوری') || r.includes('سربازرس');
 }
 
-function isUserQueueItem(item) {
-  const p = String(item?.path || '').toLowerCase();
-  const b = item?.body || item?.fields || {};
-  if (/location|locations|background|gps|geolocation|tracking|position/.test(p)) return false;
-  if (/activity\/telemetry/.test(p) && /gps|location|tracking|position/.test(String(b?.kind || '').toLowerCase())) return false;
-  return /school-service|school.*inspection|inspection.*school|checkin|checkout|attendance|presence|checklist|report|notice|warning|tazkor|تذکر/.test(p);
-}
 
 export default function DrawerMenuScreen({ navigation, onStartFlasher, onStartTheftAlarm }) {
   const { user, logout, refreshUser } = useAuth();
@@ -112,11 +107,11 @@ export default function DrawerMenuScreen({ navigation, onStartFlasher, onStartTh
   const refreshQueueCount = React.useCallback(async () => {
     try {
       const q = await pendingOfflineQueue();
-      setQueueCount(q.filter(isUserQueueItem).length);
+      setQueueCount(userQueueItems(q,user?.id).length);
     } catch (_) {
       setQueueCount(0);
     }
-  }, []);
+  }, [user?.id]);
 
   React.useEffect(() => {
     refreshQueueCount();

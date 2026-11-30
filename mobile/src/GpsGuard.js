@@ -4,7 +4,8 @@
  * این نگهبان فقط در نشست واردشده، قطع شدن GPS را پایش می‌کند.
  */
 import React,{useEffect,useState,useCallback}from'react';
-import{View,Text,TouchableOpacity,StyleSheet,AppState,Linking}from'react-native';
+import { View, StyleSheet, AppState, Linking } from 'react-native';
+import { Text, TouchableOpacity } from './components/AppText';
 import*as IntentLauncher from'expo-intent-launcher';
 import*as Location from'expo-location';
 import{FONT}from'./theme';

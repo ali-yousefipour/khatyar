@@ -67,6 +67,7 @@ jobs:
         working-directory: mobile
       - name: Enforce scalable fonts and identity-scoped navigation access
         run: |
+          node scripts/test-uiux-presentation.cjs
           node scripts/test-native-fontscale-policy.cjs
           node scripts/test-route-grant-scope.cjs
           node scripts/test-restricted-screen-runtime.cjs

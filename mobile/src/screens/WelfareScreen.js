@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView, TextInput, Alert, Modal, RefreshControl, useWindowDimensions } from 'react-native';
+import { View, StyleSheet, ScrollView, Alert, Modal, RefreshControl, useWindowDimensions } from 'react-native';
+import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import { request, postOrQueue } from '../api';
 import { C, FONT } from '../theme';
 import { faNum } from '../num';
@@ -68,7 +69,7 @@ export default function WelfareScreen({ route }) {
   const submit = async () => {
     const n = (driver?.national_id || nid).replace(/\D/g, '');
     if (n.length < 8) return Alert.alert('توجه', 'کد ملی معتبر وارد کنید.');
-    if (!itemId) return Alert.alert('توجه', 'نوع رفاهیت را انتخاب کنید.');
+    if (!itemId) return Alert.alert('توجه', 'نوع رفاهیات را انتخاب کنید.');
     const quantity = Number(count);
     if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 10000) return Alert.alert('تعداد نامعتبر', 'تعداد را به‌صورت عدد صحیح بین ۱ تا ۱۰۰۰۰ وارد کنید.');
     setBusy(true);
@@ -80,7 +81,7 @@ export default function WelfareScreen({ route }) {
         count: quantity, note,
       };
       const r = await postOrQueue('/my/welfare-grants', body);
-      Alert.alert(r.queued ? 'آفلاین' : 'ثبت شد', r.queued ? 'رفاهیت ذخیره شد و بعد از اتصال با تاریخ همین لحظه ارسال می‌شود.' : `رفاهیت برای ${r.driver_name || 'راننده'} ثبت شد.`);
+      Alert.alert(r.queued ? 'آفلاین' : 'ثبت شد', r.queued ? 'رفاهیات ذخیره شد و بعد از اتصال با تاریخ همین لحظه ارسال می‌شود.' : `رفاهیات برای ${r.driver_name || 'راننده'} ثبت شد.`);
       setItemId(null); setPlaceId(null); setCount('1'); setNote('');
       loadList();
       loadDriverList(n); // به‌روزرسانی تاریخچهٔ همین راننده
@@ -91,7 +92,7 @@ export default function WelfareScreen({ route }) {
   return (
     <ScrollView persistentScrollbar={true} style={{ backgroundColor: C.paper }} contentContainerStyle={{ padding: width < 360 ? 11 : 16, paddingBottom: 56 }}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[C.brand]} />}>
-      <View style={s.header}><KhatyarBrandMark size={50}/><View style={s.headerCopy}><Text style={s.h}>ثبت تحویل رفاهیت به راننده</Text><Text style={s.headerSub}>ثبت خدمات رفاهی و مشاهده سوابق تحویل</Text></View></View>
+      <View style={s.header}><KhatyarBrandMark size={50}/><View style={s.headerCopy}><Text style={s.h}>ثبت تحویل رفاهیات به راننده</Text><Text style={s.headerSub}>ثبت خدمات رفاهی و مشاهده سوابق تحویل</Text></View></View>
       {!!loadError && <View style={s.errorBox}><Text style={s.errorText}>{loadError}</Text><TouchableOpacity accessibilityRole="button" style={s.retryBtn} onPress={onRefresh}><Text style={s.retryTxt}>تلاش مجدد</Text></TouchableOpacity></View>}
 
       <View style={s.formCard}>
@@ -99,7 +100,7 @@ export default function WelfareScreen({ route }) {
         <Text style={s.label}>کد ملی راننده</Text>
         <View style={{ flexDirection: 'row-reverse', gap: 8 }}>
           <TextInput style={[s.input, { flex: 1 }]} dir="ltr" keyboardType="number-pad" maxLength={10} value={nid} onChangeText={(v) => { setNid(v); setDriver(null); setDriverList(null); }} placeholder="کد ملی" placeholderTextColor={C.muted} />
-          <TouchableOpacity style={s.lookupBtn} onPress={lookup}><Text style={s.lookupTxt}>🔍 فراخوان</Text></TouchableOpacity>
+          <TouchableOpacity style={s.lookupBtn} onPress={lookup}><Text style={s.lookupTxt}><MaterialCommunityIcons accessible={false} name="magnify" size={18} color="#fff"/> فراخوان</Text></TouchableOpacity>
         </View>
       </>)}
       {driver && (
@@ -109,9 +110,9 @@ export default function WelfareScreen({ route }) {
         </View>
       )}
 
-      <View style={s.sectionHeading}><MaterialCommunityIcons name="gift-open-outline" size={20} color={C.brand}/><Text style={s.sectionTitle}>مشخصات رفاهیت</Text></View><Text style={[s.label, { marginTop: 12 }]}>نوع رفاهیت</Text>
+      <View style={s.sectionHeading}><MaterialCommunityIcons name="gift-open-outline" size={20} color={C.brand}/><Text style={s.sectionTitle}>مشخصات رفاهیات</Text></View><Text style={[s.label, { marginTop: 12 }]}>نوع رفاهیات</Text>
       <TouchableOpacity style={s.select} onPress={() => setItemOpen(true)} disabled={loadingOptions}>
-        <Text style={[s.selectTxt, !itemId && { color: C.muted }]}>{itemId ? itemId.title : loadingOptions ? 'در حال دریافت گزینه‌ها…' : 'انتخاب نوع رفاهیت'}</Text><MaterialCommunityIcons name="chevron-down" size={22} color={C.brand}/>
+        <Text style={[s.selectTxt, !itemId && { color: C.muted }]}>{itemId ? itemId.title : loadingOptions ? 'در حال دریافت گزینه‌ها…' : 'انتخاب نوع رفاهیات'}</Text><MaterialCommunityIcons name="chevron-down" size={22} color={C.brand}/>
       </TouchableOpacity>
 
       {places.length > 0 && (
@@ -140,7 +141,7 @@ export default function WelfareScreen({ route }) {
       <TextInput style={[s.input, { minHeight: 60, textAlignVertical: 'top' }]} value={note} onChangeText={setNote} multiline placeholder="توضیح…" placeholderTextColor={C.muted} />
 
       <TouchableOpacity style={[s.submit, busy && { opacity: 0.6 }]} onPress={submit} disabled={busy}><MaterialCommunityIcons name="content-save-check-outline" size={21} color="#fff"/>
-        <Text style={s.submitTxt}>{busy ? 'در حال ثبت…' : 'ثبت تحویل رفاهیت'}</Text>
+        <Text style={s.submitTxt}>{busy ? 'در حال ثبت…' : 'ثبت تحویل رفاهیات'}</Text>
       </TouchableOpacity>
       </View>
 
@@ -148,7 +149,7 @@ export default function WelfareScreen({ route }) {
         <>
           <View style={s.listHeading}><MaterialCommunityIcons name="account-check-outline" size={21} color={C.brand}/><Text style={s.listTitle}>رفاهیات دریافتی این راننده</Text><Text style={s.listCount}>{faNum(driverList?.length || 0)} مورد</Text></View>
           {driverList === null ? <ActivityIndicator color={C.brand} style={{ marginTop: 12 }} /> :
-            driverList.length === 0 ? <Text style={s.empty}>این راننده تاکنون رفاهیتی دریافت نکرده است.</Text> :
+            driverList.length === 0 ? <Text style={s.empty}>این راننده تاکنون رفاهیاتی دریافت نکرده است.</Text> :
             [...driverList].sort((a,b)=>String(b.granted_jdate||'').localeCompare(String(a.granted_jdate||''))).map((w) => (
               <View key={w.id} style={s.card}>
                 <View style={s.cardTop}><View style={s.cardIcon}><MaterialCommunityIcons name="gift-outline" size={21} color={C.brand}/></View><View style={s.cardMain}>
@@ -164,7 +165,7 @@ export default function WelfareScreen({ route }) {
 
       <View style={s.listHeading}><MaterialCommunityIcons name="clipboard-list-outline" size={21} color={C.brand}/><Text style={s.listTitle}>رفاهیات ثبت‌شدهٔ من</Text><Text style={s.listCount}>{faNum(list?.length || 0)} مورد</Text></View>
       {list === null ? <ActivityIndicator color={C.brand} style={{ marginTop: 16 }} /> :
-        list.length === 0 ? <Text style={s.empty}>هنوز رفاهیتی ثبت نکرده‌اید.</Text> :
+        list.length === 0 ? <Text style={s.empty}>هنوز رفاهیاتی ثبت نکرده‌اید.</Text> :
         [...list].sort((a,b)=>String(b.granted_jdate||'').localeCompare(String(a.granted_jdate||''))).map((w) => (
           <View key={w.id} style={s.card}>
             <View style={s.cardTop}><View style={s.cardIcon}><MaterialCommunityIcons name="gift-outline" size={21} color={C.brand}/></View><View style={s.cardMain}>
@@ -181,9 +182,9 @@ export default function WelfareScreen({ route }) {
       <Modal visible={itemOpen} transparent animationType="slide" onRequestClose={() => setItemOpen(false)}>
         <View style={s.modalWrap}>
           <View style={s.modalCard}>
-            <Text style={s.modalTitle}>انتخاب نوع رفاهیت</Text>
+            <Text style={s.modalTitle}>انتخاب نوع رفاهیات</Text>
             <ScrollView persistentScrollbar={true} style={{ maxHeight: 380 }}>
-              {items.length === 0 ? <Text style={s.empty}>نوع رفاهیتی تعریف نشده است.</Text> :
+              {items.length === 0 ? <Text style={s.empty}>نوع رفاهیاتی تعریف نشده است.</Text> :
                 items.map((t) => (
                   <TouchableOpacity key={t.id} style={s.typeRow} onPress={() => { setItemId(t); setItemOpen(false); }}>
                     <Text style={s.typeTxt}>{t.title}</Text>
@@ -223,7 +224,7 @@ const s = StyleSheet.create({
  errorText:{fontFamily:FONT.regular,color:'#982b3d',textAlign:'right',lineHeight:22},
  retryBtn:{alignSelf:'flex-end',minHeight:44,justifyContent:'center',paddingHorizontal:16,marginTop:6},
  retryTxt:{fontFamily:FONT.bold,color:C.brand},
- header:{flexDirection:'row-reverse',alignItems:'center',gap:12,marginBottom:17,backgroundColor:'#075b4d',borderRadius:23,padding:17,elevation:3},
+ header:{flexDirection:'row-reverse',alignItems:'center',gap:12,marginBottom:17,backgroundColor:'#075b4d',borderRadius:16,padding:16,elevation:3},
  headerIcon:{width:50,height:50,borderRadius:15,backgroundColor:'rgba(255,255,255,0.15)',alignItems:'center',justifyContent:'center'},
  headerCopy:{flex:1,alignItems:'flex-end'},
  h:{fontFamily:FONT.bold,fontSize:19,color:'#fff',textAlign:'right'},
@@ -231,7 +232,7 @@ const s = StyleSheet.create({
  formCard:{backgroundColor:'#fff',borderWidth:1,borderColor:'#dce9e5',borderRadius:22,padding:17,marginBottom:16,elevation:2},
  sectionHeading:{flexDirection:'row-reverse',alignItems:'center',gap:8,marginTop:14,marginBottom:5},
  sectionTitle:{fontFamily:FONT.bold,fontSize:14,color:C.ink,textAlign:'right'},
- label:{fontFamily:FONT.bold,color:C.slate,fontSize:12.5,textAlign:'right',marginBottom:7},
+ label:{fontFamily:FONT.bold,color:C.slate,fontSize:13,textAlign:'right',marginBottom:7},
  input:{backgroundColor:'#f8fafb',borderWidth:1,borderColor:C.line,borderRadius:12,padding:12,fontFamily:FONT.regular,fontSize:13.5,textAlign:'right',color:C.ink,minHeight:49},
  lookupBtn:{backgroundColor:'#e8f5ee',borderRadius:11,paddingHorizontal:14,justifyContent:'center'},
  lookupTxt:{fontFamily:FONT.bold,color:C.brand,fontSize:13},
@@ -239,7 +240,7 @@ const s = StyleSheet.create({
  driverAvatar:{width:44,height:44,borderRadius:13,backgroundColor:'#d8ede1',alignItems:'center',justifyContent:'center'},
  driverInfo:{flex:1,alignItems:'flex-end'},
  driverName:{fontFamily:FONT.bold,color:C.ink,fontSize:14,textAlign:'right'},
- driverMeta:{fontFamily:FONT.regular,color:C.muted,fontSize:11.5,textAlign:'right',marginTop:5,lineHeight:20},
+ driverMeta:{fontFamily:FONT.regular,color:C.muted,fontSize:13,textAlign:'right',marginTop:5,lineHeight:20},
  select:{backgroundColor:'#f8fafb',borderWidth:1,borderColor:C.line,borderRadius:12,padding:12,minHeight:50,flexDirection:'row-reverse',alignItems:'center',justifyContent:'space-between',gap:8},
  selectTxt:{fontFamily:FONT.regular,color:C.ink,fontSize:13.5,textAlign:'right',flex:1},
  submit:{backgroundColor:C.brand,borderRadius:13,padding:14,minHeight:54,alignItems:'center',justifyContent:'center',flexDirection:'row-reverse',gap:9,marginTop:16},
@@ -255,8 +256,8 @@ const s = StyleSheet.create({
  cardTitle:{fontFamily:FONT.bold,color:C.ink,fontSize:13.5,textAlign:'right'},
  dateBadge:{flexDirection:'row-reverse',alignItems:'center',gap:5,backgroundColor:'#f0f6f3',borderRadius:9,paddingHorizontal:8,paddingVertical:7},
  cardDate:{fontFamily:FONT.bold,color:C.brand,fontSize:11},
- cardMeta:{fontFamily:FONT.regular,color:C.slate,fontSize:12,textAlign:'right',marginTop:9,lineHeight:21},
- cardNote:{fontFamily:FONT.regular,color:C.muted,fontSize:12,textAlign:'right',marginTop:5,lineHeight:21},
+ cardMeta:{fontFamily:FONT.regular,color:C.slate,fontSize:13,textAlign:'right',marginTop:9,lineHeight:21},
+ cardNote:{fontFamily:FONT.regular,color:C.muted,fontSize:13,textAlign:'right',marginTop:5,lineHeight:21},
  typeRow:{backgroundColor:'#fff',borderColor:C.line,borderWidth:1,borderRadius:12,padding:13,marginBottom:7,minHeight:47},
  typeTxt:{fontFamily:FONT.bold,color:C.ink,fontSize:13.5,textAlign:'right'},
  modalWrap:{flex:1,backgroundColor:'rgba(0,0,0,0.4)',justifyContent:'flex-end'},

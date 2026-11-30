@@ -66,11 +66,16 @@ if ($path === '/health' || $path === '/api/health') {
     if (method_exists('Db', 'capacityResponse')) Db::capacityResponse($e);
     error_log('health db unavailable type='.get_class($e).' driver_code='.(int)($e instanceof PDOException ? ($e->errorInfo[1] ?? 0) : 0));
   } finally { Db::releaseIdle(); }
-  $siteV = '2.0.36'; $appV = '2.0.36';
+  $siteV = '2.0.37'; $appV = '2.0.37';
   $releaseNotes = [
-    'version' => '2.0.36',
-    'title' => 'تغییرات نسخه ۲.۰.۳۶',
+    'version' => '2.0.37',
+    'title' => 'تغییرات نسخه ۲.۰.۳۷',
     'items' => [
+      'بهبود خوانایی، کنتراست، اندازهٔ هدف لمس و بازگشت از منوی کشویی',
+      'گروه‌بندی ابزارها با حفظ مجوزها، علاقه‌مندی‌ها و ترتیب شخصی',
+      'راهنمای جست‌وجوپذیر و نمایش فارسی ارقام بدون تغییر دادهٔ اصلی',
+      'تفکیک خطای گزارش از فهرست خالی و نمایش وضعیت اطلاعات ذخیره‌شده',
+      'کش محدود فهرست‌های مرجع با تفکیک حساب و نقش و بدون پایش تازه',
       'فشرده‌سازی تمام عکس‌های JPG به حداکثر ۱۲۰ کیلوبایت قبل از ارسال',
       'ذخیره اتمیک و صحت‌سنجی فایل تصاویر سرویس مدارس، ایستگاه و خودرو',
       'اعتبارسنجی رسید عکس و جلوگیری از پیام موفقیت زودهنگام',
@@ -154,7 +159,7 @@ if ($path === '/health' || $path === '/api/health') {
     'db' => $db_ok,
     'site_version' => $siteV,
     'app_version' => $appV,
-    'api_build' => '2026-11-30-v2.0.36-image-pipeline',
+    'api_build' => '2026-12-01-v2.0.37-uiux',
     'release_notes' => $releaseNotes,
   ], $db_ok ? 200 : 503);
 }

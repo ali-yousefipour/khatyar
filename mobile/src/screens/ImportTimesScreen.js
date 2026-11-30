@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, StyleSheet, ScrollView, RefreshControl, Image, TouchableOpacity } from 'react-native';
+import { View, StyleSheet, ScrollView, RefreshControl, Image } from 'react-native';
+import { Text, TouchableOpacity } from '../components/AppText';
 import { request } from '../api';
 import { C as CC, FONT } from '../theme';
 import { fjTehran } from '../jdate';
@@ -72,5 +73,5 @@ const s = StyleSheet.create({
   icon: { width: 34, height: 34 },
   title: { fontFamily: FONT.bold, color: CC.ink, fontSize: 14.5, textAlign: 'right' },
   time: { fontFamily: FONT.regular, color: CC.brand, fontSize: 12.5, textAlign: 'right', marginTop: 5 },
-  note: { fontFamily: FONT.regular, color: CC.muted, fontSize: 11.5, textAlign: 'center', marginTop: 14 },
+  note: { fontFamily: FONT.regular, color: CC.muted, fontSize: 13, textAlign: 'center', marginTop: 14 },
 });

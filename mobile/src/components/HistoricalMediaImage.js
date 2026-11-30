@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
+import { Text, TouchableOpacity } from './AppText';
 import Image from './CachedImage';
 import { imageSource } from '../api';
 import { C, FONT } from '../theme';

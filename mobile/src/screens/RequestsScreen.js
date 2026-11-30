@@ -3,7 +3,8 @@ import {useAuth} from '../auth';
 import {getAppConfig} from '../appconfig';
 import {applyManualRequestLocally, getProvisionalManual, reconcileProvisionalManual} from '../manualAttendance';
 import {pending as pendingOfflineRequests} from '../offline';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert, Modal, useWindowDimensions } from 'react-native';
+import { View, StyleSheet, ScrollView, Alert, Modal, useWindowDimensions } from 'react-native';
+import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import Image from '../components/CachedImage';
 import { ImagePicker, launchCamera, launchLibrary, requestCameraAccess } from '../cameraLock';
 import { compressToDataUri } from '../img';
@@ -640,7 +641,7 @@ const s = StyleSheet.create({
   approvalEvent:{flexDirection:'row-reverse',alignItems:'flex-start',gap:8,paddingVertical:7,borderTopWidth:1,borderTopColor:'#e9eef3'},
   approvalName:{fontFamily:FONT.bold,color:C.slate,fontSize:11.8,textAlign:'right',lineHeight:20},
   approvalDate:{fontFamily:FONT.regular,color:C.muted,fontSize:10.5,textAlign:'right'},
-  approvalNote:{fontFamily:FONT.regular,color:C.slate,fontSize:11,textAlign:'right',marginTop:2},
+  approvalNote:{fontFamily:FONT.regular,color:C.slate,fontSize:13,textAlign:'right',marginTop:2},
   approvalLegacy:{fontFamily:FONT.regular,color:C.muted,fontSize:10.5,lineHeight:18,textAlign:'right',marginTop:5},
   subBtn: { backgroundColor: '#fff', borderColor: C.line, borderWidth: 1, borderRadius: 10, padding: 12 },
   subBtnT: { fontFamily: FONT.regular, color: C.ink, fontSize: 13.5, textAlign: 'right' },
@@ -648,7 +649,7 @@ const s = StyleSheet.create({
   modalWrap: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'flex-end' },
   modalCard: { backgroundColor: C.paper, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 16, maxHeight: '75%' },
   modalTitle: { fontFamily: FONT.bold, color: C.ink, fontSize: 15, textAlign: 'right', marginBottom: 4 },
-  modalHint: { fontFamily: FONT.regular, color: C.muted, fontSize: 12, textAlign: 'right', marginBottom: 10 },
+  modalHint: { fontFamily: FONT.regular, color: C.muted, fontSize: 13, textAlign: 'right', marginBottom: 10 },
   subRow: { backgroundColor: '#fff', borderColor: C.line, borderWidth: 1, borderRadius: 10, padding: 12, marginBottom: 7 },
   subRowT: { fontFamily: FONT.bold, color: C.ink, fontSize: 13.5, textAlign: 'right' },
   subRowS: { fontFamily: FONT.regular, fontSize: 11.5, textAlign: 'right', marginTop: 3 },
@@ -675,18 +676,18 @@ const s = StyleSheet.create({
   btnT: { color: '#fff', fontFamily: FONT.bold, fontSize: 15 },
   card: { backgroundColor: '#fff', borderRadius: 22, padding: 17, marginBottom: 14, borderWidth: 1, borderColor: '#dce9e5',elevation:2 },
   cardT: { fontFamily: FONT.bold, color: C.ink, fontSize: 14 },
-  cardMeta: { fontFamily: FONT.regular, color: C.muted, fontSize: 12, textAlign: 'right', marginTop: 5 },
+  cardMeta: { fontFamily: FONT.regular, color: C.muted, fontSize: 13, textAlign: 'right', marginTop: 5 },
   cardReason: { fontFamily: FONT.regular, color: C.slate, fontSize: 12.5, textAlign: 'right', marginTop: 5 },
   badge: { borderRadius: 8, paddingVertical: 3, paddingHorizontal: 9 },
   balCard: { backgroundColor: '#fff', borderRadius: 20, padding: 16, marginBottom: 14, borderWidth: 1, borderColor: C.line },
   balHeader: { flexDirection: 'row-reverse', alignItems: 'center', gap: 9 },
   balTitle: { fontFamily: FONT.bold, color: C.ink, fontSize: 16, textAlign: 'right' },
-  balHint: { fontFamily: FONT.regular, color: C.muted, fontSize: 11, lineHeight: 20, textAlign: 'right', marginTop: 7, marginBottom: 10 },
+  balHint: { fontFamily: FONT.regular, color: C.muted, fontSize: 13, lineHeight: 20, textAlign: 'right', marginTop: 7, marginBottom: 10 },
   balRow: { paddingVertical: 12, borderTopWidth: 1, borderTopColor: C.line, gap: 9 },
   balL: { fontFamily: FONT.bold, color: C.slate, fontSize: 13, textAlign: 'right' },
   balValues: { flexDirection: 'row-reverse', gap: 9 },
   balMetric: { flex: 1, borderRadius: 12, padding: 10, backgroundColor: '#eef8f3', alignItems: 'center' },
-  balMetricLabel: { color: C.slate, fontFamily: FONT.regular, fontSize: 11 },
+  balMetricLabel: { color: C.slate, fontFamily: FONT.regular, fontSize: 13 },
   balMetricNumber: { color: C.brand, fontFamily: FONT.bold, fontSize: 17, marginTop: 4 },
   balMetricUnit: { color: C.brand, fontFamily: FONT.regular, fontSize: 11 },
   balV: { fontFamily: FONT.regular, color: C.muted, fontSize: 12 },

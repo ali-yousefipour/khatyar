@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, Switch, Alert, AppState, ScrollView, KeyboardAvoidingView, Platform, NativeModules, DeviceEventEmitter } from 'react-native';
+import { View, StyleSheet, Switch, Alert, AppState, ScrollView, KeyboardAvoidingView, Platform, NativeModules, DeviceEventEmitter } from 'react-native';
+import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import Image from '../components/CachedImage';
 import { useAuth } from '../auth';
 import { request } from '../api';
@@ -157,7 +158,7 @@ export default function LoginScreen() {
           {loginMethod === 'password' ? (
             <>
               <Text style={s.label}>رمز عبور</Text>
-              <View style={s.passwordRow}><TextInput style={[s.input,s.passwordInput]} value={password} onChangeText={setPassword} secureTextEntry={!showPassword} autoComplete="current-password" placeholder="رمز عبور" placeholderTextColor={C.muted} accessibilityLabel="رمز عبور"/><TouchableOpacity style={s.showPassword} accessibilityRole="button" accessibilityLabel={showPassword?'پنهان کردن رمز عبور':'نمایش رمز عبور'} onPress={()=>setShowPassword(v=>!v)}><Text style={s.showPasswordText}>{showPassword?'پنهان':'نمایش'}</Text></TouchableOpacity></View>
+              <View style={s.passwordRow}><TextInput style={[s.input,s.passwordInput]} value={password} onChangeText={setPassword} secureTextEntry={!showPassword} autoComplete="current-password" placeholder="رمز عبور" placeholderTextColor={C.muted} accessibilityLabel="رمز عبور"/><TouchableOpacity style={s.showPassword} accessibilityState={{checked:showPassword}} accessibilityRole="button" accessibilityLabel={showPassword?'پنهان کردن رمز عبور':'نمایش رمز عبور'} onPress={()=>setShowPassword(v=>!v)}><Text style={s.showPasswordText}>{showPassword?'پنهان':'نمایش'}</Text></TouchableOpacity></View>
               <View style={s.remember}>
                 <Switch value={remember} onValueChange={setRemember} trackColor={{ true: C.brand }} thumbColor="#fff" />
                 <Text style={s.rememberTxt}>مرا به خاطر بسپار (ورود خودکار)</Text>
@@ -223,7 +224,7 @@ const s = StyleSheet.create({
   input:{backgroundColor:'#fff',borderColor:C.line,borderWidth:1,borderRadius:13,padding:13,marginBottom:16,minHeight:50,textAlign:'right',fontFamily:FONT.regular,color:C.ink},
   passwordRow:{position:'relative'},
   passwordInput:{paddingLeft:76},
-  showPassword:{position:'absolute',left:6,top:6,minHeight:38,minWidth:62,backgroundColor:'#e9f5ef',borderRadius:9,alignItems:'center',justifyContent:'center'},
+  showPassword:{position:'absolute',left:2,top:2,minHeight:48,minWidth:62,backgroundColor:'#e9f5ef',borderRadius:9,alignItems:'center',justifyContent:'center'},
   showPasswordText:{fontFamily:FONT.bold,color:C.brand,fontSize:12},
   remember:{flexDirection:'row-reverse',alignItems:'center',gap:10,marginBottom:20},
   rememberTxt:{fontFamily:FONT.regular,color:C.ink,fontSize:13},
@@ -234,5 +235,5 @@ const s = StyleSheet.create({
   smsWaitCard:{backgroundColor:'#EAF5F0',borderRadius:17,padding:24,alignItems:'center',gap:14,borderWidth:1,borderColor:'#BBD9CB'},
   smsWaitTitle:{fontFamily:FONT.bold,color:C.brand,fontSize:17,textAlign:'center'},
   smsWaitHint:{fontFamily:FONT.regular,color:C.ink,fontSize:13,lineHeight:23,textAlign:'center'},
-  note:{color:C.muted,fontSize:11,textAlign:'center',marginTop:18,fontFamily:FONT.regular}
+  note:{color:C.muted,fontSize:13,textAlign:'center',marginTop:18,fontFamily:FONT.regular}
 });

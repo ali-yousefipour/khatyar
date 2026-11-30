@@ -1,13 +1,20 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AppState, View, Text, StyleSheet } from 'react-native';
+import { AppState, View, StyleSheet } from 'react-native';
+import { Text } from './components/AppText';
 import * as Network from 'expo-network';
 import { pending, subscribeOfflineQueueChanges } from './offline';
 import { flushQueuedRequests, getConnectionObservation, subscribeConnectionObservation } from './api';
 import { connectivityState, mayAttemptNetwork } from './networkRecovery';
 import { faNum } from './num';
+import { useAuth } from './auth';
+import { userQueueItems, isBackgroundQueueItem } from './queuePresentation';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { C, FONT } from './theme';
 
 export default function OfflineBanner() {
+  const { user } = useAuth();
+  const [backgroundCount,setBackgroundCount]=useState(0);
+  const showQueue = items => {setQueued(userQueueItems(items,user?.id).length);setBackgroundCount(items.filter(x=>Number(x.owner_user_id)===Number(user?.id)&&isBackgroundQueueItem(x)).length);};
   const [connection, setConnection] = useState('online');
   const [queued, setQueued] = useState(0);
   const [syncing, setSyncing] = useState(false);
@@ -20,7 +27,7 @@ export default function OfflineBanner() {
     const unsubscribeQueue = subscribeOfflineQueueChanges(items => {
       if (!alive) return;
       queueRevision++;
-      setQueued(items.length);
+      showQueue(items);
       refreshConnection();
     });
     const tick = async () => {
@@ -31,9 +38,10 @@ export default function OfflineBanner() {
         if (!alive) return;
         refreshConnection();
         const revision = queueRevision;
-        const before = (await pending()).length;
+        const beforeItems = await pending();
+        const before = beforeItems.length;
         if (!alive) return;
-        if (revision === queueRevision) setQueued(before);
+        if (revision === queueRevision) showQueue(beforeItems);
         // A reachability hint is not a definitive failure to reach our API.
         // Replay is bounded centrally; a failed write keeps its original UUID.
         if (mayAttemptNetwork(net) && before > 0 && Date.now() - lastAttempt.current >= 60000) {
@@ -44,8 +52,8 @@ export default function OfflineBanner() {
         }
         if (alive) {
           const revision = queueRevision;
-          const count = (await pending()).length;
-          if (alive && revision === queueRevision) setQueued(count);
+          const remaining = await pending();
+          if (alive && revision === queueRevision) showQueue(remaining);
           refreshConnection();
         }
       } catch (_) {} finally { busy = false; }
@@ -55,23 +63,23 @@ export default function OfflineBanner() {
     const app = AppState.addEventListener('change', s => { if (s === 'active') tick(); });
     let network; try { network = Network.addNetworkStateListener(state => { net = state; refreshConnection(); tick(); }); } catch (_) {}
     return () => { alive = false; unsubscribeConnection(); unsubscribeQueue(); clearInterval(id); clearTimeout(syncTimer); app.remove(); network?.remove(); };
-  }, []);
+  }, [user?.id]);
 
   if (connection === 'online' && !syncing) return null;
-  const suffix = queued > 0 ? `؛ ${faNum(queued)} مورد در صف ارسال است` : '';
+  const suffix = queued > 0 ? `؛ ${faNum(queued)} مورد در صف ارسال است` : backgroundCount > 0 ? '؛ اطلاعات موقعیت جداگانه همگام می‌شود' : '';
   const message = connection === 'offline' ? 'اتصال شبکه قطع است'
     : connection === 'server' ? 'ارتباط با سرور موقتاً مختل است'
     : connection === 'uncertain' ? 'در حال بررسی ارتباط با سرور'
     : 'در حال همگام‌سازی…';
   return (
     <View style={[s.bar, connection === 'offline' ? s.off : s.sync]}>
-      <Text accessibilityLiveRegion="polite" style={s.txt}>{message}{suffix}</Text>
+      <MaterialCommunityIcons accessible={false} name={connection==='offline'?'wifi-off':'cloud-sync-outline'} size={20} color={connection==='offline'?'#fff':C.taxiInk}/><Text accessibilityLiveRegion="polite" style={[s.txt,{color:connection==='offline'?'#fff':C.taxiInk}]}>{message}{suffix}</Text>
     </View>
   );
 }
 const s = StyleSheet.create({
-  bar: { padding: 6, alignItems: 'center' },
+  bar: { padding: 8, flexDirection:'row-reverse', gap:8, alignItems: 'center' },
   off: { backgroundColor: C.danger },
   sync: { backgroundColor: C.taxi },
-  txt: { color: '#fff', fontFamily: FONT.bold, fontSize: 12 },
+  txt: { color: '#fff', fontFamily: FONT.bold, fontSize: 13, flexShrink:1, textAlign:'right' },
 });

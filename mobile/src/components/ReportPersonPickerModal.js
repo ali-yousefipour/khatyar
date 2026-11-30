@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Modal, View, Text, TextInput, TouchableOpacity, ScrollView, FlatList, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native';
+import { Modal, View, ScrollView, FlatList, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native';
+import { Text, TextInput, TouchableOpacity } from './AppText';
 import { C, FONT } from '../theme';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 export default function ReportPersonPickerModal({ visible, targets = [], selectedId = null, excludeId = null, title = 'انتخاب شخص', onClose, onSelect }) {

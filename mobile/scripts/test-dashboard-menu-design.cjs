@@ -48,7 +48,8 @@ for (const snippet of [
   "setMenuTab(key)",
 ]) assert.ok(dashboard.includes(snippet), `Dashboard: missing ${snippet}`);
 assert.match(dashboard, /quickActionIcon: \{ height:37/, 'Shortcut icons must be compact');
-assert.match(dashboard, /quickAction: \{ width:57, minHeight:64/, 'Shortcuts must have compact fixed width');
+assert.match(dashboard, /shortcutWidth=Math\.min\(112,Math\.max\(72,Math\.ceil\(72\*fontScale\)\)\)/, 'Shortcut width adapts to native text scale instead of splitting cache label');
+assert.doesNotMatch(dashboard,/maxFontSizeMultiplier=/,'Dashboard must respect the selected system text size');
 assert.match(dashboard, /quickActions: \{ flexDirection:'row', flexWrap:'wrap', justifyContent:'flex-start'/, 'Shortcuts must be left packed without space-between');
 assert.match(dashboard, /setProfileRank\(/, 'Dashboard must load rank from full server profile');
 assert.match(dashboard, /searchBox: \{ marginHorizontal: 16, marginBottom: 9, minHeight: 43/, 'Tool search must be short');

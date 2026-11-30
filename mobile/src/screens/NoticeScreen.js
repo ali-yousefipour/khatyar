@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert, Switch, Modal, Pressable, useWindowDimensions } from 'react-native';
+import { View, StyleSheet, ScrollView, Alert, Switch, Modal, Pressable, useWindowDimensions } from 'react-native';
+import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import Image from '../components/CachedImage';
 import { useFocusEffect } from '@react-navigation/native';
 import { ImagePicker, launchCamera, launchLibrary, requestCameraAccess } from '../cameraLock';
@@ -53,15 +54,15 @@ errorBox:{backgroundColor:'#fff1f1',borderColor:'#f3b8c0',borderWidth:1,borderRa
 errorText:{fontFamily:FONT.regular,color:'#982b3d',textAlign:'right',lineHeight:22},
 retry:{alignSelf:'flex-end',minHeight:44,justifyContent:'center',paddingHorizontal:14},
 retryText:{fontFamily:FONT.bold,color:C.brand},
-header:{flexDirection:'row-reverse',alignItems:'center',gap:11,marginBottom:14,backgroundColor:'#075f51',borderRadius:23,padding:18,elevation:2},
+header:{flexDirection:'row-reverse',alignItems:'center',gap:11,marginBottom:14,backgroundColor:'#075f51',borderRadius:16,padding:16,elevation:2},
 headerIcon:{width:48,height:48,borderRadius:15,backgroundColor:'rgba(255,255,255,.13)',alignItems:'center',justifyContent:'center'},
 headerText:{flex:1,alignItems:'flex-end'},
 heading:{fontFamily:FONT.bold,fontSize:19,color:'#fff',textAlign:'right'},
-subtitle:{fontFamily:FONT.regular,fontSize:12,color:'#e2f3e9',textAlign:'right',marginTop:4},
+subtitle:{fontFamily:FONT.regular,fontSize:13,color:'#e2f3e9',textAlign:'right',marginTop:4},
 card:{backgroundColor:'#fff',borderWidth:1,borderColor:'#d8e9e0',borderRadius:20,padding:16,marginBottom:13,elevation:1},
 sectionHeading:{flexDirection:'row-reverse',alignItems:'center',gap:7,marginBottom:10,marginTop:5},
-sectionTitle:{fontFamily:FONT.bold,color:C.ink,fontSize:14,textAlign:'right'},
-hint:{fontFamily:FONT.regular,color:C.brand,fontSize:11.5,marginTop:8,marginBottom:6,textAlign:'right',lineHeight:20},
+sectionTitle:{flexShrink:0,fontFamily:FONT.bold,color:C.ink,fontSize:14,textAlign:'right'},
+hint:{fontFamily:FONT.regular,color:C.brand,fontSize:13,marginTop:8,marginBottom:6,textAlign:'right',lineHeight:20},
 dropdown:{borderColor:'#d2e5d9',borderWidth:1,borderRadius:15,backgroundColor:'#f8fbf9',paddingVertical:13,paddingHorizontal:12,minHeight:52,flexDirection:'row-reverse',alignItems:'center',justifyContent:'space-between',gap:10},
 dropdownLocked:{backgroundColor:'#f0f3f4'},
 dropdownText:{flex:1,fontFamily:FONT.bold,fontSize:13,color:C.ink,textAlign:'right'},

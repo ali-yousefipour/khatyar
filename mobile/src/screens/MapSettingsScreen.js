@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Alert } from 'react-native';
+import { View, StyleSheet, ScrollView, Alert } from 'react-native';
+import { Text, TouchableOpacity } from '../components/AppText';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { C as CC, FONT } from '../theme';
 import { faNum } from '../num';
@@ -141,5 +142,5 @@ const s = StyleSheet.create({
   btn: { backgroundColor: CC.brand, borderRadius: 12, padding: 14, minHeight: 48, alignItems: 'center', marginTop: 12 },
   btnTxt: { fontFamily: FONT.bold, color: '#fff', fontSize: 14 },
   prog: { fontFamily: FONT.regular, color: CC.muted, fontSize: 12, marginTop: 8 },
-  note: { fontFamily: FONT.regular, color: CC.muted, fontSize: 11.5, textAlign: 'right', marginTop: 10, lineHeight: 19 },
+  note: { fontFamily: FONT.regular, color: CC.muted, fontSize: 13, textAlign: 'right', marginTop: 10, lineHeight: 20 },
 });

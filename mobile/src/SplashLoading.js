@@ -1,5 +1,6 @@
 import React from 'react';
-import { View, Text, StyleSheet, Image } from 'react-native';
+import { View, StyleSheet, Image } from 'react-native';
+import { Text } from './components/AppText';
 import * as Application from 'expo-application';
 import { C, FONT } from './theme';
 import PulseLoadingIndicator from './components/PulseLoadingIndicator';

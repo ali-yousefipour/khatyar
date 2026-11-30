@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AccessibilityInfo, Animated, Easing, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, Animated, Easing, StyleSheet, View } from 'react-native';
+import { Text } from './AppText';
 import { C, FONT } from '../theme';
 
 export default function PulseLoadingIndicator({ size = 'small', color = C.brand, style, message, fullScreen = false }) {
