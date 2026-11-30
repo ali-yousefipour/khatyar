@@ -1,47 +1,59 @@
 import NetInfo from '@react-native-community/netinfo';
 import { AppState } from 'react-native';
 
-// Avoid a synchronous import cycle (config -> offline -> api -> config) and
-// avoid a burst of DB connections while the login/initial GETs are loading.
+// Shared coordinator for foreground, network changes, location callbacks and
+// OS-scheduled headless work. Never start overlapping drains or bypass backoff.
 let started=false;
-let running=false;
+let running=null;
 let lastAttemptAt=0;
 let retryAfter=0;
+let failures=0;
 const INTERVAL_MS=60*1000;
 const QUIET_MS=20*1000;
 const MAX_BACKOFF_MS=5*60*1000;
 
+export function runOfflineQueueSync({allowBackground=false}={}){
+  if(!allowBackground&&AppState.currentState!=='active')return Promise.resolve(0);
+  if(running)return running;
+  const now=Date.now();
+  if(now<retryAfter||(lastAttemptAt&&now-lastAttemptAt<QUIET_MS))return Promise.resolve(0);
+  running=(async()=>{
+    // Lazy imports avoid config -> API -> config cycles, including headless startup.
+    const {readVerifiedUser}=await import('./offlineSession');
+    const owner=await readVerifiedUser();
+    if(!owner?.id)return 0;
+    const {pending}=await import('./offline');
+    const rows=await pending();
+    if(!rows.some(item=>String(item.owner_user_id)===String(owner.id)&&item.delivery_status!=='rejected'))return 0;
+    // Internet reachability probes can be wrong while the API is reachable.
+    // A definite lack of network connectivity is the only negative gate.
+    const network=await NetInfo.fetch().catch(()=>null);
+    if(network?.isConnected===false)return 0;
+    const {prepareQueueSession,flushQueuedRequests}=await import('./api');
+    if(!await prepareQueueSession(owner.id))return 0;
+    lastAttemptAt=Date.now();
+    const count=await flushQueuedRequests();
+    failures=0;retryAfter=0;
+    return count;
+  })().catch(()=>{
+    failures++;
+    retryAfter=Date.now()+Math.min(MAX_BACKOFF_MS,QUIET_MS*Math.pow(2,Math.min(4,failures-1)));
+    return 0;
+  }).finally(()=>{running=null;});
+  return running;
+}
+
 export function startOfflineQueueSync(){
   if(started)return;
   started=true;
-  const flush=async()=>{
-    if(running||AppState.currentState!=='active')return;
-    const now=Date.now();
-    if(now<retryAfter||now-lastAttemptAt<QUIET_MS)return;
-    let network;
-    try{network=await NetInfo.fetch();}catch{return;}
-    if(network?.isConnected!==true||network?.isInternetReachable===false)return;
-    running=true;
-    lastAttemptAt=Date.now();
-    try{
-      const {flushQueuedRequests}=await import('./api');
-      await flushQueuedRequests();
-      retryAfter=0;
-    }catch(_){
-      // A transient failure must not cause every focus/network event to
-      // resend the same requests simultaneously.
-      retryAfter=Date.now()+Math.min(MAX_BACKOFF_MS,Math.max(QUIET_MS,(retryAfter-lastAttemptAt)*2||QUIET_MS));
-    }finally{running=false;}
-  };
-  // Startup is deliberately deferred to avoid competing with login and the
-  // first attendance screen requests. Reconnection still syncs promptly.
-  setTimeout(()=>{flush().catch(()=>{});},8000);
-  NetInfo.addEventListener(state=>{
-    if(state?.isConnected===true&&state?.isInternetReachable!==false)
-      flush().catch(()=>{});
-  });
+  const awake=()=>['active','background','inactive'].includes(AppState.currentState);
+  const flush=()=>{if(awake())return runOfflineQueueSync({allowBackground:true});};
+  // Opportunistic execution while the JS runtime is awake. The Android
+  // WorkManager task provides the independent fallback when timers suspend.
+  setTimeout(flush,8000);
+  NetInfo.addEventListener(state=>{if(state?.isConnected===true)flush();});
   AppState.addEventListener('change',state=>{
-    if(state==='active')flush().catch(()=>{});
+    if(['active','background'].includes(state))runOfflineQueueSync({allowBackground:true});
   });
-  setInterval(()=>{flush().catch(()=>{});},INTERVAL_MS);
+  setInterval(flush,INTERVAL_MS);
 }
