@@ -72,31 +72,46 @@ try {
   }finally{fclose($handle);}
   if(!$valid)pvu_fail('ساختار فایل JPEG معتبر نیست',415);
 
-  // Document root سامانه در php/app است؛ بنابراین فایل باید زیر php/app/uploads قرار بگیرد.
-  $root=dirname(__DIR__,1).'/uploads/personnel-vehicle-assets/'.(int)$asset['user_id'];
-  if(!is_dir($root)&&!mkdir($root,0755,true)&&!is_dir($root))pvu_fail('ایجاد پوشه ذخیره تصویر ممکن نشد',500);
-  $filename=(int)$assetId.'_'.$photoKey.'.jpg';
+  // Private, versioned storage lies OUTSIDE the web document root.
+  // Never reuse a filename: the database pointer changes only after the new
+  // JPEG has passed atomic encoding + integrity validation. A failed DB write
+  // therefore cannot destroy the previously visible image.
+  $storageRoot=dirname(__DIR__,2).'/private/personnel-vehicle-assets';
+  $publicRoot=realpath(dirname(__DIR__));
+  $userId=(int)$asset['user_id'];
+  $root=$storageRoot.'/'.$userId;
+  if($publicRoot!==false&&str_starts_with($storageRoot,$publicRoot.DIRECTORY_SEPARATOR))
+    pvu_fail('محل ذخیره تصاویر خصوصی نامعتبر است',500);
+  if(!is_dir($root)&&!@mkdir($root,0700,true)&&!is_dir($root))
+    pvu_fail('ایجاد پوشه خصوصی تصاویر ممکن نشد',500);
+  @chmod($root,0700);
+  $filename=(int)$assetId.'_'.$photoKey.'_'.bin2hex(random_bytes(8)).'.jpg';
   $target=$root.'/'.$filename;
-  // آخرین لایه فشرده‌سازی سمت سرور از همان تنظیمات تصویر سایت استفاده می‌کند؛
-  // بنابراین حتی اگر کلاینت تصویر بزرگ بفرستد، فایل نهایی از سقف ابعاد/کیفیت تنظیم‌شده عبور نمی‌کند.
-  if(!LineImageCompressor::fromUpload($tmp,$target))pvu_fail('فشرده‌سازی یا ذخیره تصویر روی سرور ناموفق بود',500);
-  clearstatcache(true,$target);
-  $storedSize=(int)(filesize($target)?:0);
-  $storedInfo=@getimagesize($target);
-  if($storedSize<=0||!is_array($storedInfo)||empty($storedInfo[0])||empty($storedInfo[1])){
+  if(!LineImageCompressor::fromUpload($tmp,$target))
+    pvu_fail('فشرده‌سازی یا ذخیره تصویر روی سرور ناموفق بود',500);
+  try {
+    clearstatcache(true,$target);
+    $storedSize=(int)(@filesize($target)?:0);
+    $storedInfo=@getimagesize($target);
+    $storedHash=@hash_file('sha256',$target);
+    if($storedSize<4||$storedSize>120*1024||
+      !is_array($storedInfo)||($storedInfo[2]??null)!==IMAGETYPE_JPEG||
+      !is_string($storedHash)||!preg_match('/^[a-f0-9]{64}$/D',$storedHash))
+      throw new RuntimeException('private_jpeg_integrity_failed');
+    $relative='private-personnel-vehicle:'.$userId.'/'.$filename;
+    $cropMeta=(string)($_POST['crop_meta']??'');
+    if($cropMeta!=='')json_decode($cropMeta,true);
+    if($cropMeta!==''&&json_last_error()!==JSON_ERROR_NONE)$cropMeta='';
+    Db::run("INSERT INTO personnel_vehicle_asset_photos(asset_id,photo_key,data_uri,crop_json) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE data_uri=VALUES(data_uri),crop_json=VALUES(crop_json),updated_at=CURRENT_TIMESTAMP",[$assetId,$photoKey,$relative,$cropMeta!==''?$cropMeta:null]);
+  } catch(Throwable $storeError) {
+    // Deleting only this unique candidate never affects the previous image.
     @unlink($target);
-    pvu_fail('تصویر پس از فشرده‌سازی روی سرور معتبر نیست',500);
+    throw $storeError;
   }
-
-  $relative='/uploads/personnel-vehicle-assets/'.(int)$asset['user_id'].'/'.$filename;
-  $base=pvu_public_base();
-  $publicUrl=$base!==''?$base.$relative:$relative;
-  $cropMeta=(string)($_POST['crop_meta']??'');
-  if($cropMeta!=='')json_decode($cropMeta,true);
-  if($cropMeta!==''&&json_last_error()!==JSON_ERROR_NONE)$cropMeta='';
-
-  Db::run("INSERT INTO personnel_vehicle_asset_photos(asset_id,photo_key,data_uri,crop_json) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE data_uri=VALUES(data_uri),crop_json=VALUES(crop_json),updated_at=CURRENT_TIMESTAMP",[$assetId,$photoKey,$publicUrl,$cropMeta!==''?$cropMeta:null]);
-  pvu_json(['ok'=>true,'asset_id'=>$assetId,'photo_key'=>$photoKey,'data_uri'=>'/api/personnel-vehicle-asset-photo.php?asset_id='.$assetId.'&photo_key='.rawurlencode($photoKey),'path'=>$relative,'bytes'=>$storedSize,'width'=>(int)$storedInfo[0],'height'=>(int)$storedInfo[1]]);
+  $readLink='/api/personnel-vehicle-asset-photo.php?asset_id='.$assetId.'&photo_key='.rawurlencode($photoKey);
+  pvu_json(['ok'=>true,'asset_id'=>$assetId,'photo_key'=>$photoKey,
+    'data_uri'=>$readLink,'path'=>$readLink,'bytes'=>$storedSize,
+    'sha256'=>$storedHash,'width'=>(int)$storedInfo[0],'height'=>(int)$storedInfo[1]]);
 } catch(Throwable $e) {
   // جزئیات فنی فقط در لاگ سرور ثبت شود؛ پاسخ عمومی نباید مسیر فایل یا اطلاعات اتصال را افشا کند.
   error_log('personnel-vehicle-asset-upload: '.$e->getMessage().' @ '.$e->getFile().':'.$e->getLine());
