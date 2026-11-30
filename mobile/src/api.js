@@ -25,7 +25,8 @@ export async function clearUserScopedApiCache(){
   for(const key of Object.keys(memCache))delete memCache[key];
   // Complete writes issued by the previous session before removing its keys.
   // Otherwise a late AsyncStorage.setItem may restore private cached data.
-  await Promise.allSettled([...pendingCacheWrites,clearingImages]);
+  await Promise.allSettled([...pendingCacheWrites]);
+  await clearingImages;
   try{const keys=(await AsyncStorage.getAllKeys()).filter(key=>key.startsWith('cache:'));if(keys.length)await AsyncStorage.multiRemove(keys);}catch(_){}
 }
 
