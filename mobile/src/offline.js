@@ -2,7 +2,13 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Network from 'expo-network';
 import * as FileSystem from 'expo-file-system/legacy';
 import { readVerifiedUser } from './offlineSession';
-const KEY='offline_queue_v2';let flushPromise=null;let lastAutomaticFlushAt=0;let storageLock=Promise.resolve();const retryLocks=new Map();
+const KEY='offline_queue_v2';const PORTRAIT_KEY='offline_driver_portraits_v1';
+const isPortrait=item=>/^\/driver-photos\/\d+$/.test(item?.path||'');
+async function saveQueues(rows){
+  // Persist portraits first; an interrupted migration may duplicate metadata but not lose evidence.
+  await AsyncStorage.setItem(PORTRAIT_KEY,JSON.stringify(rows.filter(isPortrait)));
+  await AsyncStorage.setItem(KEY,JSON.stringify(rows.filter(x=>!isPortrait(x))));
+}let flushPromise=null;let lastAutomaticFlushAt=0;let storageLock=Promise.resolve();const retryLocks=new Map();
 const queueListeners=new Set();
 export function subscribeOfflineQueueChanges(listener){queueListeners.add(listener);return()=>queueListeners.delete(listener);}
 function emitQueueChanges(items,receipt=null){for(const listener of queueListeners){try{listener(items,receipt);}catch(_){}}}
@@ -225,7 +231,7 @@ export async function enqueue(item={}) {
       const serverAt=Number(item.server_retry_at||0);
       if(Number.isSafeInteger(serverAt)&&serverAt>Number(existing.server_retry_at||0)){
         existing.server_retry_at=serverAt;existing.next_attempt_at=Math.max(serverAt,Number(existing.next_attempt_at||0));
-        await AsyncStorage.setItem(KEY,JSON.stringify(queue));emitQueueChanges(queue);
+        await saveQueues(queue);emitQueueChanges(queue);
       }
       return clientUuid;
     }
@@ -245,7 +251,7 @@ export async function enqueue(item={}) {
     const {expected_owner_user_id:ignoredOwner,...durableStored}=stored;
     const record={...durableStored,client_uuid:clientUuid,owner_user_id:owner?.id||null,
       type:item.type||item.path||'unknown',queued_at:Number(item.queued_at||Date.now()),attempts:Number(item.attempts||0),delivery_status:'pending'};
-    try{await AsyncStorage.setItem(KEY,JSON.stringify([...queue,record]));}
+    try{await saveQueues([...queue,record]);}
     catch(error){
       // Storage may have committed despite an interrupted acknowledgement.
       // Never delete files if the persisted state cannot be established.
@@ -258,19 +264,27 @@ export async function enqueue(item={}) {
     return clientUuid;
   });
 }
-export async function pending(){const raw=await AsyncStorage.getItem(KEY);if(!raw)return[];try{const parsed=JSON.parse(raw);if(!Array.isArray(parsed)||parsed.some(x=>!x||typeof x!=='object'||!x.path))throw new Error('invalid queue');const{normalized,changed}=normalizeQueue(parsed);if(changed)await AsyncStorage.setItem(KEY,JSON.stringify(normalized));return normalized}catch(error){throw new Error('خواندن صف آفلاین ممکن نیست؛ داده‌ها برای جلوگیری از حذف ناخواسته حفظ شده‌اند.')}}
-export async function clearQueue(){
-  return withStorageLock(async()=>{
-    const queue=await pending();
-    await AsyncStorage.removeItem(KEY);
-    emitQueueChanges([]);
-    for(const item of queue)await deleteQueuedPhoto(item);
-  });
-}
-export async function removeSynced(ids=[],receipt=null){return withStorageLock(async()=>{const idSet=new Set((ids||[]).map(String));const queue=await pending();const remaining=queue.filter(item=>!idSet.has(String(item.client_uuid||'')));await AsyncStorage.setItem(KEY,JSON.stringify(remaining));emitQueueChanges(remaining,receipt);
-    for(const item of queue.filter(x=>idSet.has(String(x.client_uuid||''))))await deleteQueuedPhoto(item);
-    return queue.length-remaining.length;});}
-async function updateItem(item,patch){return withStorageLock(async()=>{const queue=await pending();const i=queue.findIndex(x=>String(x.client_uuid||'')===String(item.client_uuid||''));if(i<0)return;queue[i]={...queue[i],...patch};await AsyncStorage.setItem(KEY,JSON.stringify(queue));});}
+async function readQueue(key){const raw=await AsyncStorage.getItem(key);if(!raw)return[];const parsed=JSON.parse(raw);if(!Array.isArray(parsed)||parsed.some(x=>!x||typeof x!=='object'||!x.path))throw new Error('invalid queue');return normalizeQueue(parsed).normalized;}
+export async function pending(){try{
+  const [normal,portraits]=await Promise.all([readQueue(KEY),readQueue(PORTRAIT_KEY)]);
+  const all=new Map();for(const row of [...normal,...portraits])all.set(row.client_uuid,row);
+  return [...all.values()];
+}catch{throw new Error('خواندن صف آفلاین ممکن نیست؛ داده‌ها محفوظ هستند.');}}
+export async function clearQueue(){return withStorageLock(async()=>{
+  const queue=await pending();await saveQueues([]);emitQueueChanges([]);
+  for(const item of queue)await deleteQueuedPhoto(item);
+});}
+export async function removeSynced(ids=[],receipt=null){return withStorageLock(async()=>{
+  const idSet=new Set(ids.map(String));const queue=await pending();
+  const remaining=queue.filter(item=>!idSet.has(String(item.client_uuid||'')));
+  await saveQueues(remaining);emitQueueChanges(remaining,receipt);
+  for(const item of queue.filter(x=>idSet.has(String(x.client_uuid||''))))await deleteQueuedPhoto(item);
+  return queue.length-remaining.length;
+});}
+async function updateItem(item,patch){return withStorageLock(async()=>{
+  const queue=await pending();const i=queue.findIndex(x=>String(x.client_uuid||'')===String(item.client_uuid||''));
+  if(i<0)return;queue[i]={...queue[i],...patch};await saveQueues(queue);emitQueueChanges(queue);
+});}
 export async function hasPendingPath(path){const queue=await pending();return queue.some(item=>String(item?.path||'')===String(path||''));}
 // Stop a batch after a transport/server outage: otherwise every queued item
 // immediately repeats the same failing request and amplifies the incident.
