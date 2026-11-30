@@ -1,0 +1,13 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const pkg=JSON.parse(fs.readFileSync('mobile/package.json','utf8'));
+const index=fs.readFileSync('php/app/index.php','utf8');
+const mobile=pkg.version;
+assert.match(mobile,/^\d+\.\d+\.\d+$/);
+assert.ok(index.includes("$siteV = '"+mobile+"'; $appV = '"+mobile+"';"),'production /api/health must match signed APK version');
+assert.ok(index.includes("'version' => '"+mobile+"'"),'published release notes must match');
+assert.ok(index.includes("'api_build' => '2026-11-30-v"+mobile+"-image-pipeline'"),'deployment build marker must match version');
+assert.match(index,/'site_version' => \$siteV/);
+assert.match(index,/'app_version' => \$appV/);
+console.log('PASS production health, app release notes and Android artifact version '+mobile);
