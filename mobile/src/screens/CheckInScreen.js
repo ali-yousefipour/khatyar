@@ -29,7 +29,7 @@ import {ensureLocalRandomSchedule, clearLocalRandomSchedule, currentPresencePoli
 import {getProvisionalManual, provisionalOpen, reconcileProvisionalManual, markManualOrdinaryCheckout} from '../manualAttendance';
 import NetInfo from '@react-native-community/netinfo';
 import WifiManager from 'react-native-wifi-reborn';
-import { isTileCached, loadLocalTilesAround, resolveVisibleOsmTile } from '../mapCache';
+import { loadLocalTilesAround, resolveVisibleOsmTile } from '../mapCache';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
 // فاصلهٔ هاورساین به متر
@@ -552,7 +552,7 @@ function CheckInCore({ viewportHeight }) {
     };
   }, [user?.id]);
   useFocusEffect(useCallback(()=>{refreshAttendanceQueue();},[user?.id]));
-  useEffect(()=>{ let alive=true; (async()=>{ const mode=await AsyncStorage.getItem('map_offline_mode')||'smart'; const provider=await AsyncStorage.getItem('map_offline_provider')||'osm'; const net=await NetInfo.fetch(); const offline=mode==='offline'||(mode==='smart'&&net.isConnected===false); let tiles={}; if(offline){ const c=pos||{lat:36.297,lng:59.606}; tiles=await loadLocalTilesAround(c.lat,c.lng,15,3,provider); } if(alive)setMapRuntime({mode,provider,offline,tiles}); })().catch(()=>{}); return()=>{alive=false}; },[pos?.lat,pos?.lng]);
+  useEffect(()=>{ let alive=true; (async()=>{ const mode=await AsyncStorage.getItem('map_offline_mode')||'smart'; const provider=await AsyncStorage.getItem('map_offline_provider')||appCfg?.map_provider||'osm'; const net=await NetInfo.fetch(); const offline=mode==='offline'||(mode==='smart'&&net.isConnected===false); let tiles={}; if(offline){ const c=pos||{lat:36.297,lng:59.606}; tiles=await loadLocalTilesAround(c.lat,c.lng,15,3,provider); } if(alive)setMapRuntime({mode,provider,offline,tiles}); })().catch(()=>{}); return()=>{alive=false}; },[pos?.lat,pos?.lng,appCfg?.map_provider]);
 
 
   // تشخیص خودکار نزدیک‌ترین خط تعریف‌شده برای کاربر بر اساس موقعیت دقیق GPS؛ انتخاب دستی خط حذف شده است.
@@ -1782,7 +1782,7 @@ var tileEls={};
 window.khApplyTile=function(key,value){
   var el=tileEls[key];if(!el)return;
   if(value){LOCAL_TILES[key]=value;el.src=value;}
-  else{el.style.background='#d4dde6';if(!OFFLINE_MODE)el.src='https://tile.openstreetmap.org/'+key.split('_').join('/')+'.png';}
+  else{el.style.background='#d4dde6';}
 };
 function renderTiles(){
   var dom=document.getElementById('osm');
