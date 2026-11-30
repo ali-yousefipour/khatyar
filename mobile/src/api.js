@@ -2,6 +2,8 @@ import {attendanceMutationEpoch,publishAttendanceChange} from './attendanceState
 import * as SecureStore from 'expo-secure-store';
 import * as Network from 'expo-network';
 import * as FileSystem from 'expo-file-system/legacy';
+import {File as ExpoImageFile} from 'expo-file-system';
+import {fetch as expoImageFetch} from 'expo/fetch';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { apiBase } from './config';
 import { enqueue, pending as pendingOfflineItems, flush as flushOfflineQueue, hasPendingPath, retryOne as retryOfflineItem, sha256Base64, imageManifestDigest } from './offline';
@@ -348,20 +350,25 @@ export async function uploadFile(path,fields={},fileField='file',fileUri=null,fi
   const startedMs=Date.now();
   const doFetch=async()=>{
     ensureSameAccount();
-    const fd=new FormData();
-    for(const[k,v]of Object.entries(sendFields)){if(v!=null)fd.append(k,String(v))}
-    if(fileUri)fd.append(fileField,{uri:fileUri,name:fileName,type:mimeType});
+    const transmit=async()=>{
+      ensureSameAccount();
+      const h={...(accessToken?{Authorization:'Bearer '+accessToken,'X-Access-Token':accessToken}:{}),...(opts.clientUuid?{'X-Client-UUID':opts.clientUuid}:{})};
+      const params=Object.fromEntries(Object.entries(sendFields).filter(([,v])=>v!=null).map(([k,v])=>[k,String(v)]));
+      if(fileUri&&mimeType==='image/jpeg')
+        return sendJpegMultipartWire(base+path,'POST',h,params,[{field:fileField,uri:fileUri,name:fileName}],timeout,ensureSameAccount);
+      const fd=new FormData();
+      for(const[k,v]of Object.entries(params))fd.append(k,v);
+      if(fileUri)fd.append(fileField,{uri:fileUri,name:fileName,type:mimeType});
+      return fetchTimeout(base+path,{method:'POST',headers:h,body:fd},timeout);
+    };
     const sentAccessToken=accessToken;
     networkStarted=true;
-    let r=await fetchTimeout(base+path,{method:'POST',headers:{...(accessToken?{Authorization:'Bearer '+accessToken,'X-Access-Token':accessToken}:{}),...(opts.clientUuid?{'X-Client-UUID':opts.clientUuid}:{})},body:fd},timeout);
+    let r=await transmit();
     receivedHttpResponse=true;responseStatus=r.status;
     ensureSameAccount();
     if(r.status===401&&((accessToken&&sentAccessToken&&accessToken!==sentAccessToken)||await refreshAccess())){
       ensureSameAccount();
-      const fd2=new FormData();
-      for(const[k,v]of Object.entries(sendFields)){if(v!=null)fd2.append(k,String(v))}
-      if(fileUri)fd2.append(fileField,{uri:fileUri,name:fileName,type:mimeType});
-      r=await fetchTimeout(base+path,{method:'POST',headers:{...(accessToken?{Authorization:'Bearer '+accessToken,'X-Access-Token':accessToken}:{}),...(opts.clientUuid?{'X-Client-UUID':opts.clientUuid}:{})},body:fd2},timeout);
+      r=await transmit();
     }
     ensureSameAccount();
     responseStatus=r.status;
@@ -403,8 +410,7 @@ export async function uploadFile(path,fields={},fileField='file',fileUri=null,fi
 // presence photos as binary multipart files. The backend accepts the same
 // selfie/vehicles_photo field names; the UUID remains stable across retries.
 async function sendPresenceJpegMultipart(path,body,headers,timeoutMs,ensureSameAccount=()=>{}){
-  const temp=[],uploads=[];
-  const form=new FormData();
+  const temp=[],uploads=[],attachments=[],parameters={};
   if(!body?.selfie||!body?.vehicles_photo)throw Object.assign(new Error('هر دو تصویر صحت‌سنجی الزامی است.'),{status:422});
   try{
     for(const [key,value] of Object.entries(body||{})){
@@ -435,15 +441,15 @@ async function sendPresenceJpegMultipart(path,body,headers,timeoutMs,ensureSameA
         });
         if(photo.uri!==sourceUri)temp.push(photo.uri);
         uploads.push(photo.uri);
-        form.append(key,{uri:photo.uri,name:key+'.jpg',type:'image/jpeg'});
+        attachments.push({field:key,uri:photo.uri,name:key+'.jpg'});
       }else if(value!==null&&value!==undefined){
-        form.append(key,typeof value==='object'?JSON.stringify(value):String(value));
+        parameters[key]=typeof value==='object'?JSON.stringify(value):String(value);
       }
     }
     const multipartHeaders={...headers};
     delete multipartHeaders['content-type'];
     ensureSameAccount();
-    return await fetchTimeout(apiBase()+path,{method:'POST',headers:multipartHeaders,body:form},await imageTransferTimeout(uploads,timeoutMs));
+    return await sendJpegMultipartWire(apiBase()+path,'POST',multipartHeaders,parameters,attachments,await imageTransferTimeout(uploads,timeoutMs),ensureSameAccount);
   }finally{
     for(const uri of temp)await FileSystem.deleteAsync(uri,{idempotent:true}).catch(()=>{});
   }
@@ -535,48 +541,62 @@ async function sendImagePayloadMultipart(path,method,body,headers,timeoutMs,ensu
   };
   try{
     const envelope=await encode(body);
-    const form=new FormData();
-    form.append('payload_json',JSON.stringify(envelope));
-    for(const file of attachments)form.append(file.field,{uri:file.uri,name:file.field+'.jpg',type:'image/jpeg'});
     const h={...headers};delete h['content-type'];
-    ensureSameAccount();
     const timeout=await imageTransferTimeout(attachments.map(x=>x.uri),timeoutMs);
     ensureSameAccount();
-    // Use the native file-system multipart uploader for checklist or manual attendance
-    // JPEG instead of RN FormData's file-URI bridge. The wire envelope, UUID,
-    // pinned JPEG and PHP upload field stay identical. Never issue a second
-    // POST on an ambiguous failure; the durable receipt handles reconciliation.
-    if((path==='/checklist/durable'||path==='/my/requests'&&body?.type==='manual')&&method==='POST'&&attachments.length===1&&
-       typeof FileSystem.createUploadTask==='function'&&FileSystem.FileSystemUploadType?.MULTIPART!=null){
-      const file=attachments[0],url=apiBase()+path;
-      const nativeTransport=async signal=>{
-        ensureSameAccount();
-        if(signal.aborted)throw new Error('upload cancelled');
-        const task=FileSystem.createUploadTask(url,file.uri,{
-          httpMethod:'POST',uploadType:FileSystem.FileSystemUploadType.MULTIPART,
-          fieldName:file.field,mimeType:'image/jpeg',parameters:{payload_json:JSON.stringify(envelope)},
-          headers:h
-        });
-        const abort=()=>{Promise.resolve(task.cancelAsync()).catch(()=>{});};
-        signal.addEventListener('abort',abort,{once:true});
-        try{
-          if(signal.aborted){abort();throw new Error('upload cancelled');}
-          const response=await task.uploadAsync();
-          if(signal.aborted||!response)throw new Error('upload cancelled');
-          const status=Number(response.status);
-          if(!Number.isInteger(status)||status<100||status>599)throw new Error('invalid HTTP status');
-          const entries=Object.entries(response.headers||{});
-          return {status,ok:status>=200&&status<300,
-            headers:{get:key=>{const found=entries.find(([k])=>k.toLowerCase()===String(key).toLowerCase());return found?String(found[1]):null;}},
-            text:async()=>String(response.body??'')};
-        }finally{signal.removeEventListener('abort',abort);}
-      };
-      return await fetchTimeout(url,{method,headers:h},timeout,nativeTransport);
-    }
-    return await fetchTimeout(apiBase()+path,{method,headers:h,body:form},timeout);
+    return await sendJpegMultipartWire(apiBase()+path,method,h,{payload_json:JSON.stringify(envelope)},attachments,timeout,ensureSameAccount);
   }finally{
     for(const uri of temp)await FileSystem.deleteAsync(uri,{idempotent:true}).catch(()=>{});
   }
+}
+// Shared wire transport: one file uses the Android native file uploader;
+// several files use Expo's File/Blob multipart implementation, not RN's
+// file-URI FormData bridge. The server sees the same field names and bytes.
+// Select one transport BEFORE sending; never fall back after an ambiguous POST.
+async function sendJpegMultipartWire(url,method,headers,parameters,attachments,timeout,ensureSameAccount=()=>{}){
+  const h={...headers};
+  for(const key of Object.keys(h))if(key.toLowerCase()==='content-type')delete h[key];
+  ensureSameAccount();
+  if(method==='POST'&&attachments.length===1&&typeof FileSystem.createUploadTask==='function'&&FileSystem.FileSystemUploadType?.MULTIPART!=null){
+    const file=attachments[0];
+    const nativeTransport=async signal=>{
+      ensureSameAccount();
+      if(signal.aborted)throw new Error('upload cancelled');
+      const task=FileSystem.createUploadTask(url,file.uri,{
+        httpMethod:'POST',uploadType:FileSystem.FileSystemUploadType.MULTIPART,
+        fieldName:file.field,mimeType:'image/jpeg',parameters,headers:h
+      });
+      const abort=()=>{Promise.resolve(task.cancelAsync()).catch(()=>{});};
+      signal.addEventListener('abort',abort,{once:true});
+      try{
+        if(signal.aborted){abort();throw new Error('upload cancelled');}
+        const response=await task.uploadAsync();
+        if(signal.aborted||!response)throw new Error('upload cancelled');
+        const status=Number(response.status);
+        if(!Number.isInteger(status)||status<100||status>599)throw new Error('invalid HTTP status');
+        const entries=Object.entries(response.headers||{});
+        return {status,ok:status>=200&&status<300,
+          headers:{get:key=>{const found=entries.find(([k])=>k.toLowerCase()===String(key).toLowerCase());return found?String(found[1]):null;}},
+          text:async()=>String(response.body??'')};
+      }finally{signal.removeEventListener('abort',abort);}
+    };
+    return fetchTimeout(url,{method,headers:h},timeout,nativeTransport);
+  }
+  if(attachments.length&&typeof ExpoImageFile==='function'&&typeof expoImageFetch==='function'){
+    const form=new FormData();
+    for(const [key,value] of Object.entries(parameters))form.append(key,value);
+    for(const file of attachments)form.append(file.field,new ExpoImageFile(file.uri),file.name||file.field+'.jpg');
+    return fetchTimeout(url,{method,headers:h},timeout,signal=>{
+      ensureSameAccount();
+      return expoImageFetch(url,{method,headers:h,body:form,signal});
+    });
+  }
+  // Compatibility for runtimes without the native module. No retry/fallback
+  // is performed after a transport starts.
+  const form=new FormData();
+  for(const [key,value] of Object.entries(parameters))form.append(key,value);
+  for(const file of attachments)form.append(file.field,{uri:file.uri,name:file.name||file.field+'.jpg',type:'image/jpeg'});
+  return fetchTimeout(url,{method,headers:h,body:form},timeout);
 }
 function isTransientPresenceDeliveryFailure(path,method,queueable,forceNetwork,status,responseReceived,error){
   if(path!=='/my/presence-check'||String(method).toUpperCase()!=='POST'||!queueable||forceNetwork)return false;
