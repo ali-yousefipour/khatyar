@@ -38,7 +38,7 @@ try {
  $base='/uploads/personnel-vehicle-assets/'.(int)$photo['user_id'].'/';
  $expected=$base.(int)$id.'_'.$key.'.jpg';
  $path=parse_url($uri,PHP_URL_PATH);
- $legacy=null;
+ $legacy=null;$responseMime='image/jpeg';
  if(preg_match('~^private-personnel-vehicle:([0-9]+)/([0-9]+)_([a-z_]{3,48})_([a-f0-9]{16})[.]jpg$~D',$uri,$privateMatch)) {
    if((int)$privateMatch[1]!==(int)$photo['user_id']||(int)$privateMatch[2]!==$id||$privateMatch[3]!==$key)
      pvp_error(404,'مسیر تصویر خصوصی نامعتبر است');
@@ -61,18 +61,26 @@ try {
    $size=filesize($file);
    if(!$size||$size>10*1024*1024)pvp_error(415,'فایل تصویر نامعتبر است');
    $mime=(new finfo(FILEINFO_MIME_TYPE))->file($file);
-   if($mime!=='image/jpeg')pvp_error(415,'فرمت تصویر معتبر نیست');
+   if(!in_array($mime,['image/jpeg','image/png','image/webp'],true)||
+      @getimagesize($file)===false)pvp_error(415,'فرمت تصویر قدیمی معتبر نیست');
+   $responseMime=$mime;
    $etag='"'.hash_file('sha256',$file).'"';
    $modified=@filemtime($file);
- } elseif(preg_match('~^data:image/(?:jpeg|jpg);base64,([A-Za-z0-9+/=]+)$~D',$uri,$matches)) {
+ } elseif(preg_match('~^data:image/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$~D',$uri,$matches)) {
    // Read-only compatibility with database images saved by older builds.
-   $legacy=base64_decode($matches[1],true);
-   if(!is_string($legacy)||strlen($legacy)>10*1024*1024||@getimagesizefromstring($legacy)===false)pvp_error(415,'تصویر قدیمی معتبر نیست');
+   $legacy=base64_decode($matches[2],true);
+   $expected=($matches[1]==='jpg'?'image/jpeg':'image/'.$matches[1]);
+   $legacyInfo=is_string($legacy)?@getimagesizefromstring($legacy):false;
+   if(!is_string($legacy)||strlen($legacy)<32||strlen($legacy)>10*1024*1024||
+      !is_array($legacyInfo)||($legacyInfo['mime']??'')!==$expected||
+      (new finfo(FILEINFO_MIME_TYPE))->buffer($legacy)!==$expected)
+     pvp_error(415,'تصویر قدیمی معتبر نیست');
+   $responseMime=$expected;
    $etag='"'.hash('sha256',$legacy).'"';
    $modified=false;$size=strlen($legacy);
  } else pvp_error(404,'مسیر تصویر نامعتبر است');
  header('X-Content-Type-Options: nosniff');
- header('Content-Type: image/jpeg');
+ header('Content-Type: '.$responseMime);
  header('Cache-Control: private, no-cache, must-revalidate');
  header('Vary: Authorization, X-Access-Token, Cookie');
  header('ETag: '.$etag);
