@@ -166,12 +166,17 @@ function pva_photo_display_value($value): string {
   if(!in_array(strtolower((string)$mime),['image/jpeg','image/jpg','image/png','image/webp'],true)) return '';
   return 'data:'.$mime.';base64,'.base64_encode($bytes);
 }
-function pva_resolve_photo_rows(array $rows): array {
-  foreach($rows as &$photo) if(array_key_exists('data_uri',$photo)) $photo['data_uri']=pva_photo_display_value($photo['data_uri']);
+function pva_resolve_photo_rows(array $rows,?int $assetId=null,bool $privateLinks=false): array {
+  foreach($rows as &$photo) if(array_key_exists('data_uri',$photo)) {
+    if($privateLinks&&$assetId>0&&preg_match('/^[a-z_]{3,48}$/D',(string)($photo['photo_key']??''))) {
+      // The app receives an owner-checked streaming URI, not a Base64 blob.
+      $photo['data_uri']='/api/personnel-vehicle-asset-photo.php?asset_id='.$assetId.'&photo_key='.rawurlencode((string)$photo['photo_key']);
+    } else $photo['data_uri']=pva_photo_display_value($photo['data_uri']);
+  }
   unset($photo);
   return $rows;
 }
-function pva_load(int $id,bool $photos=true): ?array { $a=pva_asset($id); if(!$a)return null; if($photos)$a['photos']=pva_resolve_photo_rows(Db::all('SELECT photo_key,data_uri,crop_json,created_at,updated_at FROM personnel_vehicle_asset_photos WHERE asset_id=? ORDER BY id',[$id])); else $a['photo_keys']=array_column(Db::all('SELECT photo_key FROM personnel_vehicle_asset_photos WHERE asset_id=? ORDER BY id',[$id]),'photo_key'); $a['checks']=Db::all('SELECT check_key,check_value,note,checker_id,updated_at FROM personnel_vehicle_asset_checks WHERE asset_id=? ORDER BY check_key',[$id]); $a['checklist_history']=pva_history($id); return $a; }
+function pva_load(int $id,bool $photos=true,bool $privateLinks=false): ?array { $a=pva_asset($id); if(!$a)return null; if($photos)$a['photos']=pva_resolve_photo_rows(Db::all('SELECT photo_key,data_uri,crop_json,created_at,updated_at FROM personnel_vehicle_asset_photos WHERE asset_id=? ORDER BY id',[$id]),$id,$privateLinks); else $a['photo_keys']=array_column(Db::all('SELECT photo_key FROM personnel_vehicle_asset_photos WHERE asset_id=? ORDER BY id',[$id]),'photo_key'); $a['checks']=Db::all('SELECT check_key,check_value,note,checker_id,updated_at FROM personnel_vehicle_asset_checks WHERE asset_id=? ORDER BY check_key',[$id]); $a['checklist_history']=pva_history($id); return $a; }
 function pva_list(bool $photos=false): array {
   $rows=Db::all("SELECT a.*,u.first_name,u.last_name,u.username,u.phone,u.national_code,r.title role_title,
     h.checklist_first_at,h.checklist_last_at,h.checklist_count,h.checklist_dates,h.last_result,h.last_checker_name
@@ -229,7 +234,7 @@ try {
   pva_ensure_schema();
   $u=pva_auth(); $op=$_GET['op']??'access';
   if($op==='access'){ $type=pva_effective_type($u); pva_json(['ok'=>true,'allowed'=>$type!==null,'asset_type'=>$type,'checklist_allowed'=>pva_is_check_authorized($u),'role_title'=>$u['role_title']??'','role_level'=>(int)($u['role_level']??0),'years'=>pva_years()]); }
-  if($op==='mine'){ $type=pva_effective_type($u); if($type===null)pva_fail('برای شما خودرو یا موتورسیکلتی تخصیص داده نشده است',403); pva_json(['ok'=>true,'asset_type'=>$type,'asset'=>($a=Db::one('SELECT id FROM personnel_vehicle_assets WHERE user_id=? AND asset_type=? LIMIT 1',[$u['id'],$type]))?pva_load((int)$a['id'],true):null]); }
+  if($op==='mine'){ $type=pva_effective_type($u); if($type===null)pva_fail('برای شما خودرو یا موتورسیکلتی تخصیص داده نشده است',403); pva_json(['ok'=>true,'asset_type'=>$type,'asset'=>($a=Db::one('SELECT id FROM personnel_vehicle_assets WHERE user_id=? AND asset_type=? LIMIT 1',[$u['id'],$type]))?pva_load((int)$a['id'],true,true):null]); }
   if($op==='assign-list'){
     if(!pva_admin_allowed($u))pva_fail('دسترسی مدیریتی لازم است',403);
     $rows=Db::all("SELECT u.id,u.first_name,u.last_name,u.username,r.title role_title,a.asset_type,a.assigned_at
