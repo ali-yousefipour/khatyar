@@ -63,7 +63,7 @@ lftp --user "$FTP_USER" --password "$FTP_PASS" "ftp://$FTP_HOST:21" -e "
 "
 info_status="$(curl -sS --max-time 30 --proto '=https' -H "X-Kh-Smoke-Token: $SMOKE_TOKEN" -o "$WORK/info.json" -w '%{http_code}' "$PROBE_URL?action=info")"
 test "$info_status" = 200
-python3 - "$WORK/info.json" <<'PY'
+python3 - "$WORK/info.json" "$WORK/runtime-limits.txt" <<'PY'
 import json,sys,hashlib
 from pathlib import Path
 data=json.load(open(sys.argv[1]))
@@ -72,10 +72,14 @@ for rel in ['lib/Http.php','lib/Media.php','lib/LineImageCompressor.php','app/.u
     source=Path('php')/rel
     remote=data['sha256'].get(rel)
     assert isinstance(remote,str) and remote==hashlib.sha256(source.read_bytes()).hexdigest(),f'host SHA mismatch: {rel}'
+limits=[]
 for field in ('max_execution_time','max_input_time'):
     value=int(data['ini'][field])
-    assert value >= 120,f'host {field} below 120 seconds'
-print('PASS: deployed library and PHP configuration SHA-256, runtime upload deadlines')
+    if value < 120: limits.append(f'{field}={value}')
+open(sys.argv[2],'w').write(', '.join(limits))
+print('PASS: deployed PHP library and configuration SHA-256 parity')
+if limits: print('WARNING: shared host PHP runtime limits below 120 seconds: '+', '.join(limits))
+else: print('PASS: PHP runtime upload deadline >=120 seconds')
 PY
 upload_status="$(curl -sS --max-time 60 --proto '=https' -H "X-Kh-Smoke-Token: $SMOKE_TOKEN" \
   -F action=upload -F "photo=@$WORK/valid.jpg;type=image/jpeg" -o "$WORK/receipt.json" -w '%{http_code}' "$PROBE_URL")"
@@ -119,3 +123,7 @@ import json,sys
 assert json.load(open(sys.argv[1]))['ok'] is True
 print('PASS: transient test photo and one-time PHP probe cleaned up')
 PY
+if [[ -s "$WORK/runtime-limits.txt" ]]; then
+  echo "::error::Production PHP worker timeout below 120 seconds: $(cat "$WORK/runtime-limits.txt")"
+  exit 1
+fi
