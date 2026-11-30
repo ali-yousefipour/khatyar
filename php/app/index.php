@@ -66,11 +66,14 @@ if ($path === '/health' || $path === '/api/health') {
     if (method_exists('Db', 'capacityResponse')) Db::capacityResponse($e);
     error_log('health db unavailable type='.get_class($e).' driver_code='.(int)($e instanceof PDOException ? ($e->errorInfo[1] ?? 0) : 0));
   } finally { Db::releaseIdle(); }
-  $siteV = '2.0.30'; $appV = '2.0.30';
+  $siteV = '2.0.31'; $appV = '2.0.31';
   $releaseNotes = [
-    'version' => '2.0.30',
-    'title' => 'تغییرات نسخه ۲.۰.۲۴',
+    'version' => '2.0.31',
+    'title' => 'تغییرات نسخه ۲.۰.۳۱',
     'items' => [
+      'رفع خطای تشخیص اینترنت و بازیابی ارسال چک‌لیست با همان شناسه و رسید معتبر',
+      'حفظ همه تصاویر صف و محدودسازی مجموع حجم تصاویر مطابق سقف ارسال',
+      'حذف فشرده‌سازی مجدد تصاویر معتبر در هاست',
       'ایمن‌سازی رسید درخواست‌ها و جلوگیری از ثبت تکراری یا تداخل حساب‌ها',
       'محدودسازی درخواست‌های هم‌زمان و اولویت ثبت حضور و احراز هویت',
       'بهبود اعتبارسنجی پاسخ سرور و مدیریت صف آفلاین و Retry-After',
@@ -141,7 +144,7 @@ if ($path === '/health' || $path === '/api/health') {
     'db' => $db_ok,
     'site_version' => $siteV,
     'app_version' => $appV,
-    'api_build' => '2026-11-29-v2.0.24-transport-retention',
+    'api_build' => '2026-11-30-v2.0.31-image-connectivity',
     'release_notes' => $releaseNotes,
   ], $db_ok ? 200 : 503);
 }
