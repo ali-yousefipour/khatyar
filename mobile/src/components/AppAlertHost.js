@@ -1,5 +1,6 @@
 import React,{useEffect,useState,useRef} from 'react';
-import {Alert,Modal,ScrollView,StyleSheet,Text,TouchableOpacity,View} from 'react-native';
+import { Alert, Modal, ScrollView, StyleSheet, View } from 'react-native';
+import { Text, TouchableOpacity } from './AppText';
 import {MaterialCommunityIcons} from '@expo/vector-icons';
 import {C,FONT} from '../theme';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';

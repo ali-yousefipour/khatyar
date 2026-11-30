@@ -1,5 +1,6 @@
 import React from 'react';
-import { ScrollView, View, Text, TouchableOpacity, StyleSheet, Linking, Alert, useWindowDimensions } from 'react-native';
+import { ScrollView, View, StyleSheet, Linking, Alert, useWindowDimensions } from 'react-native';
+import { Text, TouchableOpacity } from '../components/AppText';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { C, FONT } from '../theme';
 import { currentVersion } from '../updater';
@@ -30,7 +31,7 @@ export default function AboutAppScreen({ navigation }) {
 const s=StyleSheet.create({
   wrap:{flex:1,backgroundColor:C.paper},
   content:{paddingTop:16,paddingBottom:48,alignSelf:'center',width:'100%',maxWidth:760},
-  hero:{backgroundColor:C.brand,borderRadius:24,padding:24,marginBottom:12},
+  hero:{backgroundColor:C.brand,borderRadius:16,padding:16,marginBottom:12},
   brand:{color:'#fff',fontFamily:FONT.bold,fontSize:25,textAlign:'right'},
   title:{color:'#fff',fontFamily:FONT.bold,fontSize:18,textAlign:'right',marginTop:8},
   sub:{color:'#d7eee8',fontFamily:FONT.regular,fontSize:13,textAlign:'right',marginTop:6},

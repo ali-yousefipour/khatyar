@@ -1,6 +1,7 @@
 import AccountFormHeader from './components/AccountFormHeader';
 import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, ScrollView } from 'react-native';
+import { View, StyleSheet, Alert, ScrollView } from 'react-native';
+import { Text, TextInput, TouchableOpacity } from './components/AppText';
 import { request } from './api';
 import { C, FONT } from './theme';
 import PersonalPhotoCapture from './PersonalPhotoCapture';

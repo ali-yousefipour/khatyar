@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { ScrollView, View, Text, TouchableOpacity, StyleSheet, Alert, Modal } from 'react-native';
+import { ScrollView, View, StyleSheet, Alert, Modal } from 'react-native';
+import { Text, TouchableOpacity } from '../components/AppText';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { C, FONT } from '../theme';
 import UpdateScreen from './UpdateScreen';
@@ -18,10 +19,13 @@ const ITEMS = [
   ['about-app', 'درباره برنامه', 'information-outline', 'AboutApp', 'اطلاعات رسمی خطیار، نسخه، تولیدکننده و راه‌های ارتباطی'],
 ];
 const SETTINGS_GROUPS = [
-  { title: 'نمایش و موقعیت‌یابی', subtitle: 'نقشه و اطلاعات موردنیاز برای کار در مسیر', keys: ['map-settings', 'import-times'] },
+  { title: 'حساب و امنیت', subtitle: 'قفل و محافظت از ورود به برنامه', keys: ['app-lock'] },
   { title: 'اعلان‌ها و هشدارها', subtitle: 'مدیریت هشدارهای عملیاتی و یادآوری‌ها', keys: ['field-alerts', 'expiry-settings'] },
-  { title: 'امنیت و نگهداری', subtitle: 'حفاظت از برنامه و گزارش مشکلات', keys: ['app-lock', 'crash-reports', 'check-update'] },
-  { title: 'درباره خطیار', subtitle: 'حریم خصوصی و اطلاعات سازنده', keys: ['privacy-policy', 'about-app'] },
+  { title: 'نقشه و موقعیت', subtitle: 'منبع نقشه، حالت آنلاین و دانلود آفلاین', keys: ['map-settings'] },
+  { title: 'آفلاین و همگام‌سازی', subtitle: 'زمان به‌روزرسانی داده‌ها؛ ذخیره در صف با رسید نهایی سرور متفاوت است.', keys: ['import-times'] },
+  { title: 'ظاهر و دسترس‌پذیری', subtitle: 'برای تغییر اندازهٔ متن از تنظیمات نمایش Android و برای TalkBack و کاهش حرکت از تنظیمات دسترس‌پذیری گوشی استفاده کنید. برنامه از اندازهٔ متن سیستم پیروی می‌کند.', keys: [] },
+  { title: 'حریم خصوصی', subtitle: 'نحوهٔ استفاده و حفاظت از اطلاعات', keys: ['privacy-policy'] },
+  { title: 'درباره و پشتیبانی', subtitle: 'نسخهٔ برنامه، به‌روزرسانی و گزارش مشکلات', keys: ['about-app', 'check-update', 'crash-reports'] },
 ];
 
 export default function SettingsScreen({ navigation }) {
@@ -43,13 +47,13 @@ export default function SettingsScreen({ navigation }) {
   return (
     <><ScrollView style={s.wrap} contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
       <View style={s.hero}>
-        <Text style={s.brand}>خطیار</Text>
+
         <Text style={s.title}>تنظیمات</Text>
         <Text style={s.sub}>تنظیمات کاربردی، هشدارها و نگهداری برنامه در یک نگاه</Text>
       </View>
       {SETTINGS_GROUPS.map(group => (
         <View key={group.title} style={s.section}>
-          <Text style={s.sectionTitle}>{group.title}</Text>
+          <Text accessibilityRole="header" style={s.sectionTitle}>{group.title}</Text>
           <Text style={s.sectionSubtitle}>{group.subtitle}</Text>
           {group.keys.map(key => {
             const item = ITEMS.find(entry => entry[0] === key);
@@ -83,19 +87,19 @@ function Item({ title, icon, description, onPress, disabled = false }) {
 const s = StyleSheet.create({
   wrap: { flex: 1, backgroundColor: C.paper },
   content: { padding: 14, paddingBottom: 40 },
-  hero: { backgroundColor: C.brand, borderRadius: 20, padding: 20, marginBottom: 12 },
+  hero: { backgroundColor: C.brand, borderRadius: 16, padding: 16, marginBottom: 12 },
   brand: { color: '#fff', fontFamily: FONT.bold, fontSize: 24, textAlign: 'right' },
   title: { color: '#fff', fontFamily: FONT.bold, fontSize: 18, textAlign: 'right', marginTop: 8 },
   sub: { color: '#d7eee8', fontFamily: FONT.regular, fontSize: 12, textAlign: 'right', marginTop: 6 },
   section: { marginBottom: 20 },
   sectionTitle: { color: C.brand, fontFamily: FONT.bold, fontSize: 16, textAlign: 'right', paddingHorizontal: 4 },
-  sectionSubtitle: { color: C.muted || '#536575', fontFamily: FONT.regular, fontSize: 12, textAlign: 'right', marginTop: 3, marginBottom: 10, paddingHorizontal: 4 },
+  sectionSubtitle: { color: C.muted || '#536575', fontFamily: FONT.regular, fontSize: 13, textAlign: 'right', marginTop: 3, marginBottom: 10, paddingHorizontal: 4 },
   card: { backgroundColor: '#fff', borderRadius: 16, borderWidth: 1, borderColor: C.line, padding: 14, minHeight: 76, marginBottom: 8, flexDirection: 'row-reverse', alignItems: 'center' },
   icon: { width: 42, height: 42, borderRadius: 12, backgroundColor: C.soft, alignItems: 'center', justifyContent: 'center', marginLeft: 11 },
   iconText: { fontSize: 19 },
   textWrap: { flex: 1, minWidth: 0 },
   itemTitle: { color: C.ink, fontFamily: FONT.bold, fontSize: 14, textAlign: 'right' },
-  description: { color: '#667085', fontFamily: FONT.regular, fontSize: 11.5, lineHeight: 19, textAlign: 'right', marginTop: 4 },
+  description: { color: '#667085', fontFamily: FONT.regular, fontSize: 13, lineHeight: 20, textAlign: 'right', marginTop: 4 },
   arrow: { color: C.brand, fontSize: 27, marginRight: 6 },
 });
 

@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert, Modal, FlatList, RefreshControl, I18nManager } from 'react-native';
+import { View, StyleSheet, ScrollView, Alert, Modal, FlatList, RefreshControl, I18nManager } from 'react-native';
+import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import { request } from '../api';
 import { C, FONT } from '../theme';
 import { faNum, enNum } from '../num';
@@ -276,10 +277,10 @@ const s = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: C.paper },
   body: { flex: 1 },
   bodyContent:{padding:14,paddingBottom:50},
-  hero:{backgroundColor:'#075b4d',borderRadius:24,padding:21,marginBottom:17,elevation:3},
+  hero:{backgroundColor:'#075b4d',borderRadius:16,padding:16,marginBottom:17,elevation:3},
   heroHeading:{flexDirection:'row-reverse',alignItems:'center',gap:9},
   heroTitle:{fontFamily:FONT.bold,color:'#fff',fontSize:17,textAlign:'right'},
-  heroCaption:{fontFamily:FONT.regular,color:'#e5f4ef',fontSize:12,marginTop:8,textAlign:'right'},
+  heroCaption:{fontFamily:FONT.regular,color:'#e5f4ef',fontSize:13,marginTop:8,textAlign:'right'},
   formCard:{backgroundColor:'#fff',borderWidth:1,borderColor:'#dce9e5',borderRadius:22,padding:17,elevation:1},
   noteInput:{minHeight:86},
   notice:{flexDirection:'row-reverse',alignItems:'flex-start',gap:8,backgroundColor:'#e8f4ef',padding:12,borderRadius:12,marginTop:14},
@@ -312,7 +313,7 @@ const s = StyleSheet.create({
   input: { backgroundColor: '#fff', borderWidth: 1, borderColor: C.line, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, fontFamily: FONT.regular, fontSize: 14, color: C.ink, textAlign: 'right', writingDirection: 'rtl' },
   mainBtn: { backgroundColor: C.brand, borderRadius: 14, alignItems: 'center', paddingVertical: 14, marginTop: 18 },
   mainBtnTxt: { color: '#fff', fontFamily: FONT.bold, fontSize: 15, textAlign: 'right', writingDirection: 'rtl' },
-  hint: { fontFamily: FONT.regular, fontSize: 11.5, color: C.muted, marginTop: 8, lineHeight: 19, textAlign: 'right', writingDirection: 'rtl' },
+  hint: { fontFamily: FONT.regular, fontSize: 13, color: C.muted, marginTop: 8, lineHeight: 20, textAlign: 'right', writingDirection: 'rtl' },
   empty: { fontFamily: FONT.regular, fontSize: 13, color: C.muted, textAlign: 'center', marginTop: 20, writingDirection: 'rtl' },
   balRow: { flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'center', backgroundColor: '#fff', borderWidth: 1, borderColor: C.line, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 14, marginBottom: 10 },
   balName: { fontFamily: FONT.bold, fontSize: 14.5, color: C.ink, textAlign: 'right', writingDirection: 'rtl' },
@@ -331,7 +332,7 @@ const s = StyleSheet.create({
   checkbox: { width: 22, height: 22, borderRadius: 6, borderWidth: 1.5, borderColor: C.line, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
   checkboxOn: { backgroundColor: C.brand, borderColor: C.brand },
   checkboxTick: { color: '#fff', fontFamily: FONT.bold, fontSize: 13 },
-  checkLabel: { flex: 1, fontFamily: FONT.regular, fontSize: 12.5, color: C.ink, textAlign: 'right', writingDirection: 'rtl' },
+  checkLabel: { flex: 1, fontFamily: FONT.regular, fontSize: 13, color: C.ink, textAlign: 'right', writingDirection: 'rtl' },
   histRow: { flexDirection: 'row-reverse', alignItems: 'center', gap:8,paddingHorizontal: 13, paddingVertical: 14 },
   histName: { fontFamily: FONT.bold, fontSize: 13.5, color: C.ink, textAlign: 'right', writingDirection: 'rtl' },
   histSub: { fontFamily: FONT.regular, fontSize: 12, color: C.muted, marginTop: 2, textAlign: 'right', writingDirection: 'rtl' },

@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Switch, Alert, Modal, KeyboardAvoidingView, Platform } from 'react-native';
+import { View, StyleSheet, ScrollView, Switch, Alert, Modal, KeyboardAvoidingView, Platform } from 'react-native';
+import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { faNum } from '../num';
 import { request,uploadFile } from '../api';

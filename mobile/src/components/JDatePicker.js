@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Modal, View, Text, TouchableOpacity, StyleSheet, ScrollView } from 'react-native';
+import { Modal, View, StyleSheet, ScrollView } from 'react-native';
+import { Text, TouchableOpacity } from './AppText';
 import { C, FONT } from '../theme';
 import { jToday } from '../jdate';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';

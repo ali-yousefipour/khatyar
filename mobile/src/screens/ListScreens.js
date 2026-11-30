@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useState, useMemo } from 'react';
-import { View, Text, FlatList, StyleSheet, TouchableOpacity, ScrollView, Alert, useWindowDimensions } from 'react-native';
+import { View, FlatList, StyleSheet, ScrollView, Alert, useWindowDimensions } from 'react-native';
+import { Text, TouchableOpacity } from '../components/AppText';
 import { request } from '../api';
 import { C, FONT } from '../theme';
 import { fj, inCurrentJMonth, inCurrentJYear, inJRange } from '../jdate';
@@ -97,15 +98,15 @@ export function AttendanceScreen({ route }) {
   </View>;
 }
 const at = StyleSheet.create({
-  header:{flexDirection:'row-reverse',alignItems:'center',gap:12,marginBottom:15,backgroundColor:'#075f51',borderRadius:23,padding:17,elevation:2},
+  header:{flexDirection:'row-reverse',alignItems:'center',gap:12,marginBottom:15,backgroundColor:'#075f51',borderRadius:16,padding:16,elevation:2},
   headerIcon:{width:49,height:49,borderRadius:15,backgroundColor:'rgba(255,255,255,.13)',alignItems:'center',justifyContent:'center'},
   headerText:{flex:1,alignItems:'flex-end'},
   title:{fontFamily:FONT.bold,color:'#fff',fontSize:19,textAlign:'right'},
-  subtitle:{fontFamily:FONT.regular,color:'#e3f4ec',fontSize:12,marginTop:3,textAlign:'right'},
+  subtitle:{fontFamily:FONT.regular,color:'#e3f4ec',fontSize:13,marginTop:3,textAlign:'right'},
   stats:{flexDirection:'row-reverse',gap:10,marginBottom:12},
   stat:{flex:1,minWidth:0,backgroundColor:'#fff',borderColor:'#dcebe3',borderWidth:1,borderRadius:18,paddingVertical:15,paddingHorizontal:8,alignItems:'center',gap:5,elevation:1},
   statNumber:{fontFamily:FONT.bold,fontSize:25,color:C.brand},
-  statLabel:{fontFamily:FONT.regular,fontSize:12,color:C.muted,textAlign:'center'},
+  statLabel:{fontFamily:FONT.regular,fontSize:13,color:C.muted,textAlign:'center'},
   filterCard:{backgroundColor:'#fff',borderRadius:16,borderColor:C.line,borderWidth:1,paddingHorizontal:12,paddingVertical:9,marginBottom:14},
   sectionRow:{flexDirection:'row-reverse',alignItems:'center',gap:7,marginBottom:10,flexWrap:'wrap'},
   sectionTitle:{fontFamily:FONT.bold,color:C.ink,fontSize:14,textAlign:'right'},
@@ -114,7 +115,7 @@ const at = StyleSheet.create({
   entryIcon:{width:43,height:43,borderRadius:13,backgroundColor:'#eaf5ef',alignItems:'center',justifyContent:'center'},
   entryContent:{flex:1,minWidth:0,alignItems:'flex-end'},
   entryDate:{fontFamily:FONT.bold,fontSize:14,color:C.ink,textAlign:'right'},
-  entryHint:{fontFamily:FONT.regular,fontSize:11,color:C.muted,marginTop:5,textAlign:'right'},
+  entryHint:{fontFamily:FONT.regular,fontSize:13,color:C.muted,marginTop:5,textAlign:'right'},
   timeBadge:{backgroundColor:'#eef7f3',borderRadius:10,paddingHorizontal:8,paddingVertical:7,flexDirection:'row-reverse',alignItems:'center',gap:4,maxWidth:'42%'},
   timeText:{fontFamily:FONT.bold,fontSize:12,color:C.brand}
 });
@@ -164,7 +165,7 @@ export function PastNoticesScreen({ route }) {
   </View>;
 }
 const pn = StyleSheet.create({
- header:{flexDirection:'row-reverse',alignItems:'center',gap:10,marginBottom:14,backgroundColor:'#075f51',borderRadius:22,padding:17,elevation:2},
+ header:{flexDirection:'row-reverse',alignItems:'center',gap:10,marginBottom:14,backgroundColor:'#075f51',borderRadius:16,padding:16,elevation:2},
  headerIcon:{width:48,height:48,borderRadius:15,backgroundColor:'rgba(255,255,255,.14)',alignItems:'center',justifyContent:'center'},
  headerText:{flex:1,alignItems:'flex-end'},
  heading:{fontFamily:FONT.bold,fontSize:19,color:'#fff',textAlign:'right'},
@@ -172,7 +173,7 @@ const pn = StyleSheet.create({
  stats:{flexDirection:'row-reverse',gap:10,marginBottom:12},
  stat:{flex:1,minWidth:0,backgroundColor:'#fff',borderWidth:1,borderColor:C.line,borderRadius:17,padding:13,alignItems:'center',gap:5},
  statNumber:{fontFamily:FONT.bold,fontSize:25,color:C.brand},
- statLabel:{fontFamily:FONT.regular,fontSize:12,color:C.muted,textAlign:'center'},
+ statLabel:{fontFamily:FONT.regular,fontSize:13,color:C.muted,textAlign:'center'},
  filters:{backgroundColor:'#fff',borderWidth:1,borderColor:'#d8e9e0',borderRadius:19,padding:15,marginBottom:14},
  sectionHead:{flexDirection:'row-reverse',alignItems:'center',gap:7,marginBottom:10},
  sectionTitle:{fontFamily:FONT.bold,fontSize:14,color:C.ink,textAlign:'right'},
@@ -196,7 +197,7 @@ const pn = StyleSheet.create({
  photoTouch:{marginTop:12,borderRadius:12,overflow:'hidden',backgroundColor:'#f3f6f7'},
  photo:{width:'100%',borderRadius:12},
  photoCaption:{flexDirection:'row-reverse',alignItems:'center',justifyContent:'center',gap:7,padding:9},
- photoCaptionText:{fontFamily:FONT.regular,fontSize:11,color:C.brand},
+ photoCaptionText:{fontFamily:FONT.regular,fontSize:13,color:C.brand},
  footer:{borderTopWidth:1,borderTopColor:'#edf0f2',paddingTop:10,marginTop:12,gap:7},
  footerItem:{flexDirection:'row-reverse',alignItems:'center',gap:7,flexWrap:'wrap'},
  footerText:{fontFamily:FONT.regular,fontSize:11.5,color:C.muted,textAlign:'right',flexShrink:1}
@@ -230,16 +231,16 @@ export function DriverSmsScreen({ route }) {
   </View>;
 }
 const ds=StyleSheet.create({
-  header:{flexDirection:'row-reverse',alignItems:'center',gap:10,marginBottom:12,backgroundColor:'#075f51',padding:18,borderRadius:23,elevation:2},
+  header:{flexDirection:'row-reverse',alignItems:'center',gap:10,marginBottom:12,backgroundColor:'#075f51',padding:16,borderRadius:16,elevation:2},
   headerIcon:{width:49,height:49,borderRadius:15,backgroundColor:'rgba(255,255,255,.15)',alignItems:'center',justifyContent:'center'},
   headerCopy:{flex:1,alignItems:'flex-end'},
   title:{fontFamily:FONT.bold,fontSize:19,color:'#fff',textAlign:'right'},
-  subtitle:{fontFamily:FONT.regular,fontSize:12,color:'#e2f2e9',textAlign:'right',marginTop:4},
+  subtitle:{fontFamily:FONT.regular,fontSize:13,color:'#e2f2e9',textAlign:'right',marginTop:4},
   driverCard:{backgroundColor:'#fff',borderRadius:17,padding:13,borderWidth:1,borderColor:'#d7e8df',flexDirection:'row-reverse',alignItems:'center',gap:12,marginBottom:14},driverAvatar:{height:48,width:48,borderRadius:16,alignItems:'center',justifyContent:'center',backgroundColor:'#e8f6ee'},driverName:{fontFamily:FONT.bold,color:C.ink,textAlign:'right',fontSize:14},driverPhone:{fontFamily:FONT.regular,color:C.muted,textAlign:'right',fontSize:12,marginTop:4},
   stats:{flexDirection:'row-reverse',gap:10,marginBottom:12},
   stat:{flex:1,minWidth:0,backgroundColor:'#fff',borderWidth:1,borderColor:C.line,borderRadius:17,padding:13,alignItems:'center',gap:5},
   statValue:{fontFamily:FONT.bold,fontSize:25,color:C.brand},
-  statLabel:{fontFamily:FONT.regular,fontSize:12,color:C.muted,textAlign:'center'},
+  statLabel:{fontFamily:FONT.regular,fontSize:13,color:C.muted,textAlign:'center'},
   filterBox:{backgroundColor:'#fff',borderWidth:1,borderColor:C.line,borderRadius:16,padding:12,marginBottom:14},
   sectionTitle:{flexDirection:'row-reverse',alignItems:'center',gap:7,marginBottom:10},
   sectionText:{fontFamily:FONT.bold,fontSize:14,color:C.ink,textAlign:'right'},
@@ -317,7 +318,7 @@ const ms = StyleSheet.create({
   statusRow:{flexDirection:'row-reverse',alignItems:'center',gap:5,marginTop:10,marginBottom:6},
   status:{fontFamily:FONT.bold,fontSize:11.5},
   preview:{fontFamily:FONT.regular,color:C.ink,fontSize:12.5,textAlign:'right',lineHeight:23},
-  expandHint:{fontFamily:FONT.bold,color:C.brand,fontSize:11,textAlign:'right',marginTop:7},
+  expandHint:{fontFamily:FONT.bold,color:C.brand,fontSize:13,textAlign:'right',marginTop:7},
   fullMessage:{borderTopWidth:1,borderTopColor:'#edf0f2',paddingTop:10,marginTop:6},
   fullText:{fontFamily:FONT.regular,color:C.ink,fontSize:13,textAlign:'right',lineHeight:25}
 });
@@ -387,14 +388,14 @@ const pc = StyleSheet.create({
  details:{borderTopWidth:1,borderTopColor:C.line,padding:12},
  photo:{width:'100%',height:175,borderRadius:12},
  photoCaption:{flexDirection:'row-reverse',alignItems:'center',justifyContent:'center',gap:7,paddingVertical:10},
- photoCaptionText:{fontFamily:FONT.regular,fontSize:11,color:C.brand},
+ photoCaptionText:{fontFamily:FONT.regular,fontSize:13,color:C.brand},
  detailTitle:{flexDirection:'row-reverse',alignItems:'center',gap:7,marginTop:5,marginBottom:10},
  detailTitleText:{fontFamily:FONT.bold,fontSize:14,color:C.ink},
  noItems:{fontFamily:FONT.regular,color:C.muted,textAlign:'right',padding:10},
  checkRow:{flexDirection:'row-reverse',alignItems:'center',flexWrap:'wrap',gap:9,paddingVertical:10,borderTopWidth:1,borderTopColor:'#edf0f2'},
  checkIndex:{width:27,height:27,borderRadius:9,backgroundColor:'#e8f5ef',alignItems:'center',justifyContent:'center'},
  checkIndexText:{fontFamily:FONT.bold,fontSize:11,color:C.brand},
- checkLabel:{flex:1,minWidth:110,fontFamily:FONT.regular,fontSize:12,color:C.ink,textAlign:'right'},
+ checkLabel:{flex:1,minWidth:110,fontFamily:FONT.regular,fontSize:13,color:C.ink,textAlign:'right'},
  checkValue:{fontFamily:FONT.bold,fontSize:12,color:C.brand,textAlign:'left',maxWidth:'45%'}
 });
 
@@ -452,7 +453,7 @@ export function VehicleScreen({ route, navigation }) {
 
 const vs = StyleSheet.create({
   page: { paddingHorizontal:14, paddingTop:12, paddingBottom:60 },
-  hero: { backgroundColor:'#075f4e', borderRadius:21, padding:17, borderWidth:1, borderColor:'#28c094', alignItems:'center', elevation:4, shadowColor:'#075d4b', shadowOpacity:.16, shadowRadius:12, marginTop:13 },
+  hero: { backgroundColor:'#075f4e', borderRadius:16, padding:16, borderWidth:1, borderColor:'#28c094', alignItems:'center', elevation:4, shadowColor:'#075d4b', shadowOpacity:.16, shadowRadius:12, marginTop:13 },
   heading: { flexDirection: 'row-reverse', alignItems: 'center', alignSelf: 'stretch', gap: 8, marginBottom: 12 },
   headingText: { fontFamily:FONT.bold, fontSize:18, color:'#fff' },
   vehicleFacts: { flexDirection: 'row-reverse', justifyContent: 'center', flexWrap: 'wrap', gap: 8, marginTop: 14 },
@@ -471,7 +472,7 @@ const vs = StyleSheet.create({
   avatarMain: { backgroundColor: C.brand },
   driverNames: { flex: 1, minWidth: 0, alignItems: 'flex-end' },
   driverName: { fontFamily: FONT.bold, fontSize: 15, color: C.ink, textAlign: 'right' },
-  driverHint: { fontFamily: FONT.regular, fontSize: 11, color: C.muted, marginTop: 3 },
+  driverHint: { fontFamily: FONT.regular, fontSize: 13, color: C.muted, marginTop: 3 },
   rolePill: { borderRadius: 10, paddingHorizontal: 9, paddingVertical: 7, maxWidth: '36%' },
   beneficiaryPill: { backgroundColor: '#e6f5ef' },
   helperPill: { backgroundColor: '#fff4dc' },
@@ -493,13 +494,13 @@ const s = StyleSheet.create({
   card: { backgroundColor: '#fff', borderColor: C.line, borderWidth: 1, borderRadius: 17, padding: 16, marginBottom: 10, shadowColor: '#17352f', shadowOpacity: 0.045, shadowRadius: 9, shadowOffset: { width: 0, height: 3 }, elevation: 1 },
   title: { fontFamily: FONT.bold, color: C.ink, fontSize: 14, textAlign: 'right' },
   txt: { fontFamily: FONT.regular, color: C.ink, fontSize: 14, textAlign: 'right', marginTop: 2 },
-  meta: { fontFamily: FONT.regular, color: C.muted, fontSize: 12, textAlign: 'right', marginTop: 2 },
+  meta: { fontFamily: FONT.regular, color: C.muted, fontSize: 13, textAlign: 'right', marginTop: 2 },
   prBadge: { borderRadius: 10, paddingVertical: 5, paddingHorizontal: 10 },
   prHigh: { backgroundColor: '#fdecea' }, prMed: { backgroundColor: '#fff4e0' }, prLow: { backgroundColor: '#eaf6ef' },
   prTxt: { fontFamily: FONT.bold, fontSize: 11, color: '#444' },
   noticeFooter: { flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'center', marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: '#f0f0f0' },
   recorder: { fontFamily: FONT.regular, color: C.muted, fontSize: 11.5 },
-  tapHint: { fontFamily: FONT.regular, color: C.muted, fontSize: 11, textAlign: 'center', marginTop: 4 },
+  tapHint: { fontFamily: FONT.regular, color: C.muted, fontSize: 13, textAlign: 'center', marginTop: 4 },
   roleBadge: { borderRadius: 10, paddingVertical: 5, paddingHorizontal: 10 },
   roleBen: { backgroundColor: '#e6f5ef' },
   roleHelper: { backgroundColor: '#fdf3e0' },

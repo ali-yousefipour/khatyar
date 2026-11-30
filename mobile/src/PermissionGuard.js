@@ -1,5 +1,6 @@
 import React,{useCallback,useEffect,useRef,useState}from'react';
-import{AppState,Linking,ScrollView,StyleSheet,Text,TouchableOpacity,View}from'react-native';
+import { AppState, Linking, ScrollView, StyleSheet, View } from 'react-native';
+import { Text, TouchableOpacity } from './components/AppText';
 import*as Notifications from'expo-notifications';
 import*as Location from'expo-location';
 import*as Network from'expo-network';

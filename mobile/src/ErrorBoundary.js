@@ -1,5 +1,6 @@
 import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView } from 'react-native';
+import { View, StyleSheet, ScrollView } from 'react-native';
+import { Text, TouchableOpacity } from './components/AppText';
 import { C, FONT } from './theme';
 import { captureCrash, copyCrashReport, sendCrashReport } from './crashReporter';
 

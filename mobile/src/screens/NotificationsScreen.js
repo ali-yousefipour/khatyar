@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useState, useCallback } from 'react';
 import { faNum } from '../num';
-import { View, Text, FlatList, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, FlatList, StyleSheet } from 'react-native';
+import { Text, TouchableOpacity } from '../components/AppText';
 import { request } from '../api';
 import {useAuth} from '../auth';
 import {readExpiryPreferences,expiryNoticeEnabled} from '../expiryDisplayPreferences';
@@ -150,7 +151,7 @@ export default function NotificationsScreen({ navigation }) {
 const s = StyleSheet.create({
   pageHeading:{backgroundColor:'#dbf5e9',borderRadius:19,marginHorizontal:16,marginTop:16,padding:16,flexDirection:'row-reverse',alignItems:'center',gap:12,borderWidth:1,borderColor:'#b9e4d0',elevation:2},
   headerIcon:{width:48,height:48,borderRadius:15,backgroundColor:'#fff',alignItems:'center',justifyContent:'center'},
-  headingTitle:{fontFamily:FONT.bold,fontSize:18,color:'#075d4b',textAlign:'right'},headingCaption:{fontFamily:FONT.regular,fontSize:12,color:'#366458',textAlign:'right',marginTop:3},
+  headingTitle:{fontFamily:FONT.bold,fontSize:18,color:'#075d4b',textAlign:'right'},headingCaption:{fontFamily:FONT.regular,fontSize:13,color:'#366458',textAlign:'right',marginTop:3},
   titleRow:{flex:1,flexDirection:'row-reverse',alignItems:'center',gap:8},
   errorBox: { margin: 12, padding: 14, borderRadius: 14, backgroundColor: '#fff1f1', borderColor: '#f3b8c0', borderWidth: 1 },
   errorText: { fontFamily: FONT.regular, color: '#982b3d', lineHeight: 22, textAlign: 'right' },
@@ -163,7 +164,7 @@ const s = StyleSheet.create({
   badgeTxt: { fontFamily: FONT.bold, fontSize: 11 },
   badgeTxtUnread: { color: '#0d7a5f' },
   badgeTxtRead: { color: '#8a93a6' },
-  hint: { fontFamily: FONT.regular, color: C.brand, fontSize: 12, marginTop: 6, textAlign: 'left' },
+  hint: { fontFamily: FONT.regular, color: C.brand, fontSize: 13, marginTop: 6, textAlign: 'left' },
   overlay: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(255,255,255,.7)', alignItems: 'center', justifyContent: 'center', zIndex: 50 },
   overlayTxt: { fontFamily: FONT.regular, color: C.ink, marginTop: 10 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: C.paper },

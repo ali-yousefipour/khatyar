@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
-import { View, Text, Image, StyleSheet, TouchableOpacity, Animated, Easing } from 'react-native';
+import { View, Image, StyleSheet, Animated, Easing } from 'react-native';
+import { Text, TouchableOpacity } from './components/AppText';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { apiBase } from './config';
 import { loadTokens, request, flushQueuedRequests } from './api';

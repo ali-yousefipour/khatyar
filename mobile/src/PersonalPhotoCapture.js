@@ -1,6 +1,7 @@
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import React, { useEffect, useRef, useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Image, ScrollView, useWindowDimensions, Linking } from 'react-native';
+import { View, StyleSheet, Image, ScrollView, useWindowDimensions, Linking } from 'react-native';
+import { Text, TouchableOpacity } from './components/AppText';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { C, FONT } from './theme';
 import ActivityIndicator from './components/PulseLoadingIndicator';

@@ -1,5 +1,6 @@
 import React from 'react';
-import { View, Text, TextInput, StyleSheet } from 'react-native';
+import { View, StyleSheet } from 'react-native';
+import { Text, TextInput } from './AppText';
 import { FONT } from '../theme';
 import { enNum, faNum } from '../num';
 

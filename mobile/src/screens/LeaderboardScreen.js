@@ -1,5 +1,6 @@
 import React,{useEffect,useState,useRef} from 'react';
-import {View,Text,ScrollView,StyleSheet,RefreshControl,TouchableOpacity} from 'react-native';
+import { View, ScrollView, StyleSheet, RefreshControl } from 'react-native';
+import { Text, TouchableOpacity } from '../components/AppText';
 import {request} from '../api';
 import {C,FONT} from '../theme';
 import {faNum} from '../num';
@@ -53,7 +54,7 @@ export default function LeaderboardScreen(){
   {loading?<View style={s.center}><ActivityIndicator color={C.brand}/></View>:data?<>
    {(data.items||[]).length>0&&<View style={s.podium}>
     <Text style={s.podiumTitle}>برترین‌های {PERIOD_LABEL[period]}</Text>
-    <View style={s.podiumItems}>{[1,0,2].map(index=>{const person=(data.items||[])[index];if(!person)return <View key={index} style={s.podiumColumn}/>;const rank=Number(person.rank||index+1);return <View key={person.user_id||index} style={[s.podiumColumn,rank===1&&s.podiumFirst]}><View style={[s.podiumAvatar,{borderColor:rank===1?'#edc36b':rank===2?'#cbd5e1':'#d49a70'}]}><MaterialCommunityIcons name={rank===1?'trophy':'account-outline'} size={rank===1?30:26} color={rank===1?'#bf8420':'#0f6956'}/></View><View style={[s.podiumRank,{backgroundColor:rank===1?'#f9df9b':rank===2?'#e8edf1':'#f2dac8'}]}><Text style={s.podiumRankText}>{faNum(rank)}</Text></View><Text numberOfLines={2} style={s.podiumName}>{person.user_name}</Text><Text style={s.podiumScore}>{faNum(person.total_points||0)} امتیاز</Text></View>})}</View>
+    <View style={s.podiumItems}>{[1,0,2].filter(index=>!!data.items?.[index]).map(index=>{const person=(data.items||[])[index];if(!person)return <View key={index} style={s.podiumColumn}/>;const rank=Number(person.rank||index+1);return <View key={person.user_id||index} style={[s.podiumColumn,rank===1&&s.podiumFirst]}><View style={[s.podiumAvatar,{borderColor:rank===1?'#edc36b':rank===2?'#cbd5e1':'#d49a70'}]}><MaterialCommunityIcons name={rank===1?'trophy':'account-outline'} size={rank===1?30:26} color={rank===1?'#bf8420':'#0f6956'}/></View><View style={[s.podiumRank,{backgroundColor:rank===1?'#f9df9b':rank===2?'#e8edf1':'#f2dac8'}]}><Text style={s.podiumRankText}>{faNum(rank)}</Text></View><Text numberOfLines={2} style={s.podiumName}>{person.user_name}</Text><Text style={s.podiumScore}>{faNum(person.total_points||0)} امتیاز</Text></View>})}</View>
    </View>}
    <View style={s.listHead}><MaterialCommunityIcons name="format-list-numbered-rtl" size={19} color={C.brand}/><Text style={s.listTitle}>جدول امتیازات</Text></View>
    {(data.items||[]).map(r=><RankRow key={r.user_id} r={r}/>)}
@@ -76,7 +77,7 @@ export default function LeaderboardScreen(){
 
 const s=StyleSheet.create({
  page:{flex:1,backgroundColor:'#f3f8f6'},content:{padding:14,paddingBottom:40},center:{padding:30,alignItems:'center'},
- head:{backgroundColor:'#075f51',borderRadius:24,padding:20,elevation:3},headRow:{flexDirection:'row-reverse',alignItems:'center',gap:10},headTitle:{flex:1,fontFamily:FONT.bold,color:'#fff',fontSize:20,textAlign:'right'},
+ head:{backgroundColor:'#075f51',borderRadius:16,padding:16,elevation:3},headRow:{flexDirection:'row-reverse',alignItems:'center',gap:10},headTitle:{flex:1,fontFamily:FONT.bold,color:'#fff',fontSize:20,textAlign:'right'},
  headSub:{fontFamily:FONT.regular,color:'#dceee6',textAlign:'right',marginTop:7,fontSize:12},
  tabs:{flexDirection:'row-reverse',backgroundColor:'#fff',borderRadius:15,borderWidth:1,borderColor:'#dfe9e4',padding:4,marginTop:14,marginBottom:12},
  tab:{flex:1,minHeight:48,justifyContent:'center',paddingVertical:8,borderRadius:11,alignItems:'center'},tabOn:{backgroundColor:'#075f51'},

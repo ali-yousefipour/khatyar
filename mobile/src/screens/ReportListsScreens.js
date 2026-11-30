@@ -1,7 +1,9 @@
-import React, { useEffect, useState, useMemo } from 'react';
-import { View, Text, Image, StyleSheet, ScrollView, TouchableOpacity, TextInput, FlatList, Alert, Modal, Linking } from 'react-native';
+import {useAuth} from '../auth';
+import React, { useEffect, useState, useMemo, useRef, useCallback } from 'react';
+import { View, Image, StyleSheet, ScrollView, FlatList, Alert, Modal, Linking } from 'react-native';
+import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { request, cachedValue, imageSource } from '../api';
+import { request, cachedValue, cachedReadSnapshot, imageSource } from '../api';
 import { C, FONT } from '../theme';
 import { faNum } from '../num';
 import { jParts, inJRange } from '../jdate';
@@ -12,9 +14,39 @@ import ActivityIndicator from '../components/PulseLoadingIndicator';
 import DriverPhotoAvatar from '../components/DriverPhotoAvatar';
 
 function useFetch(path) {
-  const [data, setData] = useState(null);
-  useEffect(() => { request(path).then(setData).catch(() => setData([])); }, [path]);
-  return data;
+  const {user}=useAuth();
+  const [state,setState]=useState({data:null,error:'',loading:true,stale:false});
+  const [attempt,setAttempt]=useState(0);
+  const busy=useRef(false), generation=useRef(0),identity=useRef('');
+  const scope=JSON.stringify([path,user?.id,user?.role_id,user?.level]);
+  useEffect(()=>{
+    const current=++generation.current;let active=true;busy.current=true;
+    const same=identity.current===scope;identity.current=scope;
+    setState(previous=>same?{...previous,error:'',loading:true,stale:previous.data!==null}:{data:null,error:'',loading:true,stale:false});
+    (async()=>{
+      const snapshot=await cachedReadSnapshot(path);
+      if(!active)return;
+      if(snapshot&&Array.isArray(snapshot.data))setState(previous=>previous.data!==null?previous:{data:snapshot.data,error:'',loading:true,stale:true});
+      try{
+        const data=await request(path,path==='/my/lines'?{}:{forceNetwork:true});
+        if(!Array.isArray(data))throw new Error('پاسخ فهرست معتبر نیست.');
+        if(active)setState({data,error:'',loading:false,stale:false});
+      }catch(error){if(active)setState(previous=>({...previous,data:[401,403].includes(Number(error?.status))?null:previous.data,error:'دریافت اطلاعات ناموفق بود. اتصال و دسترسی را بررسی کنید.',loading:false,stale:previous.data!==null}));}
+      finally{if(generation.current===current)busy.current=false;}
+    })();
+    return()=>{active=false;};
+  },[path,user?.id,user?.role_id,user?.level,attempt]);
+  const retry=useCallback(()=>{if(!busy.current){busy.current=true;setAttempt(value=>value+1);}},[]);
+  return {...state,retry};
+}
+function ReportFeedback({states,full=false}) {
+  const failed=states.some(state=>state.error), stale=states.some(state=>state.stale), loading=states.some(state=>state.loading);
+  if(!failed&&!stale&&!full)return null;
+  return <View style={{padding:16,gap:12,backgroundColor:C.soft}} accessibilityLiveRegion="polite">
+    {loading&&<ActivityIndicator color={C.brand}/>}
+    <Text style={{fontFamily:FONT.regular,color:C.ink,textAlign:'right',fontSize:14}}>{failed?'دریافت اطلاعات ناموفق بود؛ دادهٔ قبلی ممکن است قدیمی باشد.':stale?'اطلاعات ذخیره‌شده؛ در حال به‌روزرسانی…':'در حال دریافت اطلاعات…'}</Text>
+    {failed&&<TouchableOpacity accessibilityRole="button" accessibilityState={{disabled:loading,busy:loading}} disabled={loading} onPress={()=>states.filter(state=>state.error).forEach(state=>state.retry())} style={{minHeight:48,justifyContent:'center',alignItems:'center',borderWidth:1,borderColor:C.brand,borderRadius:12}}><Text style={{fontFamily:FONT.bold,color:C.brand}}>تلاش دوباره</Text></TouchableOpacity>}
+  </View>;
 }
 const Loading = () => <View style={s.center}><ActivityIndicator color={C.brand} /></View>;
 const Empty = () => <Text style={s.empty}>موردی یافت نشد.</Text>;
@@ -33,11 +65,11 @@ function ExpiryFilters({ q, setQ, plateQ, setPlateQ, lineFilter, setLineFilter, 
       {!hideSearch && <SearchBar value={q} onChange={setQ} placeholder="جستجو بر اساس کد ملی، نام، مدل…" />}
       <View style={ef.row}>
         <TouchableOpacity style={[ef.toggle, showPlate && ef.toggleOn]} onPress={() => setShowPlate((v) => !v)}>
-          <Text style={[ef.toggleTxt, showPlate && { color: '#fff' }]}>🚖 جستجوی پلاک</Text>
+          <Text style={[ef.toggleTxt, showPlate && { color: '#fff' }]}><MaterialCommunityIcons accessible={false} name="car-search" size={18} color={showPlate?'#fff':C.brand}/> جستجوی پلاک</Text>
         </TouchableOpacity>
         <TouchableOpacity style={[ef.toggle, lineFilter && ef.toggleOn]} onPress={() => setLineOpen(true)}>
           <Text style={[ef.toggleTxt, lineFilter && { color: '#fff' }]}>
-            {pickedLine ? `خط ${faNum(pickedLine.code)}` : '🔻 فیلتر خط'}
+            {pickedLine ? `خط ${faNum(pickedLine.code)}` : 'فیلتر خط'}
           </Text>
         </TouchableOpacity>
         {(lineFilter || plateQ) ? (
@@ -86,11 +118,7 @@ const ef = StyleSheet.create({
 });
 
 // هوک مشترک برای بارگذاری خطوط کاربر
-function useMyLines() {
-  const [lines, setLines] = useState([]);
-  useEffect(() => { request('/my/lines').then((l) => setLines(l || [])).catch(() => setLines([])); }, []);
-  return lines;
-}
+function useMyLines() { return useFetch('/my/lines'); }
 
 // تطبیق پلاک: نرمال‌سازی ارقام و حذف جداکننده‌ها
 function plateMatch(rowPlate, query) {
@@ -111,11 +139,13 @@ function ActivityPerson({ title, person, busy }) {
   </View>;
 }
 export function ActivityReportScreen() {
-  const rows = useFetch('/my/driver-activity');
-  if (rows === null) return <Loading />;
+  const resource = useFetch('/my/driver-activity');
+  const rows=resource.data;
+  if (rows === null) return <ReportFeedback full states={[resource]}/>;
   const items = Array.isArray(rows)?rows:[];
   return (
     <ScrollView persistentScrollbar={true} style={s.wrap} contentContainerStyle={ar.content}>
+      <ReportFeedback states={[resource]}/>
       <View style={ar.hero}>
         <View style={ar.heroHeader}><MaterialCommunityIcons name="chart-timeline-variant" size={27} color="#fff"/><Text style={ar.heroTitle}>پرکارترین و کم‌کارترین هر خط</Text></View>
         <Text style={ar.heroSubtitle}>مقایسه تعداد حضور ثبت‌شده رانندگان در خطوط فعالیت</Text>
@@ -137,24 +167,24 @@ export function ActivityReportScreen() {
 }
 const ar=StyleSheet.create({
   content:{paddingHorizontal:16,paddingTop:18,paddingBottom:48},
-  hero:{backgroundColor:'#075b4d',borderRadius:26,padding:22,marginBottom:20,elevation:3},
+  hero:{backgroundColor:'#075b4d',borderRadius:16,padding:16,marginBottom:20,elevation:3},
   heroHeader:{flexDirection:'row-reverse',alignItems:'center',gap:10},
   heroTitle:{fontFamily:FONT.bold,fontSize:19,color:'#fff',textAlign:'right',flex:1},
-  heroSubtitle:{fontFamily:FONT.regular,fontSize:12,color:'#d8f3e8',textAlign:'right',lineHeight:22,marginTop:9},
+  heroSubtitle:{fontFamily:FONT.regular,fontSize:13,color:'#d8f3e8',textAlign:'right',lineHeight:22,marginTop:9},
   heroStat:{flexDirection:'row-reverse',alignItems:'center',gap:9,backgroundColor:'rgba(255,255,255,0.14)',borderWidth:1,borderColor:'rgba(255,255,255,0.18)',borderRadius:16,padding:14,marginTop:16},
   heroNumber:{fontFamily:FONT.bold,color:'#fff',fontSize:22},
   heroStatText:{fontFamily:FONT.regular,color:'#fff',fontSize:12},
   listHeader:{flexDirection:'row-reverse',justifyContent:'space-between',alignItems:'center',marginBottom:12,flexWrap:'wrap',gap:8},
   listTitle:{fontFamily:FONT.bold,color:C.ink,fontSize:16},
-  listHint:{fontFamily:FONT.regular,color:C.muted,fontSize:11},
+  listHint:{fontFamily:FONT.regular,color:C.muted,fontSize:13},
   card:{backgroundColor:'#fff',borderWidth:1,borderColor:'#dce9e5',borderRadius:22,padding:17,marginBottom:14,elevation:2},
   cardHeader:{flexDirection:'row-reverse',justifyContent:'space-between',alignItems:'center',flexWrap:'wrap',gap:8,marginBottom:14},
   lineBadge:{flexDirection:'row-reverse',alignItems:'center',gap:8,backgroundColor:'#e8f5ee',borderRadius:12,paddingHorizontal:12,paddingVertical:9},
   lineTitle:{fontFamily:FONT.bold,color:C.brand,fontSize:15},
-  cardCaption:{fontFamily:FONT.regular,color:C.muted,fontSize:11},
+  cardCaption:{fontFamily:FONT.regular,color:C.muted,fontSize:13},
   person:{borderRadius:15,padding:14,marginBottom:9},
   personHeader:{flexDirection:'row-reverse',alignItems:'center',gap:7},
-  personLabel:{fontFamily:FONT.bold,fontSize:12},
+  personLabel:{fontFamily:FONT.bold,fontSize:13},
   personName:{fontFamily:FONT.bold,color:C.ink,fontSize:15,textAlign:'right',marginTop:9,lineHeight:25},
   countRow:{flexDirection:'row-reverse',alignItems:'baseline',gap:7,marginTop:7},
   countNumber:{fontFamily:FONT.bold,fontSize:23},
@@ -194,9 +224,11 @@ function ExpiryFilterDates({ from, to, setFrom, setTo, setPick }) {
   </View>;
 }
 export function ExpInsuranceScreen({ navigation }) {
-  const ins = useFetch('/my/expiring?type=insurance');
-  const insp = useFetch('/my/expiring?type=inspection');
-  const myLines = useMyLines();
+  const insurance = useFetch('/my/expiring?type=insurance');
+  const inspection = useFetch('/my/expiring?type=inspection');
+  const ins=insurance.data,insp=inspection.data;
+  const lineResource=useMyLines();
+  const myLines=lineResource.data||[];
   const [q, setQ] = useState(''); const [f, setF] = useState('all');
   const [plateQ, setPlateQ] = useState(''); const [lineFilter, setLineFilter] = useState(null);
   const [page, setPage] = useState(1);
@@ -232,7 +264,7 @@ export function ExpInsuranceScreen({ navigation }) {
     return l;
   }, [ins, insp, q, f, from, to, plateQ, lineCode]);
   useEffect(() => { setPage(1); }, [q, f, from, to, plateQ, lineFilter]);
-  if (list === null) return <Loading />;
+  if (list === null) return <ReportFeedback full states={[insurance,inspection,lineResource]}/>;
   const shown = list.slice(0, page * PAGE);
   const Chip = ({ id, label }) => (
     <TouchableOpacity style={[s.fchip, f === id && s.fchipOn]} onPress={() => setF(id)}><Text style={[s.fchipTxt, f === id && { color: '#fff' }]}>{label}</Text></TouchableOpacity>
@@ -242,6 +274,7 @@ export function ExpInsuranceScreen({ navigation }) {
       <FlatList contentContainerStyle={{ padding: 14 }} data={shown} keyExtractor={(_, i) => String(i)}
         onEndReached={() => { if (shown.length < list.length) setPage((p) => p + 1); }} onEndReachedThreshold={0.4}
         ListHeaderComponent={<>
+          <ReportFeedback states={[insurance,inspection,lineResource]}/>
           <ExpiryHero title="بیمه و معاینه فنی خودروها" description="پیگیری اعتبار مدارک خودروها و اطلاع‌رسانی انقضا" total={(ins?.length||0)+(insp?.length||0)} filtered={list.length} icon="shield-car"/>
           <View style={op.filters}><Text style={op.filterTitle}>جستجو و پالایش خودروها</Text>
             <ExpiryFilters q={q} setQ={setQ} plateQ={plateQ} setPlateQ={setPlateQ} lineFilter={lineFilter} setLineFilter={setLineFilter} lines={myLines} />
@@ -272,8 +305,10 @@ export function ExpInsuranceScreen({ navigation }) {
 }
 
 export function ExpTaxiScreen({ navigation }) {
-  const rows = useFetch('/my/expiring?type=taxi');
-  const myLines = useMyLines();
+  const resource = useFetch('/my/expiring?type=taxi');
+  const rows=resource.data;
+  const lineResource=useMyLines();
+  const myLines=lineResource.data||[];
   const [q, setQ] = useState('');
   const [plateQ, setPlateQ] = useState(''); const [lineFilter, setLineFilter] = useState(null);
   const [page, setPage] = useState(1);
@@ -303,13 +338,14 @@ export function ExpTaxiScreen({ navigation }) {
     return l;
   }, [rows, q, from, to, plateQ, lineCode]);
   useEffect(() => { setPage(1); }, [q, from, to, plateQ, lineFilter]);
-  if (list === null) return <Loading />;
+  if (list === null) return <ReportFeedback full states={[resource,lineResource]}/>;
   const shown = list.slice(0, page * PAGE);
   return (
     <View style={s.wrap}>
       <FlatList contentContainerStyle={{ padding: 14 }} data={shown} keyExtractor={(_, i) => String(i)}
         onEndReached={() => { if (shown.length < list.length) setPage((p) => p + 1); }} onEndReachedThreshold={0.4}
         ListHeaderComponent={<>
+          <ReportFeedback states={[resource,lineResource]}/>
           <ExpiryHero title="افراد فاقد اعتبار" description="بررسی اعتبار پروانه تاکسیرانی و پیگیری رانندگان" total={rows?.length||0} filtered={list.length} icon="card-account-details-outline"/>
           <View style={op.filters}><Text style={op.filterTitle}>جستجو و پالایش افراد</Text>
             <ExpiryFilters q={q} setQ={setQ} plateQ={plateQ} setPlateQ={setPlateQ} lineFilter={lineFilter} setLineFilter={setLineFilter} lines={myLines} />
@@ -519,15 +555,15 @@ const tm = StyleSheet.create({
   refreshButton:{flexDirection:'row-reverse',alignItems:'center',gap:6,backgroundColor:'#e7f3ee',borderRadius:12,padding:10},
   refreshText:{fontFamily:FONT.bold,color:C.brand,fontSize:12},
   refreshWarning:{fontFamily:FONT.regular,color:C.muted,fontSize:11},
-  hero: { backgroundColor: '#075f51', borderRadius: 25, padding: 19, marginBottom: 15, elevation: 3 },
+  hero: { backgroundColor: '#075f51', borderRadius: 16, padding: 16, marginBottom: 15, elevation: 3 },
   heroHead: { flexDirection: 'row-reverse', alignItems: 'center', gap: 12, marginBottom: 16 },
   heroTitle: { fontFamily: FONT.bold, color: '#fff', fontSize: 21, textAlign: 'right' },
-  heroCaption: { fontFamily: FONT.regular, color: '#d7ebe5', fontSize: 11.5, textAlign: 'right', marginTop: 3 },
+  heroCaption: { fontFamily: FONT.regular, color: '#d7ebe5', fontSize: 13, textAlign: 'right', marginTop: 3 },
   stats: { flexDirection: 'row-reverse', gap: 6 },
   stat: { flex: 1, minWidth: 0, borderRadius: 15, backgroundColor: 'rgba(255,255,255,.12)', borderWidth: 1, borderColor: 'rgba(245,221,170,.2)', paddingVertical: 13, paddingHorizontal: 2, alignItems: 'center', gap: 5 },
   statSelected: { borderColor: '#f1d18c', backgroundColor: 'rgba(255,255,255,.25)' },
   statCount: { fontFamily: FONT.bold, fontSize: 22 },
-  statLabel: { fontFamily: FONT.bold, fontSize: 9.5, color: '#fff', textAlign: 'center' },
+  statLabel: { fontFamily: FONT.bold, fontSize: 13, color: '#fff', textAlign: 'center' },
   searchBox: { backgroundColor: '#fff', borderRadius: 17, borderWidth: 1, borderColor: '#dbe9e2', flexDirection: 'row-reverse', alignItems: 'center', gap: 9, paddingHorizontal: 13, marginBottom: 12, elevation: 1 },
   searchInput: { flex: 1, fontFamily: FONT.regular, color: C.ink, fontSize: 13, textAlign: 'right', paddingVertical: 12 },
   regionFilterLabel: { fontFamily: FONT.bold, fontSize: 13, color: C.ink, textAlign: 'right', marginBottom: 8 },
@@ -583,8 +619,10 @@ const tm = StyleSheet.create({
 });
 
 export function ExpOplicScreen({ navigation }) {
-  const rows = useFetch('/my/expiring?type=oplic');
-  const myLines = useMyLines();
+  const resource = useFetch('/my/expiring?type=oplic');
+  const rows=resource.data;
+  const lineResource=useMyLines();
+  const myLines=lineResource.data||[];
   const [q, setQ] = useState('');
   const [plateQ, setPlateQ] = useState(''); const [lineFilter, setLineFilter] = useState(null);
   const [page, setPage] = useState(1);
@@ -620,7 +658,7 @@ export function ExpOplicScreen({ navigation }) {
     return l;
   }, [rows, q, from, to, plateQ, lineCode, sort]);
   useEffect(() => { setPage(1); }, [q, from, to, plateQ, lineFilter, sort]);
-  if (list === null) return <Loading />;
+  if (list === null) return <ReportFeedback full states={[resource,lineResource]}/>;
   const shown = list.slice(0, page * PAGE);
   const resetFilters = () => { setQ(''); setPlateQ(''); setLineFilter(null); setFrom(null); setTo(null); setSort('nearest'); };
   const activeFilters = !!(q || plateQ || lineFilter || from || to || sort !== 'nearest');
@@ -629,6 +667,7 @@ export function ExpOplicScreen({ navigation }) {
       <FlatList contentContainerStyle={{ padding: 14 }} data={shown} keyExtractor={(_, i) => String(i)}
         onEndReached={() => { if (shown.length < list.length) setPage((p) => p + 1); }} onEndReachedThreshold={0.4}
         ListHeaderComponent={<>
+          <ReportFeedback states={[resource,lineResource]}/>
           <View style={op.hero}>
             <Text style={op.heroTitle}>خودروهای فاقد بهره‌برداری</Text>
             <Text style={op.heroDesc}>بررسی اعتبار پروانه بهره‌برداری و پیگیری خودروها</Text>
@@ -699,7 +738,7 @@ const s = StyleSheet.create({
   clr: { color: C.danger, fontFamily: FONT.regular, fontSize: 11, paddingHorizontal: 6 },
   more: { textAlign: 'center', color: C.muted, fontFamily: FONT.regular, fontSize: 12, paddingVertical: 12 },
   title: { fontFamily: FONT.bold, color: C.ink, textAlign: 'right' },
-  meta: { fontFamily: FONT.regular, color: C.muted, fontSize: 12, textAlign: 'right', marginTop: 3 },
+  meta: { fontFamily: FONT.regular, color: C.muted, fontSize: 13, textAlign: 'right', marginTop: 3 },
   actRow: { flexDirection: 'row-reverse', gap: 8, marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#f0f0f0' },
   actNotice: { backgroundColor: '#eef2ff', borderRadius: 9, paddingVertical: 8, paddingHorizontal: 14 },
   actNoticeTxt: { fontFamily: FONT.bold, color: '#2746a6', fontSize: 12 },
@@ -719,13 +758,13 @@ const s = StyleSheet.create({
 });
 
 const op = StyleSheet.create({
-  hero: { backgroundColor: '#075b4d', borderRadius: 25, padding: 21, marginBottom: 17, elevation: 3 },
+  hero: { backgroundColor: '#075b4d', borderRadius: 16, padding: 16, marginBottom: 17, elevation: 3 },
   heroTitle: { fontFamily: FONT.bold, color: '#fff', fontSize: 19, textAlign: 'right' },
   heroDesc: { fontFamily: FONT.regular, color: '#d8f1e8', fontSize: 12, textAlign: 'right', marginTop: 6 },
   heroStats: { flexDirection: 'row-reverse', gap: 10, marginTop: 16 },
   heroStat: { flex: 1, backgroundColor: 'rgba(255,255,255,0.13)', borderWidth:1,borderColor:'rgba(255,255,255,0.2)',padding: 14, borderRadius: 15 },
   heroStatNum: { color: '#fff', fontFamily: FONT.bold, fontSize: 20, textAlign: 'right' },
-  heroStatLabel: { color: '#e0f4ee', fontFamily: FONT.regular, fontSize: 11, textAlign: 'right' },
+  heroStatLabel: { color: '#e0f4ee', fontFamily: FONT.regular, fontSize: 13, textAlign: 'right' },
   filters: { backgroundColor: '#fff', borderRadius: 21, borderWidth: 1, borderColor: '#dce9e5', padding: 16, marginBottom: 16, elevation:1 },
   filterTitle: { color: C.ink, fontFamily: FONT.bold, fontSize: 15, textAlign: 'right', marginBottom: 10 },
   filterActions: { flexDirection: 'row-reverse', alignItems: 'center', gap: 10, flexWrap: 'wrap' },
@@ -734,7 +773,7 @@ const op = StyleSheet.create({
   filterButtonText: { color: C.brand, fontFamily: FONT.bold, fontSize: 12 },
   resetButton: { paddingVertical: 10, paddingHorizontal: 5 },
   resetText: { color: C.danger, fontFamily: FONT.bold, fontSize: 12, textAlign: 'center' },
-  fieldLabel: { color: C.slate, fontFamily: FONT.bold, fontSize: 12, textAlign: 'right', marginTop: 14, marginBottom: 7 },
+  fieldLabel: { color: C.slate, fontFamily: FONT.bold, fontSize: 13, textAlign: 'right', marginTop: 14, marginBottom: 7 },
   dateButtons: { flexDirection: 'row-reverse', gap: 9 },
   dateButton: { flex: 1, backgroundColor: '#f7f9fb', borderColor: C.line, borderWidth: 1, borderRadius: 11, paddingVertical: 12, alignItems: 'center' },
   dateText: { fontFamily: FONT.bold, color: C.ink, fontSize: 12 },
@@ -744,7 +783,7 @@ const op = StyleSheet.create({
   sortTextOn: { color: '#fff' },
   resultRow: { flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
   resultText: { color: C.ink, fontFamily: FONT.bold, fontSize: 15 },
-  resultHint: { color: C.muted, fontFamily: FONT.regular, fontSize: 11 },
+  resultHint: { color: C.muted, fontFamily: FONT.regular, fontSize: 13 },
   vehicleCard: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#dce9e5', borderRadius: 23, padding: 17, marginBottom: 15, elevation: 2 },
   cardTop: { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 },
   cardHeading: {flexDirection:'row-reverse',alignItems:'center',gap:7,flexShrink:1},
@@ -759,10 +798,10 @@ const op = StyleSheet.create({
   statusText: { color: '#9b5a12', fontFamily: FONT.bold, fontSize: 10 },
   cardDivider: { height: 1, backgroundColor: '#edf0f4', marginVertical: 12 },
   infoRow: { flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 },
-  infoLabel: { color: C.muted, fontFamily: FONT.regular, fontSize: 12 },
+  infoLabel: { color: C.muted, fontFamily: FONT.regular, fontSize: 13 },
   infoValue: { color: C.ink, fontFamily: FONT.bold, fontSize: 12, flexShrink: 1, textAlign: 'right' },
   expiryRow: { flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'center', backgroundColor: '#f6f8fa', borderRadius: 10, padding: 11, marginTop: 3 },
-  expiryLabel: { color: C.slate, fontFamily: FONT.regular, fontSize: 12 },
+  expiryLabel: { color: C.slate, fontFamily: FONT.regular, fontSize: 13 },
   expiryValue: { color: C.danger, fontFamily: FONT.bold, fontSize: 13 },
   actionRow: { flexDirection: 'row-reverse', gap: 9, marginTop: 13 },
   actionNotice: { flex: 1, minHeight:48, alignItems: 'center',justifyContent:'center',flexDirection:'row-reverse',gap:7,paddingVertical: 12, borderRadius: 11, backgroundColor: '#eef2ff' },
@@ -771,5 +810,5 @@ const op = StyleSheet.create({
   actionSmsText: { color: C.brand, fontFamily: FONT.bold, fontSize: 12 },
   emptyCard: { backgroundColor: '#fff', borderColor: C.line, borderWidth: 1, borderRadius: 16, padding: 24, alignItems: 'center' },
   emptyTitle: { color: C.ink, fontFamily: FONT.bold, fontSize: 15 },
-  emptySubtitle: { color: C.muted, fontFamily: FONT.regular, fontSize: 12, textAlign: 'center', marginVertical: 10 },
+  emptySubtitle: { color: C.muted, fontFamily: FONT.regular, fontSize: 13, textAlign: 'center', marginVertical: 10 },
 });

@@ -1,5 +1,6 @@
 import React, { useState, useRef } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, StyleSheet } from 'react-native';
+import { Text, TextInput, TouchableOpacity } from './AppText';
 import { C, FONT } from '../theme';
 import { faNum, enNum } from '../num';
 

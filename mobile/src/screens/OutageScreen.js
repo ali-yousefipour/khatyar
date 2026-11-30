@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert, Modal, FlatList } from 'react-native';
+import { View, StyleSheet, ScrollView, Alert, Modal, FlatList } from 'react-native';
+import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import { request, postOrQueue } from '../api';
 import { C, FONT } from '../theme';
 import { fj, todayJalali } from '../jdate';
@@ -160,7 +161,7 @@ export default function OutageScreen() {
 const s = StyleSheet.create({
   pageIntro:{flexDirection:'row-reverse',gap:12,alignItems:'center',backgroundColor:'#075b4d',borderWidth:1,borderColor:'#075b4d',borderRadius:24,padding:20,marginBottom:16,elevation:3},
   pageTitle:{fontFamily:FONT.bold,fontSize:19,color:'#fff',textAlign:'right'},
-  pageSubtitle:{fontFamily:FONT.regular,fontSize:12,color:'#e1f4ec',textAlign:'right',lineHeight:22,marginTop:6},
+  pageSubtitle:{fontFamily:FONT.regular,fontSize:13,color:'#e1f4ec',textAlign:'right',lineHeight:22,marginTop:6},
   errorBox: { padding: 14, borderRadius: 14, borderWidth: 1, borderColor: '#f3b8c0', backgroundColor: '#fff1f1', marginBottom: 12 },
   errorText: { fontFamily: FONT.regular, color: '#982b3d', textAlign: 'right', lineHeight: 22 },
   retry: { alignSelf: 'flex-end', minHeight: 44, justifyContent: 'center', paddingHorizontal: 14 },
@@ -189,7 +190,7 @@ const s = StyleSheet.create({
   empty: { color: C.muted, fontFamily: FONT.regular, textAlign: 'center', paddingVertical: 12 },
   histCard: { backgroundColor: '#fff', borderColor: '#dce9e5', borderWidth: 1, borderRadius: 20, padding: 17, marginBottom: 12,elevation:2 },
   histTitle: { fontFamily: FONT.bold, color: C.ink, textAlign: 'right' },
-  histNote: { fontFamily: FONT.regular, color: C.ink, fontSize: 12.5, textAlign: 'right', marginTop: 2 },
+  histNote: { fontFamily: FONT.regular, color: C.ink, fontSize: 13, textAlign: 'right', marginTop: 2 },
   histTime: { fontFamily: FONT.regular, color: C.muted, fontSize: 11, textAlign: 'right', marginTop: 4 },
   resolveBtn: { backgroundColor: C.brand, borderRadius: 10, minHeight:48,padding: 10, alignItems: 'center',justifyContent:'center', marginTop: 10 },
   resolveTxt: { color: '#fff', fontFamily: FONT.bold, fontSize: 13 },

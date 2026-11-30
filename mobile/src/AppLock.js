@@ -1,5 +1,6 @@
 import React,{useState,useEffect,useRef,useCallback}from'react';
-import{View,Text,TouchableOpacity,TextInput,StyleSheet,AppState,Vibration,PanResponder,DeviceEventEmitter,Image,Modal}from'react-native';
+import { View, StyleSheet, AppState, Vibration, PanResponder, DeviceEventEmitter, Image, Modal } from 'react-native';
+import { Text, TextInput, TouchableOpacity } from './components/AppText';
 import AsyncStorage from'@react-native-async-storage/async-storage';
 import*as SecureStore from'expo-secure-store';
 import{C as CC,FONT}from'./theme';

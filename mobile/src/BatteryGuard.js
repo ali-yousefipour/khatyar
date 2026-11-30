@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, AppState, Platform } from 'react-native';
+import { View, StyleSheet, AppState, Platform } from 'react-native';
+import { Text, TouchableOpacity } from './components/AppText';
 import * as Battery from 'expo-battery';
 import * as IntentLauncher from 'expo-intent-launcher';
 import { C, FONT } from './theme';

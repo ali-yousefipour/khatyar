@@ -1,5 +1,7 @@
+import {MaterialCommunityIcons} from '@expo/vector-icons';
 import React, { useState, useEffect } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView, TextInput, Alert, Modal, RefreshControl } from 'react-native';
+import { View, StyleSheet, ScrollView, Alert, Modal, RefreshControl } from 'react-native';
+import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import { request, postOrQueue } from '../api';
 import { C, FONT } from '../theme';
 import { faNum } from '../num';
@@ -83,7 +85,7 @@ export default function CulturalScreen({ route }) {
         <Text style={s.label}>کد ملی راننده</Text>
         <View style={{ flexDirection: 'row-reverse', gap: 8 }}>
           <TextInput style={[s.input, { flex: 1 }]} dir="ltr" keyboardType="number-pad" maxLength={10} value={nid} onChangeText={v=>{setNid(v);setDriver(null);setDriverList(null);}} placeholder="کد ملی" placeholderTextColor={C.muted} />
-          <TouchableOpacity style={s.lookupBtn} onPress={lookup}><Text style={s.lookupTxt}>🔍 فراخوان</Text></TouchableOpacity>
+          <TouchableOpacity style={s.lookupBtn} onPress={lookup}><Text style={s.lookupTxt}><MaterialCommunityIcons accessible={false} name="magnify" size={18} color="#fff"/> فراخوان</Text></TouchableOpacity>
         </View>
       </>)}
       {driver && (
@@ -205,13 +207,13 @@ export default function CulturalScreen({ route }) {
 
 const s = StyleSheet.create({
   h: { fontFamily: FONT.bold, fontSize: 17, color: C.ink, textAlign: 'right', marginBottom: 10 },
-  label: { fontFamily: FONT.bold, color: C.slate, fontSize: 12.5, textAlign: 'right', marginBottom: 6 },
+  label: { fontFamily: FONT.bold, color: C.slate, fontSize: 13, textAlign: 'right', marginBottom: 6 },
   input: { backgroundColor: '#fff', borderWidth: 1, borderColor: C.line, borderRadius: 14, padding: 14, fontFamily: FONT.regular, fontSize: 13.5, textAlign: 'right', color: C.ink },
   lookupBtn: { backgroundColor: '#eef1f6', borderRadius: 10, paddingHorizontal: 16, justifyContent: 'center' },
   lookupTxt: { fontFamily: FONT.bold, color: C.slate, fontSize: 13 },
   driverBox: { backgroundColor: '#eef7f3', borderRadius: 18, padding: 16, marginTop: 12, borderWidth: 1, borderColor: '#cfe8df' },
   driverName: { fontFamily: FONT.bold, color: C.ink, fontSize: 14, textAlign: 'right' },
-  driverMeta: { fontFamily: FONT.regular, color: C.muted, fontSize: 12, textAlign: 'right', marginTop: 4 },
+  driverMeta: { fontFamily: FONT.regular, color: C.muted, fontSize: 13, textAlign: 'right', marginTop: 4 },
   select: { backgroundColor: '#fff', borderWidth: 1, borderColor: C.line, borderRadius: 14, padding: 14 },
   selectTxt: { fontFamily: FONT.regular, color: C.ink, fontSize: 13.5, textAlign: 'right' },
   submit: { backgroundColor: '#075b4d', borderRadius: 16, padding: 15, minHeight:52,alignItems: 'center',justifyContent:'center', marginTop: 16 },
@@ -220,8 +222,8 @@ const s = StyleSheet.create({
   card: { backgroundColor: '#fff', borderRadius: 21, borderWidth: 1, borderColor: '#dce9e5', padding: 17, marginBottom: 14,elevation:2 },
   cardTitle: { fontFamily: FONT.bold, color: C.ink, fontSize: 14 },
   cardDate: { fontFamily: FONT.regular, color: C.muted, fontSize: 12 },
-  cardMeta: { fontFamily: FONT.regular, color: C.slate, fontSize: 12.5, textAlign: 'right', marginTop: 5 },
-  cardNote: { fontFamily: FONT.regular, color: C.muted, fontSize: 12, textAlign: 'right', marginTop: 4 },
+  cardMeta: { fontFamily: FONT.regular, color: C.slate, fontSize: 13, textAlign: 'right', marginTop: 5 },
+  cardNote: { fontFamily: FONT.regular, color: C.muted, fontSize: 13, textAlign: 'right', marginTop: 4 },
   modalWrap: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)', justifyContent: 'flex-end' },
   modalCard: { backgroundColor: C.paper, borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 16, maxHeight: '75%' },
   modalTitle: { fontFamily: FONT.bold, color: C.ink, fontSize: 15, textAlign: 'right', marginBottom: 10 },

@@ -32,7 +32,7 @@ function harness() {
   native.useWindowDimensions = () => ({ width: 390, height: 844 });
   const exports = {};
   const modules = {
-    react: React, 'react-native': native,
+    react: React, 'react-native': native, '../components/AppText': {Text:native.Text,TextInput:native.TextInput,TouchableOpacity:native.TouchableOpacity},
     '@react-navigation/native': { useFocusEffect: callback => { if (callback !== lastFocus) { lastFocus = callback; pendingFocus = callback; } } },
     '../api': { request: async (...values) => { calls.push(values); return requestImpl(...values); } },
     '../theme': { C: { paper: '#fff', line: '#ddd', ink: '#000', brand: 'green', slate: '#444' }, FONT: { regular: 'regular', bold: 'bold', payrollHoma: 'Payroll-BHoma', payrollNazanin: 'Payroll-BNazanin' } },

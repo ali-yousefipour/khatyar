@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Linking, Alert, Modal } from 'react-native';
+import { View, StyleSheet, ScrollView, Linking, Alert, Modal } from 'react-native';
+import { Text, TouchableOpacity } from '../components/AppText';
 import { request } from '../api';
 import { getAppConfig } from '../appconfig';
 import { faNum } from '../num';
@@ -167,10 +168,10 @@ const s = StyleSheet.create({
   errorText: { color: C.danger, fontFamily: FONT.regular, textAlign: 'center', lineHeight: 22, marginBottom: 12 },
   retryBtn: { minHeight: 48, borderRadius: 10, paddingHorizontal: 18, paddingVertical: 12, justifyContent: 'center', alignItems: 'center', marginTop: 10, backgroundColor: C.brand },
   retryTxt: { color: '#fff', fontFamily: FONT.bold, fontSize: 13 },
-  header: { flexDirection:'row-reverse', alignItems:'center', gap:10, marginTop:15, marginBottom:16, padding:14, borderRadius:18, backgroundColor:'#dff6ed', borderWidth:1, borderColor:'#bde5d6' },
+  header: { flexDirection:'row-reverse', alignItems:'center', gap:10, marginTop:15, marginBottom:16, padding:14, borderRadius:16, backgroundColor:'#dff6ed', borderWidth:1, borderColor:'#bde5d6' },
   headerIcon: { width: 44, height: 44, borderRadius: 14, backgroundColor: '#e6f4ef', alignItems: 'center', justifyContent: 'center' },
   headerTitle: { fontFamily: FONT.bold, color: C.ink, fontSize: 17, textAlign: 'right' },
-  headerSubtitle: { fontFamily: FONT.regular, color: C.muted, fontSize: 12, textAlign: 'right', marginTop: 3 },
+  headerSubtitle: { fontFamily: FONT.regular, color: C.muted, fontSize: 13, textAlign: 'right', marginTop: 3 },
   fish: { backgroundColor:'#fff', borderColor:'#bfe3d6', borderWidth:1, borderRadius:20, padding:16, marginBottom:12, elevation:3, shadowColor:'#0b624b', shadowOpacity:.09, shadowRadius:11 },
   billHead: { flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'center', gap: 10 },
   billIcon: { width: 46, height: 46, borderRadius: 14, backgroundColor: '#e6f4ef', alignItems: 'center', justifyContent: 'center' },
@@ -185,7 +186,7 @@ const s = StyleSheet.create({
   actionButton: { flexDirection:'row-reverse', alignItems:'center', justifyContent:'center', gap:6, minHeight:46 },
   amt: { fontFamily: FONT.bold, fontSize: 20, color: C.ink, textAlign: 'right' },
   status: { fontFamily: FONT.regular, fontSize: 12, textAlign: 'right' },
-  meta: { fontFamily: FONT.regular, fontSize: 12, color: C.muted, textAlign: 'right', flexShrink: 1 },
+  meta: { fontFamily: FONT.regular, fontSize: 13, color: C.muted, textAlign: 'right', flexShrink: 1 },
   pay: { backgroundColor: C.brand, borderRadius: 13, paddingVertical: 11, paddingHorizontal: 16 },
   detailBtn: { backgroundColor: '#eef2ff', borderRadius: 11, paddingVertical: 9, paddingHorizontal: 12 },
   detailTxt: { fontFamily: FONT.bold, color: '#2746a6', fontSize: 11.5 },

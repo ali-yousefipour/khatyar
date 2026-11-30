@@ -1,5 +1,6 @@
 import React from 'react';
-import { Alert, NativeModules, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Alert, NativeModules, ScrollView, StyleSheet, View } from 'react-native';
+import { Text, TextInput, TouchableOpacity } from './components/AppText';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { C, FONT } from './theme';

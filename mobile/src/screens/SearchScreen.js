@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, ScrollView, Keyboard, useWindowDimensions } from 'react-native';
+import { View, StyleSheet, Alert, ScrollView, Keyboard, useWindowDimensions } from 'react-native';
+import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import { request } from '../api';
 import { refreshSearchCache, offlineSearch } from '../linecache';
 import { C, FONT } from '../theme';
@@ -104,7 +105,7 @@ export default function SearchScreen({ navigation, route }) {
       {mode==='nid'?<View style={s.sectionCard}>
         <View style={s.sectionHeading}><View style={s.sectionIcon}><MaterialCommunityIcons name="account-search-outline" size={24} color={C.brand}/></View><Text style={s.sectionTitle}>استعلام مشخصات تاکسیران</Text></View>
         <Text style={s.label}>کد ملی ۱۰ رقمی تاکسیران را وارد کنید</Text>
-        <TextInput style={s.nationalInput} value={nid} onChangeText={(v)=>setNid(v.replace(/[^0-9۰-۹٠-٩]/g,'').slice(0,10))} keyboardType="number-pad" maxLength={10} placeholder="۰۰۰۰۰۰۰۰۰۰" placeholderTextColor={C.muted} returnKeyType="search" onSubmitEditing={()=>doSearch('nid')} selectTextOnFocus={false} />
+        <TextInput style={s.nationalInput} accessibilityLabel="کد ملی تاکسیران" accessibilityHint="کد ملی ۱۰ رقمی را با حفظ صفر ابتدایی وارد کنید" value={nid} onChangeText={(v)=>setNid(v.replace(/[^0-9۰-۹٠-٩]/g,'').slice(0,10))} keyboardType="number-pad" maxLength={10} placeholder="۰۰۰۰۰۰۰۰۰۰" placeholderTextColor={C.muted} returnKeyType="search" onSubmitEditing={()=>doSearch('nid')} selectTextOnFocus={false} />
         <View style={s.helpRow}><MaterialCommunityIcons name="information-outline" size={17} color={C.muted}/><Text style={s.helpText}>کد ملی باید شامل ۱۰ رقم باشد.</Text></View>
         <TouchableOpacity style={[s.btn,busy&&s.btnDisabled]} onPress={()=>doSearch('nid')} disabled={busy}>{busy?<ActivityIndicator color="#fff"/>:<><MaterialCommunityIcons name="magnify" size={22} color="#fff"/><Text style={s.btnTxt}>جستجوی تاکسیران</Text></>}</TouchableOpacity>
       </View>:<View style={s.sectionCard}>
@@ -122,7 +123,7 @@ export default function SearchScreen({ navigation, route }) {
 const s=StyleSheet.create({
  wrap:{flex:1,backgroundColor:'#edf8f5'},
  content:{paddingTop:12,paddingBottom:45},
- hero:{backgroundColor:'#075d4b',borderRadius:23,paddingHorizontal:16,paddingTop:14,paddingBottom:23,marginBottom:14,alignItems:'center',overflow:'hidden',borderBottomWidth:3,borderBottomColor:'#16a97d',elevation:4,shadowColor:'#075d4b',shadowOpacity:.17,shadowRadius:13},
+ hero:{backgroundColor:'#075d4b',borderRadius:16,paddingHorizontal:16,paddingTop:14,paddingBottom:23,marginBottom:14,alignItems:'center',overflow:'hidden',borderBottomWidth:3,borderBottomColor:'#16a97d',elevation:4,shadowColor:'#075d4b',shadowOpacity:.17,shadowRadius:13},
  heroHighlight:{position:'absolute',top:-75,left:-40,width:240,height:155,borderRadius:100,transform:[{rotate:'-18deg'}],backgroundColor:'rgba(37,210,149,.14)'},
  heroNav:{direction:'ltr',width:'100%',flexDirection:'row-reverse',alignItems:'center',justifyContent:'space-between',marginBottom:4},
  heroNavButton:{width:48,height:48,borderRadius:14,backgroundColor:'rgba(255,255,255,.12)',borderWidth:1,borderColor:'rgba(255,255,255,.18)',alignItems:'center',justifyContent:'center'},
@@ -144,7 +145,7 @@ const s=StyleSheet.create({
  label:{fontFamily:FONT.bold,fontSize:13,color:C.slate,textAlign:'right',marginBottom:10,lineHeight:22},
  nationalInput:{width:'100%',height:66,backgroundColor:'#f1faf7',borderWidth:1.5,borderColor:'#6ccab0',borderRadius:15,textAlign:'center',fontFamily:FONT.bold,fontSize:24,color:C.ink,letterSpacing:2,writingDirection:'ltr'},
  helpRow:{flexDirection:'row-reverse',alignItems:'center',gap:7,marginTop:13,marginBottom:4},
- helpText:{fontFamily:FONT.regular,fontSize:11.5,color:C.muted,textAlign:'right',flex:1,lineHeight:20},
+ helpText:{fontFamily:FONT.regular,fontSize:13,color:C.muted,textAlign:'right',flex:1,lineHeight:20},
  btn:{backgroundColor:'#08775c',borderRadius:15,minHeight:58,flexDirection:'row-reverse',alignItems:'center',justifyContent:'center',gap:10,marginTop:18,padding:13,elevation:3,shadowColor:'#075d4b',shadowOpacity:.2,shadowRadius:8},
  btnDisabled:{opacity:.65},
  btnTxt:{fontFamily:FONT.bold,fontSize:15,color:'#fff'},

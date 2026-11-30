@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { faNum } from './num';
-import { View, Text, TouchableOpacity, StyleSheet, Image, ScrollView, useWindowDimensions, Linking } from 'react-native';
+import { View, StyleSheet, Image, ScrollView, useWindowDimensions, Linking } from 'react-native';
+import { Text, TouchableOpacity } from './components/AppText';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as Location from 'expo-location';
 import { captureRef } from 'react-native-view-shot';

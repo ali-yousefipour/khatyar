@@ -1,6 +1,7 @@
 import {launchCamera,requestCameraAccess} from '../cameraLock';
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Alert, Modal, useWindowDimensions } from 'react-native';
+import { View, StyleSheet, ScrollView, Alert, Modal, useWindowDimensions } from 'react-native';
+import { Text, TouchableOpacity } from '../components/AppText';
 import Image from '../components/CachedImage';
 import { postOrQueue, request, retryQueuedRequest } from '../api';
 import { enqueue, pending, subscribeOfflineQueueChanges } from '../offline';
@@ -277,7 +278,7 @@ export default function DriverScreen({ route, navigation }) {
         </View>
         <View style={s.portraitCard}>
           <Text style={s.portraitTitle}>تصویر پرسنلی تاکسیران</Text>
-          {portrait && !portraitDraft && <><View style={s.portraitPhotoFrame}><TouchableOpacity onPress={() => setPortraitFullScreen(true)} accessibilityRole="button" accessibilityLabel="نمایش تمام‌صفحه تصویر تاکسیران"><Image source={portraitImage()} style={s.portraitPreview}/></TouchableOpacity><TouchableOpacity accessibilityRole="button" accessibilityLabel="حذف تصویر پرسنلی" accessibilityHint="پیش از حذف، کادر تأیید نمایش داده می‌شود" disabled={portraitBusy} onPress={deletePortrait} style={[s.portraitOverlayIcon,s.portraitRemoveIcon]}><MaterialCommunityIcons name="close" size={19} color="#b4232b"/></TouchableOpacity><TouchableOpacity accessibilityRole="button" accessibilityLabel="ویرایش تصویر پرسنلی" disabled={portraitBusy} onPress={capturePortrait} style={[s.portraitOverlayIcon,s.portraitEditIcon]}><MaterialCommunityIcons name="pencil-outline" size={19} color="#fff"/></TouchableOpacity></View><Text style={s.portraitHint}>برای نمایش تمام‌صفحه، تصویر را لمس کنید. برای تغییر تصویر، مداد پایین عکس را بزنید.</Text></>}
+          {portrait && !portraitDraft && <><View style={s.portraitPhotoFrame}><TouchableOpacity onPress={() => setPortraitFullScreen(true)} accessibilityRole="button" accessibilityLabel="نمایش تمام‌صفحه تصویر تاکسیران"><Image source={portraitImage()} style={s.portraitPreview}/></TouchableOpacity><TouchableOpacity accessibilityRole="button" accessibilityLabel="حذف تصویر پرسنلی" accessibilityHint="پیش از حذف، کادر تأیید نمایش داده می‌شود" disabled={portraitBusy} onPress={deletePortrait} style={[s.portraitOverlayIcon,s.portraitRemoveIcon]}><MaterialCommunityIcons name="trash-can-outline" size={19} color="#b4232b"/></TouchableOpacity><TouchableOpacity accessibilityRole="button" accessibilityLabel="ویرایش تصویر پرسنلی" disabled={portraitBusy} onPress={capturePortrait} style={[s.portraitOverlayIcon,s.portraitEditIcon]}><MaterialCommunityIcons name="pencil-outline" size={19} color="#fff"/></TouchableOpacity></View><Text style={s.portraitHint}>برای نمایش تمام‌صفحه، تصویر را لمس کنید. برای تغییر تصویر، مداد پایین عکس را بزنید.</Text></>}
           {!portrait && !portraitDraft && <><Text style={s.portraitHint}>{portraitLoading ? 'در حال بررسی وضعیت تصویر…' : 'عکس واضح، روبه‌دوربین و متعلق به همین تاکسیران باشد.'}</Text>{!!portraitError && <Text style={s.portraitWarning}>{portraitError}</Text>}{!portraitLoading && <Text style={s.portraitWarning}>تا ثبت تصویر، همه خدمات تاکسیران به‌جز ثبت تذکر غیرفعال هستند.</Text>}<TouchableOpacity style={s.portraitButton} disabled={portraitBusy||portraitLoading} onPress={capturePortrait}><MaterialCommunityIcons name="camera-outline" size={21} color="#fff"/><Text style={s.portraitButtonText}>گرفتن عکس با دوربین</Text></TouchableOpacity></>}
           {!!portraitQueued && <Text accessibilityLiveRegion="polite" style={s.portraitWarning}>تصویر در صف ارسال محفوظ است؛ ثبت نهایی پس از تأیید سرور انجام می‌شود.</Text>}
           {!!portraitDraft && <><TouchableOpacity onPress={() => setPortraitFullScreen(true)} accessibilityLabel="نمایش تمام‌صفحه تصویر جدید"><Image source={{uri:portraitDraft}} style={s.portraitPreview}/></TouchableOpacity><TouchableOpacity accessibilityRole="checkbox" accessibilityState={{checked:portraitConsent}} onPress={() => setPortraitConsent(v=>!v)} style={s.consentRow}><MaterialCommunityIcons name={portraitConsent?'checkbox-marked':'checkbox-blank-outline'} size={23} color={C.brand}/><Text style={s.consentText}>تأیید می‌کنم تصویر واضح و متعلق به راننده اصلی است؛ مسئولیت مغایرت احتمالی با من است.</Text></TouchableOpacity><View style={s.portraitActions}><TouchableOpacity style={s.portraitSecondary} onPress={capturePortrait} disabled={portraitBusy||!!portraitQueued}><Text style={s.portraitSecondaryText}>عکس دوباره</Text></TouchableOpacity><TouchableOpacity style={[s.portraitButton,(!portraitConsent||portraitBusy)&&{opacity:.45}]} onPress={confirmPortrait} disabled={!portraitConsent||portraitBusy}><Text style={s.portraitButtonText}>{portraitBusy?'در حال ثبت…':portraitQueued?'تلاش مجدد ارسال':portrait?'تأیید و جایگزینی':'تأیید و ثبت تصویر'}</Text></TouchableOpacity></View></>}
@@ -320,12 +321,12 @@ export default function DriverScreen({ route, navigation }) {
       <View style={s.sectionHeader}><MaterialCommunityIcons name="view-dashboard-outline" size={20} color={C.brand}/><Text style={s.sectionTitle}>خدمات و عملیات</Text></View>
       <View style={s.acts}>
         {ACTIONS.map((a, i) => (
-          <TouchableOpacity key={i} accessibilityRole="button" accessibilityLabel={a.t} accessibilityHint={a.t !== 'ثبت تذکر' && !portrait ? 'ابتدا تصویر پرسنلی تاکسیران را ثبت کنید' : undefined} accessibilityState={{disabled:!!(a.primary&&busy)}} activeOpacity={0.8} onPress={() => runDriverAction(a)} disabled={a.primary && busy}
+          <TouchableOpacity key={i} accessibilityRole="button" accessibilityLabel={a.primary?'ثبت فوری حضور راننده':a.t} accessibilityHint={a.primary?'این دکمه حضور را ثبت می‌کند؛ صرفاً صفحه‌ای باز نمی‌کند':a.t !== 'ثبت تذکر' && !portrait ? 'ابتدا تصویر پرسنلی تاکسیران را ثبت کنید' : undefined} accessibilityState={{disabled:!!(a.primary&&busy)}} activeOpacity={0.8} onPress={() => runDriverAction(a)} disabled={a.primary && busy}
             style={[s.act, a.primary && s.actPrimary, a.taxi && s.actTaxi, a.primary&&busy&&{opacity:0.6}]}>
             {a.primary && busy
               ? <ActivityIndicator color="#fff" />
               : <><View style={[s.actionIcon, a.primary && s.actionIconPrimary]}><MaterialCommunityIcons name={a.e} size={25} color={a.primary ? "#fff" : C.brand}/></View>
-                  <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78} style={[s.actTxt, a.primary && { color: '#fff' }]}>{a.t}</Text></>}
+                  <Text style={[s.actTxt, a.primary && { color: '#fff' }]}>{a.t}</Text></>}
           </TouchableOpacity>
         ))}
       </View>
@@ -350,17 +351,17 @@ const s = StyleSheet.create({
   portraitAvatar: { width:65, height:86, borderRadius:12 },
   portraitCard: { marginTop:16, backgroundColor:'#f1faf6', borderWidth:1, borderColor:'#bfe4d4', borderRadius:17, padding:14, gap:10 },
   portraitTitle: { fontFamily: FONT.bold, color: C.brand, fontSize: 15, textAlign: 'right' },
-  portraitHint: { fontFamily: FONT.regular, color: C.slate, fontSize: 12, lineHeight: 22, textAlign: 'right' },
+  portraitHint: { fontFamily: FONT.regular, color: C.slate, fontSize: 13, lineHeight: 22, textAlign: 'right' },
   portraitWarning: { fontFamily: FONT.bold, color: C.danger, textAlign: 'right', fontSize: 12 },
-  portraitPreview: { width: 156, height: 208, borderRadius: 14, alignSelf: 'center', backgroundColor: '#E1E8E4' },
-  portraitPhotoFrame: {position:'relative',width:156,height:208,alignSelf:'center',borderRadius:14,overflow:'hidden',borderWidth:2,borderColor:'#d4eadf',backgroundColor:'#e1e8e4'},
-  portraitOverlayIcon: {position:'absolute',width:38,height:38,borderRadius:12,alignItems:'center',justifyContent:'center',borderWidth:1,borderColor:'rgba(255,255,255,.85)',elevation:3},
+  portraitPreview: { width: 120, height: 160, borderRadius: 14, alignSelf: 'center', backgroundColor: '#E1E8E4' },
+  portraitPhotoFrame: {position:'relative',width:120,height:160,alignSelf:'center',borderRadius:14,overflow:'hidden',borderWidth:2,borderColor:'#d4eadf',backgroundColor:'#e1e8e4'},
+  portraitOverlayIcon: {position:'absolute',width:48,height:48,borderRadius:12,alignItems:'center',justifyContent:'center',borderWidth:1,borderColor:'rgba(255,255,255,.85)',elevation:3},
   portraitRemoveIcon: {top:7,left:7,backgroundColor:'#fff3f3'},
   portraitEditIcon: {bottom:7,left:7,backgroundColor:C.brand},
   cropOverlay: {flex:1,backgroundColor:'rgba(4,25,20,.82)',alignItems:'center',justifyContent:'center',padding:12},
   cropDialog: {width:'100%',maxWidth:420,backgroundColor:'#fff',padding:14,borderRadius:22,alignItems:'center',gap:11},
   cropTitle: {fontFamily:FONT.bold,fontSize:17,color:C.brand,textAlign:'center'},
-  cropHint: {fontFamily:FONT.regular,fontSize:11.5,color:C.slate,textAlign:'center',lineHeight:20},
+  cropHint: {fontFamily:FONT.regular,fontSize:13,color:C.slate,textAlign:'center',lineHeight:20},
   cropFrame: {width:240,height:320,position:'relative',overflow:'hidden',backgroundColor:'#dbe6e0',borderRadius:12,borderWidth:2,borderColor:C.brand},
   cropGuide: {position:'absolute',top:0,left:0,right:0,bottom:0,borderWidth:1,borderColor:'rgba(255,255,255,.8)',alignItems:'center',justifyContent:'center'},
   cropGuideCircle: {width:155,height:196,borderWidth:1,borderColor:'rgba(255,255,255,.7)',borderRadius:90},
@@ -379,7 +380,7 @@ const s = StyleSheet.create({
   consentText: { flex: 1, fontFamily: FONT.regular, color: C.ink, fontSize: 11.5, textAlign: 'right', lineHeight: 20 },
   pfTxt: { color: '#fff', fontFamily: FONT.bold, fontSize: 18 },
   name: { fontFamily:FONT.bold, fontSize:18, color:'#fff', textAlign:'right' },
-  meta: { fontFamily:FONT.regular, fontSize:12, color:'#d5f3e9', textAlign:'right' },
+  meta: { fontFamily:FONT.regular, fontSize:13, color:'#d5f3e9', textAlign:'right' },
   photoReady: { alignSelf:'flex-end', marginTop:7, overflow:'hidden', borderRadius:12, backgroundColor:'rgba(48,205,127,.27)', paddingHorizontal:10, paddingVertical:4, color:'#d4ffe8', fontFamily:FONT.bold, fontSize:11 },
   warn: { backgroundColor: '#fde6ea', borderRadius: 11, padding: 9, marginTop: 12 },
   warnTxt: { color: C.danger, fontFamily: FONT.bold, fontSize: 12, textAlign: 'right' },

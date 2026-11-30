@@ -1,5 +1,6 @@
 import React from 'react';
-import { ScrollView, View, Text, StyleSheet } from 'react-native';
+import { ScrollView, View, StyleSheet } from 'react-native';
+import { Text } from '../components/AppText';
 import { C, FONT } from '../theme';
 
 const sections = [
@@ -21,4 +22,4 @@ export default function PrivacyPolicyScreen() {
     {sections.map(([title, text], index) => <View key={title} style={s.card}><Text style={s.section}>{index + 1}. {title}</Text><Text style={s.text}>{text}</Text></View>)}
   </ScrollView>;
 }
-const s=StyleSheet.create({wrap:{flex:1,backgroundColor:C.paper},content:{padding:16,paddingBottom:48},hero:{backgroundColor:C.brand,borderRadius:24,padding:23,marginBottom:12},brand:{color:'#fff',fontFamily:FONT.bold,fontSize:24,textAlign:'right'},title:{color:'#fff',fontFamily:FONT.bold,fontSize:18,textAlign:'right',marginTop:8},sub:{color:'#d7eee8',fontFamily:FONT.regular,fontSize:12,textAlign:'right',marginTop:6,lineHeight:20},intro:{color:C.muted,fontFamily:FONT.regular,fontSize:13,lineHeight:22,textAlign:'right',marginBottom:14},card:{backgroundColor:'#fff',borderRadius:15,borderWidth:1,borderColor:C.line,padding:17,marginBottom:12},section:{color:C.brand,fontFamily:FONT.bold,fontSize:16,textAlign:'right',marginBottom:10},text:{color:C.ink,fontFamily:FONT.regular,fontSize:14,lineHeight:26,textAlign:'right'}});
+const s=StyleSheet.create({wrap:{flex:1,backgroundColor:C.paper},content:{padding:16,paddingBottom:48},hero:{backgroundColor:C.brand,borderRadius:16,padding:16,marginBottom:12},brand:{color:'#fff',fontFamily:FONT.bold,fontSize:24,textAlign:'right'},title:{color:'#fff',fontFamily:FONT.bold,fontSize:18,textAlign:'right',marginTop:8},sub:{color:'#d7eee8',fontFamily:FONT.regular,fontSize:12,textAlign:'right',marginTop:6,lineHeight:20},intro:{color:C.muted,fontFamily:FONT.regular,fontSize:13,lineHeight:22,textAlign:'right',marginBottom:14},card:{backgroundColor:'#fff',borderRadius:15,borderWidth:1,borderColor:C.line,padding:17,marginBottom:12},section:{color:C.brand,fontFamily:FONT.bold,fontSize:16,textAlign:'right',marginBottom:10},text:{color:C.ink,fontFamily:FONT.regular,fontSize:14,lineHeight:26,textAlign:'right'}});

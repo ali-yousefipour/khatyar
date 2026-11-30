@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useAudioPlayer } from 'expo-audio';
-import { View, Text, TouchableOpacity, Pressable, StyleSheet, ScrollView, Modal, useWindowDimensions } from 'react-native';
+import { View, Pressable, StyleSheet, ScrollView, Modal, useWindowDimensions } from 'react-native';
+import { Text, TouchableOpacity } from '../components/AppText';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRadio } from '../radio/RadioContext';
 import { C, FONT } from '../theme';
@@ -341,7 +342,7 @@ export default function RadioScreen() {
 const s = StyleSheet.create({
   wrap: { flex: 1, backgroundColor: '#f3f8f6' },
   content: { paddingTop: 8, paddingBottom: 12, alignSelf: 'center', width: '100%', maxWidth: 760 },
-  header: { backgroundColor: '#075f51', borderRadius: 24, paddingVertical: 15, paddingHorizontal: 17, flexDirection: 'row-reverse', alignItems: 'center', gap: 12, elevation:2 },
+  header: { backgroundColor: '#075f51', borderRadius: 16, paddingVertical: 15, paddingHorizontal: 17, flexDirection: 'row-reverse', alignItems: 'center', gap: 12, elevation:2 },
   headerText: { flex: 1, minWidth: 0, alignItems: 'flex-end' },
   heading: { fontFamily: FONT.bold, color: '#fff', fontSize: 19, textAlign: 'right', writingDirection: 'rtl' },
   headerSub: { fontFamily: FONT.regular, color: '#e0f2e9', fontSize: 11, lineHeight: 17, marginTop: 3, textAlign: 'right', writingDirection: 'rtl' },
@@ -358,13 +359,13 @@ const s = StyleSheet.create({
   refreshText: { color: C.brand, fontFamily: FONT.bold, fontSize: 12 },
   selector: { minHeight: 58, borderWidth: 1.5, borderColor: '#bfdbd0', backgroundColor: '#f3faf7', borderRadius: 14, paddingHorizontal: 12, paddingVertical: 6, flexDirection: 'row-reverse', alignItems: 'center', gap: 10 },
   selectorText: { flex: 1, minWidth: 0 },
-  caption: { fontFamily: FONT.regular, fontSize: 12, color: '#64748b', textAlign: 'right', writingDirection: 'rtl' },
+  caption: { fontFamily: FONT.regular, fontSize: 13, color: '#64748b', textAlign: 'right', writingDirection: 'rtl' },
   selected: { fontFamily: FONT.bold, fontSize: 14, color: C.ink, textAlign: 'right', writingDirection: 'rtl', marginTop: 2 },
   error: { fontFamily: FONT.regular, color: '#b42318', textAlign: 'right', writingDirection: 'rtl', marginTop: 10, lineHeight: 21 },
   battery: { marginTop: 12, minHeight: 48, borderTopWidth: 1, borderTopColor: C.line, paddingTop: 12, flexDirection: 'row-reverse', alignItems: 'center', gap: 8 },
   batteryText: { color: C.brand, fontFamily: FONT.regular, fontSize: 12, flex: 1, textAlign: 'right', writingDirection: 'rtl' },
   settingRow: { flexDirection: 'row-reverse', flexWrap:'wrap', gap: 8, marginTop: 8, alignItems:'center' },
-  quickActionsLabel: { width:'100%', fontFamily:FONT.bold,color:C.muted,fontSize:11,writingDirection:'rtl',flexShrink:1 },
+  quickActionsLabel: { width:'100%', fontFamily:FONT.bold,color:C.muted,fontSize:13,writingDirection:'rtl',flexShrink:1 },
   settingColumn: { flexDirection: 'column' },
   setting: { flex:1, minWidth:132, minHeight: 52, flexDirection: 'row-reverse', justifyContent:'center', alignItems: 'center', gap: 5, paddingHorizontal: 7, backgroundColor: '#fff', borderRadius: 13, borderWidth: 1, borderColor: C.line },
   settingOn: { borderColor: C.brand, backgroundColor: C.brand },
@@ -388,7 +389,7 @@ const s = StyleSheet.create({
   faded: { opacity: 0.45 },
   limit: { fontFamily: FONT.regular, color: '#e2e8f0', fontSize: 11, lineHeight: 17, marginTop: 7, textAlign: 'center', writingDirection: 'rtl' },
   statusMessage: { fontFamily: FONT.bold, color: '#fff', fontSize: 11, lineHeight: 17, marginTop: 4, textAlign: 'center', writingDirection: 'rtl' },
-  helper: { fontFamily: FONT.regular, fontSize: 11, color: '#64748b', textAlign: 'right', writingDirection: 'rtl', lineHeight: 17, marginTop: 2, marginBottom: 3 },
+  helper: { fontFamily: FONT.regular, fontSize: 13, color: '#64748b', textAlign: 'right', writingDirection: 'rtl', lineHeight: 20, marginTop: 2, marginBottom: 3 },
   messageRow: { flexDirection: 'row-reverse', alignItems: 'center', gap: 8, minHeight: 51, paddingVertical: 5, borderTopWidth: 1, borderTopColor: C.line },
   messageDetails: { flex: 1, minWidth: 0, alignItems: 'flex-end' },
   sender: { color: C.ink, fontFamily: FONT.bold, fontSize: 12, textAlign: 'right', writingDirection: 'rtl' },

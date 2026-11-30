@@ -1,5 +1,6 @@
 import React,{useRef,useState}from'react';
-import{Alert,ScrollView,StyleSheet,Text,TextInput,TouchableOpacity,View}from'react-native';
+import { Alert, ScrollView, StyleSheet, View } from 'react-native';
+import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import CompanyRequestsScreen from'./CompanyRequestsScreen';
 import{request}from'../api';
 import{C,FONT}from'../theme';

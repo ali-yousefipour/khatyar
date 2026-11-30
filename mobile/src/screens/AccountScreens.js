@@ -4,7 +4,8 @@ import { FieldInput,ProfileDropdown,PrivateProfileAttachment,formatProfileFieldV
 import {profileFieldState,profileSchemaCustomFields,profileCanEdit} from '../userProfileRules';
 import { normalizeIranianDigits, validateNationalId, validateUserInput } from '../identityBankingValidation';
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, ScrollView, PanResponder, Modal } from 'react-native';
+import { View, StyleSheet, Alert, ScrollView, PanResponder, Modal } from 'react-native';
+import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import Image from '../components/CachedImage';
 import * as Application from 'expo-application';
 import { request, imageSource } from '../api';
@@ -43,7 +44,7 @@ export function ChangePasswordScreen({ navigation }) {
   return (
     <ScrollView style={{backgroundColor:CC.paper}} contentContainerStyle={s.formContent} keyboardShouldPersistTaps="handled">
       <AccountFormHeader section="امنیت حساب" title="تغییر رمز عبور" description="رمز فعلی و رمز جدید خود را وارد کنید. رمز جدید باید حداقل ۶ نویسه داشته باشد." />
-      <View style={s.card}>
+      <View style={[s.card,{backgroundColor:CC.card,borderWidth:1,borderColor:CC.line}]}>
         <Text style={s.label}>رمز فعلی</Text><TextInput accessibilityLabel="رمز فعلی" autoComplete="current-password" style={s.input} value={current} onChangeText={setCurrent} secureTextEntry />
         <Text style={s.label}>رمز جدید</Text><TextInput accessibilityLabel="رمز جدید" autoComplete="new-password" style={s.input} value={next} onChangeText={setNext} secureTextEntry />
         <TouchableOpacity accessibilityRole="button" accessibilityState={{disabled:busy,busy}} style={s.btn} onPress={submit} disabled={busy}><Text style={s.btnTxt}>{busy?'در حال ذخیره…':'ذخیرهٔ رمز جدید'}</Text></TouchableOpacity>
@@ -517,7 +518,7 @@ const s = StyleSheet.create({
   nationalInput: { minHeight: 58, width: '100%', fontSize: 19, letterSpacing: 2, textAlign: 'center', writingDirection: 'ltr', paddingHorizontal: 18 },
   supplementaryBtn: { marginTop: 18, marginBottom: 8, minHeight: 72, borderRadius: 20, borderWidth: 1, borderColor: '#cfe3d9', backgroundColor: '#edf7f2', paddingHorizontal: 17, flexDirection: 'row-reverse', alignItems: 'center', gap: 12 },
   supplementaryTitle: { fontFamily: FONT.bold, color: CC.ink, textAlign: 'right', fontSize: 15 },
-  supplementaryHint: { fontFamily: FONT.regular, color: CC.muted, textAlign: 'right', fontSize: 12, marginTop: 3 },
+  supplementaryHint: { fontFamily: FONT.regular, color: CC.muted, textAlign: 'right', fontSize: 13, marginTop: 3 },
   supplementaryArrow: { fontFamily: FONT.bold, color: CC.brand, fontSize: 28 },
   ro: { backgroundColor: '#f0f2f7', color: CC.muted },
   dateInput: { justifyContent: 'center', minHeight: 48 },
@@ -553,7 +554,7 @@ const s = StyleSheet.create({
   lineStats: { flexDirection: 'row-reverse', gap: 7 },
   lineStat: { flex: 1, minWidth: 0, backgroundColor: '#f0f7f4', borderRadius: 10, paddingVertical: 9, paddingHorizontal: 4, alignItems: 'center' },
   lineStatNumber: { fontFamily: FONT.bold, color: CC.brand, fontSize: 17 },
-  lineStatLabel: { fontFamily: FONT.regular, color: CC.muted, fontSize: 10.5, textAlign: 'center', marginTop: 2 },
+  lineStatLabel: { fontFamily: FONT.regular, color: CC.muted, fontSize: 13, textAlign: 'center', marginTop: 2 },
   chip: { backgroundColor: '#eef2f8', borderWidth: 1, borderColor: CC.line, borderRadius: 99, paddingVertical: 8, paddingHorizontal: 16 },
   chipOn: { backgroundColor: CC.brand, borderColor: CC.brand },
   chipTxt: { fontFamily: FONT.regular, color: CC.slate, fontSize: 13 },
@@ -563,10 +564,10 @@ const s = StyleSheet.create({
   chiefBox: { marginTop: 14, padding: 12, backgroundColor: '#fff8e6', borderRadius: 10, borderWidth: 1, borderColor: '#f0d98a' },
   chiefLabel: { fontFamily: FONT.bold, color: '#9a6b00', fontSize: 13, textAlign: 'right' },
   chiefName: { fontFamily: FONT.bold, color: CC.ink, fontSize: 15, textAlign: 'right', marginTop: 4 },
-  chiefHint: { fontFamily: FONT.regular, color: CC.muted, fontSize: 11, textAlign: 'right', marginTop: 4 },
+  chiefHint: { fontFamily: FONT.regular, color: CC.muted, fontSize: 13, textAlign: 'right', marginTop: 4 },
   zoneBox: { marginTop: 18, padding: 14, backgroundColor: '#f7f9fc', borderRadius: 12, borderWidth: 1, borderColor: CC.line },
   zoneTitle: { fontFamily: FONT.bold, color: CC.ink, fontSize: 15, textAlign: 'right', marginBottom: 8 },
-  zoneHint: { fontFamily: FONT.regular, color: CC.muted, fontSize: 11.5, textAlign: 'right', marginTop: 12 },
+  zoneHint: { fontFamily: FONT.regular, color: CC.muted, fontSize: 13, textAlign: 'right', marginTop: 12 },
   signatureBox: { marginTop: 18, padding: 14, backgroundColor: '#f7f9fc', borderRadius: 12, borderWidth: 1, borderColor: CC.line },
   signaturePad: { height: 190, backgroundColor: '#fff', borderRadius: 12, borderWidth: 1, borderColor: CC.line, marginTop: 10, overflow: 'hidden' },
   signatureDot: { position: 'absolute', width: 4, height: 4, borderRadius: 2, backgroundColor: '#111827' },
@@ -576,7 +577,7 @@ const s = StyleSheet.create({
   signatureModal: { flex: 1, backgroundColor: CC.paper, padding: 14, paddingTop: 18 },
   signatureModalHeader: { minHeight: 56, flexDirection: 'row-reverse', alignItems: 'center', marginBottom: 10 },
   signatureModalTitle: { fontFamily: FONT.bold, color: CC.ink, fontSize: 19, textAlign: 'right' },
-  signatureModalHint: { fontFamily: FONT.regular, color: CC.muted, fontSize: 12, textAlign: 'right', marginTop: 4 },
+  signatureModalHint: { fontFamily: FONT.regular, color: CC.muted, fontSize: 13, textAlign: 'right', marginTop: 4 },
   signatureModalClose: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#e8edf5', alignItems: 'center', justifyContent: 'center', marginLeft: 10 },
   signatureModalCloseTxt: { fontFamily: FONT.bold, color: CC.ink, fontSize: 30, lineHeight: 32 },
   signaturePadFull: { flex: 1, minHeight: 180, backgroundColor: '#fff', borderRadius: 16, borderWidth: 2, borderColor: CC.line, overflow: 'hidden' },

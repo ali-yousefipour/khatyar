@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert } from 'react-native';
+import { View, StyleSheet, ScrollView, Alert } from 'react-native';
+import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import { request } from '../api';
 import { C, FONT } from '../theme';
 import { faNum } from '../num';
@@ -225,7 +226,7 @@ const s = StyleSheet.create({
   errorText:{fontFamily:FONT.regular,color:'#982b3d',textAlign:'right',lineHeight:22},
   retry:{alignSelf:'flex-end',minHeight:44,justifyContent:'center',paddingHorizontal:14},
   retryText:{fontFamily:FONT.bold,color:C.brand},
-  hero:{backgroundColor:'#075f51',borderRadius:23,padding:19,marginBottom:13,elevation:2},heroHeading:{flexDirection:'row-reverse',alignItems:'center',gap:10},
+  hero:{backgroundColor:'#075f51',borderRadius:16,padding:16,marginBottom:13,elevation:2},heroHeading:{flexDirection:'row-reverse',alignItems:'center',gap:10},
   heroTitle:{fontFamily:FONT.bold,color:'#fff',fontSize:19,textAlign:'right'},
   heroText:{fontFamily:FONT.regular,color:'#e0f4ec',fontSize:12,textAlign:'right',lineHeight:20,marginTop:7},
   heroStats:{flexDirection:'row-reverse',flexWrap:'wrap',justifyContent:'space-between',gap:8,marginTop:14},
@@ -236,7 +237,7 @@ const s = StyleSheet.create({
   tplTxtActive:{color:'#fff'},
   sendPanel:{backgroundColor:'#e8f4ef',borderRadius:17,padding:15,marginBottom:12},
   sendSummary:{fontFamily:FONT.bold,color:C.brand,fontSize:15,textAlign:'right'},
-  sendHelp:{fontFamily:FONT.regular,color:C.slate,fontSize:11,textAlign:'right',marginTop:6},
+  sendHelp:{fontFamily:FONT.regular,color:C.slate,fontSize:13,textAlign:'right',marginTop:6},
   creditBox: { backgroundColor: '#eef4ff', borderRadius: 14, padding: 14, marginBottom: 12 },
   creditTxt: { fontFamily: FONT.bold, color: '#1b4bb5', fontSize: 12.5, textAlign: 'right', marginBottom: 2 },
   limitTxt: { fontFamily: FONT.regular, color: '#c26b00', fontSize: 12, textAlign: 'right', marginTop: 2 },
@@ -245,15 +246,15 @@ const s = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: C.paper },
   label: { fontFamily: FONT.bold, fontSize: 14, color: C.ink, textAlign: 'right', marginTop: 14, marginBottom: 6 },
   input: { backgroundColor: '#fff', borderWidth: 1, borderColor: C.line, borderRadius: 11, padding: 12, fontFamily: FONT.regular, fontSize: 14, textAlign: 'right', color: C.ink },
-  muted: { fontFamily: FONT.regular, color: C.muted, fontSize: 12, textAlign: 'right', marginTop: 4 },
-  hint: { fontFamily: FONT.bold, color: C.slate, fontSize: 12.5, textAlign: 'right', marginBottom: 6, marginTop: 4 },
+  muted: { fontFamily: FONT.regular, color: C.muted, fontSize: 13, textAlign: 'right', marginTop: 4 },
+  hint: { fontFamily: FONT.bold, color: C.slate, fontSize: 13, textAlign: 'right', marginBottom: 6, marginTop: 4 },
   summaryBox: { backgroundColor: '#eef7f3', borderRadius: 10, padding: 10, marginBottom: 8, borderWidth: 1, borderColor: '#cfe8df' },
   summaryTxt: { fontFamily: FONT.bold, color: C.brand, fontSize: 13, textAlign: 'right' },
   summarySub: { fontFamily: FONT.regular, color: C.muted, fontSize: 11.5, textAlign: 'right', marginTop: 3 },
   pickToggle: { flexDirection: 'row-reverse', alignItems: 'center', gap: 8, paddingVertical: 8, marginBottom: 6 },
   pickToggleTxt: { fontFamily: FONT.regular, color: C.ink, fontSize: 13, flex: 1, textAlign: 'right' },
   tplRow: { flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 8 },
-  catLabel: { fontFamily: FONT.bold, fontSize: 12, color: C.brand, textAlign: 'right', marginBottom: 4, marginTop: 2 },
+  catLabel: { fontFamily: FONT.bold, fontSize: 13, color: C.brand, textAlign: 'right', marginBottom: 4, marginTop: 2 },
   tpl: { backgroundColor: '#e7f3ee', borderRadius: 13, paddingVertical: 11, paddingHorizontal: 14, borderWidth:1, borderColor:'#cfe7de' },
   tplTxt: { fontFamily: FONT.bold, color: C.brand, fontSize: 13 },
   selRow: { flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'center' },

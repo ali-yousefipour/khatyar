@@ -1,5 +1,7 @@
+import {MaterialCommunityIcons} from '@expo/vector-icons';
 import React, { useState, useEffect } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert, RefreshControl } from 'react-native';
+import { View, StyleSheet, ScrollView, Alert, RefreshControl } from 'react-native';
+import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import { request } from '../api';
 import { C, FONT } from '../theme';
 import { faNum, enNum } from '../num';
@@ -111,7 +113,7 @@ export default function TempDriversScreen() {
             <TextInput style={[s.input, { flex: 1 }]} value={nid} onChangeText={(v) => { setNid(enNum(v).replace(/\D/g, '').slice(0, 10)); setFound(null); }} keyboardType="number-pad" maxLength={10}
               placeholder="کد ملی" placeholderTextColor="#9aa" textAlign="right" />
             <TouchableOpacity style={s.lookupBtn} onPress={lookup} disabled={busy}>
-              <Text style={s.lookupTxt}>{busy ? '...' : '🔍 جستجو'}</Text>
+              <Text style={s.lookupTxt}>{busy ? '...' : 'جستجو'}</Text>
             </TouchableOpacity>
           </View>
 
@@ -221,15 +223,15 @@ const s = StyleSheet.create({
   tabOn: { backgroundColor: '#075b4d',elevation:2 },
   tabTxt: { fontFamily: FONT.regular, color: '#888', fontSize: 13 },
   tabTxtOn: { color: '#fff', fontWeight: 'bold' },
-  note: { fontFamily: FONT.regular, fontSize: 12.5, color: '#667', lineHeight: 22, marginBottom: 14, textAlign: 'right' },
+  note: { fontFamily: FONT.regular, fontSize: 13, color: '#667', lineHeight: 22, marginBottom: 14, textAlign: 'right' },
   label: { fontFamily: FONT.regular, fontSize: 13, color: '#445', marginTop: 12, marginBottom: 6, textAlign: 'right' },
   input: { fontFamily: FONT.regular, borderWidth: 1, borderColor: '#cfded9', borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12, minHeight:48,fontSize: 14, backgroundColor: '#fff', color: '#223' },
   lookupBtn: { backgroundColor: C.brand, borderRadius: 10, paddingHorizontal: 18, justifyContent: 'center' },
   lookupTxt: { fontFamily: FONT.regular, color: '#fff', fontWeight: 'bold', fontSize: 13 },
   driverCard: { backgroundColor: '#fff', borderRadius: 21, padding: 17, marginTop: 16, borderWidth: 1, borderColor: '#dce9e5',elevation:2 },
   driverName: { fontFamily: FONT.regular, fontSize: 16, fontWeight: 'bold', color: '#223', textAlign: 'right' },
-  driverMeta: { fontFamily: FONT.regular, fontSize: 12.5, color: '#667', marginTop: 4, textAlign: 'right' },
-  driverMetaSm: { fontFamily: FONT.regular, fontSize: 11, color: '#99a', marginTop: 4, textAlign: 'right' },
+  driverMeta: { fontFamily: FONT.regular, fontSize: 13, color: '#667', marginTop: 4, textAlign: 'right' },
+  driverMetaSm: { fontFamily: FONT.regular, fontSize: 13, color: '#99a', marginTop: 4, textAlign: 'right' },
   chipWrap: { flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 8 },
   chip: { borderWidth: 1, borderColor: '#dce9e5', borderRadius: 20, paddingHorizontal: 14, paddingVertical: 10,minHeight:44,justifyContent:'center', backgroundColor: '#fff' },
   chipOn: { backgroundColor: C.brand, borderColor: C.brand },

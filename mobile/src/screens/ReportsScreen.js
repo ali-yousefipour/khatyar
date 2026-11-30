@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, ScrollView, useWindowDimensions } from 'react-native';
+import { View, StyleSheet, Alert, ScrollView, useWindowDimensions } from 'react-native';
+import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import Image from '../components/CachedImage';
 import { ImagePicker, launchCamera, launchLibrary } from '../cameraLock';
 import * as Print from 'expo-print';
@@ -414,7 +415,7 @@ const s = StyleSheet.create({
   draftNotice: { flexDirection: 'row-reverse', gap: 8, alignItems: 'center', borderRadius: 13, backgroundColor: '#eaf4ff', padding: 13, marginBottom: 12 },
   draftNoticeText: { color: C.ink, fontFamily: FONT.regular, fontSize: 12, flex: 1, textAlign: 'right' },
   formHint: { paddingVertical: 8 },
-  formHintText: { fontFamily: FONT.regular, color: C.muted, textAlign: 'right', fontSize: 12 },
+  formHintText: { fontFamily: FONT.regular, color: C.muted, textAlign: 'right', fontSize: 13 },
 
   sentBulkRow: { flexDirection: 'row-reverse', justifyContent: 'space-between', alignItems: 'center', gap: 10, paddingVertical: 8, flexWrap: 'wrap' },
   sentSelectAll: { minHeight: 44, flexDirection: 'row-reverse', alignItems: 'center', gap: 7 },
@@ -448,5 +449,5 @@ const s = StyleSheet.create({
   ccToggle: { backgroundColor: '#eaf5ef', borderWidth: 1, borderColor: '#b6d9cd', borderRadius: 12, minHeight:48,paddingVertical: 11, flexDirection:'row-reverse',justifyContent:'center',alignItems: 'center',gap:8,marginTop: 14 }, ccToggleTxt: { fontFamily: FONT.bold, color: C.brand, fontSize: 13 },
   btn: { backgroundColor: C.brand, borderRadius: 16, padding: 16, minHeight:54, alignItems: 'center', justifyContent:'center',flexDirection:'row-reverse',gap:10,marginTop: 5 }, btnTxt: { color: '#fff', fontFamily: FONT.bold, fontSize: 15 }, empty: { color: C.muted, fontFamily: FONT.regular, textAlign: 'center', marginTop: 16 },
   sortBar: { flexDirection: 'row-reverse', flexWrap:'wrap',gap: 7, marginTop: 9, marginBottom: 4 }, sortBtn: { flexGrow: 1,flexBasis:'27%', backgroundColor: '#eef1f7', borderRadius: 10, paddingVertical: 10, alignItems: 'center', borderWidth: 1, borderColor: C.line }, sortBtnOn: { backgroundColor: C.brand, borderColor: C.brand }, sortTxt: { fontFamily: FONT.bold, color: C.ink, fontSize: 11.5 }, pdfBtn: { flexGrow: 1,flexBasis:'28%', backgroundColor: '#5b3bb8', borderRadius: 10, paddingVertical: 10, alignItems: 'center',justifyContent:'center',flexDirection:'row-reverse',gap:5,paddingHorizontal:6 }, pdfTxt: { fontFamily: FONT.bold, color: '#fff', fontSize: 11.5 },
-  card: { backgroundColor: '#fff', borderColor: '#dceae2', borderWidth: 1, borderRadius: 20, padding: 17, marginTop: 11, shadowColor: '#17352f', shadowOpacity: 0.04, shadowRadius: 8, elevation: 1 }, cardHead: { flexDirection: 'row-reverse', alignItems:'flex-start',flexWrap:'wrap',gap:8,justifyContent: 'space-between' }, cardTitle: { fontFamily: FONT.bold, color: C.ink, textAlign: 'right', flex: 1 }, status: { fontFamily: FONT.bold, color: C.brand, fontSize: 11,backgroundColor:'#eaf6ef',paddingVertical:5,paddingHorizontal:8,borderRadius:8,overflow:'hidden' }, preview: { fontFamily: FONT.regular, color: C.ink, fontSize: 12.5, textAlign: 'right', marginTop: 8, lineHeight: 20 }, date: { fontFamily: FONT.regular, color: C.muted, fontSize: 11, textAlign: 'right', marginTop: 5 }, confBadge: { fontFamily: FONT.bold, color: '#9a5b00', fontSize: 11.5, textAlign: 'right', marginTop: 6 }, tapHint: { fontFamily: FONT.regular, color: C.brand, fontSize: 11.5, textAlign: 'right', marginTop: 6 },
+  card: { backgroundColor: '#fff', borderColor: '#dceae2', borderWidth: 1, borderRadius: 20, padding: 17, marginTop: 11, shadowColor: '#17352f', shadowOpacity: 0.04, shadowRadius: 8, elevation: 1 }, cardHead: { flexDirection: 'row-reverse', alignItems:'flex-start',flexWrap:'wrap',gap:8,justifyContent: 'space-between' }, cardTitle: { fontFamily: FONT.bold, color: C.ink, textAlign: 'right', flex: 1 }, status: { fontFamily: FONT.bold, color: C.brand, fontSize: 11,backgroundColor:'#eaf6ef',paddingVertical:5,paddingHorizontal:8,borderRadius:8,overflow:'hidden' }, preview: { fontFamily: FONT.regular, color: C.ink, fontSize: 12.5, textAlign: 'right', marginTop: 8, lineHeight: 20 }, date: { fontFamily: FONT.regular, color: C.muted, fontSize: 11, textAlign: 'right', marginTop: 5 }, confBadge: { fontFamily: FONT.bold, color: '#9a5b00', fontSize: 11.5, textAlign: 'right', marginTop: 6 }, tapHint: { fontFamily: FONT.regular, color: C.brand, fontSize: 13, textAlign: 'right', marginTop: 6 },
 });
