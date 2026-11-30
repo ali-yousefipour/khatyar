@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AppState, View, Text, StyleSheet } from 'react-native';
 import * as Network from 'expo-network';
-import { pending } from './offline';
-import { flushQueuedRequests, getLatestApiObservation } from './api';
+import { pending, subscribeOfflineQueueChanges } from './offline';
+import { flushQueuedRequests, getConnectionObservation, subscribeConnectionObservation } from './api';
 import { connectivityState, mayAttemptNetwork } from './networkRecovery';
 import { faNum } from './num';
 import { C, FONT } from './theme';
@@ -14,17 +14,26 @@ export default function OfflineBanner() {
   const lastAttempt = useRef(0);
 
   useEffect(() => {
-    let alive = true, busy = false, syncTimer;
+    let alive = true, busy = false, syncTimer, net = null, queueRevision = 0;
+    const refreshConnection = () => { if (alive) setConnection(connectivityState(net, getConnectionObservation())); };
+    const unsubscribeConnection = subscribeConnectionObservation(refreshConnection);
+    const unsubscribeQueue = subscribeOfflineQueueChanges(items => {
+      if (!alive) return;
+      queueRevision++;
+      setQueued(items.length);
+      refreshConnection();
+    });
     const tick = async () => {
       if (!alive || busy || ['background','inactive'].includes(AppState.currentState)) return;
       busy = true;
       try {
-        const net = await Network.getNetworkStateAsync().catch(() => null);
+        net = await Network.getNetworkStateAsync().catch(() => null);
         if (!alive) return;
-        setConnection(connectivityState(net, getLatestApiObservation()));
+        refreshConnection();
+        const revision = queueRevision;
         const before = (await pending()).length;
         if (!alive) return;
-        setQueued(before);
+        if (revision === queueRevision) setQueued(before);
         // A reachability hint is not a definitive failure to reach our API.
         // Replay is bounded centrally; a failed write keeps its original UUID.
         if (mayAttemptNetwork(net) && before > 0 && Date.now() - lastAttempt.current >= 60000) {
@@ -34,16 +43,18 @@ export default function OfflineBanner() {
           finally { clearTimeout(syncTimer); if (alive) setSyncing(false); }
         }
         if (alive) {
-          setQueued((await pending()).length);
-          setConnection(connectivityState(net, getLatestApiObservation()));
+          const revision = queueRevision;
+          const count = (await pending()).length;
+          if (alive && revision === queueRevision) setQueued(count);
+          refreshConnection();
         }
       } catch (_) {} finally { busy = false; }
     };
     tick();
     const id = setInterval(tick, 30000);
     const app = AppState.addEventListener('change', s => { if (s === 'active') tick(); });
-    let network; try { network = Network.addNetworkStateListener(() => tick()); } catch (_) {}
-    return () => { alive = false; clearInterval(id); clearTimeout(syncTimer); app.remove(); network?.remove(); };
+    let network; try { network = Network.addNetworkStateListener(state => { net = state; refreshConnection(); tick(); }); } catch (_) {}
+    return () => { alive = false; unsubscribeConnection(); unsubscribeQueue(); clearInterval(id); clearTimeout(syncTimer); app.remove(); network?.remove(); };
   }, []);
 
   if (connection === 'online' && !syncing) return null;

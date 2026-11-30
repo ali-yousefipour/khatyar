@@ -12,11 +12,14 @@ import { setLastApi } from './crashReporter';
 let latestApiObservation=null,transportPolicy=null;
 export function setImageTransportConfig(value){transportPolicy=value&&typeof value==='object'?value:null;}
 export function getLatestApiObservation(){return latestApiObservation;}
+// Availability is based on actual HTTP transport, not cached/local operation errors.
+export function getConnectionObservation(){return connectionObservation;}
+export function subscribeConnectionObservation(listener){connectionListeners.add(listener);return()=>connectionListeners.delete(listener);}
 let accessToken=null;const memCache={};const CACHE_MAX_AGE_MS=10*60*1000;const pendingCacheWrites=new Set();
 let userCacheEpoch=0;
 const isAttendanceRead=path=>path==='/my/checkin-config'||path==='/my/work-timer';
 export async function clearUserScopedApiCache(){
-  userCacheEpoch++;latestApiObservation=null;transportPolicy=null;
+  userCacheEpoch++;latestApiObservation=null;transportPolicy=null;connectionObservation=null;notifyConnectionObservation();
   for(const key of Object.keys(memCache))delete memCache[key];
   // Complete writes issued by the previous session before removing its keys.
   // Otherwise a late AsyncStorage.setItem may restore private cached data.
@@ -55,6 +58,25 @@ export async function clearTokens(){revocationReported=false;accessToken=null;co
 // Server-wide capacity backpressure for this API origin. Do not let independent
 // monitors, queue workers and screen reads immediately retry an overloaded host.
 let capacityPauseUntil=0,capacityPauseStatus=503;
+let connectionObservation=null;
+const connectionListeners=new Set();
+function notifyConnectionObservation(){
+  for(const listener of connectionListeners){try{listener(connectionObservation);}catch(_){}}
+}
+function observeConnection(status,startedAt,epoch,now=Date.now()){
+  if(epoch!==userCacheEpoch)return;
+  const previous=connectionObservation;
+  const reachable=status>=200&&status<500&&status!==408&&status!==429;
+  // A request that was already in flight before a successful response is
+  // not evidence that the entire API became unavailable afterwards.
+  if(!reachable&&previous?.last_reachable_at!=null&&startedAt<=previous.last_reachable_at)return;
+  const continuing=!reachable&&previous?.ok===false&&now-previous.observed_at<=60000;
+  connectionObservation={ok:reachable,status,observed_at:now,
+    last_reachable_at:reachable?now:previous?.last_reachable_at??null,
+    failure_since:reachable?null:continuing?previous.failure_since:now,
+    failure_count:reachable?0:continuing?previous.failure_count+1:1};
+  notifyConnectionObservation();
+}
 function observeCapacity(response,now=Date.now()){
   if(response.status!==429&&response.status!==503)return;
   const advertised=retryAfterMilliseconds(response,now);
@@ -71,7 +93,7 @@ async function fetchTimeout(url,opts={},ms=25000,transport=null){
   const ctrl=new AbortController(),epoch=userCacheEpoch;
   const gate=fetchTimeout._gate||(fetchTimeout._gate={active:0,normal:0,queue:[]});
   const urgent=/\/(?:session\/[^/?]+|auth\/[^/?]+|my\/(?:checkin|checkout|presence-check|app-items))(?:[/?]|$)/.test(String(url));
-  let id,release=null;
+  let id,release=null,transportStartedAt=null,httpStatus=0;
   // Keep one of four central HTTP slots available for attendance or auth.
   // Native radio transport is separate; this is not a server-wide limit.
   const pump=()=>{
@@ -112,14 +134,20 @@ async function fetchTimeout(url,opts={},ms=25000,transport=null){
       if(ctrl.signal.aborted||epoch!==userCacheEpoch){release();throw new Error('نشست تغییر کرده است');}
       const paused=capacityError();
       if(paused)throw paused;
+      transportStartedAt=Date.now();
       const response=await (transport?transport(ctrl.signal):fetch(url,{...opts,signal:ctrl.signal}));
+      httpStatus=response.status;
       // Observe capacity even if the error body is malformed or stalls.
       observeCapacity(response);
       const body=await response.text();
+      if(!ctrl.signal.aborted)observeConnection(httpStatus,transportStartedAt,epoch);
       return {ok:response.ok,status:response.status,headers:response.headers,
         text:async()=>body,json:async()=>JSON.parse(body)};
     })(),deadline]);
   }catch(e){
+    // Admission timeout, local file errors before transport and synthetic
+    // capacity pauses must not be counted as new network failures.
+    if(transportStartedAt!==null&&!e?.capacityPaused)observeConnection(httpStatus>=500||httpStatus===408||httpStatus===429?httpStatus:0,transportStartedAt,epoch);
     if(e?.capacityPaused)throw e;
     if(ctrl.signal.aborted||e?.name==='AbortError')throw new Error('ارتباط با سرور برقرار نشد (زمان انتظار به پایان رسید).');
     if(transport)throw Object.assign(new Error('ارسال باینری تصویر به سرور ناموفق بود؛ فایل در صف محفوظ است.'),{transportStage:'native_multipart'});
