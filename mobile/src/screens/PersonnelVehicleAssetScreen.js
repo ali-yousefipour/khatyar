@@ -1,5 +1,6 @@
 import React,{useEffect,useMemo,useRef,useState}from'react';
-import{Alert,Image,Modal,PanResponder,ScrollView,StyleSheet,Text,TextInput,TouchableOpacity,View}from'react-native';
+import {Alert,Modal,PanResponder,ScrollView,StyleSheet,Text,TextInput,TouchableOpacity,View} from 'react-native';
+import Image from '../components/CachedImage';
 import{launchCamera,requestCameraAccess}from'../cameraLock';
 import*as ImageManipulator from'expo-image-manipulator';
 import{request,uploadFile}from'../api';import{C,FONT}from'../theme';import JDatePicker from'../components/JDatePicker';import ActivityIndicator from'../components/PulseLoadingIndicator';import{getAppConfig}from'../appconfig';
