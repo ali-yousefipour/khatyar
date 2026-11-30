@@ -1,20 +1,21 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const source=fs.readFileSync(path.join(__dirname,'../src/offline.js'),'utf8').replace(/^import .*;\s*$/gm,'').replace(/\bexport\s+/g,'');
-const store=new Map(),files=new Map();let failSecond=false,failChecklist=false;
+const store=new Map(),files=new Map();let failSecond=false,failChecklist=false,failCopy=false,failStorage=false,commitThenFail=false;
 const FileSystem={
  documentDirectory:'file:///document/',
  EncodingType:{Base64:'base64'},
   readAsStringAsync:async uri=>files.get(uri),
   getInfoAsync:async uri=>({exists:files.has(uri),size:(files.get(uri)||'').length,md5:require('node:crypto').createHash('md5').update(files.get(uri)||'').digest('hex')}),
   moveAsync:async({from,to})=>{files.set(to,files.get(from));files.delete(from);},
+  copyAsync:async({from,to})=>{files.set(to,failCopy?'partial':files.get(from));if(failCopy)throw Error('disk full');},
   readDirectoryAsync:async()=>[...files.keys()].map(uri=>uri.slice('file:///document/'.length)),
  writeAsStringAsync:async(uri,data)=>{files.set(uri,data);if((failSecond&&uri.endsWith('-2.jpeg.partial'))||(failChecklist&&uri.includes('official-visit-')))throw Error('disk full');},
  deleteAsync:async(uri)=>files.delete(uri),
 };
 const AsyncStorage={
  getItem:async key=>store.get(key)||null,
- setItem:async(key,value)=>store.set(key,value),
+ setItem:async(key,value)=>{if(failStorage)throw Error('storage full');store.set(key,value);if(commitThenFail)throw Error('lost acknowledgement');},
  removeItem:async key=>store.delete(key)
 };
 const context={AsyncStorage,FileSystem,Network:{getNetworkStateAsync:async()=>({isConnected:true,isInternetReachable:true})},readVerifiedUser:async()=>({id:7}),Date,Math,Promise};
@@ -112,6 +113,32 @@ async function main(){
  assert.equal(files.has(recordWithHash.body.photo_file_uri),false);
  assert.equal((await restarted.queue.pending()).length,0);
  console.log('PASS AUD-E-02 restart preserves UUID and removes orphaned partial file');
+ const original='file:///camera-source.jpg';files.set(original,'YWJj');
+ const multipart={path:'/personnel-vehicle-asset-upload.php',kind:'multipart',client_uuid:'multipart_proof_001',copy_multipart:true,fileUri:original,fileName:'asset.jpg',mimeType:'image/jpeg'};
+ failCopy=true;
+ await assert.rejects(context.queue.enqueue(multipart),/disk full/);
+ failCopy=false;
+ assert.equal(files.size,1);assert.equal((await context.queue.pending()).length,0);
+ failStorage=true;
+ await assert.rejects(context.queue.enqueue(multipart),/فضای ذخیره/);
+ failStorage=false;
+ assert.equal(files.size,1);assert.equal((await context.queue.pending()).length,0);
+ commitThenFail=true;
+ await context.queue.enqueue(multipart);
+ commitThenFail=false;
+ const copied=(await context.queue.pending())[0];
+ assert.equal(copied.fileIntegrity.asset_sha256,context.queue.sha256Base64('YWJj'));
+ assert.notEqual(copied.fileUri,original);
+ await context.queue.enqueue(multipart);assert.equal((await context.queue.pending()).length,1);
+ files.set(copied.fileUri,'corrupt');
+ await assert.rejects(context.queue.retryOne(multipart.client_uuid,async()=>{throw Error('must not send');}),/یکپارچگی/);
+ files.set(copied.fileUri,'YWJj');
+ await context.queue.retryOne(multipart.client_uuid,async()=>({ok:true,id:26}));
+ assert.equal(files.has(copied.fileUri),false);assert.equal(files.has(original),true);
+ store.set('offline_queue_v2','{"broken":true}');
+ await assert.rejects(context.queue.pending(),/خواندن صف/);
+ assert.equal(store.get('offline_queue_v2'),'{"broken":true}');
+ console.log('PASS AUD-E-03 atomic multipart copy, hash, uncertain storage ACK, disk failure and corrupt queue protection');
  console.log('PASS presence offline photos: durable two-image storage, retry on 503, deduplication and cleanup after server receipt');
 }
 main().catch(e=>{console.error(e);process.exitCode=1});

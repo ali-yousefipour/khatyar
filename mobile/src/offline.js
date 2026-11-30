@@ -91,6 +91,31 @@ async function persistEmbeddedAssets(value,clientUuid,created,index={n:0}) {
 // Called under the storage lock, before new writes. Only our own image
 // namespaces are eligible. A corrupt queue must never trigger deletion.
 let recovered=false;
+async function persistMultipartFile(item,uuid,created){
+  if(item.kind!=='multipart'||!item.copy_multipart)return item;
+  const {copy_multipart,...record}=item;
+  if(!item.fileUri)return record;
+  if(/^https?:\/\//i.test(String(item.fileUri)))throw new Error('فایل پیوست باید در حافظه دستگاه قابل دسترسی باشد.');
+  const dir=FileSystem.documentDirectory;
+  if(!dir)throw new Error('فضای دائمی برای نگهداری پیوست در دسترس نیست.');
+  if(!/^[A-Za-z0-9_-]{1,120}$/.test(uuid))throw new Error('شناسه پیوست معتبر نیست.');
+  const ext=String(item.fileName||'').match(/\.([a-zA-Z0-9]{1,8})$/)?.[1]?.toLowerCase()||'bin';
+  const uri=dir+'offline-upload-'+uuid+'.'+ext,partial=uri+'.partial';
+  const before=await FileSystem.getInfoAsync(item.fileUri,{md5:true});
+  if(!before.exists||!before.md5||!(Number(before.size)>0))throw new Error('فایل پیوست قابل اعتبارسنجی نیست.');
+  const isJpeg=String(item.mimeType||'').toLowerCase()==='image/jpeg';
+  if(isJpeg&&before.size>3*1024*1024)throw new Error('حجم تصویر بیشتر از سقف مجاز است.');
+  const sha=isJpeg?sha256Base64(await FileSystem.readAsStringAsync(item.fileUri,{encoding:FileSystem.EncodingType.Base64})):null;
+  created.push(partial,uri);
+  await FileSystem.copyAsync({from:item.fileUri,to:partial});
+  const copied=await FileSystem.getInfoAsync(partial,{md5:true});
+  if(!copied.exists||copied.size!==before.size||copied.md5!==before.md5)throw new Error('یکپارچگی فایل پیوست تأیید نشد.');
+  if(sha&&sha256Base64(await FileSystem.readAsStringAsync(partial,{encoding:FileSystem.EncodingType.Base64}))!==sha)throw new Error('هش فایل پیوست مطابقت ندارد.');
+  await FileSystem.moveAsync({from:partial,to:uri});
+  const final=await FileSystem.getInfoAsync(uri,{md5:true});
+  if(!final.exists||final.size!==before.size||final.md5!==before.md5)throw new Error('یکپارچگی فایل ذخیره‌شده تأیید نشد.');
+  return {...record,fileUri:uri,fileIntegrity:{asset_size:final.size,asset_md5:final.md5,asset_sha256:sha}};
+}
 async function recoverOrphanedAssets(queue){
   if(recovered||!FileSystem.documentDirectory)return;
   const dir=FileSystem.documentDirectory,referenced=new Set();
@@ -98,12 +123,13 @@ async function recoverOrphanedAssets(queue){
     if(!value||typeof value!=='object')return;
     if(typeof value.__khatyar_offline_asset==='string')referenced.add(value.__khatyar_offline_asset);
     if(typeof value.photo_file_uri==='string')referenced.add(value.photo_file_uri);
+    if(value.kind==='multipart'&&typeof value.fileUri==='string')referenced.add(value.fileUri);
     for(const part of Object.values(value))scan(part);
   };
   scan(queue);
   const names=await FileSystem.readDirectoryAsync(dir);
   for(const name of names){
-    if(!/^(?:offline-asset-[a-zA-Z0-9_-]+-\d+\.(?:jpeg|jpg|png|webp|pdf)|official-visit-[a-zA-Z0-9_-]+\.jpg)(?:\.partial)?$/.test(name))continue;
+    if(!/^(?:offline-asset-[a-zA-Z0-9_-]+-\d+\.(?:jpeg|jpg|png|webp|pdf)|official-visit-[a-zA-Z0-9_-]+\.jpg|offline-upload-[a-zA-Z0-9_-]+\.[a-z0-9]{1,8})(?:\.partial)?$/.test(name))continue;
     const uri=dir+name;
     if(!referenced.has(uri))await FileSystem.deleteAsync(uri,{idempotent:true});
   }
@@ -131,6 +157,10 @@ async function verifyQueuedAssets(item){
     for(const part of Object.values(value))await scan(part);
   };
   await scan(item.body);
+  if(item.kind==='multipart'&&item.fileIntegrity){
+    await verify(item.fileUri,item.fileIntegrity);
+    if(item.fileIntegrity.asset_sha256&&sha256Base64(await FileSystem.readAsStringAsync(item.fileUri,{encoding:FileSystem.EncodingType.Base64}))!==item.fileIntegrity.asset_sha256)throw Object.assign(new Error('هش پیوست صف مطابقت ندارد.'),{status:422});
+  }
   if(item.body?.photo_file_uri)await verify(item.body.photo_file_uri,item.body.photo_integrity);
   if(Number(item.body?.image_receipt_version)===1&&item.path==='/reports'){
     const hashes=[];
@@ -197,25 +227,33 @@ export async function enqueue(item={}) {
     let stored;
     const created=[];
     try {
-      stored=await preserveQueuedPhoto(item,clientUuid,created);
+      stored=await persistMultipartFile(item,clientUuid,created);
+      stored=await preserveQueuedPhoto(stored,clientUuid,created);
       stored={...stored,body:await persistEmbeddedAssets(stored.body,clientUuid,created,{n:0})};
       if(item.path==='/my/presence-check'&&(!stored.body?.selfie?.__khatyar_offline_asset||!stored.body?.vehicles_photo?.__khatyar_offline_asset))
         throw new Error('هر دو تصویر صحت‌سنجی باید در حافظه دائمی ذخیره شوند.');
     } catch(error) {
       for(const uri of created)await FileSystem.deleteAsync(uri,{idempotent:true}).catch(()=>{});
-      if(stored)await deleteQueuedPhoto(stored);
+      // Only the paths created by this attempt are owned by it.
       throw error;
     }
     const {expected_owner_user_id:ignoredOwner,...durableStored}=stored;
     const record={...durableStored,client_uuid:clientUuid,owner_user_id:owner?.id||null,
       type:item.type||item.path||'unknown',queued_at:Number(item.queued_at||Date.now()),attempts:Number(item.attempts||0),delivery_status:'pending'};
     try{await AsyncStorage.setItem(KEY,JSON.stringify([...queue,record]));}
-    catch(error){await deleteQueuedPhoto(stored);throw new Error('فضای ذخیره‌سازی صف آفلاین کافی نیست. ثبت انجام نشد.');}
+    catch(error){
+      // Storage may have committed despite an interrupted acknowledgement.
+      // Never delete files if the persisted state cannot be established.
+      let committed=null;
+      try{committed=(await pending()).some(x=>x.client_uuid===clientUuid&&String(x.owner_user_id)===String(owner.id));}catch(_){}
+      if(committed===true){emitQueueChanges([...queue,record]);return clientUuid;}
+      if(committed===false)for(const uri of created)await FileSystem.deleteAsync(uri,{idempotent:true}).catch(()=>{});
+      throw new Error('فضای ذخیره‌سازی صف آفلاین کافی نیست. ثبت انجام نشد.');}
     emitQueueChanges([...queue,record]);
     return clientUuid;
   });
 }
-export async function pending(){const raw=await AsyncStorage.getItem(KEY);if(!raw)return[];try{const parsed=JSON.parse(raw);const{normalized,changed}=normalizeQueue(parsed);if(changed)await AsyncStorage.setItem(KEY,JSON.stringify(normalized));return normalized}catch(error){throw new Error('خواندن صف آفلاین ممکن نیست؛ داده‌ها برای جلوگیری از حذف ناخواسته حفظ شده‌اند.')}}
+export async function pending(){const raw=await AsyncStorage.getItem(KEY);if(!raw)return[];try{const parsed=JSON.parse(raw);if(!Array.isArray(parsed)||parsed.some(x=>!x||typeof x!=='object'||!x.path))throw new Error('invalid queue');const{normalized,changed}=normalizeQueue(parsed);if(changed)await AsyncStorage.setItem(KEY,JSON.stringify(normalized));return normalized}catch(error){throw new Error('خواندن صف آفلاین ممکن نیست؛ داده‌ها برای جلوگیری از حذف ناخواسته حفظ شده‌اند.')}}
 export async function clearQueue(){
   return withStorageLock(async()=>{
     const queue=await pending();

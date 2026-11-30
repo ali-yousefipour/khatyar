@@ -7,7 +7,7 @@ Status: draft / OPEN until all operational and remaining code gates pass. Base 8
 - New image_operation_receipts_v1 uses InnoDB, PRIMARY KEY (user_id, endpoint, operation_uuid). Checklist/report rows and receipt commit in one transaction. Report receipt hash is SHA-256 over the ordered concatenation of raw attachment digests; empty list uses SHA-256 of empty bytes.
 - GET /api/my/image-operation-receipt with endpoint and uuid uses authenticated owner. Only new checklist and report proof receipts currently support image hash binding. Legacy items stay compatible, not upgraded to a fabricated proof.
 - Embedded queued images: write temporary file, read back, compare content, verify native MD5 and size, rename, verify final file, then persist record. SHA-256 also recorded; pinned checklist and report hashes verified again before replay. Restart removes unreferenced partial/new embedded files; a rejected item is never auto-resubmitted simply because bytes become valid.
-- Direct uploadFile multipart queue copies and other image endpoint receipts have legacy behavior; extending strong receipts and atomic copies remains OPEN.
+- Direct uploadFile offline multipart copies now use the same storage lock, temporary copy, size/MD5 verification, SHA-256 for JPEG and atomic rename. An uncertain storage acknowledgement retains referenced files. Other image endpoint receipts still have legacy behavior; extending strong receipts remains OPEN.
 - Binary receiver checks MIME, SOI/EOI, actual length, 32–4096 dimension guard, 16,777,216 pixel guard, full GD decode. Validated direct JPEG storage strips APP1/APP13/COM (EXIF/XMP/IPTC/comments), rejects non-normal EXIF orientation, verifies normalized SHA-256 before/after publication. Original and stored hashes may differ. Old file converters and direct standalone endpoints are not all covered. Uploaded script and partial paths are denied by Apache rules; verify host configuration before acceptance.
 
 ## Binary migration inventory
@@ -34,7 +34,7 @@ New direct binary fields in Http::body:
 | AUD-B-01/B-02/B-03 | multipart_binary_http_test.sh, audit workflow | forged/truncated JPEG, metadata/hash, Apache rule contract |
 | AUD-C-01 | multipart_binary_http_test.sh | actual multipart parser/fixture, not complete authenticated endpoint integration |
 | AUD-D-01/D-02/D-03 | test-image-transport.cjs, test-presence-offline-assets.cjs, test-network-response-contract.cjs, test-network-permission-recovery.cjs | deadlines, backoff, rate, false reachability |
-| AUD-E-01/E-02 | test-presence-offline-assets.cjs | storage failure, corruption, restart simulation |
+| AUD-E-01/E-02/E-03 | test-presence-offline-assets.cjs | storage failure, corruption, restart simulation |
 | AUD-F-01 | db_connection_capacity_test.php | correlation and diagnostic contract |
 | AUD-G-01/G-02 | test-photo-upload.cjs, test-image-paths-contract.cjs, test-image-config-cache.cjs | quality, caps, cache |
 | AUD-I-01 | delivery_recovery_mysql_test.php | actual MySQL composite key and transactional tables |

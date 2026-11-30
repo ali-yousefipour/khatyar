@@ -226,34 +226,16 @@ export async function getAppLoginConfig(){
 export async function requestAppLoginOtp(username,device_id){return _sessionFormPost('/session/app-login-request',{username,device_id})}
 export async function verifyAppLoginOtp(body){return _sessionFormPost('/session/app-login-verify',body)}
 export function imageSource(val){if(!val)return null;if(typeof val!=='string')return val;if(val.indexOf('data:')===0)return{uri:val};if(val.indexOf('/api/')===0){const base=apiBase().replace(/\/api$/,'');return{uri:base+val,headers:accessToken?{Authorization:'Bearer '+accessToken,'X-Access-Token':accessToken}:{}}}if(val.indexOf('http')===0)return{uri:val};return{uri:val}}
-async function queueMultipart(path,fields,fileField,fileUri,fileName,mimeType){
+async function queueMultipart(path,fields,fileField,fileUri,fileName,mimeType,ensureSameAccount=()=>{}){
   const id=String(fields?.client_uuid||`q_${Date.now().toString(36)}_${Math.random().toString(36).slice(2,10)}`);
-  let persistedUri=fileUri;
-  const copied=[];
-  try{
-    if(fileUri&&!/^https?:\/\//i.test(String(fileUri))){
-      const dir=FileSystem.documentDirectory;
-      if(!dir)throw new Error('فضای دائمی برای نگهداری فایل آفلاین در دسترس نیست.');
-      const safe=String(fileName||'upload.bin').replace(/[^a-zA-Z0-9._-]/g,'_');
-      // A duplicate client UUID must never overwrite a previously queued file.
-      const nonce=Math.random().toString(36).slice(2,10);
-      const target=`${dir}offline-${id}-${nonce}-${safe}`;
-      await FileSystem.copyAsync({from:fileUri,to:target});
-      persistedUri=target;copied.push(target);
-    }
-    await enqueue({path,kind:'multipart',fields:fields||{},fileField:fileField||'file',fileUri:persistedUri,
-      fileName:fileName||'photo.jpg',mimeType:mimeType||'image/jpeg',client_uuid:id,client_time:Date.now(),type:path});
-    // enqueue() is idempotent. A duplicate UUID reuses its original record:
-    // discard this call's temporary copy, never the earlier queued attachment.
-    if(copied.length){
-      const queued=(await pendingOfflineItems()).find(x=>String(x.client_uuid||'')===id);
-      if(queued?.fileUri!==persistedUri)await FileSystem.deleteAsync(persistedUri,{idempotent:true}).catch(()=>{});
-    }
-    return{queued:true,ok:true,id,client_uuid:id,client_time:Date.now()};
-  }catch(error){
-    for(const uri of copied)await FileSystem.deleteAsync(uri,{idempotent:true}).catch(()=>{});
-    throw error;
-  }
+  const owner=await readVerifiedUser();
+  ensureSameAccount();
+  if(!owner?.id)throw new Error('نشست تغییر کرده است');
+  await enqueue({path,kind:'multipart',fields:fields||{},fileField:fileField||'file',fileUri,
+    fileName:fileName||'photo.jpg',mimeType:mimeType||'image/jpeg',client_uuid:id,client_time:Date.now(),type:path,
+    expected_owner_user_id:owner.id,copy_multipart:true});
+  ensureSameAccount();
+  return {queued:true,ok:true,id,client_uuid:id,client_time:Date.now()};
 }
 async function uploadMultipartXHR(url,fields,fileField,fileUri,fileName,mimeType,timeoutMs=60000){
   return new Promise((resolve,reject)=>{
@@ -324,7 +306,7 @@ export async function uploadFile(path,fields={},fileField='file',fileUri=null,fi
   };
   try{
     ensureSameAccount();
-    if(opts.queueIfOffline!==false&&definitelyOffline)return await queueMultipart(path,sendFields,fileField,fileUri,fileName,mimeType);
+    if(opts.queueIfOffline!==false&&definitelyOffline)return await queueMultipart(path,sendFields,fileField,fileUri,fileName,mimeType,ensureSameAccount);
     return await doFetch();
   }catch(firstError){
     // A received HTTP response (including 4xx, 5xx or malformed JSON) must

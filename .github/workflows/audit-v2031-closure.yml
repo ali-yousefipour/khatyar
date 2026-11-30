@@ -24,7 +24,7 @@ jobs:
           php-version: '8.4'
           extensions: gd, fileinfo, exif
           coverage: none
-      - name: AUD-A-03/E-01/E-02/D-02 - local proof, disk failure, restart, retry policy
+      - name: AUD-A-03/E-01/E-02/E-03/D-02 - local proof, disk failure, restart, retry policy
         run: node mobile/scripts/test-presence-offline-assets.cjs
       - name: AUD-A-04 - receipt validation and uncertain delivery
         run: node mobile/scripts/test-presence-offline-fallback.cjs
