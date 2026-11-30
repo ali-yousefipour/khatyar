@@ -510,11 +510,11 @@ async function sendImagePayloadMultipart(path,method,body,headers,timeoutMs,ensu
     ensureSameAccount();
     const timeout=await imageTransferTimeout(attachments.map(x=>x.uri),timeoutMs);
     ensureSameAccount();
-    // Use the native file-system multipart uploader for a single checklist
+    // Use the native file-system multipart uploader for checklist or manual attendance
     // JPEG instead of RN FormData's file-URI bridge. The wire envelope, UUID,
     // pinned JPEG and PHP upload field stay identical. Never issue a second
     // POST on an ambiguous failure; the durable receipt handles reconciliation.
-    if(path==='/checklist/durable'&&method==='POST'&&attachments.length===1&&
+    if((path==='/checklist/durable'||path==='/my/requests'&&body?.type==='manual')&&method==='POST'&&attachments.length===1&&
        typeof FileSystem.createUploadTask==='function'&&FileSystem.FileSystemUploadType?.MULTIPART!=null){
       const file=attachments[0],url=apiBase()+path;
       const nativeTransport=async signal=>{
@@ -562,7 +562,9 @@ async function requestImpl(path,{method='GET',body,auth=true,retry=true,noStore=
     if(e?.capacityPaused)responseStatus=Number(e.status)||503;
     if(responseReceived&&responseStatus>=200&&responseStatus<300&&Number(e?.status)===502)responseStatus=502;
     if(queueable&&!forceNetwork&&['/locations','/activity/telemetry','/activity/vpn-status','/activity/device-health'].includes(path)&&(!responseReceived||responseStatus===408||responseStatus===429||responseStatus===409&&Number(e?.retryAfterMs||0)>0||responseStatus>=500))return await queueWrite(path,sendBody,upper,e);
-    if(isTransientPresenceDeliveryFailure(path,upper,queueable,forceNetwork,responseStatus,responseReceived,e)){
+    if(isTransientPresenceDeliveryFailure(path,upper,queueable,forceNetwork,responseStatus,responseReceived,e)||
+       (path==='/my/requests'&&sendBody?.type==='manual'&&upper==='POST'&&queueable&&!forceNetwork&&
+        typeof sendBody.client_uuid==='string'&&(!responseReceived&&!Number(e?.status)||responseStatus===408||responseStatus===429||responseStatus===409&&Number(e?.retryAfterMs||0)>0||responseStatus>=500&&responseStatus<=599))){
       // enqueue() writes image data URIs as app-owned files. Only acknowledge
       // queued=true after that durable write succeeds.
       return await queueWrite(path,sendBody,upper,e);
@@ -819,6 +821,11 @@ async function fetchDeliveryReceipt(item){
     if(data?.ok!==true||typeof data.found!=='boolean')throw Object.assign(new Error('پاسخ رسید تصویری نامعتبر است.'),{status:502});
     return data.found?validateImageOperationReceipt(item,data.receipt):null;
   }
+  if(item.path==='/my/requests'&&item.body?.type==='manual'){
+    const data=await request('/my/manual-request-receipt?uuid='+encodeURIComponent(String(item.client_uuid)),{noStore:true,forceNetwork:true,queueIfOffline:false,timeoutMs:12000});
+    if(data?.ok!==true||typeof data.found!=='boolean'||data.found&&!(Number.isSafeInteger(Number(data.receipt?.id))&&Number(data.receipt.id)>0&&data.receipt.ok===true))throw Object.assign(new Error('رسید تردد دستی نامعتبر است.'),{status:502});
+    return data.found?data.receipt:null;
+  }
   const kind=({'/my/checkin':'checkin','/my/checkout':'checkout','/my/presence-check':'presence','/checklist/durable':'checklist'})[item.path];
   if(!kind)return null;
   const uuid=kind==='presence'?item.body?.request_id:item.body?.client_uuid||item.client_uuid;
@@ -897,9 +904,11 @@ async function sendPersistedQueueItem(item,forceNetwork=true,{reconcileOnly=fals
     }catch(_){}
     publishAttendanceChange();
   }
-  if(item.path==='/my/requests'&&body?.type==='manual'&&Number(result?.id)>0){
+  if(item.path==='/my/requests'&&body?.type==='manual'){
+    if(!(Number.isSafeInteger(Number(result?.id))&&Number(result.id)>0))throw Object.assign(new Error('رسید ثبت تردد دستی معتبر نیست؛ درخواست و تصویر در صف محفوظ است.'),{status:502});
     try{await markManualRequestSynced(item.owner_user_id,item.client_uuid,result.id);}
     catch(error){console.warn('manual attendance acknowledgement storage failed:',error?.message||error);}
+    result={...result,ok:true};
   }
   if(item.path==='/my/presence-check'&&result?.ok&&!result?.queued&&body?.request_id){
     try{
