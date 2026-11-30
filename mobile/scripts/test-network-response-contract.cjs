@@ -11,7 +11,7 @@ const upEnd=src.indexOf('// Presence uploads have',upStart);
 assert.ok(upStart>=0&&upEnd>upStart);
 let state={mode:'success',sent:0,aborted:false,held:[]};
 const ctx=vm.createContext({AbortController,Promise,Date,Math,JSON,Object,Error,setTimeout,clearTimeout,
-  userCacheEpoch:1,accessToken:'test-token',apiBase:()=> 'https://example.invalid/api',
+  userCacheEpoch:1,latestApiObservation:null,accessToken:'test-token',apiBase:()=> 'https://example.invalid/api',
   Network:{getNetworkStateAsync:async()=>({isConnected:true,isInternetReachable:true})},
   prepareJpegUpload:async(uri)=>({uri,name:'test.jpg',mime:'image/jpeg'}),
   FormData:class{append(){}},FileSystem:{deleteAsync:async()=>{},getInfoAsync:async()=>({size:12000})},
@@ -39,6 +39,7 @@ vm.runInContext(src.slice(start,end)+src.slice(src.indexOf('function imageTimeou
     ctx.api.resetCapacity();state.mode=mode;const before=state.sent;
     await assert.rejects(ctx.api.uploadFile('/upload',{},'file','file:///test.jpg','test.jpg','image/jpeg'),e=>e.status===status&&(mode!=='rate'||e.retryAfterMs>=8000));
     assert.equal(state.sent,before+1,'never duplicate multipart write on error');
+    if([429,502,503].includes(status))assert.equal(ctx.latestApiObservation.status,status,'multipart failure visible to connectivity UI');
   }
   assert.equal(ctx.api.retryAfterMilliseconds({headers:{get:()=> 'Sun, 29 Nov 2026 12:00:10 GMT'}},Date.parse('Sun, 29 Nov 2026 12:00:00 GMT')),10000);
   // Three ordinary requests may run together; the fourth slot is reserved for critical operations.
@@ -57,6 +58,11 @@ vm.runInContext(src.slice(start,end)+src.slice(src.indexOf('function imageTimeou
   await tick();ctx.userCacheEpoch++;state.held[0].resolve(reply);await rejected;
   assert.equal(state.held.length,3);state.held.forEach(x=>x.resolve(reply));await Promise.all(first);
   state.mode='success';
+  const prepare=ctx.prepareJpegUpload;
+  ctx.prepareJpegUpload=async()=>{throw Error('must not re-encode pinned queued image');};
+  assert.equal((await ctx.api.uploadFile('/upload',{},'file','file:///test.jpg','test.jpg','image/jpeg',{queuedFileIntegrity:{asset_sha256:'a'.repeat(64)}})).id,42);
+  assert.equal(ctx.latestApiObservation.ok,true,'successful multipart updates connectivity UI');
+  ctx.prepareJpegUpload=prepare;
   const prior=state.sent;
   ctx.prepareJpegUpload=async(uri)=>{ctx.userCacheEpoch++;return {uri,name:'test.jpg',mime:'image/jpeg'};};
   await assert.rejects(ctx.api.uploadFile('/upload',{},'file','file:///test.jpg'),/نشست تغییر کرده است/);
