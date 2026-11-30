@@ -76,14 +76,14 @@ async function main(){
  const finish=source.indexOf('export async function submitDurableChecklist(',begin);
  assert.ok(begin>=0&&finish>begin);
  const durableState={items:[],connected:true,attempt:0,fail:null,receipt:null};
- const durable=new Function('eventBody','enqueue','Network','pendingOfflineItems','retryQueuedRequest','fetchDeliveryReceipt','userCacheEpoch',
+ const durable=new Function('eventBody','enqueue','Network','pendingOfflineItems','retryQueuedRequest','fetchDeliveryReceipt','userCacheEpoch','readVerifiedUser',
    source.slice(begin,finish).replace('export async function','async function')+';return submitDurablePresence;')(
    body=>({...body,client_time:1}),
-   async record=>{if(durableState.fail==='disk')throw Error('disk full');durableState.items.push({...record,owner_user_id:7});},
+   async record=>{if(durableState.fail==='disk')throw Error('disk full');assert.equal(record.expected_owner_user_id,7);durableState.items.push({...record,owner_user_id:7});},
    {getNetworkStateAsync:async()=>({isConnected:durableState.connected,isInternetReachable:false})},
    async()=>durableState.items,
    async uuid=>{durableState.attempt++;assert.ok(durableState.items.some(x=>x.client_uuid===uuid),'both images must be stored before network');if(durableState.fail==='race'){durableState.items=[];throw Error('already sent');}if(durableState.fail)throw Object.assign(Error('failure'),{status:durableState.fail});durableState.items=[];return {ok:true,id:44};},
-   async()=>durableState.receipt,0);
+   async()=>durableState.receipt,0,async()=>({id:7}));
  const payload={request_id:'local_7_123_456',client_uuid:'presence_7_123',captured_at:'2026-11-30T03:30:00Z',selfie:'data:image/jpeg;base64,YWJj',vehicles_photo:'data:image/jpeg;base64,ZGVm'};
  assert.equal((await durable(payload)).id,44,'ambiguous reachability does not prevent upload');
  durableState.connected=false;assert.equal((await durable(payload)).queued,true);assert.equal(durableState.attempt,1);
