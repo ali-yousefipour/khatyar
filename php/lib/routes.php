@@ -9121,7 +9121,7 @@ route('POST', '/api/checklist',fn($p,$b,$u)=>_submit_checklist($p,$b,$u,false));
 route('POST', '/api/checklist/durable',fn($p,$b,$u)=>_submit_checklist($p,$b,$u,true));
 route('GET','/api/my/image-operation-receipt',function($p,$b,$u){
   $uuid=(string)($_GET['uuid']??'');$endpoint=(string)($_GET['endpoint']??'');
-  if(!in_array($endpoint,['/checklist/durable','/reports'],true)||!preg_match('/^[A-Za-z0-9_-]{12,120}$/D',$uuid))Http::error('شناسه رسید نامعتبر است.',422);
+  if(!in_array($endpoint,['/checklist/durable','/reports','/official-visits'],true)||!preg_match('/^[A-Za-z0-9_-]{12,120}$/D',$uuid))Http::error('شناسه رسید نامعتبر است.',422);
   if(!_image_receipt_ready())Http::error('ساختار رسید تصویری آماده نیست.',503);
   $receipt=_image_operation_receipt((int)$u['id'],$endpoint,$uuid);
   return ['ok'=>true,'found'=>$receipt!==null,'receipt'=>$receipt];
@@ -10558,7 +10558,25 @@ route('GET', '/api/officials/config', function($p,$b,$u){
 route('GET', '/api/officials', fn($p,$b,$u) => Db::all(
   "SELECT u.id,u.first_name,u.last_name,r.title role_title,r.level FROM users u JOIN roles r ON r.id=u.role_id
    WHERE u.is_active=1 AND r.title NOT IN ('ناظر خط','اپراتور') ORDER BY r.level DESC, u.last_name"));
+function _official_visit_image_receipts_ready(): bool {
+  if(!_image_receipt_ready())return false;
+  $r=Db::one("SELECT COUNT(*) n FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND ENGINE='InnoDB' AND TABLE_NAME IN ('official_visits','users')");
+  return (int)($r['n']??0)===2;
+}
 route('POST', '/api/official-visits', function($p, $b, $u) {
+  $uid=(int)$u['id'];$uuid=(string)($b['client_uuid']??'');
+  $proof=(int)($b['image_receipt_version']??0)===1;
+  $inputHash=(string)($b['image_sha256']??'');$storedHash='';$proofReply=null;
+  if($proof){
+    $uploaded=$b['photo_data']??null;
+    if(!preg_match('/^[A-Za-z0-9_-]{12,120}$/D',$uuid)||!preg_match('/^[a-f0-9]{64}$/D',$inputHash)||!($uploaded instanceof KhatyarUploadedJpeg)||!hash_equals($inputHash,(string)hash_file('sha256',$uploaded->file()['tmp_name'])))
+      Http::error('شناسه یا هش تصویر حضور مسئول نامعتبر است.',422);
+    if(!_official_visit_image_receipts_ready())Http::error('ساختار ثبت امن حضور مسئول آماده نیست.',503);
+    if($saved=_image_operation_receipt($uid,'/official-visits',$uuid)){
+      if(!hash_equals($saved['image_sha256'],$inputHash))Http::error('شناسه حضور مسئول با تصویر متفاوت استفاده شده است.',409);
+      return $saved;
+    }
+  }
   if (empty($b['official_id'])) Http::error('انتخاب مسئول الزامی است.', 400);
   if (empty(trim($b['note'] ?? ''))) Http::error('درج توضیحات الزامی است.', 422);
   // جلوگیری از ثبت تکراری حضور یک مسئول توسط یک کاربر برای بالا بردن رتبه
@@ -10571,7 +10589,7 @@ route('POST', '/api/official-visits', function($p, $b, $u) {
   // Preserve the original client event time; rate limits must not turn a
   // successful replay into a false 429 on the same payload.
   $clientUuid=trim((string)($b['client_uuid']??''));
-  if($clientUuid!=='') {
+  if(!$proof&&$clientUuid!=='') {
     if(strlen($clientUuid)>120 || !preg_match('/^[a-zA-Z0-9._:-]+$/D',$clientUuid))
       Http::error('شناسه یکتای ثبت بازدید نامعتبر است.',422);
     $prior=Db::one("SELECT id FROM official_visits WHERE recorded_by=? AND official_id=? AND line_id <=> ? AND note=? AND created_at=? LIMIT 1",[
@@ -10629,10 +10647,31 @@ route('POST', '/api/official-visits', function($p, $b, $u) {
   }
   $_visitPath = !empty($photo) ? Media::saveBase64($photo, 'visits', 1280, 70) : null;
   if (!empty($photo) && !$_visitPath) Http::error('ذخیره تصویر حضور ناموفق بود؛ دوباره تلاش کنید.',503);
+  if($proof){
+    $storedHash=(string)@hash_file('sha256',Media::fullPath($_visitPath));
+    if(!preg_match('/^[a-f0-9]{64}$/D',$storedHash)){Media::delete($_visitPath);Http::error('صحت فایل ذخیره‌شده حضور مسئول تأیید نشد.',503);}
+  }
+  $pdo=null;$commitAttempted=false;
   try {
+    if($proof){
+      $pdo=Db::pdo();$pdo->beginTransaction();
+      Db::one("SELECT id FROM users WHERE id=? FOR UPDATE",[$uid]);
+      if($saved=_image_operation_receipt($uid,'/official-visits',$uuid)){
+        $pdo->rollBack();Media::delete($_visitPath);
+        if(!hash_equals($saved['image_sha256'],$inputHash))Http::error('شناسه حضور مسئول با تصویر متفاوت استفاده شده است.',409);
+        return $saved;
+      }
+    }
     $id = Db::insert("INSERT INTO official_visits(official_id,recorded_by,line_id,note,lat,lng,photo_path,created_at) VALUES(?,?,?,?,?,?,?,?)",
       [$b['official_id'], $u['id'], $b['line_id'] ?? ($st['line_id'] ?? null), $b['note'] ?? null, $lat, $lng, $_visitPath, $eventAt]);
+    if($proof){
+      if((int)$id<=0)throw new RuntimeException('official visit insert not confirmed');
+      $proofReply=_image_receipt_save($uid,'/official-visits',$uuid,(int)$id,$inputHash,$storedHash);
+      $commitAttempted=true;$pdo->commit();
+    }
   } catch (\Throwable $e) {
+    if($pdo&&$pdo->inTransaction())$pdo->rollBack();
+    if(!$commitAttempted&&$_visitPath)Media::delete($_visitPath);
     throw $e;
   }
   // اعلان به مسئول که بازدید او در خط ثبت شد — بر اساس تنظیم حالت (sms / notification / both)
@@ -10668,7 +10707,7 @@ route('POST', '/api/official-visits', function($p, $b, $u) {
       }
     }
   } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
-  return ['id'=>$id, 'station'=>$st['name'] ?? null];
+  return ($proofReply??['ok'=>true,'id'=>$id])+['station'=>$st['name']??null];
 });
 route('GET', '/api/official-visits/summary', fn($p,$b,$u) => Db::all(
   "SELECT CONCAT(u.first_name,' ',u.last_name) name, COUNT(*) n FROM official_visits ov JOIN users u ON u.id=ov.official_id
