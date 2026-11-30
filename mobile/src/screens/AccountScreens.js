@@ -436,12 +436,18 @@ export function ProfileScreen({ navigation }) {
     setPhotoCaptureOpen(false);
     setBusy(true);
     try {
-      const local=await cacheProfilePhoto(user?.id,dataUri,{force:true});
-      if(local)setPhoto(local);
       const up = await request('/me/photo', { method: 'POST', body: { photo: dataUri },queueIfOffline:true,timeoutMs:60000 });
-      if(up?.queued){Alert.alert('در صف ارسال','تصویر سلفی در گوشی ذخیره و در صف ارسال قرار گرفت. پس از اتصال اینترنت، عکس به سرور ارسال می‌شود.');return;}
-      if(up?.path){const uri=await cacheProfilePhoto(user?.id,'/api/media?path='+encodeURIComponent(up.path),{force:true});if(uri)setPhoto(uri);}
-      Alert.alert('ذخیره شد', 'عکس پرسنلی جدید ثبت شد.');
+      if(up?.queued===true){
+        // A durable queue acknowledgement is not proof of server storage.
+        Alert.alert('در صف ارسال','عکس پرسنلی در صف دائمی این حساب ذخیره شد؛ پس از دریافت رسید معتبر سرور جایگزین می‌شود.');
+        return;
+      }
+      const path=typeof up?.path==='string'?up.path:'';
+      if(up?.ok!==true||!/^uploads\/[a-zA-Z0-9_/-]+\.jpe?g$/i.test(path))
+        throw new Error('سرور ذخیره تصویر پرسنلی را با مسیر معتبر تأیید نکرد. تصویر قبلی حفظ شد.');
+      const uri=await cacheProfilePhoto(user?.id,'/api/media?path='+encodeURIComponent(path),{force:true});
+      if(uri)setPhoto(uri);
+      Alert.alert('ذخیره شد', 'سرور ذخیره عکس پرسنلی جدید را تأیید کرد.');
     } catch (e) {
       Alert.alert('خطا', e.message || 'ثبت عکس ناموفق بود.');
     } finally {
