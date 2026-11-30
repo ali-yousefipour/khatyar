@@ -83,6 +83,101 @@ export async function pruneMapTileCache(now = Date.now()) {
   return {deleted,bytes};
 }
 
+export const VISIBLE_MAP_DIR='kh-map-visible-v1';
+const VISIBLE_DIR=FileSystem.cacheDirectory+VISIBLE_MAP_DIR+'/';
+const TILE_META='kh_visible_tiles_v1:';
+const FALLBACK_FRESH_MS=7*24*60*60*1000;
+let tileTail=Promise.resolve(),activeTiles=0;
+const tileFlights=new Map(),tileWaiters=[];
+function tileSerial(fn){const next=tileTail.catch(()=>{}).then(fn);tileTail=next;return next;}
+function validTile(z,x,y){return Number.isInteger(z)&&z>=0&&z<=19&&Number.isInteger(x)&&Number.isInteger(y)&&x>=0&&y>=0&&x<2**z&&y<2**z;}
+function tileFile(z,x,y,provider='osm'){return TILE_DIR+provider+'/'+z+'_'+x+'_'+y+'.png';}
+function tileHeader(headers,name){return Object.entries(headers||{}).find(([key])=>key.toLowerCase()===name)?.[1]||'';}
+function tileFreshUntil(headers,now){
+  const cc=String(tileHeader(headers,'cache-control'));
+  if(/no-cache|no-store/i.test(cc))return now;
+  const age=/max-age=(\d+)/i.exec(cc);
+  if(age)return now+Math.min(30*86400,Number(age[1]))*1000;
+  const expires=Date.parse(tileHeader(headers,'expires'));
+  return Number.isFinite(expires)?Math.max(now,expires):now+FALLBACK_FRESH_MS;
+}
+async function limitedTile(fn){if(activeTiles>=3)await new Promise(r=>tileWaiters.push(r));else activeTiles++;
+  try{return await fn();}finally{const next=tileWaiters.shift();if(next)next();else activeTiles--;}}
+// Visible tiles use a separate opportunistically pruned cache; offline
+// explicitly downloaded tiles keep their existing 80 MB / 14-day policy.
+const VISIBLE_MAX_BYTES=40*1024*1024;
+const VISIBLE_MAX_AGE_MS=14*24*3600*1000;
+let lastVisiblePrune=0;
+export async function pruneVisibleTileCache(now=Date.now()){
+  const names=await FileSystem.readDirectoryAsync(VISIBLE_DIR).catch(()=>[]);
+  let total=0,deleted=0;const keep=[];
+  for(const name of names){
+    if(!/^\d+_\d+_\d+\.png$/.test(name))continue;
+    const uri=VISIBLE_DIR+name;
+    const fi=await FileSystem.getInfoAsync(uri).catch(()=>null);
+    if(!fi?.exists)continue;
+    const size=Number(fi.size||0),modified=Number(fi.modificationTime||0)*1000;
+    const stale=!size||size>1024*1024||(modified>0&&now-modified>VISIBLE_MAX_AGE_MS);
+    if(stale){await FileSystem.deleteAsync(uri,{idempotent:true}).catch(()=>{});deleted++;continue;}
+    keep.push({uri,size,modified});total+=size;
+  }
+  keep.sort((a,b)=>a.modified-b.modified);
+  for(const item of keep){if(total<=VISIBLE_MAX_BYTES)break;await FileSystem.deleteAsync(item.uri,{idempotent:true}).catch(()=>{});total-=item.size;deleted++;}
+  return {deleted,bytes:total};
+}
+async function periodicVisiblePrune(){
+  const now=Date.now();if(now-lastVisiblePrune<30*60*1000)return;
+  lastVisiblePrune=now;
+  if(typeof FileSystem.readDirectoryAsync==='function')await pruneVisibleTileCache(now).catch(()=>{});
+}
+
+async function localPng(uri){
+  try{const fi=await FileSystem.getInfoAsync(uri);if(!fi.exists||Number(fi.size)<1)return null;
+    const raw=await FileSystem.readAsStringAsync(uri,{encoding:FileSystem.EncodingType.Base64});
+    return raw.startsWith('iVBORw0KGgo')?'data:image/png;base64,'+raw:null;
+  }catch{return null;}
+}
+// Cache only visible OSM tiles automatically, respecting the provider's HTTP
+// cache directives. No speculative offline prefetch is triggered by rendering.
+export async function resolveVisibleOsmTile(z,x,y,{offline=false}={}){
+  if(!validTile(z,x,y))return null;
+  const key=z+'_'+x+'_'+y,uri=VISIBLE_DIR+key+'.png',metaKey=TILE_META+key;
+  if(tileFlights.has(key))return tileFlights.get(key);
+  const task=limitedTile(async()=>{
+    const old=await localPng(uri);
+    let meta={};try{meta=JSON.parse(await AsyncStorage.getItem(metaKey)||'{}')||{};}catch{}
+    if(offline)return old||await localPng(tileFile(z,x,y,'osm'));
+    if(old&&Date.now()<Number(meta.freshUntil||0))return old;
+    await FileSystem.makeDirectoryAsync(VISIBLE_DIR,{intermediates:true});
+    await periodicVisiblePrune();
+    const tmp=uri+'.'+Math.random().toString(36).slice(2)+'.part';
+    try{
+      const headers={'User-Agent':'Khatyar Android/2 (khat-yar.ir)'};
+      if(old&&meta.etag)headers['If-None-Match']=meta.etag;
+      if(old&&meta.modified)headers['If-Modified-Since']=meta.modified;
+      const response=await FileSystem.downloadAsync('https://tile.openstreetmap.org/'+z+'/'+x+'/'+y+'.png',tmp,{headers,md5:true});
+      const noStore=/no-store/i.test(String(tileHeader(response.headers,'cache-control')));
+      const nextMeta={etag:tileHeader(response.headers,'etag')||meta.etag||'',modified:tileHeader(response.headers,'last-modified')||meta.modified||'',freshUntil:tileFreshUntil(response.headers,Date.now())};
+      if(response.status===304&&old){await AsyncStorage.setItem(metaKey,JSON.stringify(nextMeta));return old;}
+      if(response.status!==200)return old;
+      const data=await localPng(tmp);if(!data)return old;
+      if(noStore){await FileSystem.deleteAsync(uri,{idempotent:true}).catch(()=>{});await AsyncStorage.removeItem(metaKey).catch(()=>{});return data;}
+      // Do not replace identical bytes, even if a provider omitted ETag.
+      if(data!==old){
+        await tileSerial(async()=>{
+          const backup=uri+'.old';
+          await FileSystem.deleteAsync(backup,{idempotent:true}).catch(()=>{});
+          if(old)await FileSystem.moveAsync({from:uri,to:backup});
+          try{await FileSystem.moveAsync({from:tmp,to:uri});}catch(error){if(old)await FileSystem.moveAsync({from:backup,to:uri}).catch(()=>{});throw error;}
+          await FileSystem.deleteAsync(backup,{idempotent:true}).catch(()=>{});
+        });
+      }
+      await AsyncStorage.setItem(metaKey,JSON.stringify(nextMeta));return data;
+    }catch{return old;}finally{await FileSystem.deleteAsync(tmp,{idempotent:true}).catch(()=>{});}
+  }).catch(()=>null).finally(()=>{tileFlights.delete(key);});
+  tileFlights.set(key,task);return task;
+}
+
 export async function getTileCacheMeta() {
   try { const d=await AsyncStorage.getItem(CACHE_META_KEY); return d?JSON.parse(d):null; } catch { return null; }
 }
@@ -128,6 +223,10 @@ export async function cacheMashhadTiles(onProgress, provider = 'osm', neshanKey 
 // بازگرداندن base64 یک تایل از فایل محلی (برای inject در WebView)
 export async function getLocalTileBase64(z, x, y, provider = 'osm') {
   try {
+    if(provider==='osm'){
+      const visible=await localPng(VISIBLE_DIR+z+'_'+x+'_'+y+'.png');
+      if(visible)return visible.slice('data:image/png;base64,'.length);
+    }
     const path = tileFile(z, x, y, provider);
     const fi = await FileSystem.getInfoAsync(path).catch(() => ({ exists: false }));
     if (!fi.exists) return null;
