@@ -11,7 +11,7 @@ class Jwt {
     if(is_link($dir))return null;
     return $dir.'/'.hash_hmac('sha256',json_encode([$uid,$dev]),$secret).'.lease';
   }
-  private static function webIdleRecord(array $p,string $secret,string $action,int $now,?int $activityAt=null): bool {
+  private static function webIdleRecord(array $p,string $secret,string $action,int $now,?int $activityAt=null,?string $job=null,int $duration=0): bool {
     $id=$p['web_idle']??null;
     if(!is_string($id)||!preg_match('/^[a-f0-9]{32}$/D',$id))return false;
     $file=self::webIdleFile($p,$secret);
@@ -22,12 +22,25 @@ class Jwt {
       if(!flock($handle,$action==='check'?LOCK_SH:LOCK_EX))return false;
       $raw=stream_get_contents($handle,256);
       $record=json_decode((string)$raw,true);
-      $valid=is_array($record)&&is_string($record['id']??null)&&hash_equals($record['id'],$id)&&is_int($record['at']??null)&&$record['at']<=$now&&$now-$record['at']<self::WEB_IDLE_SECONDS;
+      $same=is_array($record)&&is_string($record['id']??null)&&hash_equals($record['id'],$id)&&is_int($record['at']??null)&&$record['at']>0&&$record['at']<=$now;
+      $idleValid=$same&&$now-$record['at']<self::WEB_IDLE_SECONDS;
+      $active=$same&&is_string($record['import_job']??null)&&is_int($record['import_until']??null)&&$record['import_until']>$now;
+      $valid=$idleValid||$active;
       if($action==='check')return $valid;
       if($action!=='start'&&!$valid)return false;
-      $at=$action==='end'?0:($action==='touch'?max((int)$record['at'],min($now,$activityAt??$now)):$now);
-      if($action==='touch'&&$at===$record['at'])return true;
-      $next=json_encode(['id'=>$id,'at'=>$at]);
+      if($action==='import_begin'){
+        if(!$idleValid||$active||!is_string($job)||!preg_match('/^[a-f0-9]{32}$/D',$job))return false;
+        $nextRecord=['id'=>$id,'at'=>$record['at'],'import_job'=>$job,'import_until'=>$now+max(1,min(660,$duration))];
+      }elseif($action==='import_finish'||$action==='import_abort'){
+        if(!$active||!is_string($job)||!hash_equals($record['import_job'],$job))return false;
+        $nextRecord=['id'=>$id,'at'=>$action==='import_finish'?$now:$record['at']];
+      }else{
+        $at=$action==='end'?0:($action==='touch'?max((int)$record['at'],min($now,$activityAt??$now)):$now);
+        if($action==='touch'&&$at===$record['at'])return true;
+        $nextRecord=['id'=>$id,'at'=>$at];
+        if($action==='touch'&&$active){$nextRecord['import_job']=$record['import_job'];$nextRecord['import_until']=$record['import_until'];}
+      }
+      $next=json_encode($nextRecord);
       rewind($handle);
       if(!ftruncate($handle,0)||fwrite($handle,$next)!==strlen($next)||!fflush($handle))return false;
       @chmod($file,0600);
@@ -44,6 +57,19 @@ class Jwt {
   }
   public static function webIdleEnd(array $p,string $secret): bool {
     return ($p['dt']??'')==='web'&&self::webIdleRecord($p,$secret,'end',time());
+  }
+  // Only authenticated import route handlers can create this bounded lease.
+  // Ordinary requests, status polling and token renewal cannot start it.
+  public static function webImportBegin(array $u,string $secret,int $duration): ?string {
+    if(($u['device_type']??'')!=='web'||empty($u['is_admin']))return null;
+    $p=['sub'=>(int)$u['id'],'device_id'=>$u['device_id']??null,'web_idle'=>$u['web_idle']??null];
+    $job=bin2hex(random_bytes(16));
+    return self::webIdleRecord($p,$secret,'import_begin',time(),null,$job,$duration)?$job:null;
+  }
+  public static function webImportFinish(array $u,string $secret,string $job,bool $success): bool {
+    if(($u['device_type']??'')!=='web'||empty($u['is_admin']))return false;
+    $p=['sub'=>(int)$u['id'],'device_id'=>$u['device_id']??null,'web_idle'=>$u['web_idle']??null];
+    return self::webIdleRecord($p,$secret,$success?'import_finish':'import_abort',time(),null,$job);
   }
   private static function b64($d){ return rtrim(strtr(base64_encode($d), '+/', '-_'), '='); }
   private static function b64d($d){ return base64_decode(strtr($d, '-_', '+/')); }
