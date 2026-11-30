@@ -68,6 +68,29 @@ async function main(){
  await assert.rejects(oldRequest,/نشست تغییر کرده است/);
  assert.equal(state.queue.size,0,'a late failure cannot enter the next account queue');
  context.fetchTimeout=originalFetch;
+ // Exercise the actual durable-first helper, including a concurrent worker
+ // that removes an item after the server commits.
+ const begin=source.indexOf('export async function submitDurablePresence(');
+ const finish=source.indexOf('export async function submitDurableChecklist(',begin);
+ assert.ok(begin>=0&&finish>begin);
+ const durableState={items:[],connected:true,attempt:0,fail:null,receipt:null};
+ const durable=new Function('eventBody','enqueue','Network','pendingOfflineItems','retryQueuedRequest','fetchDeliveryReceipt','userCacheEpoch',
+   source.slice(begin,finish).replace('export async function','async function')+';return submitDurablePresence;')(
+   body=>({...body,client_time:1}),
+   async record=>{if(durableState.fail==='disk')throw Error('disk full');durableState.items.push({...record,owner_user_id:7});},
+   {getNetworkStateAsync:async()=>({isConnected:durableState.connected,isInternetReachable:false})},
+   async()=>durableState.items,
+   async uuid=>{durableState.attempt++;assert.ok(durableState.items.some(x=>x.client_uuid===uuid),'both images must be stored before network');if(durableState.fail==='race'){durableState.items=[];throw Error('already sent');}if(durableState.fail)throw Object.assign(Error('failure'),{status:durableState.fail});durableState.items=[];return {ok:true,id:44};},
+   async()=>durableState.receipt,0);
+ const payload={request_id:'local_7_123_456',client_uuid:'presence_7_123',captured_at:'2026-11-30T03:30:00Z',selfie:'data:image/jpeg;base64,YWJj',vehicles_photo:'data:image/jpeg;base64,ZGVm'};
+ assert.equal((await durable(payload)).id,44,'ambiguous reachability does not prevent upload');
+ durableState.connected=false;assert.equal((await durable(payload)).queued,true);assert.equal(durableState.attempt,1);
+ durableState.connected=true;durableState.items=[{path:'/my/checkin',owner_user_id:7}];assert.equal((await durable(payload)).queued,true);assert.equal(durableState.attempt,1,'pending check-in precedes photo delivery');
+ durableState.items=[];durableState.fail=422;assert.equal((await durable(payload)).needsReview,true);
+ durableState.items=[];durableState.fail=503;assert.equal((await durable(payload)).queued,true);
+ durableState.items=[];durableState.fail='race';durableState.receipt={ok:true,id:45};assert.equal((await durable(payload)).id,45);
+ durableState.items=[];durableState.fail='disk';await assert.rejects(durable(payload),/disk full/);
+ await assert.rejects(durable({...payload,vehicles_photo:null}),/دو تصویر/);
  const wizard=fs.readFileSync(path.join(__dirname,'../src/PresenceCheckWizard.js'),'utf8');
  assert.match(wizard,/captureTimeRef\.current/,'original capture timestamp reused across retries');
  assert.match(wizard,/return true;\s*}\s*catch\(e\)/,'success acknowledges durable queue completion');
