@@ -40,6 +40,8 @@ class Media {
 
 require_once __DIR__.'/../lib/PresenceChallengeGuard.php';
 $source = file_get_contents(__DIR__.'/../lib/routes.php');
+if(substr_count($source,"(pc.selfie_path IS NOT NULL AND pc.selfie_path<>'')")<2 || substr_count($source,"(pc.vehicles_photo_path IS NOT NULL AND pc.vehicles_photo_path<>'')")<2)
+  throw new LogicException('Presence list and CSV must recognize binary file paths, not only legacy base64.');
 $schemaStart = strpos($source, 'function _presence_photo_columns_ready()');
 $schemaEnd = strpos($source, '// ثبت صحت‌سنجی: سلفی + عکس خودروها + موقعیت', $schemaStart);
 if($schemaStart===false || $schemaEnd===false)throw new RuntimeException('Photo schema preflight missing');
