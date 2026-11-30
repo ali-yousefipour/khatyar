@@ -70,7 +70,7 @@ final class LineImageCompressor
         // persisted JPEG never may. Bound decode memory before GD allocates it.
         if (strlen($binary) < 16 || strlen($binary) > 20 * 1024 * 1024) return false;
         $dimensions = @getimagesizefromstring($binary);
-        if (!is_array($dimensions) || !in_array($dimensions['mime'] ?? '', ['image/jpeg', 'image/png', 'image/webp'], true)) return false;
+        if (!is_array($dimensions) || !in_array($dimensions['mime'] ?? '', ['image/jpeg', 'image/png', 'image/webp', 'image/gif'], true)) return false;
         $width = (int)($dimensions[0] ?? 0);
         $height = (int)($dimensions[1] ?? 0);
         if ($width < 1 || $height < 1 || $width > 4096 || $height > 4096 || $width * $height > 16777216) return false;
