@@ -393,7 +393,7 @@ async function sendPresenceJpegMultipart(path,body,headers,timeoutMs,ensureSameA
 // payloads intact using a JSON envelope and binary JPEG attachment references.
 // Legacy PHP route handlers still receive the exact original object shape.
 function isQueuedImageAsset(value){
-  return !!value&&typeof value==='object'&&typeof value.__khatyar_offline_asset==='string'&&/^image\/(?:jpeg|png|webp)$/i.test(String(value.mime||''));
+  return !!value&&typeof value==='object'&&typeof value.__khatyar_offline_asset==='string'&&/^image\/[a-z0-9.+-]+$/i.test(String(value.mime||''));
 }
 function containsEmbeddedImage(value){
   if(isQueuedImageAsset(value))return true;
@@ -408,7 +408,7 @@ async function sendImagePayloadMultipart(path,method,body,headers,timeoutMs,ensu
       if(attachments.length>=12)throw new Error('تعداد تصاویر ارسالی بیش از حد مجاز است.');
       const uri=value.__khatyar_offline_asset,dir=FileSystem.documentDirectory;
       const relative=dir&&uri.startsWith(dir)?uri.slice(dir.length):'';
-      if(!/^(?:official-visit-[a-zA-Z0-9_-]+\.jpg|offline-asset-[a-zA-Z0-9_-]+-\d+\.(?:jpeg|png|webp))$/.test(relative))
+      if(!/^(?:official-visit-[a-zA-Z0-9_-]+\.jpg|offline-asset-[a-zA-Z0-9_-]+-\d+\.(?:jpg|jpeg|png|webp))$/.test(relative))
         throw new Error('مسیر پیوست ذخیره‌شده در صف معتبر نیست.');
       const info=await FileSystem.getInfoAsync(uri);
       if(!info?.exists||!(Number(info.size)>0))throw new Error('تصویر ذخیره‌شده در صف یافت نشد یا خالی است؛ درخواست محفوظ ماند.');
