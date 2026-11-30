@@ -332,7 +332,21 @@ class Media {
     header('X-Content-Type-Options: nosniff');
     header('Content-Disposition: inline; filename="file.' . $ext . '"');
     header('Content-Type: ' . $mime);
-    header('Cache-Control: private, max-age=86400');
+    // Authorization is resolved by the calling route before serving or revalidating.
+    // Private media must revalidate after access changes, never use a shared cache.
+    header('Cache-Control: private, no-cache, must-revalidate');
+    header('Vary: Authorization, X-Access-Token, Cookie');
+    $modified=@filemtime($f);
+    $digest=@hash_file('sha256',$f);
+    if(is_string($digest)){
+      $etag='"'.$digest.'"';
+      header('ETag: '.$etag);
+      $match=(string)($_SERVER['HTTP_IF_NONE_MATCH']??'');
+      if(in_array($etag,array_map('trim',explode(',',$match)),true)||$match==='*'){
+        http_response_code(304);exit;
+      }
+    }
+    if($modified!==false)header('Last-Modified: '.gmdate('D, d M Y H:i:s',$modified).' GMT');
     header('Content-Length: ' . filesize($f));
     readfile($f);
     exit;
