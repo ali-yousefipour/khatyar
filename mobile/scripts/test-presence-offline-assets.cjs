@@ -5,7 +5,11 @@ const store=new Map(),files=new Map();let failSecond=false,failChecklist=false;
 const FileSystem={
  documentDirectory:'file:///document/',
  EncodingType:{Base64:'base64'},
- writeAsStringAsync:async(uri,data)=>{files.set(uri,data);if((failSecond&&uri.endsWith('-2.jpeg'))||(failChecklist&&uri.includes('official-visit-')))throw Error('disk full');},
+  readAsStringAsync:async uri=>files.get(uri),
+  getInfoAsync:async uri=>({exists:files.has(uri),size:(files.get(uri)||'').length,md5:require('node:crypto').createHash('md5').update(files.get(uri)||'').digest('hex')}),
+  moveAsync:async({from,to})=>{files.set(to,files.get(from));files.delete(from);},
+  readDirectoryAsync:async()=>[...files.keys()].map(uri=>uri.slice('file:///document/'.length)),
+ writeAsStringAsync:async(uri,data)=>{files.set(uri,data);if((failSecond&&uri.endsWith('-2.jpeg.partial'))||(failChecklist&&uri.includes('official-visit-')))throw Error('disk full');},
  deleteAsync:async(uri)=>files.delete(uri),
 };
 const AsyncStorage={
@@ -63,6 +67,16 @@ async function main(){
  await assert.rejects(context.queue.enqueue({path:'/checklist/durable',client_uuid:'checklist_partial_77',body:{photo_data:PHOTO}}),/disk full/);
  assert.equal(files.size,0,'partial checklist file cleaned');
  assert.equal((await context.queue.pending()).length,0);
+ failChecklist=false;
+ const item={path:'/checklist/durable',client_uuid:'integrity_check_123',body:{photo_data:PHOTO}};
+ await context.queue.enqueue(item);
+ const recordWithHash=(await context.queue.pending())[0];
+ assert.ok(recordWithHash.body.photo_integrity.asset_md5);
+ files.set(recordWithHash.body.photo_file_uri,'changed bytes');
+ let sent=0;
+ await assert.rejects(context.queue.retryOne(item.client_uuid,async()=>{sent++;return {ok:true,id:1};}),/یکپارچگی/);
+ assert.equal(sent,0,'corrupt queue attachment must not be sent');
+ assert.equal((await context.queue.pending()).length,1);
  console.log('PASS presence offline photos: durable two-image storage, retry on 503, deduplication and cleanup after server receipt');
 }
 main().catch(e=>{console.error(e);process.exitCode=1});

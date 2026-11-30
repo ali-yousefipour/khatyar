@@ -30,3 +30,13 @@ php -r '$im=imagecreatetruecolor(16,16);imagejpeg($im,$argv[1],75);' "$tmp/tiny.
 status=$(curl -s -o /dev/null -w '%{http_code}' -F "selfie=@$tmp/tiny.jpg;type=image/jpeg" -F "vehicles_photo=@$tmp/test.jpg;type=image/jpeg" "$endpoint")
 test "$status" = 422
 echo 'PASS real two-part presence JPG upload and rejection of missing or invalid evidence'
+
+# Strict validation: neither a forged MIME nor a truncated JPEG may be saved.
+printf 'not a JPEG' >"$tmp/forged.jpg"
+for image in forged truncated; do
+  if [ "$image" = truncated ]; then head -c -2 "$tmp/test.jpg" >"$tmp/truncated.jpg"; fi
+  status=$(curl -s -o "$tmp/rejected.json" -w '%{http_code}' -F 'payload_json={"photo_data":{"__khatyar_upload_ref":"kh_jpeg_0"}}' -F "kh_jpeg_0=@$tmp/$image.jpg;type=image/jpeg" http://127.0.0.1:18764/api/checklist/durable)
+  test "$status" = 422
+  php -r '$x=json_decode(file_get_contents($argv[1]),true,512,JSON_THROW_ON_ERROR);if(!in_array($x["error_code"]??"",["jpeg_mime","jpeg_signature","jpeg_dimensions","jpeg_decode"],true))exit(1);' "$tmp/rejected.json"
+done
+echo 'PASS AUD-B-01 MIME/signature/truncation validation'

@@ -8,6 +8,21 @@ export function subscribeOfflineQueueChanges(listener){queueListeners.add(listen
 function emitQueueChanges(items,receipt=null){for(const listener of queueListeners){try{listener(items,receipt);}catch(_){}}}
 function withStorageLock(fn){const run=storageLock.then(fn,fn);storageLock=run.catch(()=>{});return run;}
 function uuid(){return'q_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10)}
+// A queue record is acknowledged only after an atomic same-directory rename.
+async function writeQueueAsset(uri,base64,created){
+  const temp=uri+'.partial';
+  created.push(temp,uri);
+  const normalized=base64.replace(/[\r\n]/g,'');
+  await FileSystem.writeAsStringAsync(temp,normalized,{encoding:FileSystem.EncodingType.Base64});
+  const copy=await FileSystem.readAsStringAsync(temp,{encoding:FileSystem.EncodingType.Base64});
+  if(copy.replace(/[\r\n]/g,'')!==normalized)throw new Error('یکپارچگی فایل صف تأیید نشد.');
+  const before=await FileSystem.getInfoAsync(temp,{md5:true});
+  if(!before.exists||!(before.size>0)||!before.md5)throw new Error('فایل صف ناقص است.');
+  await FileSystem.moveAsync({from:temp,to:uri});
+  const after=await FileSystem.getInfoAsync(uri,{md5:true});
+  if(!after.exists||after.size!==before.size||after.md5!==before.md5)throw new Error('یکپارچگی فایل صف تأیید نشد.');
+  return {asset_size:after.size,asset_md5:after.md5};
+}
 async function preserveQueuedPhoto(item, clientUuid, created) {
   const body=item?.body;
   const photo=body?.photo_data;
@@ -17,9 +32,8 @@ async function preserveQueuedPhoto(item, clientUuid, created) {
   const dir=FileSystem.documentDirectory;
   if(!dir)throw new Error('فضای دائمی برای ذخیره تصویر آفلاین در دسترس نیست.');
   const uri=`${dir}official-visit-${String(clientUuid).replace(/[^a-zA-Z0-9_-]/g,'')}.jpg`;
-  created.push(uri);
-  await FileSystem.writeAsStringAsync(uri,photo.slice(comma+1),{encoding:FileSystem.EncodingType.Base64});
-  return {...item,body:{...body,photo_data:null,photo_file_uri:uri,photo_mime:photo.slice(5,comma).split(';')[0]}};
+  const integrity=await writeQueueAsset(uri,photo.slice(comma+1),created);
+  return {...item,body:{...body,photo_data:null,photo_file_uri:uri,photo_mime:photo.slice(5,comma).split(';')[0],photo_integrity:integrity}};
 }
 // Persist embedded photo/PDF data URIs as files. This supports report
 // attachments and complaint signatures, not only official visit photos.
@@ -32,9 +46,8 @@ async function persistEmbeddedAssets(value,clientUuid,created,index={n:0}) {
     const ext=match[1]==='application/pdf'?'pdf':match[1].split('/')[1];
     const uri=`${dir}offline-asset-${String(clientUuid).replace(/[^a-zA-Z0-9_-]/g,'')}-${++index.n}.${ext}`;
     // Register the destination first, so a partial write is cleaned on failure.
-    created.push(uri);
-    await FileSystem.writeAsStringAsync(uri,match[2],{encoding:FileSystem.EncodingType.Base64});
-    return {__khatyar_offline_asset:uri,mime:match[1]};
+    const integrity=await writeQueueAsset(uri,match[2],created);
+    return {__khatyar_offline_asset:uri,mime:match[1],...integrity};
   }
   if(Array.isArray(value)) {
     const out=[];
@@ -48,6 +61,42 @@ async function persistEmbeddedAssets(value,clientUuid,created,index={n:0}) {
     return out;
   }
   return value;
+}
+// Called under the storage lock, before new writes. Only our own image
+// namespaces are eligible. A corrupt queue must never trigger deletion.
+let recovered=false;
+async function recoverOrphanedAssets(queue){
+  if(recovered||!FileSystem.documentDirectory)return;
+  const dir=FileSystem.documentDirectory,referenced=new Set();
+  const scan=value=>{
+    if(!value||typeof value!=='object')return;
+    if(typeof value.__khatyar_offline_asset==='string')referenced.add(value.__khatyar_offline_asset);
+    if(typeof value.photo_file_uri==='string')referenced.add(value.photo_file_uri);
+    for(const part of Object.values(value))scan(part);
+  };
+  scan(queue);
+  const names=await FileSystem.readDirectoryAsync(dir);
+  for(const name of names){
+    if(!/^(?:offline-asset-[a-zA-Z0-9_-]+-\d+\.(?:jpeg|jpg|png|webp|pdf)|official-visit-[a-zA-Z0-9_-]+\.jpg)(?:\.partial)?$/.test(name))continue;
+    const uri=dir+name;
+    if(!referenced.has(uri))await FileSystem.deleteAsync(uri,{idempotent:true});
+  }
+  recovered=true;
+}
+async function verifyQueuedAssets(item){
+  const verify=async(uri,meta)=>{
+    if(!meta?.asset_md5)return; // existing records retain their legacy contract
+    const stat=await FileSystem.getInfoAsync(uri,{md5:true});
+    if(!stat.exists||stat.size!==meta.asset_size||stat.md5!==meta.asset_md5)
+      throw Object.assign(new Error('یکپارچگی پیوست صف تأیید نشد؛ عملیات محفوظ است.'),{status:422});
+  };
+  const scan=async value=>{
+    if(!value||typeof value!=='object')return;
+    if(typeof value.__khatyar_offline_asset==='string'){await verify(value.__khatyar_offline_asset,value);return;}
+    for(const part of Object.values(value))await scan(part);
+  };
+  await scan(item.body);
+  if(item.body?.photo_file_uri)await verify(item.body.photo_file_uri,item.body.photo_integrity);
 }
 async function deleteEmbeddedAssets(value) {
   if(!value || typeof value!=='object')return;
@@ -80,6 +129,7 @@ export async function enqueue(item={}) {
   if(!item?.path)throw new Error('مسیر عملیات آفلاین نامعتبر است.');
   return withStorageLock(async()=>{
     const queue=await pending();
+    await recoverOrphanedAssets(queue).catch(()=>{});
     const clientUuid=typeof item.client_uuid==='string'&&item.client_uuid.trim()?item.client_uuid:uuid();
     const owner=await readVerifiedUser().catch(()=>null);
     if(!owner?.id)throw new Error('برای ثبت آفلاین، ابتدا با حساب کاربری تأییدشده وارد شوید.');
@@ -181,7 +231,7 @@ function orderedReplayItems(queue){
     ...queue.filter(item=>item?.path!=='/my/checkin'&&item?.path!=='/my/checkout'&&item?.path!=='/my/presence-check'&&!/^\/(?:locations|activity\/)/.test(item.path)),
     ...queue.filter(item=>/^\/(?:locations|activity\/)/.test(item.path))];
 }
-export async function flush(send,{force=false,paths=null,reconcileConflicts=false}={}){if(flushPromise)return flushPromise;if(!force&&Date.now()-lastAutomaticFlushAt<20000)return 0;if(!force)lastAutomaticFlushAt=Date.now();flushPromise=(async()=>{let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isInternetReachable:true}}if(!force&&net.isConnected===false)return 0;const queue=await pending();if(!queue.length)return 0;let synced=0,attempted=0,attendanceBlocked=false;const selected=Array.isArray(paths)?new Set(paths.map(String)):null;for(const item of orderedReplayItems(queue)){if(selected&&!selected.has(String(item.path||'')))continue;
+export async function flush(send,{force=false,paths=null,reconcileConflicts=false}={}){if(flushPromise)return flushPromise;if(!force&&Date.now()-lastAutomaticFlushAt<20000)return 0;if(!force)lastAutomaticFlushAt=Date.now();flushPromise=(async()=>{let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isInternetReachable:true}}if(!force&&net.isConnected===false)return 0;const queue=await withStorageLock(async()=>{const rows=await pending();await recoverOrphanedAssets(rows).catch(()=>{});return rows;});if(!queue.length)return 0;let synced=0,attempted=0,attendanceBlocked=false;const selected=Array.isArray(paths)?new Set(paths.map(String)):null;for(const item of orderedReplayItems(queue)){if(selected&&!selected.has(String(item.path||'')))continue;
       const owner=await readVerifiedUser().catch(()=>null);
       if(!owner?.id || !item.owner_user_id || String(item.owner_user_id)!==String(owner.id))continue;
       const attendance=item.path==='/my/checkin'||item.path==='/my/checkout';
@@ -219,6 +269,7 @@ export async function flush(send,{force=false,paths=null,reconcileConflicts=fals
       if(serverRetryPending(item,now)||blocked||(!force&&next>now)){if(attendance){if(!reconcileConflicts)break;attendanceBlocked=true;}continue;}
       if(attempted>=10)break;attempted++;try{
         await updateItem(item,{delivery_status:'sending'});
+        await verifyQueuedAssets(item);
         const res=await send(item);
         if(res?.queued){await updateItem(item,{delivery_status:'pending'});continue;}
         if(res?.ok===false)throw Object.assign(new Error(res.error||res.message||'سرور عملیات را تأیید نکرد'),{status:422});
@@ -259,6 +310,7 @@ export async function retryOne(clientUuid,send){
     }
     try{
       await updateItem(item,{delivery_status:'sending'});
+      await verifyQueuedAssets(item);
       const res=await send(item);
       if(res?.queued)throw new Error('هنوز ارتباط با سرور برقرار نیست.');
       if(res?.ok===false)throw Object.assign(new Error(res.error||res.message||'سرور عملیات را تأیید نکرد'),{status:422});

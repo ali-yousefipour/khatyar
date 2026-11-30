@@ -291,12 +291,13 @@ export async function uploadFile(path,fields={},fileField='file',fileUri=null,fi
   try{net=await Network.getNetworkStateAsync()}catch(_){net={isConnected:true,isInternetReachable:true}}
   ensureSameAccount();
   const definitelyOffline=net?.isConnected===false;
-  const timeout=opts.timeoutMs||60000;
+  let timeout=opts.timeoutMs||60000;
   // All image-bearing multipart endpoints upload a compressed JPG file, not
   // a JSON/base64 payload. Preserve the request UUID across auth renewal.
   const preparedOriginalUri=fileUri;
   const prepared=await prepareJpegUpload(fileUri,mimeType,fileName,opts);
   fileUri=prepared.uri; mimeType=prepared.mime; fileName=prepared.name;
+  if(fileUri&&String(mimeType).startsWith('image/'))timeout=await imageTransferTimeout([fileUri],timeout);
   let receivedHttpResponse=false;
   const doFetch=async()=>{
     ensureSameAccount();
@@ -347,7 +348,7 @@ export async function uploadFile(path,fields={},fileField='file',fileUri=null,fi
 // presence photos as binary multipart files. The backend accepts the same
 // selfie/vehicles_photo field names; the UUID remains stable across retries.
 async function sendPresenceJpegMultipart(path,body,headers,timeoutMs,ensureSameAccount=()=>{}){
-  const temp=[];
+  const temp=[],uploads=[];
   const form=new FormData();
   if(!body?.selfie||!body?.vehicles_photo)throw Object.assign(new Error('هر دو تصویر صحت‌سنجی الزامی است.'),{status:422});
   try{
@@ -378,6 +379,7 @@ async function sendPresenceJpegMultipart(path,body,headers,timeoutMs,ensureSameA
           alreadyCompressed:sourceMime==='image/jpeg'
         });
         if(photo.uri!==sourceUri)temp.push(photo.uri);
+        uploads.push(photo.uri);
         form.append(key,{uri:photo.uri,name:key+'.jpg',type:'image/jpeg'});
       }else if(value!==null&&value!==undefined){
         form.append(key,typeof value==='object'?JSON.stringify(value):String(value));
@@ -386,7 +388,7 @@ async function sendPresenceJpegMultipart(path,body,headers,timeoutMs,ensureSameA
     const multipartHeaders={...headers};
     delete multipartHeaders['content-type'];
     ensureSameAccount();
-    return await fetchTimeout(apiBase()+path,{method:'POST',headers:multipartHeaders,body:form},timeoutMs);
+    return await fetchTimeout(apiBase()+path,{method:'POST',headers:multipartHeaders,body:form},await imageTransferTimeout(uploads,timeoutMs));
   }finally{
     for(const uri of temp)await FileSystem.deleteAsync(uri,{idempotent:true}).catch(()=>{});
   }
@@ -394,6 +396,20 @@ async function sendPresenceJpegMultipart(path,body,headers,timeoutMs,ensureSameA
 // Generic transport for image-bearing JSON writes. Keep nested business
 // payloads intact using a JSON envelope and binary JPEG attachment references.
 // Legacy PHP route handlers still receive the exact original object shape.
+// Conservative configured uplink estimate. Bounds are clamped to safe limits.
+function imageTimeoutForBytes(bytes,requested=60000,policy={},bps=0){
+  const bound=(v,d,lo,hi)=>Number.isFinite(Number(v))&&Number(v)>0?Math.max(lo,Math.min(hi,Number(v))):d;
+  const min=bound(policy.image_timeout_min_ms,60000,15000,300000);
+  const max=Math.max(min,bound(policy.image_timeout_max_ms,300000,60000,600000));
+  const speed=bound(bps||policy.image_uplink_estimate_bps,500000,64000,50000000);
+  return Math.ceil(Math.min(max,Math.max(min,Number(requested)||0,20000+Math.max(0,Number(bytes)||0)*8/speed*1500)));
+}
+async function imageTransferTimeout(uris,requested){
+  let bytes=0;
+  for(const uri of uris){const stat=await FileSystem.getInfoAsync(uri).catch(()=>null);bytes+=Number(stat?.size||0);}
+  const cfg=typeof memCache!=='undefined'?memCache['cache:/my/app-config']||{}:{};
+  return imageTimeoutForBytes(bytes,requested,cfg);
+}
 function isQueuedImageAsset(value){
   return !!value&&typeof value==='object'&&typeof value.__khatyar_offline_asset==='string'&&/^image\/[a-z0-9.+-]+$/i.test(String(value.mime||''));
 }
@@ -465,7 +481,7 @@ async function sendImagePayloadMultipart(path,method,body,headers,timeoutMs,ensu
     for(const file of attachments)form.append(file.field,{uri:file.uri,name:file.field+'.jpg',type:'image/jpeg'});
     const h={...headers};delete h['content-type'];
     ensureSameAccount();
-    return await fetchTimeout(apiBase()+path,{method,headers:h,body:form},timeoutMs);
+    return await fetchTimeout(apiBase()+path,{method,headers:h,body:form},await imageTransferTimeout(attachments.map(x=>x.uri),timeoutMs));
   }finally{
     for(const uri of temp)await FileSystem.deleteAsync(uri,{idempotent:true}).catch(()=>{});
   }
@@ -734,6 +750,7 @@ async function sendPersistedQueueItem(item,forceNetwork=true,{reconcileOnly=fals
     body={...body,photo_data:{__khatyar_offline_asset:file,mime:body.photo_mime||'image/jpeg'}};
     delete body.photo_file_uri;
     delete body.photo_mime;
+    delete body.photo_integrity;
   }
   if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
   result=await request(item.path,{method:item.method||'POST',body,queueIfOffline:false,noStore:true,forceNetwork,...(item.path==='/checklist/durable'||item.path==='/my/presence-check'?{timeoutMs:60000}:{})});
