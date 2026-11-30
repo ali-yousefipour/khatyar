@@ -134,7 +134,7 @@ async function periodicVisiblePrune(){
 async function localPng(uri){
   try{const fi=await FileSystem.getInfoAsync(uri);if(!fi.exists||Number(fi.size)<1)return null;
     const raw=await FileSystem.readAsStringAsync(uri,{encoding:FileSystem.EncodingType.Base64});
-    return raw.startsWith('iVBORw0KGgo')?'data:image/png;base64,'+raw:null;
+    return raw.startsWith('iVBORw0KGg')?'data:image/png;base64,'+raw:null;
   }catch{return null;}
 }
 // Cache only visible OSM tiles automatically, respecting the provider's HTTP
