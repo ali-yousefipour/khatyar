@@ -332,9 +332,24 @@ class Media {
     header('X-Content-Type-Options: nosniff');
     header('Content-Disposition: inline; filename="file.' . $ext . '"');
     header('Content-Type: ' . $mime);
-    header('Cache-Control: private, max-age=86400');
+    // Authorization is enforced by the route before this method. A strong
+    // content validator handles fixed-name driver photos, including replacements
+    // within the same second. Never use a shared/public cache for private media.
+    $etag='"'.hash_file('sha256',$f).'"';
+    header('ETag: '.$etag);
+    header('Cache-Control: private, max-age=300, must-revalidate');
+    header('Vary: Authorization, X-Access-Token');
+    $incoming=(string)($_SERVER['HTTP_IF_NONE_MATCH']??'');
+    if(strlen($incoming)<=4096){
+      foreach(explode(',',$incoming) as $candidate){
+        $candidate=trim($candidate);
+        if($candidate==='*'||hash_equals($etag,preg_replace('/^W\\//','',$candidate))){
+          http_response_code(304);exit;
+        }
+      }
+    }
     header('Content-Length: ' . filesize($f));
-    readfile($f);
+    if(strtoupper((string)($_SERVER['REQUEST_METHOD']??'GET'))!=='HEAD')readfile($f);
     exit;
   }
 }
