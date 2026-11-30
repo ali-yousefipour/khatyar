@@ -343,7 +343,7 @@ export async function flush(send,{force=false,paths=null,reconcileConflicts=fals
           continue;
       }
       const attempts=Number(item.attempts||0),last=Number(item.last_attempt_at||0);const now=Date.now();const blocked=['rejected','needs_reconciliation'].includes(item.delivery_status);const next=Number(item.next_attempt_at||0)||(last?last+Math.min(15*60*1000,Math.max(30*1000,attempts*30*1000)):0);const canReconcile=reconcileConflicts&&item.delivery_status==='needs_reconciliation'&&
-        (['/my/checkin','/my/checkout','/my/presence-check','/checklist/durable'].includes(item.path)||item.path==='/reports'&&Number(item.body?.image_receipt_version)===1)&&
+        (['/my/checkin','/my/checkout','/my/presence-check','/checklist/durable'].includes(item.path)||item.path==='/my/requests'&&item.body?.type==='manual'||item.path==='/reports'&&Number(item.body?.image_receipt_version)===1)&&
         !serverRetryPending(item,now)&&(force||Number(item.reconcile_after||0)<=now);
       if(canReconcile){
         if(attempted>=policy.batch)break;attempted++;
