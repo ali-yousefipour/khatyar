@@ -154,7 +154,7 @@ if ($path === '/health' || $path === '/api/health') {
     'db' => $db_ok,
     'site_version' => $siteV,
     'app_version' => $appV,
-    'api_build' => '2026-11-30-v2.0.35-manual-attendance',
+    'api_build' => '2026-11-30-v2.0.36-image-pipeline',
     'release_notes' => $releaseNotes,
   ], $db_ok ? 200 : 503);
 }
