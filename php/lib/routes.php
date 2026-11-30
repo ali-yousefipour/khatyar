@@ -16183,6 +16183,13 @@ function _company_card_submit($req,$u,$b,$resubmitPaymentId=0){
   $dup=Db::one("SELECT id,payment_id,request_id FROM company_card_payments WHERE tracking_number=?",[$tracking]);
   if($dup && (!$resubmitPaymentId || (int)$dup['payment_id']!==$resubmitPaymentId)) Http::error('این شماره پیگیری قبلاً ثبت شده است',409);
   $bank=trim((string)($b['bank_name']??''));$device=trim((string)($b['device_id']??''));$ip=_company_client_ip();$note=trim((string)($b['note']??''));
+  // A payment is accepted only when the payment row, card entry, request
+  // status and audit log can be committed together. A failed second insert
+  // must not leave a phantom pending receipt.
+  $pdo=Db::pdo();
+  if($pdo->inTransaction())Http::error('تداخل تراکنش در ثبت رسید پرداخت.',503);
+  $pdo->beginTransaction();
+  try{
   if($resubmitPaymentId){
     $old=Db::one("SELECT * FROM company_request_payments WHERE id=? AND request_id=? AND method='card_to_card'",[$resubmitPaymentId,(int)$req['id']]);if(!$old)Http::error('پرداخت قبلی یافت نشد',404);if(!in_array($old['status'],['rejected','pending','failed'],true))Http::error('این پرداخت قابل ارسال مجدد نیست',422);
     Db::exec("UPDATE company_request_payments SET amount=?,declared_amount=?,status='pending',tracking_code=?,receipt_file_id=?,receipt_file_path=?,paid_at=?,bank_name=?,device_id=?,submitted_ip=?,payer_note=?,rejection_reason=NULL,verified_by=NULL,verified_at=NULL,review_note=NULL,raw_payload=? WHERE id=?",[$expected,$declared,$tracking,(int)$file['id'],$file['file_path'],$paidAt?:null,$bank?:null,$device?:null,$ip?:null,$note?:null,json_encode($b,JSON_UNESCAPED_UNICODE),$resubmitPaymentId]);
@@ -16195,6 +16202,11 @@ function _company_card_submit($req,$u,$b,$resubmitPaymentId=0){
   }
   Db::exec("UPDATE company_requests SET payment_method='card_to_card',payment_status='pending',status='payment_pending' WHERE id=?",[(int)$req['id']]);
   _company_log((int)$req['id'],(int)$u['id'],$action,$desc,['payment_id'=>$pid,'tracking_code'=>$tracking,'declared_amount'=>$declared,'paid_at'=>$paidAt,'bank_name'=>$bank,'submitted_ip'=>$ip]);
+    $pdo->commit();
+  }catch(Throwable $e){
+    if($pdo->inTransaction())$pdo->rollBack();
+    throw $e;
+  }
   $fresh=_company_request_owned((int)$req['id'],$u,false); _company_notify_admins($fresh,'رسید کارت‌به‌کارت جدید','کد رهگیری درخواست: '.$fresh['tracking_code']."\n".'شماره پیگیری: '.$tracking,['event'=>$action,'payment_id'=>$pid]);
   return ['ok'=>true,'payment_id'=>$pid,'status'=>'pending','request_status'=>'payment_pending','tracking_code'=>$tracking];
 }
