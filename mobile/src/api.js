@@ -508,7 +508,10 @@ async function sendImagePayloadMultipart(path,method,body,headers,timeoutMs,ensu
       // change in policy must not silently change the image under the same UUID.
       const pinned=['/checklist/durable','/reports','/official-visits'].includes(path)&&Number(body.image_receipt_version)===1;
       if(pinned&&(mime!=='image/jpeg'||!value.asset_sha256||(path!=='/reports'&&value.asset_sha256!==body.image_sha256)||info.size>imageBudget))throw Object.assign(new Error('تصویر ثابت چک‌لیست با هش یا سقف مجاز سازگار نیست.'),{status:422});
-      const jpg=pinned?{uri,mime,name:field+'.jpg'}:await prepareJpegUpload(uri,mime,field+'.jpg',{alreadyCompressed:mime==='image/jpeg',maxBytes:imageBudget});
+      const portrait=/^\/driver-photos\/\d+$/.test(path);
+      if(portrait&&(mime!=='image/jpeg'||!value.asset_sha256||info.size<2000||info.size>120*1024))
+        throw Object.assign(new Error('فایل تصویر راننده خارج از محدوده مجاز است؛ تصویر در صف محفوظ است.'),{status:422});
+      const jpg=pinned||portrait?{uri,mime,name:field+'.jpg'}:await prepareJpegUpload(uri,mime,field+'.jpg',{alreadyCompressed:mime==='image/jpeg',maxBytes:imageBudget});
       if(jpg.uri!==uri)temp.push(jpg.uri);
       attachments.push({field,uri:jpg.uri});
       return {__khatyar_upload_ref:field};
