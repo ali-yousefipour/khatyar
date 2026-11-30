@@ -290,7 +290,7 @@ export async function uploadFile(path,fields={},fileField='file',fileUri=null,fi
   let net;
   try{net=await Network.getNetworkStateAsync()}catch(_){net={isConnected:true,isInternetReachable:true}}
   ensureSameAccount();
-  const definitelyOffline=net.isConnected===false||net.isInternetReachable===false;
+  const definitelyOffline=net?.isConnected===false;
   const timeout=opts.timeoutMs||60000;
   // All image-bearing multipart endpoints upload a compressed JPG file, not
   // a JSON/base64 payload. Preserve the request UUID across auth renewal.
@@ -428,8 +428,8 @@ async function sendImagePayloadMultipart(path,method,body,headers,timeoutMs,ensu
       const field='kh_jpeg_'+attachments.length;
       const ext=match[1].toLowerCase()==='image/jpeg'?'jpg':match[1].toLowerCase()==='image/png'?'png':match[1].toLowerCase()==='image/webp'?'webp':'img';
       const uri=FileSystem.cacheDirectory+field+'_'+Date.now()+'_'+Math.random().toString(36).slice(2)+'.'+ext;
-      await FileSystem.writeAsStringAsync(uri,match[2],{encoding:FileSystem.EncodingType.Base64});
       temp.push(uri);
+      await FileSystem.writeAsStringAsync(uri,match[2],{encoding:FileSystem.EncodingType.Base64});
       const jpg=await prepareJpegUpload(uri,match[1],field+'.jpg',{alreadyCompressed:match[1].toLowerCase()==='image/jpeg'});
       if(jpg.uri!==uri)temp.push(jpg.uri);
       attachments.push({field,uri:jpg.uri});
@@ -469,7 +469,7 @@ function isTransientPresenceDeliveryFailure(path,method,queueable,forceNetwork,s
 function isQueueableWrite(path,method){if(!['POST','PUT','PATCH','DELETE'].includes(String(method).toUpperCase()))return false;const p=String(path||'');if(/^\/session\//.test(p)||/^\/auth\//.test(p)||p.includes('radio-api-v2.php'))return false;return true}
 function eventBody(body){const now=Date.now();if(body&&typeof body==='object'&&!Array.isArray(body))return{...body,client_uuid:body.client_uuid||`q_${now.toString(36)}_${Math.random().toString(36).slice(2,10)}`,client_time:body.client_time||now,client_timestamp_ms:body.client_timestamp_ms||now};return body}
 async function queueWrite(path,body,method,error=null){const b=eventBody(body);const delay=Number(error?.retryAfterMs||0),retryAt=Number.isSafeInteger(delay)&&delay>0?Date.now()+delay:0;await enqueue({path,body:b,method,type:path,client_uuid:b?.client_uuid,client_time:b?.client_time,...(retryAt?{server_retry_at:retryAt,next_attempt_at:retryAt}:{})});return{queued:true,ok:true,id:b?.client_uuid||`queued_${Date.now()}`,client_uuid:b?.client_uuid,client_time:b?.client_time}}
-async function requestImpl(path,{method='GET',body,auth=true,retry=true,noStore=false,timeoutMs,queueIfOffline=true,forceNetwork=false}={}){const readEpoch=userCacheEpoch,readAttendanceEpoch=attendanceMutationEpoch.current,upper=String(method||'GET').toUpperCase(),headers={'content-type':'application/json',...(noStore?{'cache-control':'no-store, no-cache'}:{})};setLastApi({path,method:upper,started_at:new Date().toISOString()});if(auth&&accessToken){headers.Authorization=`Bearer ${accessToken}`;headers['X-Access-Token']=accessToken;}const cachePath=String(path)==='/my/shift-schedule'?'/my/shift-schedule?scope=current-month':'cache:'+path;const cacheKey=cachePath.startsWith('cache:')?cachePath:'cache:'+cachePath,hasImagePayload=typeof body==='object'&&body&&!Array.isArray(body)&&Object.values(body).some(v=>typeof v==='string'&&v.length>100000),effectiveTimeout=timeoutMs||(hasImagePayload?45000:undefined),queueable=queueIfOffline&&isQueueableWrite(path,upper),sendBody=queueable?eventBody(body):body;let responseReceived=false,responseStatus=0;const startedMs=Date.now(),ensureSameAccount=()=>{if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');};try{if(queueable&&!forceNetwork){let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isConnected:true}}if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(net.isConnected===false||net.isInternetReachable===false)return queueWrite(path,sendBody,upper)}const res=path==='/my/presence-check'&&upper==='POST'&&sendBody?.selfie&&sendBody?.vehicles_photo ? await sendPresenceJpegMultipart(path,sendBody,headers,effectiveTimeout||45000,ensureSameAccount) : sendBody!==undefined&&containsEmbeddedImage(sendBody) ? await sendImagePayloadMultipart(path,upper,sendBody,headers,effectiveTimeout||45000,ensureSameAccount) : await fetchTimeout(`${apiBase()}${path}`,{method:upper,headers,body:sendBody!==undefined?JSON.stringify(sendBody):undefined},effectiveTimeout);responseReceived=true;responseStatus=res.status;if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(readEpoch===userCacheEpoch)latestApiObservation={ok:res.ok,latency_ms:Date.now()-startedMs,status:res.status,observed_at:Date.now()};if(res.status===401&&auth&&retry&&((accessToken&&headers.Authorization&&headers.Authorization!=='Bearer '+accessToken)||await refreshAccess())){if(readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');return request(path,{method:upper,body:sendBody,auth,retry:false,noStore,timeoutMs,queueIfOffline,forceNetwork});}const data=await decodeApiResponse(res,{write:['POST','PUT','PATCH','DELETE'].includes(upper)});if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(upper==='GET'&&(!noStore||forceNetwork&&String(path)==='/my/shift-schedule?scope=current-month'&&Array.isArray(data?.days))&&readEpoch===userCacheEpoch&&(!isAttendanceRead(path)||readAttendanceEpoch===attendanceMutationEpoch.current)){memCache[cacheKey]=data;const write=AsyncStorage.setItem(cacheKey,JSON.stringify({t:Date.now(),data})).catch(()=>{});pendingCacheWrites.add(write);write.finally(()=>pendingCacheWrites.delete(write)).catch(()=>{})}return data}catch(e){
+async function requestImpl(path,{method='GET',body,auth=true,retry=true,noStore=false,timeoutMs,queueIfOffline=true,forceNetwork=false}={}){const readEpoch=userCacheEpoch,readAttendanceEpoch=attendanceMutationEpoch.current,upper=String(method||'GET').toUpperCase(),headers={'content-type':'application/json',...(noStore?{'cache-control':'no-store, no-cache'}:{})};setLastApi({path,method:upper,started_at:new Date().toISOString()});if(auth&&accessToken){headers.Authorization=`Bearer ${accessToken}`;headers['X-Access-Token']=accessToken;}const cachePath=String(path)==='/my/shift-schedule'?'/my/shift-schedule?scope=current-month':'cache:'+path;const cacheKey=cachePath.startsWith('cache:')?cachePath:'cache:'+cachePath,hasImagePayload=containsEmbeddedImage(body),effectiveTimeout=timeoutMs||(hasImagePayload?60000:undefined),queueable=queueIfOffline&&isQueueableWrite(path,upper),sendBody=queueable?eventBody(body):body;let responseReceived=false,responseStatus=0;const startedMs=Date.now(),ensureSameAccount=()=>{if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');};try{if(queueable&&!forceNetwork){let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isConnected:true}}if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(net?.isConnected===false)return queueWrite(path,sendBody,upper)}const res=path==='/my/presence-check'&&upper==='POST'&&sendBody?.selfie&&sendBody?.vehicles_photo ? await sendPresenceJpegMultipart(path,sendBody,headers,effectiveTimeout||45000,ensureSameAccount) : sendBody!==undefined&&containsEmbeddedImage(sendBody) ? await sendImagePayloadMultipart(path,upper,sendBody,headers,effectiveTimeout||45000,ensureSameAccount) : await fetchTimeout(`${apiBase()}${path}`,{method:upper,headers,body:sendBody!==undefined?JSON.stringify(sendBody):undefined},effectiveTimeout);responseReceived=true;responseStatus=res.status;if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(readEpoch===userCacheEpoch)latestApiObservation={ok:res.ok,latency_ms:Date.now()-startedMs,status:res.status,observed_at:Date.now()};if(res.status===401&&auth&&retry&&((accessToken&&headers.Authorization&&headers.Authorization!=='Bearer '+accessToken)||await refreshAccess())){if(readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');return request(path,{method:upper,body:sendBody,auth,retry:false,noStore,timeoutMs,queueIfOffline,forceNetwork});}const data=await decodeApiResponse(res,{write:['POST','PUT','PATCH','DELETE'].includes(upper)});if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(upper==='GET'&&(!noStore||forceNetwork&&String(path)==='/my/shift-schedule?scope=current-month'&&Array.isArray(data?.days))&&readEpoch===userCacheEpoch&&(!isAttendanceRead(path)||readAttendanceEpoch===attendanceMutationEpoch.current)){memCache[cacheKey]=data;const write=AsyncStorage.setItem(cacheKey,JSON.stringify({t:Date.now(),data})).catch(()=>{});pendingCacheWrites.add(write);write.finally(()=>pendingCacheWrites.delete(write)).catch(()=>{})}return data}catch(e){
     if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
     if(readEpoch===userCacheEpoch&&(!responseReceived||responseStatus>=200&&responseStatus<300))latestApiObservation={ok:false,latency_ms:Date.now()-startedMs,status:Number(e?.status)||responseStatus||0,observed_at:Date.now()};
     if(e?.capacityPaused)responseStatus=Number(e.status)||503;
@@ -612,20 +612,36 @@ export async function submitDurablePresence(body,{queueIfOffline=true}={}){
 }
 export async function submitDurableChecklist(body){
   const epoch=userCacheEpoch;
-  const payload=eventBody(body);
-  await enqueue({path:'/checklist/durable',body:payload,method:'POST',type:'checklist',client_uuid:payload.client_uuid,client_time:payload.client_time});
-  if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
+  const payload=eventBody(body),path='/checklist/durable';
+  await enqueue({path,body:payload,method:'POST',type:'checklist',client_uuid:payload.client_uuid,client_time:payload.client_time});
+  const same=()=>{if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');};
+  same();
+  const queued={ok:true,queued:true,client_uuid:payload.client_uuid};
   try{
-    const net=await Network.getNetworkStateAsync();
-    if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
-    if(net?.isConnected!==false&&net?.isInternetReachable!==false)return await retryQueuedRequest(payload.client_uuid);
+    let net;
+    try{net=await Network.getNetworkStateAsync()}catch(_){}
+    same();
+    // Android's Internet probe can fail even while our API is reachable.
+    if(net?.isConnected===false)return queued;
+    const result=await retryQueuedRequest(payload.client_uuid);
+    same();
+    return result;
   }catch(error){
-    if(epoch!==userCacheEpoch)throw error;
-    return {ok:true,queued:true,client_uuid:payload.client_uuid,needsReview:[400,401,403,404,409,413,415,422].includes(Number(error?.status))&&!Number(error?.retryAfterMs||0)};
+    same();
+    // The automatic worker may have acknowledged this exact item while the
+    // manual send waited for the queue lock. Never report it as pending again.
+    const items=await pendingOfflineItems();
+    same();
+    if(!items.some(x=>String(x.client_uuid)===payload.client_uuid)){
+      const receipt=await fetchDeliveryReceipt({path,body:payload,client_uuid:payload.client_uuid});
+      same();
+      if(receipt?.ok===true&&Number.isSafeInteger(Number(receipt.id))&&Number(receipt.id)>0)return receipt;
+      throw new Error('رسید چک‌لیست قابل تأیید نیست.');
+    }
+    return {...queued,needsReview:[400,401,403,404,409,413,415,422].includes(Number(error?.status))&&!Number(error?.retryAfterMs||0)};
   }
-  return {ok:true,queued:true,client_uuid:payload.client_uuid};
 }
-export async function postOrQueue(path,body,type=null,opts={}){const eventMs=Date.now(),sendBody=body&&typeof body==='object'&&!Array.isArray(body)?{...body,client_uuid:body.client_uuid||`q_${eventMs.toString(36)}_${Math.random().toString(36).slice(2,10)}`,client_time:body.client_time||eventMs,client_timestamp_ms:body.client_timestamp_ms||eventMs}:body;let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isInternetReachable:true}}if(net.isConnected===false||net.isInternetReachable===false){await enqueue({path,body:sendBody,type:type||path,client_uuid:sendBody?.client_uuid,client_time:eventMs});return{queued:true,ok:true,id:sendBody?.client_uuid,client_time:eventMs,client_uuid:sendBody?.client_uuid}}return request(path,{method:'POST',body:sendBody,timeoutMs:opts.timeoutMs,queueIfOffline:true,forceNetwork:path==='/my/checkin'||path==='/my/checkout'})}
+export async function postOrQueue(path,body,type=null,opts={}){const eventMs=Date.now(),sendBody=body&&typeof body==='object'&&!Array.isArray(body)?{...body,client_uuid:body.client_uuid||`q_${eventMs.toString(36)}_${Math.random().toString(36).slice(2,10)}`,client_time:body.client_time||eventMs,client_timestamp_ms:body.client_timestamp_ms||eventMs}:body;let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isInternetReachable:true}}if(net?.isConnected===false){await enqueue({path,body:sendBody,type:type||path,client_uuid:sendBody?.client_uuid,client_time:eventMs});return{queued:true,ok:true,id:sendBody?.client_uuid,client_time:eventMs,client_uuid:sendBody?.client_uuid}}return request(path,{method:'POST',body:sendBody,timeoutMs:opts.timeoutMs,queueIfOffline:true,forceNetwork:path==='/my/checkin'||path==='/my/checkout'})}
 export async function hasPendingAttendanceCheckin(userId){return (await pendingOfflineItems()).some(item=>item.path==='/my/checkin'&&Number(item.owner_user_id)===Number(userId));}
 export async function hasPendingAttendanceCheckout(userId){if(!Number(userId))return false;return (await pendingOfflineItems()).some(item=>item.path==='/my/checkout'&&Number(item.owner_user_id)===Number(userId));}
 export async function hasPendingCheckoutForSession(userId,open){
