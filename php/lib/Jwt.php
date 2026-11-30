@@ -1,6 +1,7 @@
 <?php
 class Jwt {
   public const WEB_IDLE_SECONDS=300;
+  public const WEB_IMPORT_IDLE_SECONDS=3600;
   // Store one lease per signed browser/device identity outside the document root.
   // No SQL or request-time schema changes. Failure to read/write is fail-closed.
   private static function webIdleFile(array $p,string $secret): ?string {
@@ -30,7 +31,7 @@ class Jwt {
       if($action!=='start'&&!$valid)return false;
       if($action==='import_begin'){
         if(!$idleValid||$active||!is_string($job)||!preg_match('/^[a-f0-9]{32}$/D',$job))return false;
-        $nextRecord=['id'=>$id,'at'=>$record['at'],'import_job'=>$job,'import_until'=>$now+max(1,min(660,$duration))];
+        $nextRecord=['id'=>$id,'at'=>$record['at'],'import_job'=>$job,'import_until'=>$now+max(1,min(self::WEB_IMPORT_IDLE_SECONDS,$duration))];
       }elseif($action==='import_finish'||$action==='import_abort'){
         if(!$active||!is_string($job)||!hash_equals($record['import_job'],$job))return false;
         $nextRecord=['id'=>$id,'at'=>$action==='import_finish'?$now:$record['at']];
