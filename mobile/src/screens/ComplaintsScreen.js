@@ -1,5 +1,6 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
-import {View,Text,TextInput,TouchableOpacity,ScrollView,StyleSheet,Alert,Modal,PanResponder,Image,KeyboardAvoidingView,Platform,useWindowDimensions} from 'react-native';
+import {View,Text,TextInput,TouchableOpacity,ScrollView,StyleSheet,Alert,Modal,PanResponder,KeyboardAvoidingView,Platform,useWindowDimensions} from 'react-native';
+import Image from '../components/CachedImage';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {request,postOrQueue} from '../api';
 import {C,FONT} from '../theme';

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, ScrollView, Image, useWindowDimensions } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, ScrollView, useWindowDimensions } from 'react-native';
+import Image from '../components/CachedImage';
 import { ImagePicker, launchCamera, launchLibrary } from '../cameraLock';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';

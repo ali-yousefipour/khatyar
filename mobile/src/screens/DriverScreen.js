@@ -1,6 +1,7 @@
 import {launchCamera,requestCameraAccess} from '../cameraLock';
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Alert, Image, Modal, useWindowDimensions } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Alert, Modal, useWindowDimensions } from 'react-native';
+import Image from '../components/CachedImage';
 import { postOrQueue, request, retryQueuedRequest } from '../api';
 import { enqueue, pending, subscribeOfflineQueueChanges } from '../offline';
 import { readVerifiedUser } from '../offlineSession';

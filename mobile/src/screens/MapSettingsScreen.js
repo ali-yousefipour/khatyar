@@ -58,7 +58,7 @@ export default function MapSettingsScreen() {
   };
 
   async function testOffline() {
-    try { const t=await loadLocalTilesAround(36.297,59.606,15,1); const n=Object.keys(t).length; Alert.alert(n>0?'آماده استفاده':'نقشه ناقص', n>0?`${faNum(n)} تایل نمونه از حافظه خوانده شد. نقشه آفلاین قابل استفاده است.`:'تایل محلی خوانده نشد؛ نقشه را دوباره دانلود کنید.'); } catch(e){ Alert.alert('خطا','آزمون نقشه آفلاین ناموفق بود.'); }
+    try { const t=await loadLocalTilesAround(36.297,59.606,15,1,provider); const n=Object.keys(t).length; Alert.alert(n>0?'آماده استفاده':'نقشه ناقص', n>0?`${faNum(n)} تایل نمونه از حافظه خوانده شد. نقشه آفلاین قابل استفاده است.`:'تایل محلی خوانده نشد؛ نقشه را دوباره دانلود کنید.'); } catch(e){ Alert.alert('خطا','آزمون نقشه آفلاین ناموفق بود.'); }
   }
 
   async function download() {

@@ -1,5 +1,6 @@
 import React from 'react';
-import { Alert, Image, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Alert, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import Image from '../components/CachedImage';
 import { WebView } from 'react-native-webview';
 import ModalKeyboardView from '../components/ModalKeyboardView';
 import * as Location from 'expo-location';

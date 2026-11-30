@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  View, Text, ScrollView, TouchableOpacity, StyleSheet, Alert, Image,
+  View, Text, ScrollView, TouchableOpacity, StyleSheet, Alert,
   TextInput, Modal, Dimensions, Platform, PanResponder, Linking,
 } from 'react-native';
+import Image from '../components/CachedImage';
 import { ImagePicker, launchCamera, launchLibrary } from '../cameraLock';
 import * as ImageManipulator from 'expo-image-manipulator';
 import { getImageConfig, compressToDataUri } from '../img';
