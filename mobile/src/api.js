@@ -506,8 +506,8 @@ async function sendImagePayloadMultipart(path,method,body,headers,timeoutMs,ensu
       const mime=String(value.mime).toLowerCase();
       // Strong receipts pin the uploaded bytes to the persisted capture. A
       // change in policy must not silently change the image under the same UUID.
-      const pinned=['/checklist/durable','/reports'].includes(path)&&Number(body.image_receipt_version)===1;
-      if(pinned&&(mime!=='image/jpeg'||!value.asset_sha256||(path==='/checklist/durable'&&value.asset_sha256!==body.image_sha256)||info.size>imageBudget))throw Object.assign(new Error('تصویر ثابت چک‌لیست با هش یا سقف مجاز سازگار نیست.'),{status:422});
+      const pinned=['/checklist/durable','/reports','/official-visits'].includes(path)&&Number(body.image_receipt_version)===1;
+      if(pinned&&(mime!=='image/jpeg'||!value.asset_sha256||(path!=='/reports'&&value.asset_sha256!==body.image_sha256)||info.size>imageBudget))throw Object.assign(new Error('تصویر ثابت چک‌لیست با هش یا سقف مجاز سازگار نیست.'),{status:422});
       const jpg=pinned?{uri,mime,name:field+'.jpg'}:await prepareJpegUpload(uri,mime,field+'.jpg',{alreadyCompressed:mime==='image/jpeg',maxBytes:imageBudget});
       if(jpg.uri!==uri)temp.push(jpg.uri);
       attachments.push({field,uri:jpg.uri});
@@ -786,6 +786,42 @@ export async function submitDurableChecklist(body){
     return {...queued,needsReview:[400,401,403,404,409,413,415,422].includes(Number(error?.status))&&!Number(error?.retryAfterMs||0)};
   }
 }
+export async function submitDurableOfficialVisit(body){
+  const epoch=userCacheEpoch;
+  const path='/official-visits';
+  const owner=await readVerifiedUser();
+  if(!owner?.id||epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
+  const raw=typeof body?.photo_data==='string'?/^data:image\/jpeg;base64,([a-z0-9+/=\r\n]+)$/i.exec(body.photo_data):null;
+  if(!raw)throw Object.assign(new Error('تصویر حضور مسئول باید JPG معتبر باشد.'),{status:422});
+  const payload=eventBody({...body,image_receipt_version:1,image_sha256:sha256Base64(raw[1])});
+  await enqueue({path,body:payload,method:'POST',type:'official_visit',client_uuid:payload.client_uuid,client_time:payload.client_time,expected_owner_user_id:owner.id});
+  const same=()=>{if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');};
+  same();
+  const queued={ok:true,queued:true,client_uuid:payload.client_uuid};
+  try{
+    let net;
+    try{net=await Network.getNetworkStateAsync()}catch(_){}
+    same();
+    // Android's Internet probe can fail even while our API is reachable.
+    if(net?.isConnected===false)return queued;
+    const result=await retryQueuedRequest(payload.client_uuid);
+    same();
+    return result;
+  }catch(error){
+    same();
+    // The automatic worker may have acknowledged this exact item while the
+    // manual send waited for the queue lock. Never report it as pending again.
+    const items=await pendingOfflineItems();
+    same();
+    if(!items.some(x=>String(x.client_uuid)===payload.client_uuid)){
+      const receipt=await fetchDeliveryReceipt({path,body:payload,client_uuid:payload.client_uuid,owner_user_id:owner?.id});
+      same();
+      if(receipt?.ok===true&&Number.isSafeInteger(Number(receipt.id))&&Number(receipt.id)>0)return receipt;
+      throw new Error('رسید حضور مسئول قابل تأیید نیست.');
+    }
+    return {...queued,needsReview:[400,401,403,404,409,413,415,422].includes(Number(error?.status))&&!Number(error?.retryAfterMs||0)};
+  }
+}
 export async function submitDurableReport(body){
   const epoch=userCacheEpoch,path='/reports',owner=await readVerifiedUser();
   if(!owner?.id||epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
@@ -927,6 +963,9 @@ async function sendPersistedQueueItem(item,forceNetwork=true,{reconcileOnly=fals
   }
   if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
   if(Number(item.body?.image_receipt_version)===1)validateImageOperationReceipt(item,result);
+  if(item.path==='/official-visits'&&Number(item.body?.image_receipt_version)!==1&&Number.isSafeInteger(Number(result?.id))&&Number(result.id)>0&&result?.ok!==false)result={...result,ok:true};
+  if(item.path==='/official-visits'&&!(result?.ok===true&&Number.isSafeInteger(Number(result.id))&&Number(result.id)>0))
+    throw Object.assign(new Error('رسید معتبر حضور مسئول دریافت نشد؛ تصویر در صف محفوظ است.'),{status:502});
   if(item.path==='/checklist/durable'&&!(result?.ok===true&&Number.isSafeInteger(Number(result.id))&&Number(result.id)>0))
     throw Object.assign(new Error('رسید معتبر چک‌لیست دریافت نشد؛ تصویر در صف محفوظ است.'),{status:502});
   // A malformed or unrelated 2xx response must not discard telemetry either.
