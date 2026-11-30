@@ -5,9 +5,17 @@ import { readVerifiedUser } from './offlineSession';
 const KEY='offline_queue_v2';const PORTRAIT_KEY='offline_driver_portraits_v1';
 const isPortrait=item=>/^\/driver-photos\/\d+$/.test(item?.path||'');
 async function saveQueues(rows){
-  // Persist portraits first; an interrupted migration may duplicate metadata but not lose evidence.
-  await AsyncStorage.setItem(PORTRAIT_KEY,JSON.stringify(rows.filter(isPortrait)));
-  await AsyncStorage.setItem(KEY,JSON.stringify(rows.filter(x=>!isPortrait(x))));
+  // Only write a queue when its content changed. An interrupted storage
+  // acknowledgement must be reconciled against the key that actually
+  // committed, not a preceding unrelated portrait/normal queue write.
+  // This also preserves the independent driver-portrait outbox on failure.
+  const normal=JSON.stringify(rows.filter(x=>!isPortrait(x)));
+  const portraits=JSON.stringify(rows.filter(isPortrait));
+  const [storedNormal,storedPortraits]=await Promise.all([
+    AsyncStorage.getItem(KEY),AsyncStorage.getItem(PORTRAIT_KEY)
+  ]);
+  if(normal!==storedNormal)await AsyncStorage.setItem(KEY,normal);
+  if(portraits!==storedPortraits)await AsyncStorage.setItem(PORTRAIT_KEY,portraits);
 }let flushPromise=null;let lastAutomaticFlushAt=0;let storageLock=Promise.resolve();const retryLocks=new Map();
 const queueListeners=new Set();
 export function subscribeOfflineQueueChanges(listener){queueListeners.add(listener);return()=>queueListeners.delete(listener);}
