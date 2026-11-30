@@ -633,7 +633,7 @@ export async function submitDurablePresence(body,{queueIfOffline=true}={}){
       const remaining=await pendingOfflineItems();
       same();
       if(!remaining.some(x=>String(x.client_uuid)===payload.client_uuid)){
-        const receipt=await fetchDeliveryReceipt({path,body:payload,client_uuid:payload.client_uuid,owner_user_id:owner?.id});
+        const receipt=await fetchDeliveryReceipt({path,body:payload,client_uuid:payload.client_uuid});
         same();
         if(receipt?.ok===true&&Number.isSafeInteger(Number(receipt.id))&&Number(receipt.id)>0)return receipt;
         throw new Error('رسید صحت‌سنجی قابل تأیید نیست.');
@@ -669,7 +669,7 @@ export async function submitDurableChecklist(body){
     const items=await pendingOfflineItems();
     same();
     if(!items.some(x=>String(x.client_uuid)===payload.client_uuid)){
-      const receipt=await fetchDeliveryReceipt({path,body:payload,client_uuid:payload.client_uuid});
+      const receipt=await fetchDeliveryReceipt({path,body:payload,client_uuid:payload.client_uuid,owner_user_id:owner?.id});
       same();
       if(receipt?.ok===true&&Number.isSafeInteger(Number(receipt.id))&&Number(receipt.id)>0)return receipt;
       throw new Error('رسید چک‌لیست قابل تأیید نیست.');

@@ -46,7 +46,7 @@ $source=file_get_contents(__DIR__.'/../lib/routes.php');
 function extractCode($source,$from,$to){$a=strpos($source,$from);$b=strpos($source,$to,$a);must($a!==false&&$b!==false&&$b>$a,'code boundaries');return substr($source,$a,$b-$a);}
 eval(extractCode($source,'function _attendance_receipts_ready(): bool {','// ثبت ورود'));
 eval(extractCode($source,'function _attendance_checkout_target(', "route('POST', '/api/my/checkout'"));
-eval(extractCode($source,'function _checklist_receipts_ready(): bool {',"route('POST', '/api/checklist',"));
+eval(extractCode($source,'function _image_operation_receipt(',"route('POST', '/api/checklist',"));
 $entry='checkin_legacy_0001';$exit='checkout_legacy_0001';
 function oldReceipt($uid,$action,$uuid,$reply){
   $hash=hash('sha256',json_encode(['scoped-v1','user:'.$uid,$uuid,'POST','/api/my/'.$action],JSON_THROW_ON_ERROR));
