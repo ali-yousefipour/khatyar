@@ -1,7 +1,9 @@
 import {launchCamera,requestCameraAccess} from '../cameraLock';
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Alert, Image, Modal, useWindowDimensions } from 'react-native';
-import { postOrQueue, request } from '../api';
+import { postOrQueue, request, retryQueuedRequest } from '../api';
+import { enqueue, pending, subscribeOfflineQueueChanges } from '../offline';
+import { readVerifiedUser } from '../offlineSession';
 import { imageSource } from '../api';
 
 import * as ImageManipulator from 'expo-image-manipulator';
@@ -32,6 +34,8 @@ export default function DriverScreen({ route, navigation }) {
   const [complaintAllowed, setComplaintAllowed] = useState(false);
   const [portrait, setPortrait] = useState(null);
   const [portraitDraft, setPortraitDraft] = useState(null);
+  const [portraitQueued, setPortraitQueued] = useState(null);
+  const portraitSendLock = useRef(false);
   const [cropSource,setCropSource] = useState(null);
   const [cropZoom,setCropZoom] = useState(1);
   const [cropX,setCropX] = useState(0);
@@ -59,10 +63,26 @@ export default function DriverScreen({ route, navigation }) {
       .then(data => { if (active) { setPortrait(data?.photo || null); setPortraitError(''); } })
       .catch(() => { if (active) setPortraitError('دریافت وضعیت تصویر ممکن نشد. دوباره تلاش کنید.'); })
       .finally(() => { if (active) setPortraitLoading(false); });
-    return () => { active = false; };
+    const path='/driver-photos/'+driver.id;
+    const sync=async(rows,receipt)=>{
+      const owner=await readVerifiedUser().catch(()=>null);
+      if(!active||!owner?.id)return;
+      const item=rows.find(x=>x.path===path&&String(x.owner_user_id)===String(owner.id));
+      setPortraitQueued(item||null);
+      if(item?.body?.photo_data?.__khatyar_offline_asset){
+        setPortraitDraft(item.body.photo_data.__khatyar_offline_asset);
+        setPortraitConsent(true);
+      }
+      if(receipt?.item?.path===path&&String(receipt.item.owner_user_id)===String(owner.id)&&receipt.result?.ok===true&&typeof receipt.result.photo==='string'){
+        setPortrait(receipt.result.photo);setPortraitDraft(null);setPortraitConsent(false);setPortraitError('');
+      }
+    };
+    const unsub=subscribeOfflineQueueChanges((rows,receipt)=>{sync(rows,receipt).catch(()=>{});});
+    pending().then(rows=>sync(rows)).catch(()=>{if(active)setPortraitError('خواندن صف تصویر ممکن نشد.');});
+    return () => { active = false; unsub(); };
   }, [driver.id]);
   const capturePortrait = async () => {
-    if(portraitBusy)return;
+    if(portraitBusy||portraitQueued)return;
     setPortraitBusy(true);
     try {
       const permission=await requestCameraAccess();
@@ -110,18 +130,26 @@ export default function DriverScreen({ route, navigation }) {
     finally { setPortraitBusy(false); }
   };
   const confirmPortrait = async () => {
-    if (!portraitDraft || !portraitConsent || portraitBusy || !driver.id) return;
+    if (!portraitDraft || !portraitConsent || portraitBusy || !driver.id || portraitSendLock.current) return;
+    portraitSendLock.current=true;
     setPortraitBusy(true);
     try {
-      const saved = await request('/driver-photos/' + driver.id, { method: 'POST', body: { photo_data: portraitDraft, confirmed: true }, queueIfOffline: false, noStore: true, timeoutMs: 60000 });
+      const owner=await readVerifiedUser();
+      if(!owner?.id)throw new Error('ابتدا وارد حساب کاربری شوید.');
+      const path='/driver-photos/'+driver.id;
+      const existing=(await pending()).find(x=>x.path===path&&String(x.owner_user_id)===String(owner.id));
+      const id=existing?.client_uuid||await enqueue({path,method:'POST',type:'driver_portrait',body:{photo_data:portraitDraft,confirmed:true},expected_owner_user_id:owner.id});
+      const saved=await retryQueuedRequest(id);
       if(saved?.ok!==true||typeof saved.photo!=='string'||!saved.photo.startsWith('/api/media?'))throw new Error('رسید معتبر ثبت تصویر از سرور دریافت نشد؛ تصویر برای تلاش مجدد محفوظ است.');
-      setPortrait(saved.photo); setPortraitDraft(null); setPortraitConsent(false);
+      setPortrait(saved.photo); setPortraitDraft(null); setPortraitConsent(false);setPortraitQueued(null);
       Alert.alert('ثبت تصویر', 'تصویر پرسنلی تاکسیران با موفقیت ذخیره شد.');
-    } catch (error) { Alert.alert('ثبت تصویر ناموفق بود', error?.message || 'پس از اتصال به اینترنت دوباره تلاش کنید.'); }
-    finally { setPortraitBusy(false); }
+    } catch (error) {
+      Alert.alert('ثبت تصویر تأیید نشد', error?.message || 'تصویر در صف ارسال محفوظ است.');
+    }
+    finally { portraitSendLock.current=false;setPortraitBusy(false); }
   };
   const deletePortrait = () => {
-    if (!portrait || portraitBusy || !driver.id) return;
+    if (!portrait || portraitBusy || portraitQueued || !driver.id) return;
     Alert.alert('حذف تصویر پرسنلی', 'تصویر فعلی تاکسیران حذف می‌شود و تا ثبت تصویر جدید، خدمات راننده به‌جز ثبت تذکر غیرفعال خواهد بود. ادامه می‌دهید؟', [
       { text: 'انصراف', style: 'cancel' },
       { text: 'حذف تصویر', style: 'destructive', onPress: async () => {
@@ -242,7 +270,8 @@ export default function DriverScreen({ route, navigation }) {
           <Text style={s.portraitTitle}>تصویر پرسنلی تاکسیران</Text>
           {portrait && !portraitDraft && <><View style={s.portraitPhotoFrame}><TouchableOpacity onPress={() => setPortraitFullScreen(true)} accessibilityRole="button" accessibilityLabel="نمایش تمام‌صفحه تصویر تاکسیران"><Image source={imageSource(portrait)} style={s.portraitPreview}/></TouchableOpacity><TouchableOpacity accessibilityRole="button" accessibilityLabel="حذف تصویر پرسنلی" accessibilityHint="پیش از حذف، کادر تأیید نمایش داده می‌شود" disabled={portraitBusy} onPress={deletePortrait} style={[s.portraitOverlayIcon,s.portraitRemoveIcon]}><MaterialCommunityIcons name="close" size={19} color="#b4232b"/></TouchableOpacity><TouchableOpacity accessibilityRole="button" accessibilityLabel="ویرایش تصویر پرسنلی" disabled={portraitBusy} onPress={capturePortrait} style={[s.portraitOverlayIcon,s.portraitEditIcon]}><MaterialCommunityIcons name="pencil-outline" size={19} color="#fff"/></TouchableOpacity></View><Text style={s.portraitHint}>برای نمایش تمام‌صفحه، تصویر را لمس کنید. برای تغییر تصویر، مداد پایین عکس را بزنید.</Text></>}
           {!portrait && !portraitDraft && <><Text style={s.portraitHint}>{portraitLoading ? 'در حال بررسی وضعیت تصویر…' : 'عکس واضح، روبه‌دوربین و متعلق به همین تاکسیران باشد.'}</Text>{!!portraitError && <Text style={s.portraitWarning}>{portraitError}</Text>}{!portraitLoading && <Text style={s.portraitWarning}>تا ثبت تصویر، همه خدمات تاکسیران به‌جز ثبت تذکر غیرفعال هستند.</Text>}<TouchableOpacity style={s.portraitButton} disabled={portraitBusy||portraitLoading} onPress={capturePortrait}><MaterialCommunityIcons name="camera-outline" size={21} color="#fff"/><Text style={s.portraitButtonText}>گرفتن عکس با دوربین</Text></TouchableOpacity></>}
-          {!!portraitDraft && <><TouchableOpacity onPress={() => setPortraitFullScreen(true)} accessibilityLabel="نمایش تمام‌صفحه تصویر جدید"><Image source={{uri:portraitDraft}} style={s.portraitPreview}/></TouchableOpacity><TouchableOpacity accessibilityRole="checkbox" accessibilityState={{checked:portraitConsent}} onPress={() => setPortraitConsent(v=>!v)} style={s.consentRow}><MaterialCommunityIcons name={portraitConsent?'checkbox-marked':'checkbox-blank-outline'} size={23} color={C.brand}/><Text style={s.consentText}>تأیید می‌کنم تصویر واضح و متعلق به راننده اصلی است؛ مسئولیت مغایرت احتمالی با من است.</Text></TouchableOpacity><View style={s.portraitActions}><TouchableOpacity style={s.portraitSecondary} onPress={capturePortrait} disabled={portraitBusy}><Text style={s.portraitSecondaryText}>عکس دوباره</Text></TouchableOpacity><TouchableOpacity style={[s.portraitButton,(!portraitConsent||portraitBusy)&&{opacity:.45}]} onPress={confirmPortrait} disabled={!portraitConsent||portraitBusy}><Text style={s.portraitButtonText}>{portraitBusy?'در حال ثبت…':portrait?'تأیید و جایگزینی':'تأیید و ثبت تصویر'}</Text></TouchableOpacity></View></>}
+          {!!portraitQueued && <Text accessibilityLiveRegion="polite" style={s.portraitWarning}>تصویر در صف ارسال محفوظ است؛ ثبت نهایی پس از تأیید سرور انجام می‌شود.</Text>}
+          {!!portraitDraft && <><TouchableOpacity onPress={() => setPortraitFullScreen(true)} accessibilityLabel="نمایش تمام‌صفحه تصویر جدید"><Image source={{uri:portraitDraft}} style={s.portraitPreview}/></TouchableOpacity><TouchableOpacity accessibilityRole="checkbox" accessibilityState={{checked:portraitConsent}} onPress={() => setPortraitConsent(v=>!v)} style={s.consentRow}><MaterialCommunityIcons name={portraitConsent?'checkbox-marked':'checkbox-blank-outline'} size={23} color={C.brand}/><Text style={s.consentText}>تأیید می‌کنم تصویر واضح و متعلق به راننده اصلی است؛ مسئولیت مغایرت احتمالی با من است.</Text></TouchableOpacity><View style={s.portraitActions}><TouchableOpacity style={s.portraitSecondary} onPress={capturePortrait} disabled={portraitBusy||!!portraitQueued}><Text style={s.portraitSecondaryText}>عکس دوباره</Text></TouchableOpacity><TouchableOpacity style={[s.portraitButton,(!portraitConsent||portraitBusy)&&{opacity:.45}]} onPress={confirmPortrait} disabled={!portraitConsent||portraitBusy}><Text style={s.portraitButtonText}>{portraitBusy?'در حال ثبت…':portraitQueued?'تلاش مجدد ارسال':portrait?'تأیید و جایگزینی':'تأیید و ثبت تصویر'}</Text></TouchableOpacity></View></>}
         </View>
         {!!vehicle?.plate && <View style={{marginTop:16}}><TaxiPlate plate={vehicle.plate} compact={compact}/></View>}
         <View style={s.sectionHeader}><MaterialCommunityIcons name="card-account-details-outline" size={19} color={C.brand}/><Text style={s.sectionTitle}>مشخصات تاکسیران و خودرو</Text></View>
