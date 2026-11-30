@@ -20,14 +20,14 @@ try {
  $token=Http::bearer();
  $auth=$token?Jwt::verify($token,$CONFIG['jwt_secret']):null;
  if(!is_array($auth)||!(int)($auth['sub']??0))pvp_error(401,'نشست معتبر نیست');
- $user=Db::one('SELECT u.id,u.is_active,u.is_admin,r.is_admin role_admin FROM users u LEFT JOIN roles r ON r.id=u.role_id WHERE u.id=? LIMIT 1',[(int)$auth['sub']]);
+ $user=Db::one('SELECT id,is_active,is_admin FROM users WHERE id=? LIMIT 1',[(int)$auth['sub']]);
  if(!$user||(int)$user['is_active']!==1)pvp_error(401,'کاربر معتبر نیست');
  $id=filter_var($_GET['asset_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
  $key=(string)($_GET['photo_key']??'');
  if(!$id||!preg_match('/^[a-z_]{3,48}$/D',$key))pvp_error(422,'شناسه تصویر معتبر نیست');
  $photo=Db::one('SELECT a.user_id,p.data_uri FROM personnel_vehicle_assets a INNER JOIN personnel_vehicle_asset_photos p ON p.asset_id=a.id WHERE a.id=? AND p.photo_key=? LIMIT 1',[(int)$id,$key]);
  if(!$photo)pvp_error(404,'تصویر یافت نشد');
- if((int)$photo['user_id']!==(int)$user['id']&&!((int)$user['is_admin']||(int)($user['role_admin']??0)))pvp_error(403,'دسترسی به این تصویر مجاز نیست');
+ if((int)$photo['user_id']!==(int)$user['id']&&!(int)$user['is_admin'])pvp_error(403,'دسترسی به این تصویر مجاز نیست');
  $uri=trim((string)$photo['data_uri']);
  $base='/uploads/personnel-vehicle-assets/'.(int)$photo['user_id'].'/';
  $expected=$base.(int)$id.'_'.$key.'.jpg';
