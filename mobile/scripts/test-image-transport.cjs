@@ -96,7 +96,7 @@ vm.runInContext(code+'\nthis.multipart={containsEmbeddedImage,sendImagePayloadMu
   await assert.rejects(ctx.multipart.sendImagePayloadMultipart('/my/reports','POST',{images:Array(13).fill(jpg)},{},60000),e=>e.status===413);
   assert.equal(budgets.length,12,'oversize image count rejected before file work');
   await ctx.multipart.sendImagePayloadMultipart('/my/reports','POST',{images:['data:image/jpeg;base64,YW\r\nJj']},{},60000);
-  assert.equal(budgets.at(-1),3*1024*1024);
+  assert.equal(budgets.at(-1),120*1024);
   // Exercise the native uploader with the actual checklist envelope and
   // pinned original bytes. A transport failure must not issue a second POST.
   const previousFetch=ctx.fetchTimeout;
