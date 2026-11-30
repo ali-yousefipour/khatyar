@@ -16143,9 +16143,29 @@ function _company_card_payment_full($paymentId){
   return Db::one("SELECT cp.*,p.method,p.currency,p.status payment_status,p.rejection_reason,p.payer_note,r.tracking_code request_tracking,r.user_id request_user_id,r.status request_status,r.payment_status request_payment_status,rt.title request_title FROM company_card_payments cp JOIN company_request_payments p ON p.id=cp.payment_id JOIN company_requests r ON r.id=cp.request_id JOIN company_request_types rt ON rt.id=r.request_type_id WHERE cp.payment_id=?",[(int)$paymentId]);
 }
 function _company_card_receipt_owned($requestId,$fileId,$path=''){
-  if($fileId){$f=Db::one("SELECT * FROM company_request_files WHERE id=? AND request_id=? AND document_type='card_to_card_receipt'",[(int)$fileId,(int)$requestId]); if($f)return $f;}
-  if($path!==''){$f=Db::one("SELECT * FROM company_request_files WHERE request_id=? AND file_path=? AND document_type='card_to_card_receipt' ORDER BY id DESC LIMIT 1",[(int)$requestId,(string)$path]);if($f)return $f;}
-  return null;
+  // A database row is not a storage receipt: verify the referenced bytes,
+  // canonical path, declared MIME and current request ownership before payment.
+  $requestId=(int)$requestId;$fileId=(int)$fileId;$path=trim((string)$path);
+  if($requestId<1)return null;
+  if($fileId>0){
+    $f=Db::one("SELECT * FROM company_request_files WHERE id=? AND request_id=? AND document_type='card_to_card_receipt'",[$fileId,$requestId]);
+    if(!$f||($path!==''&&(string)$f['file_path']!==$path))return null;
+  }elseif($path!==''){
+    $f=Db::one("SELECT * FROM company_request_files WHERE request_id=? AND file_path=? AND document_type='card_to_card_receipt' ORDER BY id DESC LIMIT 1",[$requestId,$path]);
+    if(!$f)return null;
+  }else return null;
+  $rel=trim((string)($f['file_path']??''));
+  if(!preg_match('~^uploads/company_requests/[0-9]{4}/(?:0[1-9]|1[0-2])/[A-Za-z0-9._-]+[.](?:jpe?g|png|webp)$~D',$rel))return null;
+  $root=realpath(dirname(__DIR__).'/public/uploads/company_requests');
+  $full=realpath(dirname(__DIR__).'/public/'.$rel);
+  if(!$root||!$full||!str_starts_with($full,$root.DIRECTORY_SEPARATOR)||!is_file($full))return null;
+  $size=(int)(@filesize($full)?:0);
+  if($size<4||$size>10*1024*1024)return null;
+  $mime=(new finfo(FILEINFO_MIME_TYPE))->file($full);
+  $info=@getimagesize($full);
+  if(!in_array($mime,['image/jpeg','image/png','image/webp'],true)||!is_array($info)||($info['mime']??null)!==$mime)return null;
+  if((string)($f['mime_type']??'')!==''&&(string)$f['mime_type']!==$mime)return null;
+  return $f;
 }
 function _company_card_submit($req,$u,$b,$resubmitPaymentId=0){
   if(!(bool)_company_setting_get('card_payment_enabled',true)) Http::error('پرداخت کارت‌به‌کارت غیرفعال است',422);
@@ -16267,10 +16287,34 @@ route('POST','/api/company-request/upload',function($p,$b,$u){
     @chmod($full,0644);
     $originalRel=$rel;
   }
-  $fid=Db::insert("INSERT INTO company_request_files(request_id,document_type,file_name,file_path,original_path,processed_path,mime_type,file_size,processed_size,crop_meta,uploaded_by,sha256,thumbnail_path,quality_score,quality_status,quality_meta,source_type) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",[$id,$doc,$b['file_name']??$name,$rel,$originalRel,$rel,$processedMime,strlen($bin),strlen($processed),json_encode($clientMeta,JSON_UNESCAPED_UNICODE),$u['id'],$hash,$thumbRel,(int)($validation['quality']['score']??100),(string)($validation['quality']['status']??'ok'),json_encode($validation['quality']??[],JSON_UNESCAPED_UNICODE),(string)($clientMeta['capture_source']??$clientMeta['source']??'unknown')]);
-  Db::exec("UPDATE company_requests SET status=IF(status='draft','documents_pending',status) WHERE id=?",[$id]);
-  _company_log($id,$u['id'],'file_uploaded','مدرک بارگذاری شد',['file_id'=>$fid,'document_type'=>$doc,'quality_score'=>$validation['quality']['score']??null,'source'=>$clientMeta['capture_source']??null]);
-  return ['ok'=>true,'file_id'=>$fid,'file_path'=>$rel,'original_path'=>$originalRel,'mime_type'=>$processedMime,'size'=>strlen($processed),'original_size'=>strlen($bin),'quality'=>$validation['quality']??null,'duplicate'=>false];
+  // Bind the new files and request state in a single transaction. If a
+  // database write fails, the previous receipt/document row and bytes remain.
+  // Never claim success before a durable row and verified file exist.
+  $createdFiles=[$full];
+  if($thumbRel!==null)$createdFiles[]=$dir.'/'.$base.'_thumb.jpg';
+  $storedSha=@hash_file('sha256',$full);
+  if(!is_string($storedSha)||!preg_match('/^[a-f0-9]{64}$/D',$storedSha)){
+    foreach($createdFiles as $created)@unlink($created);
+    Http::error('تأیید هش فایل ذخیره‌شده ناموفق بود.',503);
+  }
+  $pdo=Db::pdo();
+  if($pdo->inTransaction()){
+    foreach($createdFiles as $created)@unlink($created);
+    Http::error('تداخل تراکنش در ذخیره پیوست درخواست.',503);
+  }
+  try{
+    $pdo->beginTransaction();
+    $fid=Db::insert("INSERT INTO company_request_files(request_id,document_type,file_name,file_path,original_path,processed_path,mime_type,file_size,processed_size,crop_meta,uploaded_by,sha256,thumbnail_path,quality_score,quality_status,quality_meta,source_type) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",[$id,$doc,$b['file_name']??$name,$rel,$originalRel,$rel,$processedMime,strlen($bin),strlen($processed),json_encode($clientMeta,JSON_UNESCAPED_UNICODE),$u['id'],$hash,$thumbRel,(int)($validation['quality']['score']??100),(string)($validation['quality']['status']??'ok'),json_encode($validation['quality']??[],JSON_UNESCAPED_UNICODE),(string)($clientMeta['capture_source']??$clientMeta['source']??'unknown')]);
+    if((int)$fid<1)throw new RuntimeException('company_file_receipt_id_missing');
+    Db::exec("UPDATE company_requests SET status=IF(status='draft','documents_pending',status) WHERE id=?",[$id]);
+    _company_log($id,$u['id'],'file_uploaded','مدرک بارگذاری شد',['file_id'=>$fid,'document_type'=>$doc,'quality_score'=>$validation['quality']['score']??null,'source'=>$clientMeta['capture_source']??null]);
+    $pdo->commit();
+  }catch(Throwable $e){
+    if($pdo->inTransaction())$pdo->rollBack();
+    foreach($createdFiles as $created)@unlink($created);
+    throw $e;
+  }
+  return ['ok'=>true,'file_id'=>(int)$fid,'file_path'=>$rel,'original_path'=>$originalRel,'mime_type'=>$processedMime,'size'=>strlen($processed),'stored_sha256'=>$storedSha,'original_size'=>strlen($bin),'quality'=>$validation['quality']??null,'duplicate'=>false];
 },false,99);
 
 
