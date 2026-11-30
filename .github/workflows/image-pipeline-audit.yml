@@ -29,6 +29,8 @@ jobs:
           php -l php/lib/school_service_routes_extra.php
           php -l php/app/api/station-image.php
           php -l php/app/api/personnel-vehicle-asset-upload.php
+          php -l php/app/api/personnel-vehicle-asset-photo.php
+          php -l php/app/api/personnel-vehicle-assets.php
       - name: Validate atomic storage and multipart JPEG transport
         working-directory: php
         run: |
@@ -49,6 +51,7 @@ jobs:
         run: |
           set -euo pipefail
           node mobile/scripts/test-photo-upload.cjs
+          node mobile/scripts/test-private-vehicle-image.cjs
           node mobile/scripts/test-image-transport.cjs
           node mobile/scripts/test-image-paths-contract.cjs
           node mobile/scripts/test-image-config-cache.cjs
