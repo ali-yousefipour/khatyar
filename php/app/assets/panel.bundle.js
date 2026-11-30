@@ -19283,6 +19283,31 @@ function ExpirySettings({ v, setV, save }) {
             " \u062F\u0631 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A). \u0627\u0632 \u0627\u0631\u0633\u0627\u0644 \u062A\u06A9\u0631\u0627\u0631\u06CC \u0628\u0647 \u06CC\u06A9 \u0634\u0645\u0627\u0631\u0647 \u0637\u06CC \u06F7 \u0631\u0648\u0632 \u062C\u0644\u0648\u06AF\u06CC\u0631\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F.")));
 }
 // ارسال پیامک: تب رانندگان + تب‌های انقضای پروانه/معاینه/بیمه
+function SmsReview({ message, count, children, label = "گیرنده", note = "" }) {
+    const body = String(message || "");
+    const unicode = /[^\x00-\x7F]/.test(body);
+    const extended = "^{}\\[~]|€";
+    const units = unicode ? body.length : Array.from(body).reduce((n, c) => n + (extended.includes(c) ? 2 : 1), 0);
+    const parts = units ? Math.ceil(units / (unicode ? (units <= 70 ? 70 : 67) : (units <= 160 ? 160 : 153))) : 0;
+    return React.createElement("section", { className: "sms-review", "aria-label": "\u062E\u0644\u0627\u0635\u0647 \u0627\u0631\u0633\u0627\u0644" },
+        React.createElement("div", { className: "sms-review-stats", "aria-live": "polite" },
+            React.createElement("div", null,
+                React.createElement("small", null, label),
+                React.createElement("strong", null, fa(count || 0))),
+            React.createElement("div", null,
+                React.createElement("small", null, "\u0646\u0648\u06CC\u0633\u0647"),
+                React.createElement("strong", null, fa(body.length))),
+            React.createElement("div", null,
+                React.createElement("small", null, "\u067E\u0627\u0631\u062A \u062A\u0642\u0631\u06CC\u0628\u06CC \u0647\u0631 \u0645\u062A\u0646"),
+                React.createElement("strong", null, fa(parts)))),
+        body && React.createElement("details", { className: "sms-message-preview" },
+            React.createElement("summary", null, "\u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u067E\u06CC\u0627\u0645\u06A9"),
+            React.createElement("div", { className: "sms-phone-preview" },
+                React.createElement("span", null, "\u067E\u06CC\u0627\u0645\u06A9 \u0633\u0627\u0645\u0627\u0646\u0647 \u062E\u0637\u06CC\u0627\u0631"),
+                React.createElement("p", null, body))),
+        note && React.createElement("p", { className: "muted" }, note),
+        React.createElement("div", { className: "sms-actionbar" }, children));
+}
 function SmsCustomList() {
     const [text, setText] = useState("");
     const [message, setMessage] = useState("");
@@ -19338,8 +19363,12 @@ function SmsCustomList() {
         for (let i = 0; i < numbers.length; i += CH) {
             const chunk = numbers.slice(i, i + CH);
             try {
-                await db.smsSendMixed([], chunk, message);
-                sent += chunk.length;
+                const r = await db.smsSendMixed([], chunk, message);
+                if (!(r === null || r === void 0 ? void 0 : r.ok))
+                    throw new Error((r === null || r === void 0 ? void 0 : r.error) || "ارسال تأیید نشد");
+                const n = Math.max(0, Math.min(chunk.length, Number(r.sent) || 0));
+                sent += n;
+                failed += chunk.length - n;
             }
             catch (e) {
                 failed += chunk.length;
@@ -19376,7 +19405,8 @@ function SmsCustomList() {
         React.createElement("div", { style: { marginBottom: 10 } },
             React.createElement("label", { className: "label" }, "\u0645\u062A\u0646 \u067E\u06CC\u0627\u0645\u06A9 (\u0628\u0631\u0627\u06CC \u0647\u0645\u0647\u0654 \u0634\u0645\u0627\u0631\u0647\u200C\u0647\u0627 \u06CC\u06A9\u0633\u0627\u0646 \u0627\u0631\u0633\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F)"),
             React.createElement("textarea", { className: "input", rows: 4, style: { width: "100%" }, value: message, onChange: e => setMessage(e.target.value), placeholder: "\u0645\u062A\u0646 \u062F\u0644\u062E\u0648\u0627\u0647 \u067E\u06CC\u0627\u0645\u06A9 \u0631\u0627 \u0627\u06CC\u0646\u062C\u0627 \u0628\u0646\u0648\u06CC\u0633\u06CC\u062F\u2026" })),
-        React.createElement("button", { className: "btn p", onClick: doSend, disabled: busy || !numbers.length || !message.trim() }, busy ? `در حال ارسال… ${progress != null ? fa(progress) + '٪' : ''}` : `✉ ارسال به ${fa(numbers.length)} شماره`),
+        React.createElement(SmsReview, { count: numbers.length, message: message, note: "\u0627\u0631\u0633\u0627\u0644 \u062F\u0631 \u0628\u0633\u062A\u0647\u200C\u0647\u0627\u06CC \u062D\u062F\u0627\u06A9\u062B\u0631 \u06F5\u06F0 \u0634\u0645\u0627\u0631\u0647 \u0627\u0646\u062C\u0627\u0645 \u0645\u06CC\u200C\u0634\u0648\u062F." },
+            React.createElement("button", { className: "btn p", onClick: doSend, disabled: busy || !numbers.length || !message.trim() }, busy ? `در حال ارسال… ${progress != null ? fa(progress) + '٪' : ''}` : `✉ ارسال به ${fa(numbers.length)} شماره`)),
         result && React.createElement("div", { style: { marginTop: 14, background: result.failed ? "#fff8e6" : "#eafaf1", border: "1px solid " + (result.failed ? "#f0d98a" : "#b6e6cd"), borderRadius: 10, padding: 12 } },
             "\u2713 \u0627\u0631\u0633\u0627\u0644 \u0628\u0647 ",
             fa(result.sent),
@@ -19390,10 +19420,19 @@ function SmsCustomList() {
 function SmsSend() {
     const TABS = [["drivers", "به رانندگان"], ["custom", "لیست دلخواه (تایپی/اکسل)"], ["bill_bulk", "آبونمان (گروهی)"], ["taxi_lic", "پروانهٔ تاکسیرانی"], ["op_lic", "پروانهٔ بهره‌برداری"], ["inspection", "معاینهٔ فنی"], ["insurance", "بیمهٔ شخص ثالث"]];
     const [tab, setTab] = useState("drivers");
-    return (React.createElement("div", { className: "panel admin-workspace-page admin-form-page" },
-        React.createElement("h3", null, "\u2709 \u0627\u0631\u0633\u0627\u0644 \u067E\u06CC\u0627\u0645\u06A9"),
-        React.createElement("div", { className: "tabbar", style: { flexWrap: "wrap" } }, TABS.map(([k, t]) => React.createElement("button", { key: k, className: "tabbtn" + (tab === k ? " on" : ""), onClick: () => setTab(k) }, t))),
-        tab === "drivers" ? React.createElement(SmsDrivers, null) : tab === "custom" ? React.createElement(SmsCustomList, null) : tab === "bill_bulk" ? React.createElement(SmsBillBulk, null) : React.createElement(SmsExpiry, { type: tab, title: TABS.find(x => x[0] === tab)[1] })));
+    const [visited, setVisited] = useState(["drivers"]);
+    const activate = k => { setVisited(prev => prev.includes(k) ? prev : [...prev, k]); setTab(k); };
+    return (React.createElement("div", { className: "panel admin-workspace-page admin-form-page sms-workspace", dir: "rtl" },
+        React.createElement("header", { className: "workspace-section-heading" },
+            React.createElement("div", null,
+                React.createElement("span", null, "\u067E\u06CC\u0627\u0645\u200C\u0647\u0627 \u0648 \u0627\u0631\u062A\u0628\u0627\u0637\u0627\u062A"),
+                React.createElement("h3", null, "\u0627\u0631\u0633\u0627\u0644 \u067E\u06CC\u0627\u0645\u06A9"),
+                React.createElement("p", null, "\u0631\u0648\u0634 \u0627\u0631\u0633\u0627\u0644 \u0631\u0627 \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646\u06CC\u062F \u0648 \u067E\u06CC\u0634 \u0627\u0632 \u0627\u0631\u0633\u0627\u0644\u060C \u06AF\u06CC\u0631\u0646\u062F\u06AF\u0627\u0646 \u0648 \u0645\u062A\u0646 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F."))),
+        React.createElement("div", { className: "sms-sender-info" },
+            React.createElement("strong", null, "\u0641\u0631\u0633\u062A\u0646\u062F\u0647: \u0633\u0631\u0648\u06CC\u0633 \u067E\u06CC\u0627\u0645\u06A9\u06CC \u0633\u0627\u0645\u0627\u0646\u0647"),
+            React.createElement("span", null, "\u0634\u0645\u0627\u0631\u0647 \u0641\u0631\u0633\u062A\u0646\u062F\u0647 \u0631\u0627 \u0633\u0631\u0648\u06CC\u0633 \u067E\u06CC\u0627\u0645\u06A9\u06CC \u062A\u0639\u06CC\u06CC\u0646 \u0645\u06CC\u200C\u06A9\u0646\u062F\u061B \u062E\u0637 \u062A\u0627\u06A9\u0633\u06CC\u0631\u0627\u0646\u06CC \u0641\u0642\u0637 \u0628\u0631\u0627\u06CC \u0627\u0646\u062A\u062E\u0627\u0628 \u06AF\u06CC\u0631\u0646\u062F\u06AF\u0627\u0646 \u0627\u0633\u062A.")),
+        React.createElement("div", { className: "tabbar sms-methods", "aria-label": "\u0631\u0648\u0634 \u0627\u0631\u0633\u0627\u0644 \u067E\u06CC\u0627\u0645\u06A9" }, TABS.map(([k, t]) => React.createElement("button", { type: "button", key: k, className: "tabbtn" + (tab === k ? " on" : ""), "aria-pressed": tab === k, onClick: () => activate(k) }, t))),
+        TABS.filter(([k]) => visited.includes(k)).map(([k, t]) => React.createElement("section", { key: k, hidden: tab !== k, className: "sms-method-panel", "aria-label": t }, k === "drivers" ? React.createElement(SmsDrivers, null) : k === "custom" ? React.createElement(SmsCustomList, null) : k === "bill_bulk" ? React.createElement(SmsBillBulk, null) : React.createElement(SmsExpiry, { type: k, title: t })))));
 }
 function SmsBillBulk() {
     const [opts, setOpts] = useState({ dates: [], lines: [], contacts: [] });
@@ -19410,10 +19449,17 @@ function SmsBillBulk() {
     const [extra, setExtra] = useState([]); // [{name,phone}]
     const [exName, setExName] = useState("");
     const [exPhone, setExPhone] = useState("");
+    const [contactQuery, setContactQuery] = useState("");
+    const [lineQuery, setLineQuery] = useState("");
+    const contactDialog = useRef(null);
+    const contactTrigger = useRef(null);
     const loadOpts = () => GET("/admin/bill-sms/options").then(setOpts).catch(() => { });
     useEffect(() => { loadOpts(); }, []);
     const toggleLine = (code) => setSelLines(s => s.includes(code) ? s.filter(x => x !== code) : [...s, code]);
     const filterBody = () => ({ from_date: fromDate, to_date: toDate, pay_date: oneDate, lines: selLines.length ? selLines : undefined });
+    const filterKey = JSON.stringify(filterBody());
+    const [previewKey, setPreviewKey] = useState("");
+    const previewValid = previewKey === filterKey;
     const doPreview = async () => {
         setLoading(true);
         setResult(null);
@@ -19421,6 +19467,7 @@ function SmsBillBulk() {
         try {
             const r = await SEND("POST", "/admin/bill-sms/preview", filterBody());
             setPreview(r);
+            setPreviewKey(filterKey);
         }
         catch (e) {
             alert(e.message || "خطا");
@@ -19429,7 +19476,7 @@ function SmsBillBulk() {
         setLoading(false);
     };
     const doSend = async () => {
-        if (!preview || !preview.count)
+        if (!preview || !preview.count || !previewValid || loading || sending)
             return;
         if (!confirm(`ارسال پیامک به ${fa(preview.count)} راننده${extra.length ? ` و ${fa(extra.length)} گیرندهٔ خارج از لیست` : ""}؟`))
             return;
@@ -19496,8 +19543,9 @@ function SmsBillBulk() {
                     opts.dates.map(d => React.createElement("option", { key: d, value: d }, d))))),
         React.createElement("div", { style: { background: "var(--brand-soft)", borderRadius: 10, padding: 12, marginBottom: 10 } },
             React.createElement("b", { style: { fontSize: 13 } }, "\u06F2) \u0627\u0646\u062A\u062E\u0627\u0628 \u062E\u0637 (\u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u06CC\u062F \u0686\u0646\u062F \u062E\u0637 \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646\u06CC\u062F \u2014 \u062E\u0627\u0644\u06CC = \u0647\u0645\u0647\u0654 \u062E\u0637\u0648\u0637 \u0634\u0645\u0627)"),
+            React.createElement("input", { className: "input", type: "search", "aria-label": "\u062C\u0633\u062A\u062C\u0648\u06CC \u062E\u0637\u0648\u0637 \u0622\u0628\u0648\u0646\u0645\u0627\u0646", placeholder: "\u062C\u0633\u062A\u062C\u0648\u06CC \u06A9\u062F\u060C \u0645\u0628\u062F\u0627 \u06CC\u0627 \u0645\u0642\u0635\u062F \u062E\u0637\u2026", value: lineQuery, onChange: e => setLineQuery(e.target.value) }),
             React.createElement("div", { className: "chiprow", style: { marginTop: 8, maxHeight: 120, overflowY: "auto" } },
-                opts.lines.map(l => React.createElement("span", { key: l.id, className: "chip" + (selLines.includes(String(l.code)) ? " on" : ""), style: { cursor: "pointer", background: selLines.includes(String(l.code)) ? "var(--brand)" : undefined, color: selLines.includes(String(l.code)) ? "#fff" : undefined }, onClick: () => toggleLine(String(l.code)) },
+                opts.lines.filter(l => [l.code, l.origin, l.destination].some(v => String(v || "").includes(lineQuery.trim()))).map(l => React.createElement("span", { key: l.id, className: "chip" + (selLines.includes(String(l.code)) ? " on" : ""), style: { cursor: "pointer", background: selLines.includes(String(l.code)) ? "var(--brand)" : undefined, color: selLines.includes(String(l.code)) ? "#fff" : undefined }, onClick: () => toggleLine(String(l.code)) },
                     "\u062E\u0637 ",
                     l.code,
                     l.origin ? ` (${l.origin})` : "")),
@@ -19553,7 +19601,7 @@ function SmsBillBulk() {
                     "(",
                     fa(preview.no_phone),
                     " \u0641\u06CC\u0634 \u0628\u062F\u0648\u0646 \u0645\u0648\u0628\u0627\u06CC\u0644 \u0627\u0632 \u0641\u0647\u0631\u0633\u062A \u06A9\u0646\u0627\u0631 \u06AF\u0630\u0627\u0634\u062A\u0647 \u0634\u062F.)"),
-                preview.count > 0 && React.createElement("button", { className: "btn p", style: { marginRight: 12 }, onClick: doSend, disabled: sending }, sending ? "در حال ارسال…" : `✉ ارسال به ${fa(preview.count)} راننده`)),
+                preview.count > 0 && !previewValid && React.createElement("p", { role: "alert" }, "\u0641\u06CC\u0644\u062A\u0631 \u062A\u063A\u06CC\u06CC\u0631 \u06A9\u0631\u062F\u0647 \u0627\u0633\u062A\u061B \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0631\u0627 \u062F\u0648\u0628\u0627\u0631\u0647 \u062F\u0631\u06CC\u0627\u0641\u062A \u06A9\u0646\u06CC\u062F.")),
             React.createElement("div", { style: { background: "#f7f9fc", border: "1px solid var(--line)", borderRadius: 10, padding: 12, marginBottom: 10 } },
                 React.createElement("b", { style: { fontSize: 13 } }, "\u2795 \u0627\u0641\u0632\u0648\u062F\u0646 \u06AF\u06CC\u0631\u0646\u062F\u06AF\u0627\u0646 \u062E\u0627\u0631\u062C \u0627\u0632 \u0644\u06CC\u0633\u062A"),
                 React.createElement("p", { style: { fontSize: 12, color: "var(--muted)", margin: "6px 0" } }, "\u0627\u06CC\u0646 \u0634\u0645\u0627\u0631\u0647\u200C\u0647\u0627 \u0645\u062A\u0646 \u067E\u06CC\u0627\u0645\u06A9 \u00AB\u0646\u0641\u0631 \u0622\u062E\u0631 \u0644\u06CC\u0633\u062A\u00BB \u0631\u0627 \u0628\u0627 \u0639\u0628\u0627\u0631\u062A \u00AB\u062C\u0647\u062A \u0627\u0633\u062A\u062D\u0636\u0627\u0631\u00BB \u062F\u0631\u06CC\u0627\u0641\u062A \u0645\u06CC\u200C\u06A9\u0646\u0646\u062F."),
@@ -19567,12 +19615,25 @@ function SmsBillBulk() {
                     React.createElement("b", { style: { cursor: "pointer", marginRight: 6 }, onClick: () => saveContact(e), title: "\u0630\u062E\u06CC\u0631\u0647 \u062F\u0631 \u062F\u0641\u062A\u0631\u0686\u0647" }, "\uD83D\uDCBE"),
                     React.createElement("b", { style: { cursor: "pointer" }, onClick: () => setExtra(extra.filter((_, j) => j !== i)) }, "\u2715")))),
                 opts.contacts.length > 0 && React.createElement("div", null,
-                    React.createElement("span", { className: "label" }, "\u062F\u0641\u062A\u0631\u0686\u0647\u0654 \u0645\u062E\u0627\u0637\u0628\u06CC\u0646 (\u0644\u0645\u0633 \u0628\u0631\u0627\u06CC \u0627\u0641\u0632\u0648\u062F\u0646):"),
-                    React.createElement("div", { className: "chiprow", style: { marginTop: 6 } }, opts.contacts.map(c => React.createElement("span", { key: c.id, className: "chip", style: { cursor: "pointer" }, onClick: () => addFromContact(c) },
-                        c.name || c.phone,
-                        " (",
-                        c.phone,
-                        ")"))))),
+                    React.createElement("button", { type: "button", ref: contactTrigger, className: "btn g", onClick: () => { var _a; (_a = contactDialog.current) === null || _a === void 0 ? void 0 : _a.showModal(); } }, "\u0627\u0646\u062A\u062E\u0627\u0628 \u0627\u0632 \u062F\u0641\u062A\u0631\u0686\u0647 \u0645\u062E\u0627\u0637\u0628\u06CC\u0646"),
+                    React.createElement("dialog", { ref: contactDialog, className: "sms-contact-dialog", "aria-label": "\u062F\u0641\u062A\u0631\u0686\u0647 \u0645\u062E\u0627\u0637\u0628\u06CC\u0646", onClose: () => { var _a; (_a = contactTrigger.current) === null || _a === void 0 ? void 0 : _a.focus(); } },
+                        React.createElement("div", { className: "sms-contact-heading" },
+                            React.createElement("h3", null, "\u0627\u0646\u062A\u062E\u0627\u0628 \u0645\u062E\u0627\u0637\u0628\u0627\u0646 \u0630\u062E\u06CC\u0631\u0647\u200C\u0634\u062F\u0647"),
+                            React.createElement("button", { type: "button", className: "btn g", "aria-label": "\u0628\u0633\u062A\u0646 \u062F\u0641\u062A\u0631\u0686\u0647", onClick: () => { var _a; return (_a = contactDialog.current) === null || _a === void 0 ? void 0 : _a.close(); } }, "\u00D7")),
+                        React.createElement("input", { autoFocus: true, className: "input", type: "search", "aria-label": "\u062C\u0633\u062A\u062C\u0648\u06CC \u062F\u0641\u062A\u0631\u0686\u0647 \u0645\u062E\u0627\u0637\u0628\u06CC\u0646", placeholder: "\u062C\u0633\u062A\u062C\u0648\u06CC \u0646\u0627\u0645 \u06CC\u0627 \u0634\u0645\u0627\u0631\u0647\u2026", value: contactQuery, onChange: e => setContactQuery(e.target.value) }),
+                        React.createElement("div", { className: "sms-contact-list" }, opts.contacts.filter(c => [c.name, c.phone].some(v => String(v || "").includes(contactQuery.trim()))).map(c => React.createElement("label", { key: c.id, className: "sms-contact-row" },
+                            React.createElement("input", { type: "checkbox", checked: extra.some(e => e.phone === c.phone), onChange: e => e.target.checked ? setExtra(prev => prev.some(v => v.phone === c.phone) ? prev : [...prev, { name: c.name, phone: c.phone }]) : setExtra(prev => prev.filter(v => v.phone !== c.phone)) }),
+                            React.createElement("span", null, c.name || "بدون نام"),
+                            React.createElement("span", { dir: "ltr" }, c.phone)))),
+                        React.createElement("div", { className: "sms-contact-heading" },
+                            React.createElement("button", { type: "button", className: "btn g", onClick: () => setExtra(prev => { const next = [...prev]; for (const c of opts.contacts.filter(c => [c.name, c.phone].some(v => String(v || "").includes(contactQuery.trim())))) {
+                                    if (!next.some(v => v.phone === c.phone))
+                                        next.push({ name: c.name, phone: c.phone });
+                                } return next; }) }, "\u0627\u0646\u062A\u062E\u0627\u0628 \u0647\u0645\u0647 \u0646\u062A\u0627\u06CC\u062C"),
+                            React.createElement("button", { type: "button", className: "btn p", onClick: () => { var _a; return (_a = contactDialog.current) === null || _a === void 0 ? void 0 : _a.close(); } },
+                                "\u062A\u0623\u06CC\u06CC\u062F (",
+                                fa(extra.length),
+                                ")"))))),
             preview.count > 0 && React.createElement("div", { style: { overflowX: "auto", maxHeight: 360, overflowY: "auto" } },
                 React.createElement("table", { style: { fontSize: 12, minWidth: 560 } },
                     React.createElement("thead", null,
@@ -19592,6 +19653,8 @@ function SmsBillBulk() {
                         React.createElement("td", null, fa(r.bill_count)),
                         React.createElement("td", null, fa(Number(r.total_amount).toLocaleString())),
                         React.createElement("td", null, r.phone))))))),
+        preview && preview.count > 0 && React.createElement(SmsReview, { count: preview.count + extra.length, label: "\u067E\u06CC\u0627\u0645 \u0627\u062E\u062A\u0635\u0627\u0635\u06CC / \u06AF\u06CC\u0631\u0646\u062F\u0647 \u0627\u0636\u0627\u0641\u06CC", message: preview.last_msg || "", note: "\u0645\u062A\u0646 \u0646\u0645\u0627\u06CC\u0634\u200C\u062F\u0627\u062F\u0647\u200C\u0634\u062F\u0647 \u0646\u0645\u0648\u0646\u0647 \u0627\u0633\u062A. \u0647\u0631 \u0641\u06CC\u0634 \u062C\u062F\u0627\u06AF\u0627\u0646\u0647 \u0627\u0631\u0633\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F." },
+            React.createElement("button", { className: "btn p", onClick: doSend, disabled: sending || loading || !previewValid }, sending ? "در حال ارسال…" : `ارسال ${fa(preview.count + extra.length)} پیام`)),
         React.createElement(BillBulkReport, null)));
 }
 function BillBulkReport() {
@@ -19619,6 +19682,7 @@ function SmsDrivers() {
     const [tpls, setTpls] = useState([]);
     const [lines, setLines] = useState([]);
     const [lineId, setLineId] = useState("");
+    const [lineQuery, setLineQuery] = useState("");
     const [drivers, setDrivers] = useState([]);
     const [sel, setSel] = useState({});
     const [manual, setManual] = useState([]);
@@ -19626,24 +19690,30 @@ function SmsDrivers() {
     const [msg, setMsg] = useState("");
     const [busy, setBusy] = useState(false);
     const [q, setQ] = useState("");
-    useEffect(() => { db.smsTemplates().then(t => setTpls(t || [])).catch(() => { }); db.lines().then(l => setLines(l || [])).catch(() => { }); db.smsDrivers().then(d => setDrivers(d || [])).catch(() => { }); }, []);
-    const loadLine = (id) => { setLineId(id); if (!id) {
-        db.smsDrivers().then(d => setDrivers(d || [])).catch(() => { });
-        return;
-    } db.smsDriversByLine(id).then(d => setDrivers(d || [])).catch(() => { }); };
+    const [recipientError, setRecipientError] = useState("");
+    const [loadingDrivers, setLoadingDrivers] = useState(false);
+    const lineRequest = useRef(0);
+    useEffect(() => { db.smsTemplates().then(t => setTpls(t || [])).catch(() => { }); db.lines().then(l => setLines(l || [])).catch(() => { }); loadLine(""); }, []);
+    const loadLine = (id) => { const serial = ++lineRequest.current; setLineId(id); setDrivers([]); setRecipientError(""); setLoadingDrivers(true); (id ? db.smsDriversByLine(id) : db.smsDrivers()).then(d => { if (serial === lineRequest.current)
+        setDrivers(d || []); }).catch(e => { if (serial === lineRequest.current)
+        setRecipientError(e.message || "دریافت رانندگان ناموفق بود"); }).finally(() => { if (serial === lineRequest.current)
+        setLoadingDrivers(false); }); };
     const toggle = (id) => setSel(s => ({ ...s, [id]: !s[id] }));
     const chosen = drivers.filter(d => sel[d.id]);
     const filtered = q.trim() ? drivers.filter(d => (d.name || "").includes(q.trim()) || (d.mobile || "").includes(q.trim())) : drivers;
     const selectAll = () => { const ns = { ...sel }; filtered.forEach(d => ns[d.id] = true); setSel(ns); };
-    const addManual = () => { const m = mInput.replace(/\s/g, ""); if (!/^0\d{10}$/.test(m))
-        return alert("شماره را به‌صورت ۱۱ رقمی و با ۰ ابتدا وارد کنید"); if (!manual.includes(m))
-        setManual([...manual, m]); setMInput(""); };
-    const totalCount = chosen.length + manual.length;
+    const addManual = () => { const raw = String(mInput).replace(/[۰-۹]/g, d => "۰۱۲۳۴۵۶۷۸۹".indexOf(d)).replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d)); const values = raw.split(/[\s,،;]+/).filter(Boolean); if (!values.length || values.some(m => !/^0\d{10}$/.test(m)))
+        return alert("شماره‌ها را به‌صورت ۱۱ رقمی و با ۰ ابتدا وارد کنید"); setManual(prev => Array.from(new Set([...prev, ...values]))); setMInput(""); };
+    const totalCount = new Set([...chosen.map(d => String(d.mobile || "").replace(/\s/g, "")), ...manual].filter(Boolean)).size;
     const send = async () => {
         if (!msg.trim())
             return alert("متن پیامک را وارد یا قالبی انتخاب کنید");
         if (!totalCount)
             return alert("حداقل یک گیرنده انتخاب یا وارد کنید");
+        if (loadingDrivers || recipientError)
+            return alert("ابتدا فهرست گیرندگان را کامل دریافت کنید");
+        if (totalCount > 50)
+            return alert("حداکثر ۵۰ گیرنده در این روش مجاز است؛ برای فهرست بزرگ از تب لیست دلخواه استفاده کنید.");
         if (!confirm(`ارسال پیامک به ${fa(totalCount)} گیرنده؟`))
             return;
         setBusy(true);
@@ -19657,15 +19727,17 @@ function SmsDrivers() {
         setBusy(false);
     };
     return (React.createElement("div", null,
+        React.createElement("div", { className: "sms-section-title" }, "\u06F1. \u0645\u062A\u0646 \u067E\u06CC\u0627\u0645\u06A9"),
         React.createElement("div", { className: "label" }, "\u0642\u0627\u0644\u0628 \u067E\u06CC\u0627\u0645\u06A9:"),
         React.createElement("div", { className: "row", style: { gap: 8, flexWrap: "wrap", margin: "6px 0 12px" } }, tpls.length ? tpls.map((t, i) => React.createElement("button", { key: i, className: "btn g", onClick: () => setMsg(t.body || "") }, t.title || ("قالب " + (i + 1)))) : React.createElement("span", { className: "muted", style: { fontSize: 12 } }, "\u0642\u0627\u0644\u0628\u06CC \u062A\u0639\u0631\u06CC\u0641 \u0646\u0634\u062F\u0647 \u2014 \u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u06CC\u062F \u0645\u062A\u0646 \u062F\u0644\u062E\u0648\u0627\u0647 \u0628\u0646\u0648\u06CC\u0633\u06CC\u062F.")),
         React.createElement("textarea", { className: "input", rows: "3", placeholder: "\u0645\u062A\u0646 \u067E\u06CC\u0627\u0645\u06A9\u2026", value: msg, onChange: e => setMsg(e.target.value) }),
         React.createElement("div", { className: "row", style: { gap: 8, margin: "10px 0", flexWrap: "wrap", alignItems: "flex-end" } },
             React.createElement("div", null,
-                React.createElement("label", { className: "label" }, "\u0627\u0646\u062A\u062E\u0627\u0628 \u0628\u0631 \u0627\u0633\u0627\u0633 \u062E\u0637"),
-                React.createElement("select", { className: "input", style: { maxWidth: 220 }, value: lineId, onChange: e => loadLine(e.target.value) },
+                React.createElement("label", { className: "label" }, "\u062E\u0637 \u062A\u0627\u06A9\u0633\u06CC\u0631\u0627\u0646\u06CC (\u06AF\u06CC\u0631\u0646\u062F\u06AF\u0627\u0646)"),
+                React.createElement("input", { className: "input", type: "search", "aria-label": "\u062C\u0633\u062A\u062C\u0648\u06CC \u062E\u0637 \u062A\u0627\u06A9\u0633\u06CC\u0631\u0627\u0646\u06CC", placeholder: "\u062C\u0633\u062A\u062C\u0648\u06CC \u062E\u0637\u2026", value: lineQuery, onChange: e => setLineQuery(e.target.value) }),
+                React.createElement("select", { "aria-label": "\u062E\u0637 \u062A\u0627\u06A9\u0633\u06CC\u0631\u0627\u0646\u06CC", className: "input", style: { maxWidth: 220 }, value: lineId, onChange: e => loadLine(e.target.value) },
                     React.createElement("option", { value: "" }, "\u0647\u0645\u0647\u0654 \u062E\u0637\u0648\u0637 \u0645\u062C\u0627\u0632"),
-                    lines.map(l => React.createElement("option", { key: l.id, value: l.id },
+                    lines.filter(l => String(l.id) === String(lineId) || [l.code, l.origin, l.destination].some(v => String(v || "").includes(lineQuery.trim()))).map(l => React.createElement("option", { key: l.id, value: l.id },
                         "\u062E\u0637 ",
                         l.code,
                         " (",
@@ -19674,44 +19746,56 @@ function SmsDrivers() {
                         l.destination,
                         ")")))),
             React.createElement("input", { className: "input", style: { maxWidth: 160 }, placeholder: "\u062C\u0633\u062A\u062C\u0648\u06CC \u0631\u0627\u0646\u0646\u062F\u0647\u2026", value: q, onChange: e => setQ(e.target.value) }),
-            React.createElement("button", { className: "btn g", onClick: selectAll }, "\u0627\u0646\u062A\u062E\u0627\u0628 \u0647\u0645\u0647"),
+            React.createElement("button", { className: "btn g", disabled: loadingDrivers || !filtered.length, onClick: selectAll }, "\u0627\u0646\u062A\u062E\u0627\u0628 \u0647\u0645\u0647 \u0646\u062A\u0627\u06CC\u062C"),
             React.createElement("button", { className: "btn g", onClick: () => setSel({}) }, "\u067E\u0627\u06A9\u200C\u06A9\u0631\u062F\u0646")),
-        drivers.length === 0 ? React.createElement("p", { className: "muted" }, "\u0631\u0627\u0646\u0646\u062F\u0647\u200C\u0627\u06CC \u0628\u0627 \u0645\u0648\u0628\u0627\u06CC\u0644 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F.") :
+        recipientError ? React.createElement("p", { role: "alert", className: "workspace-inline-error" },
+            recipientError,
+            " ",
+            React.createElement("button", { className: "btn g", onClick: () => loadLine(lineId) }, "\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647")) : loadingDrivers ? React.createElement("p", { role: "status" }, "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0631\u0627\u0646\u0646\u062F\u06AF\u0627\u0646\u2026") : filtered.length === 0 ? React.createElement("p", { className: "muted" }, "\u0631\u0627\u0646\u0646\u062F\u0647\u200C\u0627\u06CC \u0628\u0627 \u0645\u0648\u0628\u0627\u06CC\u0644 \u0645\u0637\u0627\u0628\u0642 \u0641\u06CC\u0644\u062A\u0631 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F.") :
             React.createElement("div", { style: { maxHeight: 280, overflow: "auto", border: "1px solid var(--line)", borderRadius: 10 } }, filtered.map(d => React.createElement("label", { key: d.id, className: "row", style: { gap: 8, padding: "8px 12px", borderBottom: "1px solid var(--line)", cursor: "pointer" } },
                 React.createElement("input", { type: "checkbox", checked: !!sel[d.id], onChange: () => toggle(d.id) }),
                 React.createElement("span", { style: { flex: 1 } }, d.name),
                 React.createElement("span", { className: "muted", dir: "ltr" }, d.mobile)))),
         React.createElement("div", { style: { marginTop: 14 } },
-            React.createElement("div", { className: "label" }, "\u0648\u0631\u0648\u062F \u062F\u0633\u062A\u06CC \u0634\u0645\u0627\u0631\u0647\u0654 \u0645\u0648\u0628\u0627\u06CC\u0644:"),
+            React.createElement("div", { className: "sms-section-title" }, "\u06F2. \u0634\u0645\u0627\u0631\u0647\u200C\u0647\u0627\u06CC \u062F\u0633\u062A\u06CC"),
+            React.createElement("div", { className: "label" }, "\u06CC\u06A9 \u06CC\u0627 \u0686\u0646\u062F \u0634\u0645\u0627\u0631\u0647 \u0645\u0648\u0628\u0627\u06CC\u0644:"),
             React.createElement("div", { className: "row", style: { gap: 8, marginTop: 6 } },
-                React.createElement("input", { className: "input", dir: "ltr", style: { maxWidth: 180 }, placeholder: "09xxxxxxxxx", value: mInput, onChange: e => setMInput(e.target.value), onKeyDown: e => e.key === 'Enter' && addManual() }),
+                React.createElement("input", { className: "input", dir: "ltr", style: { maxWidth: 180 }, "aria-label": "\u0634\u0645\u0627\u0631\u0647\u200C\u0647\u0627\u06CC \u062F\u0633\u062A\u06CC", placeholder: "09xxxxxxxxx", value: mInput, onChange: e => setMInput(e.target.value), onKeyDown: e => e.key === 'Enter' && addManual() }),
                 React.createElement("button", { className: "btn g", onClick: addManual }, "+ \u0627\u0641\u0632\u0648\u062F\u0646 \u0634\u0645\u0627\u0631\u0647")),
             manual.length > 0 && React.createElement("div", { className: "chiprow", style: { marginTop: 8 } }, manual.map(m => React.createElement("span", { key: m, className: "chip", dir: "ltr" },
                 m,
                 " ",
-                React.createElement("b", { onClick: () => setManual(manual.filter(x => x !== m)) }, "\u00D7"))))),
-        React.createElement("button", { className: "btn p", style: { marginTop: 16 }, disabled: busy, onClick: send }, busy ? "در حال ارسال…" : `ارسال به ${fa(totalCount)} گیرنده`)));
+                React.createElement("button", { type: "button", className: "sms-chip-remove", "aria-label": "حذف " + m, onClick: () => setManual(prev => prev.filter(x => x !== m)) }, "\u00D7"))))),
+        React.createElement(SmsReview, { count: totalCount, message: msg, note: totalCount > 50 ? "این روش حداکثر ۵۰ گیرنده دارد." : "هزینه نهایی توسط سرویس پیامک تعیین می‌شود." },
+            React.createElement("button", { className: "btn p", disabled: busy || loadingDrivers || !!recipientError || !msg.trim() || !totalCount || totalCount > 50, onClick: send }, busy ? "در حال ارسال…" : `ارسال به ${fa(totalCount)} گیرنده`))));
 }
 // تب انقضا: پروانه/معاینه/بیمه
 function SmsExpiry({ type, title }) {
+    var _a, _b;
     const [mode, setMode] = useState("expiring");
     const [days, setDays] = useState(30);
     const [lines, setLines] = useState([]);
     const [selLines, setSelLines] = useState([]);
+    const [lineQuery, setLineQuery] = useState("");
     const [data, setData] = useState(null);
     const [busy, setBusy] = useState(false);
     const [sampleNo, setSampleNo] = useState("");
+    const [previewKey, setPreviewKey] = useState("");
+    const filterKey = JSON.stringify([type, mode, days, selLines]);
+    const previewValid = previewKey === filterKey;
     useEffect(() => { db.lines().then(l => setLines(l || [])).catch(() => { }); }, []);
     const preview = async () => { setBusy(true); try {
         const r = await db.expiryPreview(type, mode, days, selLines.join(","));
         setData(r);
+        setPreviewKey(filterKey);
     }
     catch (e) {
         alert(e.message || "خطا");
+        setData(null);
     } setBusy(false); };
     const sendAll = async () => {
-        if (!data || !data.count)
-            return alert("ابتدا پیش‌نمایش بگیرید");
+        if (!data || !data.count || !previewValid)
+            return alert("ابتدا پیش‌نمایش فیلتر فعلی را دریافت کنید");
         if (!confirm(`ارسال پیامک به ${fa(data.count)} نفر؟`))
             return;
         setBusy(true);
@@ -19751,7 +19835,8 @@ function SmsExpiry({ type, title }) {
             React.createElement("button", { className: "btn p", disabled: busy, onClick: preview }, "\u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u06AF\u06CC\u0631\u0646\u062F\u06AF\u0627\u0646")),
         React.createElement("div", { style: { marginBottom: 12 } },
             React.createElement("div", { className: "label" }, "\u0645\u062D\u062F\u0648\u062F \u0628\u0647 \u062E\u0637\u0648\u0637 (\u062E\u0627\u0644\u06CC = \u0647\u0645\u0647\u0654 \u062E\u0637\u0648\u0637):"),
-            React.createElement("div", { className: "chiprow", style: { marginTop: 6 } }, lines.map(l => React.createElement("label", { key: l.id, className: "chip", style: { cursor: "pointer", background: selLines.includes(l.id) ? "var(--brand)" : "", color: selLines.includes(l.id) ? "#fff" : "" } },
+            React.createElement("input", { className: "input", type: "search", "aria-label": "\u062C\u0633\u062A\u062C\u0648\u06CC \u062E\u0637\u0648\u0637 \u0627\u0646\u0642\u0636\u0627", placeholder: "\u062C\u0633\u062A\u062C\u0648\u06CC \u062E\u0637\u2026", value: lineQuery, onChange: e => setLineQuery(e.target.value) }),
+            React.createElement("div", { className: "chiprow", style: { marginTop: 6 } }, lines.filter(l => [l.code, l.origin, l.destination].some(v => String(v || "").includes(lineQuery.trim()))).map(l => React.createElement("label", { key: l.id, className: "chip", style: { cursor: "pointer", background: selLines.includes(l.id) ? "var(--brand)" : "", color: selLines.includes(l.id) ? "#fff" : "" } },
                 React.createElement("input", { type: "checkbox", style: { marginInlineEnd: 4 }, checked: selLines.includes(l.id), onChange: () => toggleLine(l.id) }),
                 "\u062E\u0637 ",
                 l.code)))),
@@ -19776,8 +19861,10 @@ function SmsExpiry({ type, title }) {
                 data.recipients[0].message)),
         React.createElement("div", { className: "row", style: { gap: 8, flexWrap: "wrap", alignItems: "flex-end" } },
             React.createElement("input", { className: "input", dir: "ltr", style: { maxWidth: 170 }, placeholder: "\u0634\u0645\u0627\u0631\u0647\u0654 \u0646\u0645\u0648\u0646\u0647 09...", value: sampleNo, onChange: e => setSampleNo(e.target.value) }),
-            React.createElement("button", { className: "btn g", onClick: sendSample }, "\u0627\u0631\u0633\u0627\u0644 \u067E\u06CC\u0627\u0645\u06A9 \u0646\u0645\u0648\u0646\u0647"),
-            React.createElement("button", { className: "btn p", disabled: busy || !data || !data.count, onClick: sendAll }, busy ? "در حال ارسال…" : `ارسال به همه (${data ? fa(data.count) : "۰"})`))));
+            React.createElement("button", { className: "btn g", disabled: busy, onClick: sendSample }, "\u0627\u0631\u0633\u0627\u0644 \u067E\u06CC\u0627\u0645\u06A9 \u0646\u0645\u0648\u0646\u0647")),
+        data && !previewValid && React.createElement("p", { role: "alert" }, "\u0641\u06CC\u0644\u062A\u0631 \u062A\u063A\u06CC\u06CC\u0631 \u06A9\u0631\u062F\u0647 \u0627\u0633\u062A\u061B \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0631\u0627 \u062F\u0648\u0628\u0627\u0631\u0647 \u062F\u0631\u06CC\u0627\u0641\u062A \u06A9\u0646\u06CC\u062F."),
+        React.createElement(SmsReview, { count: previewValid ? data === null || data === void 0 ? void 0 : data.count : 0, message: previewValid ? (_b = (_a = data === null || data === void 0 ? void 0 : data.recipients) === null || _a === void 0 ? void 0 : _a[0]) === null || _b === void 0 ? void 0 : _b.message : "", note: "\u0645\u062A\u0646 \u0646\u0645\u0627\u06CC\u0634\u200C\u062F\u0627\u062F\u0647\u200C\u0634\u062F\u0647 \u0646\u0645\u0648\u0646\u0647 \u0627\u0633\u062A\u061B \u0645\u062A\u0646 \u0648\u0627\u0642\u0639\u06CC \u0628\u0631\u0627\u06CC \u0647\u0631 \u06AF\u06CC\u0631\u0646\u062F\u0647 \u062C\u062F\u0627\u06AF\u0627\u0646\u0647 \u062A\u0648\u0644\u06CC\u062F \u0645\u06CC\u200C\u0634\u0648\u062F." },
+            React.createElement("button", { className: "btn p", disabled: busy || !data || !data.count || !previewValid, onClick: sendAll }, busy ? "در حال ارسال…" : `ارسال به همه (${previewValid && data ? fa(data.count) : "۰"})`))));
 }
 // صحت‌سنجی حضور: مشاهدهٔ ارسال‌ها (سلفی + عکس خودروها) و تخلفات عدم ارسال
 function PresenceChecks() {
