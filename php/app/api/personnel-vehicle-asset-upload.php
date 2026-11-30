@@ -60,7 +60,17 @@ try {
   $info=@getimagesize($tmp);
   if(!is_array($info)||empty($info[0])||empty($info[1]))pvu_fail('فایل تصویر معتبر نیست');
   $mime=(string)($info['mime']??'');
-  if(!in_array($mime,['image/jpeg','image/jpg'],true))pvu_fail('تصویر باید JPG باشد');
+  if($mime!=='image/jpeg'||(new finfo(FILEINFO_MIME_TYPE))->file($tmp)!=='image/jpeg')
+    pvu_fail('نوع واقعی فایل باید JPEG باشد',415);
+  $width=(int)($info[0]??0);$height=(int)($info[1]??0);
+  if($width<1||$height<1||$width>4096||$height>4096||$width*$height>16777216)
+    pvu_fail('ابعاد تصویر بیشتر از محدوده مجاز است',422);
+  $handle=@fopen($tmp,'rb');
+  if($handle===false)pvu_fail('امکان بررسی امضای تصویر وجود ندارد',422);
+  try{
+    $valid=fread($handle,3)==="\xFF\xD8\xFF"&&fseek($handle,-2,SEEK_END)===0&&fread($handle,2)==="\xFF\xD9";
+  }finally{fclose($handle);}
+  if(!$valid)pvu_fail('ساختار فایل JPEG معتبر نیست',415);
 
   // Document root سامانه در php/app است؛ بنابراین فایل باید زیر php/app/uploads قرار بگیرد.
   $root=dirname(__DIR__,1).'/uploads/personnel-vehicle-assets/'.(int)$asset['user_id'];
