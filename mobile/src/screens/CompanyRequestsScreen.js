@@ -115,9 +115,10 @@ function CropEditor({ source, onDone, onCancel }) {
       const originY=Math.max(0,Math.round(info.h*box.top/100));
       const width=Math.max(1,Math.min(info.w-originX,Math.round(info.w*(box.right-box.left)/100)));
       const height=Math.max(1,Math.min(info.h-originY,Math.round(info.h*(box.bottom-box.top)/100)));
-      const out=await ImageManipulator.manipulateAsync(source.uri,[{crop:{originX,originY,width,height}},{resize:{width:getImageConfig().maxWidth}}],{compress:getImageConfig().quality/100,format:ImageManipulator.SaveFormat.JPEG,base64:true});
-      if(!out?.base64) throw new Error('crop_base64_missing');
-      onDone({uri:out.uri,dataUri:'data:image/jpeg;base64,'+out.base64,cropMeta:{crop:{left:box.left,top:box.top,right:100-box.right,bottom:100-box.bottom},originalWidth:info.w,originalHeight:info.h,capture_source:source.captureSource||'unknown'}});
+      const out=await ImageManipulator.manipulateAsync(source.uri,[{crop:{originX,originY,width,height}}],{compress:1,format:ImageManipulator.SaveFormat.JPEG,base64:false});
+      const dataUri=await compressToDataUri(out.uri);
+      if(!dataUri) throw new Error('crop_base64_missing');
+      onDone({uri:out.uri,dataUri,cropMeta:{crop:{left:box.left,top:box.top,right:100-box.right,bottom:100-box.bottom},originalWidth:info.w,originalHeight:info.h,capture_source:source.captureSource||'unknown'}});
     } catch(e) { Alert.alert('خطا','کراپ تصویر ناموفق بود. دوباره تصویر را انتخاب کنید.'); }
     finally { setBusy(false); }
   }

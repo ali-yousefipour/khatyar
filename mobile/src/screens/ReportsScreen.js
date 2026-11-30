@@ -218,6 +218,7 @@ export default function ReportsScreen({ navigation }) {
       const data = await compressToDataUri(a.uri);
       if (data) picked.push({ name: String(a.fileName || 'photo').replace(/\.[^.]+$/,'')+'.jpg', mime_type: 'image/jpeg', data });
     }
+    if(picked.length<(res.assets||[]).slice(0,5).length)Alert.alert('خطای تصویر','بعضی تصاویر با محدودیت فشرده‌سازی سامانه سازگار نبودند. آن‌ها را دوباره انتخاب کنید.');
     setAttachments((prev) => [...prev, ...picked].slice(0, 5));
   }
 

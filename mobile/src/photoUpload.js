@@ -8,9 +8,32 @@ const numberInRange=(value,fallback,min,max)=>{
   const valueNumber=Number(value);
   return Number.isFinite(valueNumber)?Math.max(min,Math.min(max,valueNumber)):fallback;
 };
+const TRANSPORT_IMAGE_MAX_BYTES=3*1024*1024;
+let liveImageSettings=null;
+export function setUploadImageSettings(cfg){
+  liveImageSettings=cfg&&typeof cfg==='object'?cfg:null;
+}
+export function normalizeImageSettings(cfg={},options={}){
+  const setting=cfg?.image_compression||cfg||{};
+  const quality=numberInRange(setting.image_quality??setting.quality??setting.jpeg_quality,45,10,100);
+  const width=numberInRange(setting.image_max_width??setting.max_width??setting.maxWidth,1024,240,4096);
+  const height=numberInRange(setting.image_max_height??setting.max_height??setting.maxHeight,1920,240,4096);
+  // image_max_bytes is always bytes, including small values. Only explicit
+  // legacy KB settings are multiplied; zero means the transport ceiling.
+  const raw=setting.image_max_bytes??setting.max_bytes??setting.image_max_size??setting.max_image_bytes??setting.max_image_size??(setting.image_max_kb==null?0:Number(setting.image_max_kb)*1024);
+  const maxBytes=numberInRange(raw,0,0,TRANSPORT_IMAGE_MAX_BYTES)||TRANSPORT_IMAGE_MAX_BYTES;
+  const requestedQuality=options.jpegQuality??options.quality;
+  const q=Number(requestedQuality);
+  return {
+    quality:Math.min(quality,numberInRange(q>0&&q<=1?q*100:requestedQuality,quality,10,100)),
+    maxWidth:Math.min(width,numberInRange(options.maxWidth,width,240,4096)),
+    maxHeight:Math.min(height,numberInRange(options.maxHeight,height,240,4096)),
+    maxBytes:Math.min(maxBytes,numberInRange(options.maxBytes,maxBytes,0,TRANSPORT_IMAGE_MAX_BYTES)||maxBytes)
+  };
+}
 async function latestImageSettings(){
-  // Both caches are populated by /my/app-config. Prefer the saved app
-  // configuration when it is newer than the HTTP GET cache.
+  // A fresh bootstrap/config response must override old disk snapshots.
+  if(liveImageSettings)return liveImageSettings;
   const [apiCache,appCache]=await Promise.all([
     AsyncStorage.getItem('cache:/my/app-config').catch(()=>null),
     AsyncStorage.getItem('app_config_v1').catch(()=>null)
@@ -19,8 +42,6 @@ async function latestImageSettings(){
   try{api=JSON.parse(apiCache||'null');}catch{}
   try{app=JSON.parse(appCache||'null');}catch{}
   const apiData=api?.data||api;
-  // getAppConfig(force) writes the most recently fetched authoritative
-  // settings here. The independent GET cache can lag behind that refresh.
   return app&&typeof app==='object'?app:
     (apiData&&typeof apiData==='object'?apiData:{});
 }
@@ -36,14 +57,8 @@ export async function prepareJpegUpload(uri,mime,name,options={}){
   if(!uri||!(originalMime.startsWith('image/')||(unspecifiedMime&&imageByName)))
     return {uri,mime,name};
   const cfg=await latestImageSettings();
-  const setting=options.imageCompression||cfg.image_compression||cfg;
-  const quality=numberInRange(setting.image_quality??setting.quality??setting.jpeg_quality??options.jpegQuality,45,10,100)/100;
-  const maxWidth=numberInRange(setting.image_max_width??setting.max_width??setting.maxWidth??options.maxWidth,1024,240,4096);
-  const maxHeight=numberInRange(setting.image_max_height??setting.max_height??setting.maxHeight??options.maxHeight,1920,240,4096);
-  const rawSize=setting.image_max_bytes??setting.max_bytes??options.maxBytes??0;
-  // PHP validates individual uploaded images at 3 MB. A configured lower
-  // byte ceiling takes precedence; the transport ceiling always applies.
-  const maxBytes=numberInRange(rawSize,0,0,3*1024*1024)||3*1024*1024;
+  const policy=normalizeImageSettings(cfg,options);
+  const quality=policy.quality/100,maxWidth=policy.maxWidth,maxHeight=policy.maxHeight,maxBytes=policy.maxBytes;
   const base=String(name||'image').replace(/\.[^.]+$/,'').replace(/[^a-zA-Z0-9_-]/g,'_')||'image';
   const info=await dimensionsOf(uri);
   if(!(info.width>0&&info.height>0))throw new Error('ابعاد تصویر انتخاب‌شده معتبر نیست.');
@@ -60,25 +75,38 @@ export async function prepareJpegUpload(uri,mime,name,options={}){
   let width=Math.max(1,Math.floor(info.width*initialScale));
   let height=Math.max(1,Math.floor(info.height*initialScale));
   let ratio=quality;
-  let last=null;
+  let last=null,processingFailures=0;
+  try{
   for(let attempt=0;attempt<5;attempt++){
     const resize=width<info.width||height<info.height?[{resize:{width,height}}]:[];
-    const output=await ImageManipulator.manipulateAsync(uri,resize,{
-      compress:ratio,format:ImageManipulator.SaveFormat.JPEG
-    });
+    let output;
+    try{
+      output=await ImageManipulator.manipulateAsync(uri,resize,{
+        compress:ratio,format:ImageManipulator.SaveFormat.JPEG
+      });
+      if(!output?.uri)throw new Error('empty_jpeg');
+    }catch(error){
+      if(++processingFailures>=2)throw error;
+      const safeScale=Math.min(1,800/info.width,maxHeight/info.height,initialScale);
+      width=Math.min(width,Math.max(1,Math.floor(info.width*safeScale)));
+      height=Math.min(height,Math.max(1,Math.floor(info.height*safeScale)));
+      ratio=Math.min(ratio,.5);
+      continue;
+    }
     const bytes=maxBytes?await sizeOf(output.uri):0;
     if(!maxBytes||(bytes>0&&bytes<=maxBytes)){
       if(last&&last!==uri&&last!==output.uri)
         await FileSystem.deleteAsync(last,{idempotent:true}).catch(()=>{});
+      last=null;
       return {uri:output.uri,mime:'image/jpeg',name:base+'.jpg'};
     }
     if(last&&last!==uri&&last!==output.uri)
       await FileSystem.deleteAsync(last,{idempotent:true}).catch(()=>{});
     last=output.uri;
-    ratio=Math.max(.15,ratio*.75);
+    ratio=Math.max(.1,ratio*.75);
     width=Math.max(1,Math.floor(width*.85));
     height=Math.max(1,Math.floor(height*.85));
   }
-  if(last&&last!==uri)await FileSystem.deleteAsync(last,{idempotent:true}).catch(()=>{});
   throw new Error('تصویر با محدودیت حجم تعیین‌شده در تنظیمات سامانه سازگار نیست.');
+  }finally{if(last&&last!==uri)await FileSystem.deleteAsync(last,{idempotent:true}).catch(()=>{});}
 }

@@ -291,7 +291,6 @@ export async function uploadFile(path,fields={},fileField='file',fileUri=null,fi
   try{net=await Network.getNetworkStateAsync()}catch(_){net={isConnected:true,isInternetReachable:true}}
   ensureSameAccount();
   const definitelyOffline=net.isConnected===false||net.isInternetReachable===false;
-  if(opts.queueIfOffline!==false&&definitelyOffline)return queueMultipart(path,sendFields,fileField,fileUri,fileName,mimeType);
   const timeout=opts.timeoutMs||60000;
   // All image-bearing multipart endpoints upload a compressed JPG file, not
   // a JSON/base64 payload. Preserve the request UUID across auth renewal.
@@ -321,6 +320,8 @@ export async function uploadFile(path,fields={},fileField='file',fileUri=null,fi
     return json;
   };
   try{
+    ensureSameAccount();
+    if(opts.queueIfOffline!==false&&definitelyOffline)return await queueMultipart(path,sendFields,fileField,fileUri,fileName,mimeType);
     return await doFetch();
   }catch(firstError){
     // A received HTTP response (including 4xx, 5xx or malformed JSON) must
@@ -368,7 +369,7 @@ async function sendPresenceJpegMultipart(path,body,headers,timeoutMs,ensureSameA
           const match=/^data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/=]+)$/i.exec(value);
           if(!match)throw new Error('فرمت تصویر صحت‌سنجی معتبر نیست.');
           sourceMime=match[1].toLowerCase();
-          sourceUri=FileSystem.cacheDirectory+'presence_'+Date.now()+'_'+Math.random().toString(36).slice(2)+'.img';
+          sourceUri=FileSystem.cacheDirectory+'presence_'+Date.now()+'_'+Math.random().toString(36).slice(2)+(sourceMime==='image/jpeg'?'.jpg':sourceMime==='image/png'?'.png':sourceMime==='image/webp'?'.webp':'.img');
           await FileSystem.writeAsStringAsync(sourceUri,match[2],{encoding:FileSystem.EncodingType.Base64});
           temp.push(sourceUri);
         }else throw new Error('تصویر صحت‌سنجی در صف یا درخواست موجود نیست.');
