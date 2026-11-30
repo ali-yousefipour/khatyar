@@ -171,7 +171,7 @@ async function verifyQueuedAssets(item){
     }
     if(imageManifestDigest(hashes)!==item.body.image_sha256)throw Object.assign(new Error('هش پیوست گزارش با عملیات مطابقت ندارد.'),{status:422});
   }
-  if(Number(item.body?.image_receipt_version)===1&&item.path==='/checklist/durable'){
+  if(Number(item.body?.image_receipt_version)===1&&['/checklist/durable','/official-visits'].includes(item.path)){
     const uri=item.body.photo_file_uri;
     const raw=uri?await FileSystem.readAsStringAsync(uri,{encoding:FileSystem.EncodingType.Base64}):null;
     if(!raw||sha256Base64(raw)!==item.body.image_sha256)throw Object.assign(new Error('هش تصویر صف با عملیات مطابقت ندارد.'),{status:422});
@@ -345,7 +345,7 @@ export async function flush(send,{force=false,paths=null,reconcileConflicts=fals
           continue;
       }
       const attempts=Number(item.attempts||0),last=Number(item.last_attempt_at||0);const now=Date.now();const blocked=['rejected','needs_reconciliation'].includes(item.delivery_status);const next=Number(item.next_attempt_at||0)||(last?last+Math.min(15*60*1000,Math.max(30*1000,attempts*30*1000)):0);const canReconcile=reconcileConflicts&&item.delivery_status==='needs_reconciliation'&&
-        (['/my/checkin','/my/checkout','/my/presence-check','/checklist/durable'].includes(item.path)||item.path==='/my/requests'&&item.body?.type==='manual'||item.path==='/reports'&&Number(item.body?.image_receipt_version)===1)&&
+        (['/my/checkin','/my/checkout','/my/presence-check','/checklist/durable'].includes(item.path)||item.path==='/my/requests'&&item.body?.type==='manual'||['/reports','/official-visits'].includes(item.path)&&Number(item.body?.image_receipt_version)===1)&&
         !serverRetryPending(item,now)&&(force||Number(item.reconcile_after||0)<=now);
       if(canReconcile){
         if(attempted>=policy.batch)break;attempted++;
