@@ -66,11 +66,13 @@ if ($path === '/health' || $path === '/api/health') {
     if (method_exists('Db', 'capacityResponse')) Db::capacityResponse($e);
     error_log('health db unavailable type='.get_class($e).' driver_code='.(int)($e instanceof PDOException ? ($e->errorInfo[1] ?? 0) : 0));
   } finally { Db::releaseIdle(); }
-  $siteV = '2.0.34'; $appV = '2.0.34';
+  $siteV = '2.0.35'; $appV = '2.0.35';
   $releaseNotes = [
-    'version' => '2.0.34',
-    'title' => 'تغییرات نسخه ۲.۰.۳۴',
+    'version' => '2.0.35',
+    'title' => 'تغییرات نسخه ۲.۰.۳۵',
     'items' => [
+      'اصلاح ارسال سلفی JPG و بازیابی رسید درخواست تردد دستی بدون ثبت تکراری',
+      'افزایش مهلت نشست ورود اطلاعات اکسل به ۶۰ دقیقه',
       'حفظ صفرهای ابتدای کد ملی تاکسیران و اصلاح مکان‌نمای ورودی',
       'تفکیک اختلال واقعی ارتباط با سرور از خطاهای مقطعی و به‌روزرسانی فوری وضعیت صف',
       'ارسال باینری بومی JPG چک‌لیست با حفظ تصویر و شناسه صف و کنترل زمان انتظار',
@@ -147,7 +149,7 @@ if ($path === '/health' || $path === '/api/health') {
     'db' => $db_ok,
     'site_version' => $siteV,
     'app_version' => $appV,
-    'api_build' => '2026-11-30-v2.0.34-national-id-connectivity',
+    'api_build' => '2026-11-30-v2.0.35-manual-attendance',
     'release_notes' => $releaseNotes,
   ], $db_ok ? 200 : 503);
 }
