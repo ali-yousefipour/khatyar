@@ -12,7 +12,7 @@ const INTERVAL_MS=60*1000;
 const QUIET_MS=20*1000;
 const MAX_BACKOFF_MS=5*60*1000;
 
-export function runOfflineQueueSync({allowBackground=false}={}){
+export function runOfflineQueueSync({allowBackground=false,headless=false}={}){
   if(!allowBackground&&AppState.currentState!=='active')return Promise.resolve(0);
   if(running)return running;
   const now=Date.now();
@@ -36,7 +36,8 @@ export function runOfflineQueueSync({allowBackground=false}={}){
     // without adding a config request to the server.
     const policy=await cachedValue('/my/app-config');
     if(policy)setImageTransportConfig(policy);
-    const count=await flushQueuedRequests({maxStartWindowMs:AppState.currentState==='active'?0:120000});
+    if(!await prepareQueueSession(owner.id))return 0;
+    const count=await flushQueuedRequests({expectedOwnerId:owner.id,maxStartWindowMs:headless||AppState.currentState!=='active'?120000:0});
     failures=0;retryAfter=0;
     return count;
   })().catch(()=>{
