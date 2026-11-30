@@ -55,10 +55,10 @@ export function startOfflineQueueSync(){
   const flush=()=>{if(awake())return runOfflineQueueSync({allowBackground:true});};
   // Opportunistic execution while the JS runtime is awake. The Android
   // WorkManager task provides the independent fallback when timers suspend.
-  setTimeout(flush,8000);
+  setTimeout(()=>{flush();},8000);
   NetInfo.addEventListener(state=>{if(state?.isConnected===true)flush();});
   AppState.addEventListener('change',state=>{
     if(['active','background'].includes(state))runOfflineQueueSync({allowBackground:true});
   });
-  setInterval(flush,INTERVAL_MS);
+  setInterval(()=>{flush();},INTERVAL_MS);
 }
