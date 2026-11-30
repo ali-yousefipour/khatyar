@@ -8161,9 +8161,16 @@ function _driver_photo_save($driverId,$u,$b,$admin=false){
   if ($duplicate) Http::error('این کد ملی قبلاً برای تصویر راننده دیگری استفاده شده است.',409);
   $existing=_driver_photo_record($driverId);
   if (empty($b['confirmed'])) Http::error('تأیید تصویر توسط ثبت‌کننده الزامی است.',422);
-  $image=(string)($b['photo_data']??'');
-  if (!preg_match('#^data:image/jpeg;base64,([A-Za-z0-9+/=]+)$#',$image,$m)) Http::error('فرمت تصویر باید JPEG باشد.',422);
-  $raw=base64_decode($m[1],true);
+  $uploaded=$b['photo_data']??null;
+  if ($uploaded instanceof KhatyarUploadedJpeg) {
+    $file=$uploaded->file();
+    $raw=@file_get_contents($file['tmp_name'],false,null,0,120*1024+1);
+    $image='data:image/jpeg;base64,'.base64_encode($raw?:'');
+  } else {
+    $image=is_string($uploaded)?$uploaded:'';
+    if (!preg_match('#^data:image/jpeg;base64,([A-Za-z0-9+/=]+)$#',$image,$m)) Http::error('فرمت تصویر باید JPEG باشد.',422);
+    $raw=base64_decode($m[1],true);
+  }
   if (!$raw || strlen($raw)>120*1024 || strlen($raw)<2000) Http::error('حجم تصویر باید بین ۲ و ۱۲۰ کیلوبایت باشد.',422);
   $size=@getimagesizefromstring($raw);
   if (!$size || $size[2]!==IMAGETYPE_JPEG || $size[0]>640 || $size[1]>800 || $size[0]<160 || $size[1]<200)
