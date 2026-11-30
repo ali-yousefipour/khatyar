@@ -722,10 +722,14 @@ const db = {
     importExcel: async (kind, file) => {
         const fd = new FormData();
         fd.append('file', file);
-        const r = await fetch(API_BASE + '/admin/import/' + kind, { method: 'POST', headers: tok(), body: fd });
-        if (!r.ok)
-            throw new Error('خطا در بارگذاری فایل');
-        return r.json();
+        return withExcelImportRequest(660000, async () => {
+            const r = await _fetchWithAuth(API_BASE + '/admin/import/' + kind, { method: 'POST', body: fd });
+            const v = await _readJsonResponse(r);
+            if (!r.ok || (v === null || v === void 0 ? void 0 : v.ok) !== true)
+                throw new Error((v === null || v === void 0 ? void 0 : v.error) || (v === null || v === void 0 ? void 0 : v.message) || 'خطا در بارگذاری فایل');
+            _invalidateCache();
+            return v;
+        });
     },
 };
 // تبدیل تاریخ میلادی ذخیره‌شده به نمایش شمسی
@@ -10371,12 +10375,28 @@ function BillReasonCodeEditor() {
             React.createElement("button", { className: "btn g", onClick: add }, "\u0627\u0641\u0632\u0648\u062F\u0646"),
             React.createElement("button", { className: "btn p", onClick: save, disabled: busy }, busy ? "در حال ذخیره…" : saved ? "✓ ذخیره شد" : "ذخیرهٔ کدها"))));
 }
+// No heartbeat or fake input: only a successful server-confirmed import
+// renews the normal idle window. Failure releases the temporary local hold.
+async function withExcelImportRequest(maxMs, operation) {
+    var _a, _b;
+    const finish = (_b = (_a = window.KhatyarWebIdle) === null || _a === void 0 ? void 0 : _a.beginImport) === null || _b === void 0 ? void 0 : _b.call(_a, maxMs);
+    let confirmed = false;
+    try {
+        const result = await operation();
+        confirmed = (result === null || result === void 0 ? void 0 : result.ok) === true && (result === null || result === void 0 ? void 0 : result.web_import_activity) === true;
+        return result;
+    }
+    finally {
+        finish === null || finish === void 0 ? void 0 : finish(confirmed);
+    }
+}
 function ExcelImport() {
     const kinds = [["vehicles", "اطلاعات خودروها (سامانهٔ جامع)"], ["drivers", "اطلاعات جامع رانندگان"], ["lines", "لیست خطوط"], ["bills", "پرداخت فیش‌ها (آبونمان)"], ["oplic", "پروانه‌های بهره‌برداری"], ["taxilic", "پروانه‌های تاکسیرانی"]];
     const [busy, setBusy] = useState(null);
     const [result, setResult] = useState(null);
     const [stage, setStage] = useState("");
     const [progress, setProgress] = useState(null);
+    const importing = useRef(false);
     // Smaller, bounded bill batches keep multi-table upserts below shared-host timeouts.
     const upChunked = async (kind, file) => {
         setStage("در حال خواندن فایل اکسل…");
@@ -10405,7 +10425,9 @@ function ExcelImport() {
             setProgress(Math.round(pos / total * 100));
             let r;
             try {
-                r = await SEND("POST", "/admin/import-chunk/" + kind, { rows: [header, ...slice], offset: 0 });
+                r = await withExcelImportRequest(180000, () => SEND("POST", "/admin/import-chunk/" + kind, { rows: [header, ...slice], offset: 0 }));
+                if ((r === null || r === void 0 ? void 0 : r.ok) !== true)
+                    throw new Error("رسید ثبت قطعه معتبر نیست");
             }
             catch (e) {
                 throw new Error(`بارگذاری در ردیف ${fa(pos + 1)} متوقف شد (تعداد ثبت‌شده: ${fa(imported)}). ${e.message}. برای جلوگیری از تکرار فیش‌های فاقد شناسه، بسته ناموفق خودکار ارسال نمی‌شود.`);
@@ -10421,8 +10443,9 @@ function ExcelImport() {
     };
     const up = async (kind, input) => {
         const file = input.files[0];
-        if (!file)
+        if (!file || importing.current)
             return;
+        importing.current = true;
         setBusy(kind);
         setResult(null);
         setProgress(null);
@@ -10442,6 +10465,7 @@ function ExcelImport() {
             setResult({ kind, error: e.message });
         }
         finally {
+            importing.current = false;
             if (iv)
                 clearInterval(iv);
             setStage("");
@@ -10469,7 +10493,7 @@ function ExcelImport() {
             React.createElement("span", { style: { fontSize: 13 } }, t),
             React.createElement("div", { className: "row" },
                 React.createElement("input", { type: "file", accept: ".xlsx", id: "f_" + k, style: { fontSize: 12 } }),
-                React.createElement("button", { className: "btn p", onClick: () => up(k, document.getElementById("f_" + k)), disabled: busy === k }, busy === k ? "در حال بارگذاری…" : "بارگذاری")))),
+                React.createElement("button", { className: "btn p", onClick: () => up(k, document.getElementById("f_" + k)), disabled: !!busy }, busy === k ? "در حال بارگذاری…" : "بارگذاری")))),
         result && React.createElement("div", { className: "card", style: { marginTop: 14 } }, result.error ? React.createElement("p", { style: { color: "var(--danger)" } },
             "\u062E\u0637\u0627: ",
             result.error) : React.createElement("div", null,
