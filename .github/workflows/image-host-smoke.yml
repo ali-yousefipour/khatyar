@@ -6,6 +6,11 @@ on:
       - '.github/scripts/image-host-probe.php'
       - '.github/scripts/run-image-host-smoke.sh'
       - '.github/workflows/image-host-smoke.yml'
+  push:
+    branches: [main]
+    paths:
+      - '.github/scripts/run-image-host-smoke.sh'
+      - '.github/workflows/image-host-smoke.yml'
   workflow_dispatch:
   workflow_run:
     workflows: ['Upload to Khatyar Host']
@@ -38,7 +43,7 @@ jobs:
           grep -q 'Cache-Control' .github/scripts/image-host-probe.php
           echo 'PASS ephemeral authenticated production smoke script contract'
   production-smoke:
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
     needs: [source-validation]
     runs-on: ubuntu-latest
     timeout-minutes: 12
