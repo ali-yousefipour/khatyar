@@ -10615,7 +10615,7 @@ function SmsSend(){
   const activate=k=>{setVisited(prev=>prev.includes(k)?prev:[...prev,k]);setTab(k);};
   return(<div className="panel admin-workspace-page admin-form-page sms-workspace" dir="rtl">
     <header className="workspace-section-heading"><div><span>پیام‌ها و ارتباطات</span><h3>ارسال پیامک</h3><p>روش ارسال را انتخاب کنید و پیش از ارسال، گیرندگان و متن را بررسی کنید.</p></div></header>
-    <div className="sms-sender-info"><strong>فرستنده: سرویس پیامکی سامانه</strong><span>خط فرستنده در تنظیمات سرویس تعیین می‌شود؛ خط تاکسیرانی فقط برای انتخاب گیرندگان است.</span></div>
+    <div className="sms-sender-info"><strong>فرستنده: سرویس پیامکی سامانه</strong><span>شماره فرستنده را سرویس پیامکی تعیین می‌کند؛ خط تاکسیرانی فقط برای انتخاب گیرندگان است.</span></div>
     <div className="tabbar sms-methods" aria-label="روش ارسال پیامک">
       {TABS.map(([k,t])=><button type="button" key={k} className={"tabbtn"+(tab===k?" on":"")} aria-pressed={tab===k} onClick={()=>activate(k)}>{t}</button>)}
     </div>
@@ -10633,7 +10633,7 @@ function SmsBillBulk(){
   const [showPrev,setShowPrev]=useState(false);
   // گیرندگان خارج از لیست
   const [extra,setExtra]=useState([]); // [{name,phone}]
-  const [exName,setExName]=useState(""); const [exPhone,setExPhone]=useState("");
+  const [exName,setExName]=useState(""); const [exPhone,setExPhone]=useState("");const [contactQuery,setContactQuery]=useState("");const [lineQuery,setLineQuery]=useState("");
   const loadOpts=()=>GET("/admin/bill-sms/options").then(setOpts).catch(()=>{});
   useEffect(()=>{loadOpts();},[]);
   const toggleLine=(code)=>setSelLines(s=>s.includes(code)?s.filter(x=>x!==code):[...s,code]);
@@ -10675,8 +10675,8 @@ function SmsBillBulk(){
     {/* انتخاب چند خط از خطوط در دسترس */}
     <div style={{background:"var(--brand-soft)",borderRadius:10,padding:12,marginBottom:10}}>
       <b style={{fontSize:13}}>۲) انتخاب خط (می‌توانید چند خط انتخاب کنید — خالی = همهٔ خطوط شما)</b>
-      <div className="chiprow" style={{marginTop:8,maxHeight:120,overflowY:"auto"}}>
-        {opts.lines.map(l=><span key={l.id} className={"chip"+(selLines.includes(String(l.code))?" on":"")} style={{cursor:"pointer",background:selLines.includes(String(l.code))?"var(--brand)":undefined,color:selLines.includes(String(l.code))?"#fff":undefined}} onClick={()=>toggleLine(String(l.code))}>خط {l.code}{l.origin?` (${l.origin})`:""}</span>)}
+      <input className="input" type="search" aria-label="جستجوی خطوط آبونمان" placeholder="جستجوی کد، مبدا یا مقصد خط…" value={lineQuery} onChange={e=>setLineQuery(e.target.value)}/><div className="chiprow" style={{marginTop:8,maxHeight:120,overflowY:"auto"}}>
+        {opts.lines.filter(l=>[l.code,l.origin,l.destination].some(v=>String(v||"").includes(lineQuery.trim()))).map(l=><span key={l.id} className={"chip"+(selLines.includes(String(l.code))?" on":"")} style={{cursor:"pointer",background:selLines.includes(String(l.code))?"var(--brand)":undefined,color:selLines.includes(String(l.code))?"#fff":undefined}} onClick={()=>toggleLine(String(l.code))}>خط {l.code}{l.origin?` (${l.origin})`:""}</span>)}
         {!opts.lines.length&&<span className="muted">خطی در دسترس نیست.</span>}
       </div>
     </div>
@@ -10724,9 +10724,10 @@ function SmsBillBulk(){
             <b style={{cursor:"pointer"}} onClick={()=>setExtra(extra.filter((_,j)=>j!==i))}>✕</b></span>)}
         </div>}
         {opts.contacts.length>0&&<div>
-          <span className="label">دفترچهٔ مخاطبین (لمس برای افزودن):</span>
-          <div className="chiprow" style={{marginTop:6}}>
-            {opts.contacts.map(c=><span key={c.id} className="chip" style={{cursor:"pointer"}} onClick={()=>addFromContact(c)}>{c.name||c.phone} ({c.phone})</span>)}
+          <span className="label">دفترچهٔ مخاطبین</span>
+          <input className="input" type="search" aria-label="جستجوی دفترچه مخاطبین" placeholder="جستجوی نام یا شماره…" value={contactQuery} onChange={e=>setContactQuery(e.target.value)}/>
+          <div className="chiprow" style={{marginTop:6,maxHeight:240,overflowY:"auto"}}>
+            {opts.contacts.filter(c=>[c.name,c.phone].some(v=>String(v||"").includes(contactQuery.trim()))).map(c=><button type="button" key={c.id} className="chip" disabled={extra.some(e=>e.phone===c.phone)} onClick={()=>addFromContact(c)}>{c.name||c.phone} ({c.phone})</button>)}
           </div>
         </div>}
       </div>
@@ -10755,7 +10756,7 @@ function BillBulkReport(){
 
 // تب رانندگان: انتخاب بر اساس خط، چک‌باکس، و ورود دستی شماره
 function SmsDrivers(){
-  const [tpls,setTpls]=useState([]); const [lines,setLines]=useState([]); const [lineId,setLineId]=useState("");
+  const [tpls,setTpls]=useState([]); const [lines,setLines]=useState([]); const [lineId,setLineId]=useState("");const [lineQuery,setLineQuery]=useState("");
   const [drivers,setDrivers]=useState([]); const [sel,setSel]=useState({}); const [manual,setManual]=useState([]); const [mInput,setMInput]=useState("");
   const [msg,setMsg]=useState(""); const [busy,setBusy]=useState(false); const [q,setQ]=useState(""); const [recipientError,setRecipientError]=useState(""); const [loadingDrivers,setLoadingDrivers]=useState(false); const lineRequest=useRef(0);
   useEffect(()=>{ db.smsTemplates().then(t=>setTpls(t||[])).catch(()=>{}); db.lines().then(l=>setLines(l||[])).catch(()=>{}); loadLine(""); },[]);
@@ -10784,9 +10785,9 @@ function SmsDrivers(){
     <textarea className="input" rows="3" placeholder="متن پیامک…" value={msg} onChange={e=>setMsg(e.target.value)}/>
     <div className="row" style={{gap:8,margin:"10px 0",flexWrap:"wrap",alignItems:"flex-end"}}>
       <div><label className="label">خط تاکسیرانی (گیرندگان)</label>
-        <select className="input" style={{maxWidth:220}} value={lineId} onChange={e=>loadLine(e.target.value)}>
+        <input className="input" type="search" aria-label="جستجوی خط تاکسیرانی" placeholder="جستجوی خط…" value={lineQuery} onChange={e=>setLineQuery(e.target.value)}/><select aria-label="خط تاکسیرانی" className="input" style={{maxWidth:220}} value={lineId} onChange={e=>loadLine(e.target.value)}>
           <option value="">همهٔ خطوط مجاز</option>
-          {lines.map(l=><option key={l.id} value={l.id}>خط {l.code} ({l.origin}→{l.destination})</option>)}
+          {lines.filter(l=>String(l.id)===String(lineId)||[l.code,l.origin,l.destination].some(v=>String(v||"").includes(lineQuery.trim()))).map(l=><option key={l.id} value={l.id}>خط {l.code} ({l.origin}→{l.destination})</option>)}
         </select>
       </div>
       <input className="input" style={{maxWidth:160}} placeholder="جستجوی راننده…" value={q} onChange={e=>setQ(e.target.value)}/>
@@ -10815,7 +10816,7 @@ function SmsDrivers(){
 // تب انقضا: پروانه/معاینه/بیمه
 function SmsExpiry({type,title}){
   const [mode,setMode]=useState("expiring"); const [days,setDays]=useState(30);
-  const [lines,setLines]=useState([]); const [selLines,setSelLines]=useState([]);
+  const [lines,setLines]=useState([]); const [selLines,setSelLines]=useState([]);const [lineQuery,setLineQuery]=useState("");
   const [data,setData]=useState(null); const [busy,setBusy]=useState(false); const [sampleNo,setSampleNo]=useState("");const [previewKey,setPreviewKey]=useState("");const filterKey=JSON.stringify([type,mode,days,selLines]);const previewValid=previewKey===filterKey;
   useEffect(()=>{ db.lines().then(l=>setLines(l||[])).catch(()=>{}); },[]);
   const preview=async()=>{ setBusy(true); try{ const r=await db.expiryPreview(type,mode,days,selLines.join(",")); setData(r);setPreviewKey(filterKey); }catch(e){ alert(e.message||"خطا");setData(null); } setBusy(false); };
@@ -10837,7 +10838,7 @@ function SmsExpiry({type,title}){
     </div>
     <div style={{marginBottom:12}}>
       <div className="label">محدود به خطوط (خالی = همهٔ خطوط):</div>
-      <div className="chiprow" style={{marginTop:6}}>{lines.map(l=><label key={l.id} className="chip" style={{cursor:"pointer",background:selLines.includes(l.id)?"var(--brand)":"",color:selLines.includes(l.id)?"#fff":""}}><input type="checkbox" style={{marginInlineEnd:4}} checked={selLines.includes(l.id)} onChange={()=>toggleLine(l.id)}/>خط {l.code}</label>)}</div>
+      <input className="input" type="search" aria-label="جستجوی خطوط انقضا" placeholder="جستجوی خط…" value={lineQuery} onChange={e=>setLineQuery(e.target.value)}/><div className="chiprow" style={{marginTop:6}}>{lines.filter(l=>[l.code,l.origin,l.destination].some(v=>String(v||"").includes(lineQuery.trim()))).map(l=><label key={l.id} className="chip" style={{cursor:"pointer",background:selLines.includes(l.id)?"var(--brand)":"",color:selLines.includes(l.id)?"#fff":""}}><input type="checkbox" style={{marginInlineEnd:4}} checked={selLines.includes(l.id)} onChange={()=>toggleLine(l.id)}/>خط {l.code}</label>)}</div>
     </div>
     {data&&<div className="card-p" style={{marginBottom:12}}>
       <b>{fa(data.count)} گیرنده یافت شد.</b>
