@@ -20,4 +20,17 @@ assert.match(serve,/http_response_code\(304\)/,'conditional fetch only after aut
 assert.match(list,/pva_load\(\(int\)\$a\['id'\],true,true\)/,'self-service list uses private links');
 assert.match(upload,/personnel-vehicle-asset-photo\.php\?asset_id=/,'upload receipt includes private URI');
 assert.match(client,/source=\{imageSource\(photos\[k\]\)\}/,'React Native image sends Authorization header');
+assert.match(upload,/private-personnel-vehicle:/,'new photos cannot be stored below public webroot');
+assert.match(upload,/bin2hex\(random_bytes\(8\)\)/,'each update writes a new immutable candidate');
+assert.match(upload,/sha256/,'new receipt reports server-stored SHA256');
+assert.match(upload,/catch\(Throwable \$storeError\)/,'failed DB transaction cannot retain an unreferenced candidate');
+assert.match(upload,/@unlink\(\$target\)/,'failed upload cleans only candidate');
+assert.match(serve,/private-personnel-vehicle:/,'read endpoint verifies canonical private marker');
+assert.match(serve,/realpath\(dirname\(__DIR__,2\)\.'\/private\/personnel-vehicle-assets'\)/,'private paths lie outside public document root');
+assert.match(list,/function pva_store_legacy_vehicle_photo/,'old inline images kept in bounded isolated compatibility path');
+assert.match(list,/str_starts_with\(\$data,'\/api\/personnel-vehicle-asset-photo[.]php\?'\)continue/,'profile form cannot overwrite saved photo pointer with URL');
+assert.match(list,/\$revision=substr\(hash\('sha256'/,'image URI changes when content changes');
+assert.match(list,/\$legacyCreatedFiles/,'failed legacy transaction removes only new candidates');
+assert.match(client,/Number\(uploaded.bytes\)>120\*1024/,'screen validates receipt size');
+assert.match(client,/uploaded\?\.sha256/,'screen validates stored SHA256');
 console.log('PASS account-owned vehicle images: authorization, path confinement, private cache and native image headers');
