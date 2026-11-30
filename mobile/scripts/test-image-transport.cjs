@@ -188,9 +188,20 @@ vm.runInContext(code+'\nthis.multipart={containsEmbeddedImage,sendImagePayloadMu
   await ctx.multipart.sendImagePayloadMultipart('/reports','POST',{attachments:[{data:jpg},{data:jpg}]},{},60000);
   assert.equal(multi.length,2);
   assert.equal(multi[1].init.body.entries.filter(x=>x[1] instanceof ctx.ExpoImageFile).length,2);
-  ctx.expoImageFetch=async()=>{throw Error('multi network failure');};
+  // Persisted evidence cannot be recompressed after a policy change.
+  const priorPrepare=ctx.prepareJpegUpload;
+  ctx.prepareJpegUpload=async()=>{throw Error('pinned JPEG must not be re-encoded');};
+  const fixed={...queued,selfie:{...queued.selfie,asset_sha256:sha,asset_size:12000},vehicles_photo:{...queued.vehicles_photo,asset_sha256:sha,asset_size:12000}};
+  await ctx.multipart.sendPresenceJpegMultipart('/my/presence-check',fixed,{},60000);
+  assert.deepEqual(multi.at(-1).init.body.entries.filter(x=>x[1] instanceof ctx.ExpoImageFile).map(x=>x[1].uri),[fixed.selfie.__khatyar_offline_asset,fixed.vehicles_photo.__khatyar_offline_asset]);
+  await assert.rejects(ctx.multipart.sendPresenceJpegMultipart('/my/presence-check',{...fixed,selfie:{...fixed.selfie,asset_size:1}}, {},60000),e=>e.status===422);
+  await ctx.multipart.sendImagePayloadMultipart('/my/requests','POST',{...manual,selfie_data:{...manual.selfie_data,asset_sha256:sha,asset_size:12000}}, {},60000);
+  assert.equal(nativeOptions.mimeType,'image/jpeg');
+  ctx.prepareJpegUpload=priorPrepare;
+  const beforeMultiFailure=multi.length;
+    ctx.expoImageFetch=async()=>{throw Error('multi network failure');};
   await assert.rejects(ctx.multipart.sendImagePayloadMultipart('/reports','POST',{attachments:[{data:jpg},{data:jpg}]},{},60000),/multi network failure/);
-  assert.equal(multi.length,2,'no second transport after failure');
+  assert.equal(multi.length,beforeMultiFailure,'no second transport after failure');
   delete ctx.ExpoImageFile;delete ctx.expoImageFetch;
   delete FileSystem.createUploadTask;
   ctx.fetchTimeout=previousFetch;
