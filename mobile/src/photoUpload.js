@@ -103,7 +103,7 @@ export async function prepareJpegUpload(uri,mime,name,options={}){
     if(last&&last!==uri&&last!==output.uri)
       await FileSystem.deleteAsync(last,{idempotent:true}).catch(()=>{});
     last=output.uri;
-    ratio=Math.max(.15,ratio*.75);
+    ratio=Math.max(.1,ratio*.75);
     width=Math.max(1,Math.floor(width*.85));
     height=Math.max(1,Math.floor(height*.85));
   }
