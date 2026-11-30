@@ -16229,25 +16229,43 @@ route('POST','/api/company-request/upload',function($p,$b,$u){
   $base='req_'.$id.'_'.preg_replace('/[^a-zA-Z0-9_-]/','_',$doc).'_'.bin2hex(random_bytes(6));
   $isImage=in_array($mime,['image/jpeg','image/png','image/webp'],true);
   $originalExt=$isImage?'jpg':($mime==='application/pdf'?'pdf':'bin');
-  $originalPayload=$bin;
+  $globalW=max(240,min(4096,(int)_subscription_setting('image_max_width',1024)));
+  $globalQ=max(10,min(95,(int)_subscription_setting('image_quality',45)));
+  $name=$base.'_processed.'.$originalExt;
+  $full=$dir.'/'.$name;
+  $rel='uploads/company_requests/'.date('Y/m').'/'.$name;
+  $thumbRel=null;
   if($isImage){
-    $globalW=(int)(_subscription_setting('image_max_width',1024)); $globalQ=(int)(_subscription_setting('image_quality',45));
-    $origJpg=_company_processed_image($bin,$mime,max(240,min(4096,$globalW)),max(10,min(95,$globalQ)));
-    if(($origJpg['mime']??'')!=='image/jpeg') Http::error('تبدیل تصویر به JPG روی سرور امکان‌پذیر نیست؛ افزونه GD را فعال کنید',500);
-    $originalPayload=$origJpg['bin'];
-  }
-  $originalName=$base.'_original.'.$originalExt;$originalFull=$dir.'/'.$originalName;if(file_put_contents($originalFull,$originalPayload)===false)Http::error('ذخیره نسخه اصلی ناموفق بود',500);
-  $originalRel='uploads/company_requests/'.date('Y/m').'/'.$originalName;
-  $processed=$originalPayload;$processedMime=$isImage?'image/jpeg':$mime;$processedExt=$originalExt;
-  if($isImage){
-    $globalW=(int)(_subscription_setting('image_max_width',1024)); $globalQ=(int)(_subscription_setting('image_quality',45));
-    $pr=_company_processed_image($bin,$mime,max(240,min(4096,$globalW)),max(10,min(95,$globalQ)));
-    $processed=$pr['bin'];$processedMime=$pr['mime'];$processedExt=$pr['ext'];
-  }
-  $name=$base.'_processed.'.$processedExt;$full=$dir.'/'.$name;if(file_put_contents($full,$processed)===false)Http::error('ذخیره فایل پردازش‌شده ناموفق بود',500);
-  $rel='uploads/company_requests/'.date('Y/m').'/'.$name;$thumbRel=null;
-  if(str_starts_with($processedMime,'image/')&&function_exists('imagecreatefromstring')){
-    try{$im=@imagecreatefromstring($processed);if($im){$w=imagesx($im);$h=imagesy($im);$tw=min(420,$w);$th=max(1,(int)round($h*$tw/max(1,$w)));$thumb=imagecreatetruecolor($tw,$th);$white=imagecolorallocate($thumb,255,255,255);imagefill($thumb,0,0,$white);imagecopyresampled($thumb,$im,0,0,0,0,$tw,$th,$w,$h);$tn=$base.'_thumb.jpg';imagejpeg($thumb,$dir.'/'.$tn,76);$thumbRel='uploads/company_requests/'.date('Y/m').'/'.$tn;imagedestroy($thumb);imagedestroy($im);}}catch(Throwable $e){}
+    // One canonical binary JPEG is retained in the file store for both
+    // "original" and processed selectors: no duplicate large raw image.
+    // Atomic write, SHA-256 verification, EXIF normalization and 120 KiB cap.
+    require_once __DIR__.'/LineImageCompressor.php';
+    if(!LineImageCompressor::fromBinary($bin,$full,['max_width'=>$globalW,'max_height'=>1920,'quality'=>$globalQ]))
+      Http::error('فشرده‌سازی و ذخیره امن تصویر JPG در حجم ۱۲۰ کیلوبایت ناموفق بود.',413);
+    $processed=@file_get_contents($full);
+    $processedMime='image/jpeg';
+    $processedExt='jpg';
+    if(!is_string($processed)||strlen($processed)<4||strlen($processed)>120*1024){
+      @unlink($full);Http::error('صحت فایل تصویر ذخیره‌شده تأیید نشد.',503);
+    }
+    $originalRel=$rel;
+    $thumb=$dir.'/'.$base.'_thumb.jpg';
+    if(LineImageCompressor::fromBinary($processed,$thumb,['max_width'=>420,'max_height'=>420,'quality'=>76]))
+      $thumbRel='uploads/company_requests/'.date('Y/m').'/'.$base.'_thumb.jpg';
+  } else {
+    // Preserve the separate PDF contract, never transcode a document to JPG.
+    $processed=$bin;
+    $processedMime=$mime;
+    $processedExt=$originalExt;
+    $partial=$full.'.'.bin2hex(random_bytes(6)).'.partial';
+    $written=@file_put_contents($partial,$processed,LOCK_EX);
+    if($written!==strlen($processed)||
+       !hash_equals(hash('sha256',$processed),(string)@hash_file('sha256',$partial))||
+       !@rename($partial,$full)){
+       @unlink($partial);Http::error('ذخیره اتمیک فایل پیوست ناموفق بود.',503);
+    }
+    @chmod($full,0644);
+    $originalRel=$rel;
   }
   $fid=Db::insert("INSERT INTO company_request_files(request_id,document_type,file_name,file_path,original_path,processed_path,mime_type,file_size,processed_size,crop_meta,uploaded_by,sha256,thumbnail_path,quality_score,quality_status,quality_meta,source_type) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",[$id,$doc,$b['file_name']??$name,$rel,$originalRel,$rel,$processedMime,strlen($bin),strlen($processed),json_encode($clientMeta,JSON_UNESCAPED_UNICODE),$u['id'],$hash,$thumbRel,(int)($validation['quality']['score']??100),(string)($validation['quality']['status']??'ok'),json_encode($validation['quality']??[],JSON_UNESCAPED_UNICODE),(string)($clientMeta['capture_source']??$clientMeta['source']??'unknown')]);
   Db::exec("UPDATE company_requests SET status=IF(status='draft','documents_pending',status) WHERE id=?",[$id]);
