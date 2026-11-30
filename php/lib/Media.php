@@ -209,7 +209,7 @@ class Media {
     if (!is_array($file) || (int)($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) return null;
     $tmp=(string)($file['tmp_name'] ?? '');
     $size=(int)($file['size'] ?? 0);
-    if (!$tmp || !is_uploaded_file($tmp) || $size<1 || $size>3*1024*1024) return null;
+    if (!$tmp || !is_uploaded_file($tmp) || $size<1 || $size>120*1024) return null;
     if ((new finfo(FILEINFO_MIME_TYPE))->file($tmp) !== 'image/jpeg') return null;
     $dim=@getimagesize($tmp);
     if (!is_array($dim) || ($dim[2]??0)!==IMAGETYPE_JPEG
