@@ -82,42 +82,20 @@ class Media {
     $raw = base64_decode($data, true);
     if ($raw === false || !self::assertSafeType($raw)) return null;
 
-    // مسیر بر اساس سال/ماه برای جلوگیری از انباشت در یک پوشه
-    $sub = $type . '/' . date('Y') . '/' . date('m');
-    $dir = self::baseDir() . '/' . $sub;
-    if (!is_dir($dir)) @mkdir($dir, 0755, true);
-
-    $name = bin2hex(random_bytes(12));
-    $relBase = 'uploads/' . $sub . '/' . $name;
-
-    // تلاش برای فشرده‌سازی با GD
-    if (function_exists('imagecreatefromstring')) {
-      $img = @imagecreatefromstring($raw);
-      if ($img !== false) {
-        $w = imagesx($img); $h = imagesy($img);
-        $maxH = self::configuredHeight(1920);
-        $scale = min($maxW>0?$maxW/$w:1, $maxH>0?$maxH/$h:1, 1);
-        if ($scale < 1) {
-          $nw = max(1,(int)round($w*$scale)); $nh = max(1,(int)round($h*$scale));
-          $resized = imagecreatetruecolor($nw, $nh);
-          // پس‌زمینهٔ سفید برای تصاویر شفاف
-          $white = imagecolorallocate($resized, 255, 255, 255);
-          imagefilledrectangle($resized, 0, 0, $nw, $nh, $white);
-          imagecopyresampled($resized, $img, 0, 0, 0, 0, $nw, $nh, $w, $h);
-          imagedestroy($img); $img = $resized;
-        }
-        $full = self::baseDir() . '/' . $sub . '/' . $name . '.jpg';
-        imagejpeg($img, $full, max(10, min(95, (int)$quality)));
-        imagedestroy($img);
-        if (is_file($full)) return $relBase . '.jpg';
-      }
-    }
-
-    // الزام خروجی JPG: بدون GD فقط ورودی JPEG قابل ذخیره است.
-    if (self::extFromBytes($raw) !== 'jpg') return null;
-    $full = self::baseDir() . '/' . $sub . '/' . $name . '.jpg';
-    if (@file_put_contents($full, $raw) !== false) return $relBase . '.jpg';
-    return null;
+    if(!preg_match('/^[a-z0-9_-]+$/D',(string)$type))return null;
+    $sub=$type.'/'.date('Y').'/'.date('m');
+    $dir=self::baseDir().'/'.$sub;
+    $name=bin2hex(random_bytes(12)).'.jpg';
+    $file=$dir.'/'.$name;
+    // Keep old JSON data-URI callers isolated, but persist the decoded bytes
+    // through the same bounded atomic JPEG encoder as binary uploads.
+    require_once __DIR__.'/LineImageCompressor.php';
+    $saved=LineImageCompressor::fromBinary($raw,$file,[
+      'max_width'=>$maxW>0?(int)$maxW:4096,
+      'max_height'=>self::configuredHeight(1920),
+      'quality'=>$quality
+    ]);
+    return $saved?'uploads/'.$sub.'/'.$name:null;
   }
 
   /** ذخیرهٔ سند PDF ارسالی به‌صورت فایل فیزیکی امن. */
@@ -255,41 +233,18 @@ class Media {
     $raw = @file_get_contents($file['tmp_name']);
     if ($raw === false || !self::assertSafeType($raw)) return null;
 
-    // مسیر بر اساس سال/ماه
-    $sub = $type . '/' . date('Y') . '/' . date('m');
-    $dir = self::baseDir() . '/' . $sub;
-    if (!is_dir($dir)) @mkdir($dir, 0755, true);
-
-    $name = bin2hex(random_bytes(12));
-    $relBase = 'uploads/' . $sub . '/' . $name;
-
-    // فشرده‌سازی با GD
-    if (function_exists('imagecreatefromstring')) {
-      $img = @imagecreatefromstring($raw);
-      if ($img !== false) {
-        $w = imagesx($img); $h = imagesy($img);
-        $maxH = self::configuredHeight(1920);
-        $scale = min($maxW>0?$maxW/$w:1, $maxH>0?$maxH/$h:1, 1);
-        if ($scale < 1) {
-          $nw = max(1,(int)round($w*$scale)); $nh = max(1,(int)round($h*$scale));
-          $resized = imagecreatetruecolor($nw, $nh);
-          $white = imagecolorallocate($resized, 255, 255, 255);
-          imagefilledrectangle($resized, 0, 0, $nw, $nh, $white);
-          imagecopyresampled($resized, $img, 0, 0, 0, 0, $nw, $nh, $w, $h);
-          imagedestroy($img); $img = $resized;
-        }
-        $full = self::baseDir() . '/' . $sub . '/' . $name . '.jpg';
-        imagejpeg($img, $full, max(10, min(95, (int)$quality)));
-        imagedestroy($img);
-        if (is_file($full)) return $relBase . '.jpg';
-      }
-    }
-
-    // الزام خروجی JPG: بدون GD فقط ورودی JPEG قابل ذخیره است.
-    if (self::extFromBytes($raw) !== 'jpg') return null;
-    $full = self::baseDir() . '/' . $sub . '/' . $name . '.jpg';
-    if (@file_put_contents($full, $raw) !== false) return $relBase . '.jpg';
-    return null;
+    if(!preg_match('/^[a-z0-9_-]+$/D',(string)$type))return null;
+    $sub=$type.'/'.date('Y').'/'.date('m');
+    $dir=self::baseDir().'/'.$sub;
+    $name=bin2hex(random_bytes(12)).'.jpg';
+    $file=$dir.'/'.$name;
+    require_once __DIR__.'/LineImageCompressor.php';
+    $saved=LineImageCompressor::fromBinary($raw,$file,[
+      'max_width'=>$maxW>0?(int)$maxW:4096,
+      'max_height'=>self::configuredHeight(1920),
+      'quality'=>$quality
+    ]);
+    return $saved?'uploads/'.$sub.'/'.$name:null;
   }
 
   /** ساخت بندانگشتی JPG از تصویر ذخیره‌شده با تنظیمات پنل. */
