@@ -345,7 +345,31 @@ function orderedReplayItems(queue){
     ...queue.filter(item=>item?.path!=='/my/checkin'&&item?.path!=='/my/checkout'&&item?.path!=='/my/presence-check'&&!/^\/(?:locations|activity\/)/.test(item.path)),
     ...queue.filter(item=>/^\/(?:locations|activity\/)/.test(item.path))];
 }
-export async function flush(send,{force=false,paths=null,reconcileConflicts=false,config={},maxStartWindowMs=0,expectedOwnerId=null}={}){const deadline=Number(maxStartWindowMs)>0?Date.now()+Number(maxStartWindowMs):Infinity;const policy=deliveryPolicy(config);if(flushPromise)return flushPromise;if(!force&&Date.now()-lastAutomaticFlushAt<policy.interval)return 0;if(!force)lastAutomaticFlushAt=Date.now();flushPromise=(async()=>{let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isInternetReachable:true}}if(!force&&net.isConnected===false)return 0;const queue=await withStorageLock(async()=>{const rows=await pending();await recoverOrphanedAssets(rows).catch(()=>{});return rows;});if(!queue.length)return 0;let synced=0,attempted=0,attendanceBlocked=false;const selected=Array.isArray(paths)?new Set(paths.map(String)):null;for(const item of orderedReplayItems(queue)){if(Date.now()>=deadline)break;if(selected&&!selected.has(String(item.path||'')))continue;
+let portraitFlush=null,lastPortraitFlush=0;
+export async function flushPortraits(send,{force=false,paths=null,config={},maxStartWindowMs=0,expectedOwnerId=null}={}){
+  if(portraitFlush)return portraitFlush;
+  if(!force&&Date.now()-lastPortraitFlush<30000)return 0;
+  const deadline=maxStartWindowMs>0?Date.now()+maxStartWindowMs:Infinity;
+  portraitFlush=(async()=>{
+    const net=await Network.getNetworkStateAsync().catch(()=>null);
+    if(net?.isConnected===false)return 0;
+    lastPortraitFlush=Date.now();
+    const rows=(await pending()).filter(isPortrait);
+    let count=0;
+    for(const item of rows){
+      if(Date.now()>=deadline)break;
+      if(paths&&!paths.includes(item.path))continue;
+      const owner=await readVerifiedUser().catch(()=>null);
+      if(!owner?.id||(expectedOwnerId!=null&&String(owner.id)!==String(expectedOwnerId)))break;
+      if(String(owner.id)!==String(item.owner_user_id)||retryLocks.has(String(item.client_uuid)))continue;
+      if(Number(item.attempts||0)>=6||['rejected','needs_authorization'].includes(item.delivery_status)||serverRetryPending(item)||(!force&&Number(item.next_attempt_at||0)>Date.now()))continue;
+      try{await retryOne(item.client_uuid,send,config,true);count++;}catch(e){if(isTemporaryDeliveryFailure(e))break;}
+      if(count>=2)break;
+    }
+    return count;
+  })();try{return await portraitFlush;}finally{portraitFlush=null;}
+}
+export async function flush(send,{force=false,paths=null,reconcileConflicts=false,config={},maxStartWindowMs=0,expectedOwnerId=null}={}){const deadline=Number(maxStartWindowMs)>0?Date.now()+Number(maxStartWindowMs):Infinity;const policy=deliveryPolicy(config);if(flushPromise)return flushPromise;if(!force&&Date.now()-lastAutomaticFlushAt<policy.interval)return 0;if(!force)lastAutomaticFlushAt=Date.now();flushPromise=(async()=>{let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isInternetReachable:true}}if(!force&&net.isConnected===false)return 0;const queue=await withStorageLock(async()=>{const rows=await pending();await recoverOrphanedAssets(rows).catch(()=>{});return rows;});if(!queue.length)return 0;let synced=0,attempted=0,attendanceBlocked=false;const selected=Array.isArray(paths)?new Set(paths.map(String)):null;for(const item of orderedReplayItems(queue.filter(x=>!isPortrait(x)))){if(Date.now()>=deadline)break;if(selected&&!selected.has(String(item.path||'')))continue;
       const owner=await readVerifiedUser().catch(()=>null);
       if(expectedOwnerId!=null&&String(owner?.id)!==String(expectedOwnerId))break;
       if(!owner?.id || !item.owner_user_id || String(item.owner_user_id)!==String(owner.id))continue;
@@ -403,13 +427,13 @@ export async function flush(send,{force=false,paths=null,reconcileConflicts=fals
         continue;
       }}return synced})();try{return await flushPromise}finally{flushPromise=null}}
 
-export async function retryOne(clientUuid,send,config={}){
+export async function retryOne(clientUuid,send,config={},portraitWorker=false){
   const policy=deliveryPolicy(config);
   const key=String(clientUuid||'');
   if(retryLocks.has(key))return retryLocks.get(key);
   // Wait for an active automatic flush before examining the queue. The
   // same operation must not be sent through both paths concurrently.
-  if(flushPromise)await flushPromise;
+  if(!portraitWorker){const candidate=(await pending()).find(x=>String(x.client_uuid)===key);if(!isPortrait(candidate)&&flushPromise)await flushPromise;}
   if(retryLocks.has(key))return retryLocks.get(key);
   const task=(async()=>{
     const queue=await pending();const item=queue.find(x=>String(x?.client_uuid||'')===key);
