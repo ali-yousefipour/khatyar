@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { checkDeployment, requiredSteps } = require('./verify-backend-deployment.cjs');
+const { checkDeployment, requiredSteps, waitForDeployment } = require('./verify-backend-deployment.cjs');
 const sha = 'a'.repeat(40), deployed = 'b'.repeat(40);
 const run = { id: 1, run_attempt: 1, head_sha: deployed, head_branch: 'main', status: 'completed', conclusion: 'success' };
 const good = () => ({
@@ -51,3 +51,6 @@ test('missing deployment evidence fails closed', async () => {
   const sources = good(); sources.latest = async () => undefined;
   assert.match(await check(sources), /not successful/);
 });
+
+test('waits beyond the old 12 attempts, never publishes before verified deployment',async()=>{let probes=0,pauses=0;const sources=good();sources.latest=async()=>++probes<=15?{...run,status:'in_progress',conclusion:null}:{...run};await waitForDeployment(sources,sha,'2.0.26',{attempts:20,pause:async()=>{pauses++},log:()=>{}});assert.equal(pauses,15);});
+test('bounded waiting still fails closed',async()=>{const sources=good();sources.latest=async()=>({...run,status:'in_progress',conclusion:null});await assert.rejects(waitForDeployment(sources,sha,'2.0.26',{attempts:3,pause:async()=>{},log:()=>{}}),/publication blocked/);});

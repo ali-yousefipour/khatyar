@@ -5,7 +5,8 @@ export function connectivityState(net, observation, now = Date.now()) {
   const age = now - Number(observation?.observed_at);
   const recent = Number.isFinite(age) && age >= 0 && age <= 60000;
   if (recent && observation.ok === true) return 'online';
-  if (recent && [0, 429, 502, 503, 504].includes(Number(observation.status))) return 'server';
+  if (recent && ([0, 408, 429].includes(Number(observation.status)) || Number(observation.status)>=500 && Number(observation.status)<=599)) return 'server';
+  if (recent && Number(observation.status)>=400 && Number(observation.status)<500) return 'online';
   if (net?.isInternetReachable === true) return 'online';
   return 'uncertain';
 }

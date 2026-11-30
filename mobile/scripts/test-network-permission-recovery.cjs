@@ -12,6 +12,8 @@ assert.equal(mayAttemptNetwork({isConnected:false}),false);
 assert.equal(connectivityState({isConnected:true,isInternetReachable:false},good,now),'online');
 assert.equal(connectivityState({isConnected:true,isInternetReachable:undefined},null,now),'uncertain');
 assert.equal(connectivityState({isConnected:true,isInternetReachable:true},bad,now),'server');
+for(const status of [408,429,500,501,502,503,504])assert.equal(connectivityState({isConnected:true,isInternetReachable:true},{ok:false,status,observed_at:now},now),'server');
+for(const status of [401,403,422])assert.equal(connectivityState({isConnected:true,isInternetReachable:false},{ok:false,status,observed_at:now},now),'online');
 assert.equal(connectivityState({isConnected:false},good,now),'offline');
 assert.equal(connectivityState({isConnected:true,isInternetReachable:false},good,now+60001),'uncertain');
 assert.equal(permissionRetryDelay({},1),30000);

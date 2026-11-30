@@ -32,6 +32,19 @@ async function checkDeployment({ latest, compare, jobs, health }, requiredSha, v
   return null;
 }
 
+// The serialized host FTP workflow has a 35-minute job budget. A signed
+// APK must wait for it, but must never bypass schema/version verification.
+async function waitForDeployment(sources,requiredSha,version,{attempts=90,delayMs=30000,pause=sleep,log=console.log}={}){
+  for(let attempt=1;attempt<=attempts;attempt++){
+    let reason;
+    try{reason=await checkDeployment(sources,requiredSha,version);}
+    catch(error){reason=error instanceof Error?error.message:'verification unavailable';}
+    if(reason===null)return;
+    log('Release gate attempt '+attempt+': '+reason);
+    if(attempt<attempts)await pause(delayMs);
+  }
+  throw new Error('Verified backend deployment unavailable; signed APK artifact retained, publication blocked.');
+}
 async function main() {
   const repo = process.env.GITHUB_REPOSITORY;
   const token = process.env.GH_TOKEN;
@@ -68,19 +81,9 @@ async function main() {
       return response.json();
     },
   };
-  for (let attempt = 1; attempt <= 12; attempt++) {
-    let reason;
-    try { reason = await checkDeployment(sources, requiredSha, version); }
-    catch (error) { reason = error instanceof Error ? error.message : 'verification unavailable'; }
-    if (reason === null) {
-      console.log('Successful main deployment, schema verification and matching production version confirmed.');
-      return;
-    }
-    console.log('Release gate attempt ' + attempt + ': ' + reason);
-    if (attempt < 12) await sleep(15000);
-  }
-  throw new Error('Verified backend deployment unavailable; signed APK artifact retained, publication blocked.');
+  await waitForDeployment(sources,requiredSha,version);
+  console.log('Successful main deployment, schema verification and matching production version confirmed.');
 }
 
-module.exports = { checkDeployment, requiredSteps };
+module.exports = { checkDeployment, requiredSteps, waitForDeployment };
 if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });

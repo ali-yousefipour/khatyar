@@ -279,18 +279,21 @@ export async function uploadFile(path,fields={},fileField='file',fileUri=null,fi
   // All image-bearing multipart endpoints upload a compressed JPG file, not
   // a JSON/base64 payload. Preserve the request UUID across auth renewal.
   const preparedOriginalUri=fileUri;
-  const prepared=await prepareJpegUpload(fileUri,mimeType,fileName,opts);
+  const pinned=opts.queuedFileIntegrity?.asset_sha256&&String(mimeType).toLowerCase()==='image/jpeg';
+  const prepared=pinned?{uri:fileUri,mime:mimeType,name:fileName}:await prepareJpegUpload(fileUri,mimeType,fileName,opts);
   fileUri=prepared.uri; mimeType=prepared.mime; fileName=prepared.name;
   if(fileUri&&String(mimeType).startsWith('image/'))timeout=await imageTransferTimeout([fileUri],timeout);
-  let receivedHttpResponse=false;
+  let receivedHttpResponse=false,responseStatus=0,networkStarted=false;
+  const startedMs=Date.now();
   const doFetch=async()=>{
     ensureSameAccount();
     const fd=new FormData();
     for(const[k,v]of Object.entries(sendFields)){if(v!=null)fd.append(k,String(v))}
     if(fileUri)fd.append(fileField,{uri:fileUri,name:fileName,type:mimeType});
     const sentAccessToken=accessToken;
+    networkStarted=true;
     let r=await fetchTimeout(base+path,{method:'POST',headers:{...(accessToken?{Authorization:'Bearer '+accessToken,'X-Access-Token':accessToken}:{}),...(opts.clientUuid?{'X-Client-UUID':opts.clientUuid}:{})},body:fd},timeout);
-    receivedHttpResponse=true;
+    receivedHttpResponse=true;responseStatus=r.status;
     ensureSameAccount();
     if(r.status===401&&((accessToken&&sentAccessToken&&accessToken!==sentAccessToken)||await refreshAccess())){
       ensureSameAccount();
@@ -300,8 +303,10 @@ export async function uploadFile(path,fields={},fileField='file',fileUri=null,fi
       r=await fetchTimeout(base+path,{method:'POST',headers:{...(accessToken?{Authorization:'Bearer '+accessToken,'X-Access-Token':accessToken}:{}),...(opts.clientUuid?{'X-Client-UUID':opts.clientUuid}:{})},body:fd2},timeout);
     }
     ensureSameAccount();
+    responseStatus=r.status;
     const json=await decodeApiResponse(r,{write:true});
     ensureSameAccount();
+    latestApiObservation={ok:true,latency_ms:Date.now()-startedMs,status:r.status,observed_at:Date.now()};
     return json;
   };
   try{
@@ -309,6 +314,11 @@ export async function uploadFile(path,fields={},fileField='file',fileUri=null,fi
     if(opts.queueIfOffline!==false&&definitelyOffline)return await queueMultipart(path,sendFields,fileField,fileUri,fileName,mimeType,ensureSameAccount);
     return await doFetch();
   }catch(firstError){
+    if(networkStarted&&uploadEpoch===userCacheEpoch){
+      const status=Number(firstError?.status)||responseStatus||0;
+      if(status===0||status===408||status===429||status>=500||!latestApiObservation||latestApiObservation.ok===true)
+        latestApiObservation={ok:false,latency_ms:Date.now()-startedMs,status,observed_at:Date.now()};
+    }
     // A received HTTP response (including 4xx, 5xx or malformed JSON) must
     // never cause a second multipart write via XHR. The server may have
     // committed the operation already.
@@ -766,7 +776,7 @@ async function sendPersistedQueueItem(item,forceNetwork=true,{reconcileOnly=fals
   if(!item?.path)throw new Error('صف نامعتبر است');
   if(item.kind==='multipart')return uploadFile(item.path,item.fields||{},item.fileField||'file',
     item.fileUri||null,item.fileName||'upload.bin',item.mimeType||'application/octet-stream',
-    {queueIfOffline:false,clientUuid:item.client_uuid});
+    {queueIfOffline:false,clientUuid:item.client_uuid,queuedFileIntegrity:item.fileIntegrity});
   // Check old/uncertain attempts before reading or retransmitting photos.
   // A missing receipt never acknowledges an operation or changes its UUID.
   const epoch=userCacheEpoch;
