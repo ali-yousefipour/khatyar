@@ -349,6 +349,7 @@ export async function uploadFile(path,fields={},fileField='file',fileUri=null,fi
 async function sendPresenceJpegMultipart(path,body,headers,timeoutMs,ensureSameAccount=()=>{}){
   const temp=[];
   const form=new FormData();
+  if(!body?.selfie||!body?.vehicles_photo)throw Object.assign(new Error('هر دو تصویر صحت‌سنجی الزامی است.'),{status:422});
   try{
     for(const [key,value] of Object.entries(body||{})){
       if(key==='selfie'||key==='vehicles_photo'){
@@ -361,17 +362,17 @@ async function sendPresenceJpegMultipart(path,body,headers,timeoutMs,ensureSameA
           if(!sourceMime.startsWith('image/')||
             !FileSystem.documentDirectory||
             !sourceUri.startsWith(FileSystem.documentDirectory)||
-            !sourceUri.includes('offline-asset-'))
+            !/^offline-asset-[a-zA-Z0-9_-]+-\d+\.(?:jpg|jpeg|png|webp)$/.test(sourceUri.slice(FileSystem.documentDirectory.length)))
             throw new Error('مسیر تصویر ذخیره‌شده صحت‌سنجی نامعتبر است.');
           const info=await FileSystem.getInfoAsync(sourceUri);
-          if(!info?.exists)throw new Error('تصویر صحت‌سنجی ذخیره‌شده در صف یافت نشد.');
+          if(!info?.exists||!(Number(info.size)>0))throw new Error('تصویر صحت‌سنجی ذخیره‌شده در صف یافت نشد یا خالی است.');
         }else if(typeof value==='string'){
           const match=/^data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/=]+)$/i.exec(value);
           if(!match)throw new Error('فرمت تصویر صحت‌سنجی معتبر نیست.');
           sourceMime=match[1].toLowerCase();
           sourceUri=FileSystem.cacheDirectory+'presence_'+Date.now()+'_'+Math.random().toString(36).slice(2)+(sourceMime==='image/jpeg'?'.jpg':sourceMime==='image/png'?'.png':sourceMime==='image/webp'?'.webp':'.img');
-          await FileSystem.writeAsStringAsync(sourceUri,match[2],{encoding:FileSystem.EncodingType.Base64});
           temp.push(sourceUri);
+          await FileSystem.writeAsStringAsync(sourceUri,match[2],{encoding:FileSystem.EncodingType.Base64});
         }else throw new Error('تصویر صحت‌سنجی در صف یا درخواست موجود نیست.');
         const photo=await prepareJpegUpload(sourceUri,sourceMime,key+'.jpg',{
           alreadyCompressed:sourceMime==='image/jpeg'
@@ -565,6 +566,50 @@ export async function swr(path,onData){try{const c=await cachedValue(path);if(c!
 // The new checklist contract is a durable outbox: persist the exact
 // payload first, then attempt delivery. An interrupted upload never loses
 // its original UUID or photo, and an uncertain commit is reconcilable.
+// Save both proofs before any HTTP attempt. A process kill, lost response
+// or timeout can no longer erase the completed capture.
+export async function submitDurablePresence(body,{queueIfOffline=true}={}){
+  const epoch=userCacheEpoch;
+  if(!queueIfOffline)throw new Error('ذخیره امن صحت‌سنجی الزامی است.');
+  if(!body?.request_id||!body?.client_uuid||!body?.captured_at||
+     ![body.selfie,body.vehicles_photo].every(value=>typeof value==='string'&&/^data:image\/jpeg;base64,[a-z0-9+/=]+$/i.test(value)))
+    throw Object.assign(new Error('اطلاعات یا دو تصویر JPG صحت‌سنجی کامل نیست.'),{status:422});
+  const payload=eventBody(body),path='/my/presence-check';
+  await enqueue({path,body:payload,method:'POST',type:'presence',client_uuid:payload.client_uuid,client_time:payload.client_time});
+  const same=()=>{if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');};
+  same();
+  const queued={ok:true,queued:true,client_uuid:payload.client_uuid};
+  try{
+    let net;
+    try{net=await Network.getNetworkStateAsync()}catch(_){}
+    same();
+    if(net?.isConnected===false)return queued;
+    const items=await pendingOfflineItems();
+    same();
+    const record=items.find(x=>String(x.client_uuid)===payload.client_uuid);
+    if(record&&!payload.immediate&&items.some(x=>x.path==='/my/checkin'&&String(x.owner_user_id)===String(record.owner_user_id)))return queued;
+    // retryOne serializes manual and automatic replay, checks ownership and
+    // only removes the evidence after a validated positive receipt.
+    const result=await retryQueuedRequest(payload.client_uuid);
+    same();
+    return result;
+  }catch(error){
+    same();
+    // If the automatic worker delivered it while we waited, reconcile using
+    // the challenge receipt rather than claiming an already-sent item is queued.
+    try{
+      const remaining=await pendingOfflineItems();
+      same();
+      if(!remaining.some(x=>String(x.client_uuid)===payload.client_uuid)){
+        const receipt=await fetchDeliveryReceipt({path,body:payload,client_uuid:payload.client_uuid});
+        same();
+        if(receipt?.ok===true&&Number.isSafeInteger(Number(receipt.id))&&Number(receipt.id)>0)return receipt;
+        throw new Error('رسید صحت‌سنجی قابل تأیید نیست.');
+      }
+    }catch(reconcileError){same();throw reconcileError;}
+    return {...queued,needsReview:[400,401,403,404,409,413,415,422].includes(Number(error?.status))&&!Number(error?.retryAfterMs||0)};
+  }
+}
 export async function submitDurableChecklist(body){
   const epoch=userCacheEpoch;
   const payload=eventBody(body);
