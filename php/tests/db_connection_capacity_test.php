@@ -24,4 +24,9 @@ foreach(['radio-api.php','radio-api-v2.php','radio-admin-api.php'] as $path){
   $s=file_get_contents(__DIR__.'/../app/'.$path);
   assertCapacity(strpos($s,'Db::installApiExceptionHandler')!==false,'JSON error handling: '.$path);
 }
+assertCapacity(preg_match('/^[a-f0-9]{24}$/D',Db::requestAuditId())===1,'opaque correlation ID');
+assertCapacity(Db::requestAuditId()===Db::requestAuditId(),'same request correlation ID');
+assertCapacity(Db::auditOperation('/api/checklist/durable?token=secret')==='checklist','fixed route label');
+$diag=file_get_contents(__DIR__.'/../../.github/workflows/diagnose-production-api.yml');
+foreach(['Threads_connected','Threads_running','Max_used_connections','Aborted_connects','Slow_queries','Innodb_row_lock_time'] as $metric)assertCapacity(str_contains($diag,$metric),'missing diagnostic '.$metric);
 echo "PASS capacity classification, retry bounds and API entry points\n";

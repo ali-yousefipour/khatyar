@@ -471,6 +471,16 @@ class Http {
       $encoded = json_encode($data, JSON_UNESCAPED_UNICODE);
     }
     self::finishClientRequest($code>=200&&$code<300?$receiptData:$data,$code);
+    // Bounded numeric-only diagnostics for image-bearing HTTP requests.
+    // Request ID is random, not the operation UUID (legacy UUIDs may contain user IDs).
+    if(!empty($_FILES)&&class_exists('Db')&&method_exists('Db','requestAuditId')){
+      $count=0;$bytes=0;
+      foreach($_FILES as $file){if(is_array($file)&&is_numeric($file['size']??null)){$count++;$bytes+=(int)$file['size'];}}
+      $started=(float)($_SERVER['REQUEST_TIME_FLOAT']??microtime(true));
+      error_log(sprintf('kh_image_request request_id=%s operation=%s status=%d image_parts=%d uploaded_bytes=%d server_ms=%d receipt_id=%d',
+        Db::requestAuditId(),Db::auditOperation((string)($_SERVER['REQUEST_URI']??'')),(int)$code,$count,$bytes,
+        (int)round((microtime(true)-$started)*1000),$code>=200&&$code<300&&is_array($receiptData)?(int)($receiptData['id']??0):0));
+    }
     http_response_code($code);
     header('Content-Type: application/json; charset=utf-8');
     echo $encoded;

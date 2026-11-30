@@ -56,6 +56,7 @@ export async function prepareJpegUpload(uri,mime,name,options={}){
   const imageByName=/\.(?:jpe?g|png|webp|gif|heic|heif|bmp)$/i.test(String(name||'').split('?')[0]);
   if(!uri||!(originalMime.startsWith('image/')||(unspecifiedMime&&imageByName)))
     return {uri,mime,name};
+  const started=Date.now();
   const cfg=await latestImageSettings();
   const policy=normalizeImageSettings(cfg,options);
   const quality=policy.quality/100,maxWidth=policy.maxWidth,maxHeight=policy.maxHeight,maxBytes=policy.maxBytes;
@@ -67,11 +68,14 @@ export async function prepareJpegUpload(uri,mime,name,options={}){
     const stat=await FileSystem.getInfoAsync(path).catch(()=>null);
     return Number(stat?.size||0);
   };
+  const originalBytes=await sizeOf(uri);
   // An already compressed JPEG from an existing camera flow can be reused
   // only if it meets all configured bounds, including the byte-size limit.
   if(options.alreadyCompressed&&originalMime==='image/jpeg'&&initialScale===1
-    &&(await sizeOf(uri))>0&&(await sizeOf(uri))<=maxBytes)
+    &&originalBytes>0&&originalBytes<=maxBytes){
+      console.info('[kh_image_prepare]',{original_bytes:originalBytes,compressed_bytes:originalBytes,compression_ms:Date.now()-started,reused:true});
       return {uri,mime:'image/jpeg',name:base+'.jpg'};
+    }
   let width=Math.max(1,Math.floor(info.width*initialScale));
   let height=Math.max(1,Math.floor(info.height*initialScale));
   let ratio=quality;
@@ -98,6 +102,7 @@ export async function prepareJpegUpload(uri,mime,name,options={}){
       if(last&&last!==uri&&last!==output.uri)
         await FileSystem.deleteAsync(last,{idempotent:true}).catch(()=>{});
       last=null;
+      console.info('[kh_image_prepare]',{original_bytes:originalBytes,compressed_bytes:bytes,compression_ms:Date.now()-started,reused:false});
       return {uri:output.uri,mime:'image/jpeg',name:base+'.jpg'};
     }
     if(last&&last!==uri&&last!==output.uri)

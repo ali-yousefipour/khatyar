@@ -24,7 +24,8 @@ if($v instanceof KhatyarUploadedJpeg){
   $originalHash=hash_file('sha256',$v->file()['tmp_name']);
   $rel=Media::saveBase64($v,'test_binary_upload');
   $out['persisted']=is_string($rel)&&is_file(Media::fullPath($rel))&&getimagesize(Media::fullPath($rel))[2]===IMAGETYPE_JPEG;
-  $out['same_bytes']=$out['persisted']&&hash_file('sha256',Media::fullPath($rel))===$originalHash;
+  $out['stored_sha256']=$out['persisted']?hash_file('sha256',Media::fullPath($rel)):null;
+  $out['same_bytes']=$out['persisted']&&$out['stored_sha256']===$originalHash;
   if($rel)Media::delete($rel);
 }
 header('Content-Type: application/json');echo json_encode($out,JSON_THROW_ON_ERROR);

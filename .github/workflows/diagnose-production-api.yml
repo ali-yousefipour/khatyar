@@ -84,11 +84,14 @@ jobs:
                       $out['checks']['mysql_capacity'][$variable] = null;
                   }
               }
-              try {
-                  $row = $db->query("SHOW GLOBAL STATUS LIKE 'Threads_connected'")->fetch(PDO::FETCH_ASSOC);
-                  $out['checks']['mysql_capacity']['server_threads_connected'] = isset($row['Value']) ? (int)$row['Value'] : null;
-              } catch (Throwable $e) {
-                  $out['checks']['mysql_capacity']['server_threads_connected'] = null;
+              // Global counters are snapshots shared with other accounts;
+              // null means inaccessible, never infer zero. Run only in the one-use diagnostic.
+              foreach (['Threads_connected','Threads_running','Max_used_connections','Aborted_connects','Slow_queries','Innodb_row_lock_time','Innodb_row_lock_waits'] as $variable) {
+                  $key='server_'.strtolower($variable);
+                  try {
+                      $row=$db->query("SHOW GLOBAL STATUS LIKE '".$variable."'")->fetch(PDO::FETCH_ASSOC);
+                      $out['checks']['mysql_capacity'][$key]=isset($row['Value'])?(int)$row['Value']:null;
+                  } catch(Throwable $e){$out['checks']['mysql_capacity'][$key]=null;}
               }
               foreach (['SELECT 1' => 'ping', 'SELECT 1 FROM users LIMIT 1' => 'users', 'SELECT 1 FROM roles LIMIT 1'=>'roles', 'SELECT 1 FROM user_sessions LIMIT 1'=>'sessions', 'SELECT device_id,revoked_at FROM user_sessions LIMIT 1'=>'session_auth_columns', 'SELECT u.*,r.title AS role_title,r.level,r.is_admin FROM users u JOIN roles r ON r.id=u.role_id LIMIT 1'=>'authenticated_user_join', 'SELECT value FROM app_settings WHERE `key`=\'maintenance_mode\' LIMIT 1'=>'maintenance_setting', 'SELECT 1 FROM school_service_permissions LIMIT 1'=>'school_permissions', 'SELECT 1 FROM school_service_vehicles LIMIT 1'=>'school_vehicles', 'SELECT 1 FROM school_service_schools LIMIT 1'=>'school_schools', 'SHOW COLUMNS FROM users LIKE \'photo_path\''=>'photo_column'] as $query => $name) {
                   $start = microtime(true);
