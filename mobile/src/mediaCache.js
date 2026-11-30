@@ -6,7 +6,7 @@ export const VIEWED_MEDIA_DIR='kh-viewed-media-v1';
 const PREFIX='kh_viewed_media_v1:';
 const FRESH_MS=5*60*1000,MAX_AGE=30*24*60*60*1000,MAX_BYTES=192*1024*1024,MAX_FILES=1200;
 const ROOT=FileSystem.cacheDirectory?FileSystem.cacheDirectory+VIEWED_MEDIA_DIR+'/':null;
-let generation=0,writeTail=Promise.resolve(),active=0;
+let generation=0,writeTail=Promise.resolve(),active=0,clearing=false;
 const inflight=new Map(),listeners=new Set(),waiting=[];
 const header=(headers,name)=>Object.entries(headers||{}).find(([key])=>key.toLowerCase()===name)?.[1]||'';
 function serial(fn){const next=writeTail.catch(()=>{}).then(fn);writeTail=next;return next;}
@@ -55,24 +55,25 @@ async function prune(uid,data,keep){
   }
 }
 async function withDownload(fn){
-  if(active>=3)await new Promise(resolve=>waiting.push(resolve));else active++;
+  if(active>=2)await new Promise(resolve=>waiting.push(resolve));else active++;
   try{return await fn();}finally{const next=waiting.shift();if(next)next();else active--;}
 }
 export async function clearPrivateImageCache(){
-  generation++;emit();inflight.clear();
-  if(!ROOT)return;
+  generation++;const epoch=generation;clearing=true;emit();inflight.clear();
+  if(!ROOT){clearing=false;return;}
   await serial(async()=>{
     const keys=(await AsyncStorage.getAllKeys()).filter(key=>key.startsWith(PREFIX));
     if(keys.length)await AsyncStorage.multiRemove(keys);
     await drop(ROOT);
-  }).catch(()=>{});
+  }).catch(()=>{}).finally(()=>{if(epoch===generation)clearing=false;});
 }
 export async function resolvePersistentImage(source,onLocal=()=>{}){
   const key=cacheIdentity(source),epoch=generation;
   if(!key)return source;
+  if(clearing)return null;
   const uid=await ownerId();
   if(!uid||tokenOwner(source)!==uid||epoch!==generation)return null;
-  const stillCurrent=async()=>epoch===generation&&await ownerId()===uid&&epoch===generation;
+  const stillCurrent=async()=>!clearing&&epoch===generation&&await ownerId()===uid&&epoch===generation&&!clearing;
   const old=await serial(async()=>{
     if(epoch!==generation)return null;
     const data=await index(uid),item=data[key],uri=safeFile(uid,item?.name);
@@ -85,7 +86,7 @@ export async function resolvePersistentImage(source,onLocal=()=>{}){
   if(old)onLocal({uri:old.uri});
   const now=Date.now();
   if(old&&old.version===source.uri&&now>=old.checkedAt&&now-old.checkedAt<FRESH_MS)return {uri:old.uri};
-  const flightKey=epoch+':'+uid+':'+key;
+  const flightKey=epoch+':'+uid+':'+key+':'+source.uri;
   if(inflight.has(flightKey))return inflight.get(flightKey);
   const task=withDownload(async()=>{
     if(!await stillCurrent())return null;
