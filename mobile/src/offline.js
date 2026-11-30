@@ -221,10 +221,15 @@ function deliveryStatus(error) {
   return 'retryable';
 }
 
-function deliveryRetryTimes(error,attempt,now=Date.now()){
+function deliveryPolicy(cfg={}){
+  const clamp=(v,d,min,max)=>Number.isFinite(Number(v))&&Number(v)>0?Math.floor(Math.max(min,Math.min(max,Number(v)))):d;
+  const base=clamp(cfg.queue_retry_base_ms,30000,5000,120000);
+  return {base,max:Math.max(base,clamp(cfg.queue_retry_max_ms,900000,30000,3600000)),batch:clamp(cfg.queue_batch_limit,10,1,10),interval:clamp(cfg.queue_flush_interval_ms,20000,20000,300000)};
+}
+function deliveryRetryTimes(error,attempt,now=Date.now(),policy=deliveryPolicy()){
   const advertised=Number(error?.retryAfterMs||0);
   const serverDelay=Number.isSafeInteger(advertised)&&advertised>0?advertised:0;
-  const exponential=Math.min(15*60*1000,30000*Math.pow(2,Math.min(5,Math.max(0,attempt-1))));
+  const exponential=Math.min(policy.max,policy.base*Math.pow(2,Math.min(16,Math.max(0,attempt-1))));
   const jitter=Math.round(exponential*(0.5+Math.random()*0.5));
   return {next_attempt_at:now+Math.max(jitter,serverDelay),server_retry_at:serverDelay?now+serverDelay:0};
 }
@@ -264,7 +269,7 @@ function orderedReplayItems(queue){
     ...queue.filter(item=>item?.path!=='/my/checkin'&&item?.path!=='/my/checkout'&&item?.path!=='/my/presence-check'&&!/^\/(?:locations|activity\/)/.test(item.path)),
     ...queue.filter(item=>/^\/(?:locations|activity\/)/.test(item.path))];
 }
-export async function flush(send,{force=false,paths=null,reconcileConflicts=false}={}){if(flushPromise)return flushPromise;if(!force&&Date.now()-lastAutomaticFlushAt<20000)return 0;if(!force)lastAutomaticFlushAt=Date.now();flushPromise=(async()=>{let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isInternetReachable:true}}if(!force&&net.isConnected===false)return 0;const queue=await withStorageLock(async()=>{const rows=await pending();await recoverOrphanedAssets(rows).catch(()=>{});return rows;});if(!queue.length)return 0;let synced=0,attempted=0,attendanceBlocked=false;const selected=Array.isArray(paths)?new Set(paths.map(String)):null;for(const item of orderedReplayItems(queue)){if(selected&&!selected.has(String(item.path||'')))continue;
+export async function flush(send,{force=false,paths=null,reconcileConflicts=false,config={}}={}){const policy=deliveryPolicy(config);if(flushPromise)return flushPromise;if(!force&&Date.now()-lastAutomaticFlushAt<policy.interval)return 0;if(!force)lastAutomaticFlushAt=Date.now();flushPromise=(async()=>{let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isInternetReachable:true}}if(!force&&net.isConnected===false)return 0;const queue=await withStorageLock(async()=>{const rows=await pending();await recoverOrphanedAssets(rows).catch(()=>{});return rows;});if(!queue.length)return 0;let synced=0,attempted=0,attendanceBlocked=false;const selected=Array.isArray(paths)?new Set(paths.map(String)):null;for(const item of orderedReplayItems(queue)){if(selected&&!selected.has(String(item.path||'')))continue;
       const owner=await readVerifiedUser().catch(()=>null);
       if(!owner?.id || !item.owner_user_id || String(item.owner_user_id)!==String(owner.id))continue;
       const attendance=item.path==='/my/checkin'||item.path==='/my/checkout';
@@ -285,7 +290,7 @@ export async function flush(send,{force=false,paths=null,reconcileConflicts=fals
         ['/my/checkin','/my/checkout','/my/presence-check','/checklist/durable'].includes(item.path)&&
         !serverRetryPending(item,now)&&(force||Number(item.reconcile_after||0)<=now);
       if(canReconcile){
-        if(attempted>=10)break;attempted++;
+        if(attempted>=policy.batch)break;attempted++;
         try{
           const receipt=await send(item,{reconcileOnly:true});
           if(receipt?.ok===true&&!receipt.queued){
@@ -293,14 +298,14 @@ export async function flush(send,{force=false,paths=null,reconcileConflicts=fals
           }
           await updateItem(item,{reconcile_after:now+15*60*1000});
         }catch(e){
-          await updateItem(item,{reconcile_after:now+15*60*1000,...deliveryRetryTimes(e,Math.max(1,attempts),now),last_error:String(e?.message||e).slice(0,500)});
+          await updateItem(item,{reconcile_after:now+15*60*1000,...deliveryRetryTimes(e,Math.max(1,attempts),now,policy),last_error:String(e?.message||e).slice(0,500)});
           if(isTemporaryDeliveryFailure(e))break;
         }
         if(attendance)attendanceBlocked=true;
         continue;
       }
       if(serverRetryPending(item,now)||blocked||(!force&&next>now)){if(attendance){if(!reconcileConflicts)break;attendanceBlocked=true;}continue;}
-      if(attempted>=10)break;attempted++;try{
+      if(attempted>=policy.batch)break;attempted++;try{
         await updateItem(item,{delivery_status:'sending'});
         await verifyQueuedAssets(item);
         const res=await send(item);
@@ -309,7 +314,7 @@ export async function flush(send,{force=false,paths=null,reconcileConflicts=fals
         await removeSynced([item.client_uuid],{item,result:res});synced++;
       }catch(e){
         const tried=attempts+(e?.capacityPaused?0:1);
-        await updateItem(item,{delivery_status:deliveryStatus(e),attempts:tried,last_attempt_at:Date.now(),...deliveryRetryTimes(e,Math.max(1,tried)),last_error:String(e?.message||e).slice(0,500)});
+        await updateItem(item,{delivery_status:deliveryStatus(e),attempts:tried,last_attempt_at:Date.now(),...deliveryRetryTimes(e,Math.max(1,tried),Date.now(),policy),last_error:String(e?.message||e).slice(0,500)});
         // A disputed checkout/check-in boundary needs authoritative
         // reconciliation before sending later attendance from this device.
         // Continuing would generate misleading "already open" failures.
@@ -318,7 +323,8 @@ export async function flush(send,{force=false,paths=null,reconcileConflicts=fals
         continue;
       }}return synced})();try{return await flushPromise}finally{flushPromise=null}}
 
-export async function retryOne(clientUuid,send){
+export async function retryOne(clientUuid,send,config={}){
+  const policy=deliveryPolicy(config);
   const key=String(clientUuid||'');
   if(retryLocks.has(key))return retryLocks.get(key);
   // Wait for an active automatic flush before examining the queue. The
@@ -350,7 +356,7 @@ export async function retryOne(clientUuid,send){
       await removeSynced([item.client_uuid],{item,result:res});return res;
     }catch(e){
       const tried=Number(item.attempts||0)+(e?.capacityPaused?0:1);
-      await updateItem(item,{delivery_status:deliveryStatus(e),attempts:tried,last_attempt_at:Date.now(),...deliveryRetryTimes(e,Math.max(1,tried)),last_error:String(e?.message||e).slice(0,500)});
+      await updateItem(item,{delivery_status:deliveryStatus(e),attempts:tried,last_attempt_at:Date.now(),...deliveryRetryTimes(e,Math.max(1,tried),Date.now(),policy),last_error:String(e?.message||e).slice(0,500)});
       throw e;
     }
   })();

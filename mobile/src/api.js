@@ -827,8 +827,8 @@ async function sendPersistedQueueItem(item,forceNetwork=true,{reconcileOnly=fals
   return result;
 }
 export async function flushQueuedRequests(options={}){
-  return flushOfflineQueue((item,mode)=>sendPersistedQueueItem(item,true,mode),{force:!!options.force,paths:Array.isArray(options.paths)?options.paths:null,reconcileConflicts:true});
+  return flushOfflineQueue((item,mode)=>sendPersistedQueueItem(item,true,mode),{force:!!options.force,paths:Array.isArray(options.paths)?options.paths:null,reconcileConflicts:true,config:memCache['cache:/my/app-config']||{}});
 }
 export async function retryQueuedRequest(clientUuid){
-  return retryOfflineItem(clientUuid,item=>sendPersistedQueueItem(item,true));
+  return retryOfflineItem(clientUuid,item=>sendPersistedQueueItem(item,true),memCache['cache:/my/app-config']||{});
 }

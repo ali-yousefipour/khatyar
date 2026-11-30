@@ -2737,7 +2737,7 @@ route('GET', '/api/app/screenshot-policy', function($p,$b,$u){
 }, true);
 route('GET', '/api/my/app-config', function($p,$b,$u){
   // Fetch all known config keys in one query instead of a round-trip per field.
-  $configKeys=['notice_require_photo','notice_camera_only','notice_sms_enabled','bill_bot_enabled','notice_bot_enabled','checklist_bot_enabled','block_vpn','block_dev_options','block_mock_location','block_app_screenshots','bill_sms_enabled','checklist_require_photo','map_provider','neshan_api_key','neshan_service_key','balad_api_key','outage_reasons','covert_selfie_enabled','covert_selfie_on_login','covert_selfie_on_checkin','covert_selfie_hours','covert_selfie_interval_min','covert_screenshot_enabled','covert_screenshot_on_login','covert_screenshot_on_checkin','covert_screenshot_hours','covert_screenshot_interval_min','location_interval_sec','checkin_error_radius_m','station_exit_notify','station_enter_notify','vpn_on_notify','gps_off_notify','internet_off_notify','attendance_checkin_notify','attendance_checkout_notify','image_quality','image_max_width','image_max_height','image_max_bytes','forget_checkin_monthly_limit','logout_monthly_limit','allow_logout','sms_cost_fa','sms_cost_en','gsm_tracking_enabled','gsm_ping_minutes','gps_work_required','internet_work_required','gps_check_seconds','vpn_check_seconds','station_check_seconds','activity_mode'];
+  $configKeys=['notice_require_photo','notice_camera_only','notice_sms_enabled','bill_bot_enabled','notice_bot_enabled','checklist_bot_enabled','block_vpn','block_dev_options','block_mock_location','block_app_screenshots','bill_sms_enabled','checklist_require_photo','map_provider','neshan_api_key','neshan_service_key','balad_api_key','outage_reasons','covert_selfie_enabled','covert_selfie_on_login','covert_selfie_on_checkin','covert_selfie_hours','covert_selfie_interval_min','covert_screenshot_enabled','covert_screenshot_on_login','covert_screenshot_on_checkin','covert_screenshot_hours','covert_screenshot_interval_min','location_interval_sec','checkin_error_radius_m','station_exit_notify','station_enter_notify','vpn_on_notify','gps_off_notify','internet_off_notify','attendance_checkin_notify','attendance_checkout_notify','image_quality','image_max_width','image_max_height','image_max_bytes','image_timeout_min_ms','image_timeout_max_ms','image_uplink_estimate_bps','queue_retry_base_ms','queue_retry_max_ms','queue_batch_limit','queue_flush_interval_ms','forget_checkin_monthly_limit','logout_monthly_limit','allow_logout','sms_cost_fa','sms_cost_en','gsm_tracking_enabled','gsm_ping_minutes','gps_work_required','internet_work_required','gps_check_seconds','vpn_check_seconds','station_check_seconds','activity_mode'];
   $marks=implode(',',array_fill(0,count($configKeys),'?'));
   $settingValues=array_column(Db::all("SELECT `key`,value FROM app_settings WHERE `key` IN ($marks)",$configKeys),'value','key');
   $g = function($k,$d=null) use ($settingValues){ if(!array_key_exists($k,$settingValues))return $d; $v=json_decode($settingValues[$k],true); return ($v===null||$v==='')?$d:$v; };
@@ -2802,6 +2802,13 @@ route('GET', '/api/my/app-config', function($p,$b,$u){
     'image_max_height'     => max(240, min(4096, (int)($g('image_max_height', 1920) ?: 1920))),
     // 0 = no optional target. Keep the same stored app_setting as the website.
     'image_max_bytes'      => max(0, min(3 * 1024 * 1024, (int)($g('image_max_bytes', 0) ?: 0))),
+    'image_timeout_min_ms' => max(15000,min(300000,(int)$g('image_timeout_min_ms',60000))),
+    'image_timeout_max_ms' => max(60000,min(600000,(int)$g('image_timeout_max_ms',300000))),
+    'image_uplink_estimate_bps' => max(64000,min(50000000,(int)$g('image_uplink_estimate_bps',500000))),
+    'queue_retry_base_ms' => max(5000,min(120000,(int)$g('queue_retry_base_ms',30000))),
+    'queue_retry_max_ms' => max(30000,min(3600000,(int)$g('queue_retry_max_ms',900000))),
+    'queue_batch_limit' => max(1,min(10,(int)$g('queue_batch_limit',10))),
+    'queue_flush_interval_ms' => max(20000,min(300000,(int)$g('queue_flush_interval_ms',20000))),
     // محدودیت‌های ماهانه
     'forget_checkin_monthly_limit' => (int)($g('forget_checkin_monthly_limit', 0) ?: 0), // 0 = بدون محدودیت
     'logout_monthly_limit'  => (int)($g('logout_monthly_limit', 0) ?: 0), // 0 = بدون محدودیت
