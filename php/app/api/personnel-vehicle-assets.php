@@ -145,6 +145,37 @@ function pva_asset(int $id): ?array { return Db::one('SELECT * FROM personnel_ve
 function pva_history(int $id): array { static $hasJson=null; if($hasJson===null)$hasJson=pva_column_exists('personnel_vehicle_checklist_history','checks_json'); $json=$hasJson?',h.checks_json':''; return Db::all("SELECT h.id,h.result,h.note{$json},h.checked_at,h.checker_id,CONCAT(COALESCE(u.first_name,''),' ',COALESCE(u.last_name,'')) checker_name FROM personnel_vehicle_checklist_history h LEFT JOIN users u ON u.id=h.checker_id WHERE h.asset_id=? ORDER BY h.checked_at DESC,h.id DESC",[$id]); }
 function pva_photo_keys(string $type): array { return $type==='motorcycle'?['motor_front','motor_back','motor_right','motor_left','motor_card_front','motor_card_back','green_card','insurance','license_front','license_back']:['car_front','car_back','car_right','car_left','license_front','license_back','vehicle_card_front','vehicle_card_back','technical_inspection','insurance','green_card']; }
 /**
+ * Legacy JSON image compatibility for older APKs only. Modern clients send
+ * multipart JPEG to personnel-vehicle-asset-upload.php and submit no inline
+ * image bytes in the vehicle form. Never persist an incoming Base64 value.
+ * The file candidate is unique and transaction failures remove ONLY its bytes.
+ */
+function pva_store_legacy_vehicle_photo(int $assetId,int $ownerId,string $key,string $value,array &$created): string {
+  if(strlen($value)>4*1024*1024||
+    !preg_match('~^data:image/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$~D',$value,$m))
+    throw new InvalidArgumentException('فرمت یا حجم تصویر قدیمی معتبر نیست');
+  $raw=base64_decode($m[2],true);
+  if(!is_string($raw)||strlen($raw)<32||strlen($raw)>3*1024*1024)
+    throw new InvalidArgumentException('حجم تصویر قدیمی خارج از محدوده مجاز است');
+  $expected=strtolower($m[1])==='jpg'?'image/jpeg':'image/'.strtolower($m[1]);
+  $type=(new finfo(FILEINFO_MIME_TYPE))->buffer($raw);
+  $dim=@getimagesizefromstring($raw);
+  if($type!==$expected||!is_array($dim)||($dim['mime']??'')!==$expected||
+    ($dim[0]??0)<1||($dim[1]??0)<1||$dim[0]>4096||$dim[1]>4096||
+    $dim[0]*$dim[1]>16777216)throw new InvalidArgumentException('نوع واقعی یا ابعاد تصویر قدیمی نامعتبر است');
+  require_once __DIR__.'/../../lib/LineImageCompressor.php';
+  $root=dirname(__DIR__,2).'/private/personnel-vehicle-assets/'.$ownerId;
+  if(!is_dir($root)&&!@mkdir($root,0700,true)&&!is_dir($root))
+    throw new RuntimeException('ایجاد پوشه تصاویر خصوصی ممکن نشد');
+  @chmod($root,0700);
+  $name=$assetId.'_'.$key.'_'.bin2hex(random_bytes(8)).'.jpg';
+  $target=$root.'/'.$name;
+  if(!LineImageCompressor::fromBinary($raw,$target))
+    throw new RuntimeException('فشرده‌سازی تصویر قدیمی ناموفق بود');
+  $created[]=$target;
+  return 'private-personnel-vehicle:'.$ownerId.'/'.$name;
+}
+/**
  * uploads/.htaccess deliberately blocks direct HTTP access to uploaded files.
  * Convert stored upload URLs to data URIs only after resolving the path inside
  * our own vehicle-photo directory. This lets authenticated API consumers render
@@ -281,13 +312,32 @@ try {
     $legacyAliases=['cylinder_count'=>'cylinders','movable_beacon'=>'mobile_beacon','heating_healthy'=>'heating_ok','cooling_healthy'=>'cooling_ok'];
     foreach($legacyAliases as $legacy=>$canonical){if(pva_column_exists('personnel_vehicle_assets',$legacy)&&!in_array($legacy,$cols,true))$cols[]=$legacy;}
     $vals=[];foreach($cols as $c){$source=$legacyAliases[$c]??$c;$v=$c==='plate'?$canonicalPlate:($b[$source]??null);if(is_string($v))$v=pva_norm($v);if(in_array($source,['model_year','cylinders','cylinder_count'],true))$v=($v===''||$v===null)?($c==='cylinder_count'?0:null):(int)pva_norm($v);elseif(in_array($source,['fixed_beacon','mobile_beacon','movable_beacon','heating_ok','heating_healthy','cooling_ok','cooling_healthy','amplifier'],true))$v=($v===''||$v===null)?0:(int)pva_norm($v);$vals[]=$v;}
+    $legacyCreatedFiles=[];
     Db::pdo()->beginTransaction(); try{
       $old=Db::one('SELECT id FROM personnel_vehicle_assets WHERE user_id=? AND asset_type=? LIMIT 1',[$u['id'],$type]);
       if($old){$sets=[];foreach($cols as $c)$sets[]="`$c`=?";$sets[]="status='pending'";$sets[]="verified_by=NULL";$sets[]="verified_at=NULL";Db::query('UPDATE personnel_vehicle_assets SET '.implode(',',$sets).' WHERE id=?',array_merge($vals,[(int)$old['id']]));$id=(int)$old['id'];}
       else{$names=implode(',',array_map(fn($x)=>"`$x`",array_merge(['user_id'],$cols)));$qs=implode(',',array_fill(0,count($vals)+1,'?'));Db::query("INSERT INTO personnel_vehicle_assets ($names,status) VALUES ($qs,'pending')",array_merge([(int)$u['id']],$vals));$id=(int)Db::lastInsertId();}
-      $allowedPhotos=array_flip(pva_photo_keys($type));$photos=$b['photos']??[];if(is_array($photos)){foreach($photos as $ph){$key=trim((string)($ph['photo_key']??''));$data=(string)($ph['data_uri']??'');if($key===''||!isset($allowedPhotos[$key])||$data==='')continue;if(strlen($data)>8000000)pva_fail('حجم یکی از تصاویر بیش از حد مجاز است');$crop=json_encode($ph['crop_meta']??null,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);Db::query("INSERT INTO personnel_vehicle_asset_photos(asset_id,photo_key,data_uri,crop_json) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE data_uri=VALUES(data_uri),crop_json=VALUES(crop_json),updated_at=CURRENT_TIMESTAMP",[$id,$key,$data,$crop]);}}
+      $allowedPhotos=array_flip(pva_photo_keys($type));$photos=$b['photos']??[];
+      if(is_array($photos))foreach($photos as $ph){
+        $key=trim((string)($ph['photo_key']??''));
+        $data=(string)($ph['data_uri']??'');
+        if($key===''||!isset($allowedPhotos[$key])||$data==='')continue;
+        // A server-provided read URL is NOT an upload and must never
+        // overwrite the original authenticated storage pointer.
+        if(str_starts_with($data,'/api/personnel-vehicle-asset-photo.php?'))continue;
+        // Only old data-URI clients enter the isolated compatibility path.
+        if(!str_starts_with($data,'data:image/'))
+          throw new InvalidArgumentException('تصویر باید از مسیر بارگذاری مستقیم JPG ثبت شود');
+        $stored=pva_store_legacy_vehicle_photo($id,(int)$u['id'],$key,$data,$legacyCreatedFiles);
+        $crop=json_encode($ph['crop_meta']??null,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
+        Db::query("INSERT INTO personnel_vehicle_asset_photos(asset_id,photo_key,data_uri,crop_json) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE data_uri=VALUES(data_uri),crop_json=VALUES(crop_json),updated_at=CURRENT_TIMESTAMP",[$id,$key,$stored,$crop]);
+      }
       Db::pdo()->commit();
-    }catch(Throwable $e){if(Db::pdo()->inTransaction())Db::pdo()->rollBack();throw $e;}
+    }catch(Throwable $e){
+      if(Db::pdo()->inTransaction())Db::pdo()->rollBack();
+      foreach($legacyCreatedFiles as $createdFile)@unlink($createdFile);
+      throw $e;
+    }
     pva_json(['ok'=>true,'asset'=>pva_load($id,true,true)]);
   }
   if($op==='checklist-verify'){
