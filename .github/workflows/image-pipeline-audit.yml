@@ -36,6 +36,8 @@ jobs:
         run: |
           set -euo pipefail
           php tests/line_image_compressor_atomic_test.php
+          php tests/media_safe_storage_paths_test.php
+          php tests/user_profile_attachments_test.php
           bash tests/multipart_binary_http_test.sh
           php tests/presence_photo_storage_test.php
           php tests/presence_image_security_test.php
