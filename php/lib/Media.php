@@ -128,12 +128,26 @@ class Media {
 
   // مسیر کامل فایل از مسیر نسبی
   static function fullPath($rel) {
-    if (!$rel) return null;
+    if (!is_string($rel) || $rel === '') return null;
     $rel = ltrim($rel, '/');
-    // فقط داخل uploads مجاز است (جلوگیری از path traversal)
-    if (strpos($rel, '..') !== false) return null;
-    if (strpos($rel, 'uploads/') !== 0) return null;
-    return __DIR__ . '/../public/' . $rel;
+    if (!str_starts_with($rel, 'uploads/') || str_contains($rel, "\x00") || str_contains($rel, '\\\\')) return null;
+    $root = realpath(self::baseDir());
+    if (!$root || !is_dir($root)) return null;
+    $parts = explode('/', substr($rel, strlen('uploads/')));
+    if (!$parts) return null;
+    $current = $root;
+    foreach ($parts as $part) {
+      // Reject traversal, ambiguous separators and symlinked parents. Legacy
+      // Unicode media filenames remain allowed while confinement is enforced.
+      if ($part === '' || $part === '.' || $part === '..' || str_contains($part, '..')) return null;
+      $current .= DIRECTORY_SEPARATOR . $part;
+      if (is_link($current)) return null;
+      if (file_exists($current)) {
+        $resolved = realpath($current);
+        if (!$resolved || !str_starts_with($resolved, $root . DIRECTORY_SEPARATOR)) return null;
+      }
+    }
+    return $current;
   }
 
   // حذف فایل فیزیکی
