@@ -1,0 +1,23 @@
+name: SMS workspace regression
+on:
+  pull_request:
+    paths:
+      - 'php/tools/panel_source.jsx'
+      - 'php/app/assets/panel.bundle.css'
+      - 'php/tests/sms_workspace_ui_test.cjs'
+      - '.github/workflows/sms-workspace-qa.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --prefix php --no-save --no-package-lock typescript@5.9.3
+      - run: bash php/tools/build_panel_bundle.sh
+      - run: node --check php/app/assets/panel.bundle.js
+      - run: node php/tests/sms_workspace_ui_test.cjs
