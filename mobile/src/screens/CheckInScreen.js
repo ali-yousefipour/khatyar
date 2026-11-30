@@ -2056,16 +2056,16 @@ function CheckInPresenceTab(){
       const today=Date.now();
       const localItems=(Number(schedule?.user_id||0)===Number(owner?.id||0)?(schedule?.items||[]):[]).filter(item=>{
         const date=new Date(item.ts*1000);
-        return date.toLocaleDateString('en-CA',{timeZone:'Asia/Tehran'})===new Date(today).toLocaleDateString('en-CA',{timeZone:'Asia/Tehran'});
+        return item.ts*1000<=today && date.toLocaleDateString('en-CA',{timeZone:'Asia/Tehran'})===new Date(today).toLocaleDateString('en-CA',{timeZone:'Asia/Tehran'});
       }).map(item=>({id:item.request_id,request_id:item.request_id,random:true,sent_time:item.slot,status:local[item.request_id]?.status||(item.ts*1000>today?'pending':today<item.ts*1000+item.window_minutes*60000?'pending':'missed')}));
       let server=[];
       try{const data=await request('/my/presence-checks/today',{noStore:true,timeoutMs:7000});server=Array.isArray(data?.items)?data.items:[];}
       catch{if(!localItems.length&&active)setError(true);}
       const day=new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Tehran'});
-      if(active)setItems(mergePresenceRows(server,localItems,local,owner?.id,day));
+      if(active)setItems(mergePresenceRows(server,localItems,local,owner?.id,day).filter(item=>['done','queued','missed'].includes(item.status)));
     })().catch(()=>{if(active)setError(true)}).finally(()=>{if(active)setLoading(false)});
     return()=>{active=false;};
-  },[refresh]);
+  },[refresh,owner?.id]);
   return <ScrollView contentContainerStyle={{padding:16,gap:12}}>
     <Text accessibilityRole="header" style={{fontFamily:FONT.bold,fontSize:20,color:C.ink,textAlign:'right'}}>صحت‌سنجی‌های امروز</Text>
     <TouchableOpacity accessibilityRole="button" accessibilityState={{disabled:loading}} disabled={loading}
