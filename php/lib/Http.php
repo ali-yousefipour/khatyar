@@ -380,6 +380,7 @@ class Http {
         $directFields=[
           '/api/checklist'=>['photo_data'],
           '/api/checklist/durable'=>['photo_data'],
+          '/api/school-service/inspections-with-photo'=>['photo_data'],
           '/api/official-visits'=>['photo_data'],
           '/api/my/periodic-renew'=>['photo'],
           '/api/me/photo'=>['photo'],
@@ -393,6 +394,7 @@ class Http {
         ];
         $allowedFields=$verb==='POST'?($directFields[$path]??[]):[];
         if($verb==='POST'&&preg_match('~^/api/admin/users/[0-9]+/photo$~D',(string)$path))$allowedFields=['photo'];
+        if($verb==='POST'&&preg_match('~^/api/school-service/inspections/[0-9]+/photos$~D',(string)$path))$allowedFields=['photo_data'];
         $reportAttachments=($verb==='POST'&&$path==='/api/reports')||($verb==='PUT'&&preg_match('~^/api/reports/[0-9]+$~D',(string)$path));
         if($reportAttachments)$allowedFields=['attachment_data'];
         $restore=function($value,array $keys=[]) use (&$restore,&$used,&$imageBytes,$allowedFields,$reportAttachments) {
