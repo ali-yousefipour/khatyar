@@ -144,8 +144,30 @@ vm.runInContext(code+'\nthis.multipart={containsEmbeddedImage,sendImagePayloadMu
   assert.equal(cancels,1);
   assert.equal(nativeCalls,3);
   assert.ok(!deleted.includes(checklistPhoto));
+  // Manual attendance uses the same native transport, without a checklist-specific envelope.
+  mode='ok';
+  FileSystem.createUploadTask=(url,uri,options)=>{
+    assert.equal(url,'https://khat-yar.ir/api/my/requests');
+    assert.equal(uri,nestedPhoto);
+    nativeOptions=options;nativeCalls++;
+    return {uploadAsync:async()=>({status:200,headers:{'Content-Type':'application/json'},body:'{"ok":true,"id":42}'}),cancelAsync:async()=>{}};
+  };
+  const manual={type:'manual',client_uuid:'manual_request_42_stable',the_date:'1405-09-01',manual_kind:'both',in_time:'17:00',out_time:'21:00',selfie_data:{__khatyar_offline_asset:nestedPhoto,mime:'image/jpeg'}};
+  const manualResponse=await ctx.multipart.sendImagePayloadMultipart('/my/requests','POST',manual,{'content-type':'application/json',Authorization:'Bearer test'},60000);
+  assert.equal(manualResponse.status,200);
+  assert.equal(JSON.parse(await manualResponse.text()).id,42);
+  assert.deepEqual(JSON.parse(nativeOptions.parameters.payload_json),{...manual,selfie_data:{__khatyar_upload_ref:'kh_jpeg_0'}});
+  assert.equal(nativeOptions.mimeType,'image/jpeg');
+  assert.equal(nativeOptions.headers.Authorization,'Bearer test');
+  assert.equal(nativeOptions.headers['content-type'],undefined);
+  assert.equal(nativeCalls,4);
+  assert.ok(!deleted.includes(nestedPhoto),'manual replay must preserve persisted selfie');
   delete FileSystem.createUploadTask;
   ctx.fetchTimeout=previousFetch;
+  // A regular leave request must not enter manual-specific native routing.
+  assert.match(source,/path==='\/my\/requests'&&body\?\.type==='manual'/);
+  assert.match(source,/\/my\/manual-request-receipt\?uuid=/);
+  assert.match(source,/path==='\/my\/requests'&&sendBody\?\.type==='manual'&&upper==='POST'&&queueable&&!forceNetwork/);
   ctx.fetchTimeout=async()=>{throw Error('network failure');};
   await assert.rejects(ctx.multipart.sendImagePayloadMultipart('/checklist/durable','POST',body,{},60000),/network failure/);
   assert.ok(!deleted.includes(checklistPhoto)&&!deleted.includes(nestedPhoto),'original files survive both send and transport failure');
