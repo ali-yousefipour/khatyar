@@ -35,6 +35,22 @@ vm.runInContext(src.slice(start,end)+src.slice(src.indexOf('function imageTimeou
     await assert.rejects(ctx.api.fetchTimeout('https://example.invalid',{},25),/زمان انتظار/);
     assert.equal(state.aborted,true,mode+' deadline aborts transport');
   }
+  // Native transport goes through the same admission/timeout and capacity gate.
+  let nativeAttempts=0,nativeCancelled=false;
+  await assert.rejects(ctx.api.fetchTimeout('https://example.invalid/api/checklist/durable',{},25,signal=>{
+    nativeAttempts++;signal.addEventListener('abort',()=>{nativeCancelled=true;});
+    return new Promise(()=>{});
+  }),/زمان انتظار/);
+  assert.equal(nativeAttempts,1);assert.equal(nativeCancelled,true);
+  const nativeResponse=await ctx.api.fetchTimeout('https://example.invalid/api/checklist/durable',{},1000,async()=>({
+    ok:false,status:503,headers:{get:()=>null},text:async()=>'{"ok":false}'
+  }));
+  assert.equal(nativeResponse.status,503);
+  await assert.rejects(ctx.api.fetchTimeout('https://example.invalid/api/checklist/durable',{},1000,async()=>{
+    nativeAttempts++;throw Error('must not send during capacity pause');
+  }),e=>e.capacityPaused===true);
+  assert.equal(nativeAttempts,1);
+  ctx.api.resetCapacity();
   for(const [mode,status] of [['forbidden',403],['busy',503],['empty',502],['null',502],['object',502],['logical',422],['html',502],['rate',429]]){
     ctx.api.resetCapacity();state.mode=mode;const before=state.sent;
     await assert.rejects(ctx.api.uploadFile('/upload',{},'file','file:///test.jpg','test.jpg','image/jpeg'),e=>e.status===status&&(mode!=='rate'||e.retryAfterMs>=8000));
