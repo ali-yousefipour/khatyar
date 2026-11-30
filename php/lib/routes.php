@@ -16464,9 +16464,10 @@ route('POST','/api/company-request/card-payment',function($p,$b,$u){
   $req=_company_request_owned((int)($b['request_id']??0),$u,false);$docs=_company_required_docs_state($req);if(!$docs['complete'])Http::error('ابتدا همه مدارک الزامی را بارگذاری کنید',422);return _company_card_submit($req,$u,$b,0);
 },false,99);
 route('POST','/api/company-request/upload-payment-receipt',function($p,$b,$u){
-  $b['document_type']='card_to_card_receipt';
-  // Reuse the standard upload route contract through an internal request is intentionally avoided; clients should call /upload with this document type.
-  return ['ok'=>true,'upload_endpoint'=>'/api/company-request/upload','document_type'=>'card_to_card_receipt'];
+  // Compatibility endpoint cannot claim an image was uploaded or paid when it
+  // only returns the canonical upload URL. Never return ok=true without bytes.
+  _company_request_owned((int)($b['request_id']??0),$u,false);
+  Http::error('تصویر رسید ثبت نشده است؛ فایل JPG را در مسیر /api/company-request/upload با document_type=card_to_card_receipt بارگذاری کنید.',422);
 },false,99);
 route('GET','/api/company-request/card-payment/{id}',function($p,$b,$u){
   $x=_company_card_payment_full((int)$p['id']);if(!$x)Http::error('پرداخت کارت‌به‌کارت یافت نشد',404);if((int)$x['request_user_id']!==(int)$u['id'])Http::error('دسترسی مجاز نیست',403);return ['ok'=>true,'item'=>$x];
