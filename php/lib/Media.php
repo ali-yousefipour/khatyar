@@ -247,32 +247,32 @@ class Media {
     return $saved?'uploads/'.$sub.'/'.$name:null;
   }
 
-  /** ساخت بندانگشتی JPG از تصویر ذخیره‌شده با تنظیمات پنل. */
+  /** Atomic, size-bounded JPEG thumbnail for authenticated media. */
   static function makeThumbnail($rel, $type = 'thumbs') {
-    $src = self::fullPath($rel);
-    if (!$src || !is_file($src) || !function_exists('imagecreatefromstring')) return null;
-    try {
-      $raw = @file_get_contents($src); if ($raw === false) return null;
-      $img = @imagecreatefromstring($raw); if ($img === false) return null;
-      $size = 320; $quality = 70;
-      try {
-        if (class_exists('Db')) {
+    if(!preg_match('/^[a-z0-9_-]+$/D',(string)$type))return null;
+    $src=self::fullPath($rel);
+    if(!$src||!is_file($src))return null;
+    try{
+      $raw=@file_get_contents($src);
+      if(!is_string($raw)||$raw==='')return null;
+      $size=320;$quality=70;
+      try{
+        if(class_exists('Db')){
           $rs=Db::one("SELECT value FROM app_settings WHERE `key`='thumbnail_size'");
           $rq=Db::one("SELECT value FROM app_settings WHERE `key`='thumbnail_quality'");
-          $sv=$rs?json_decode($rs['value'],true):null; $qv=$rq?json_decode($rq['value'],true):null;
-          if(is_numeric($sv))$size=max(120,min(800,(int)$sv));
-          if(is_numeric($qv))$quality=max(30,min(90,(int)$qv));
+          $s=$rs?json_decode($rs['value'],true):null;
+          $q=$rq?json_decode($rq['value'],true):null;
+          if(is_numeric($s))$size=max(120,min(800,(int)$s));
+          if(is_numeric($q))$quality=max(30,min(90,(int)$q));
         }
-      } catch (\Throwable $e) {}
-      $w=imagesx($img); $h=imagesy($img); if($w<1||$h<1){imagedestroy($img);return null;}
-      $scale=min($size/$w,$size/$h,1); $nw=max(1,(int)round($w*$scale)); $nh=max(1,(int)round($h*$scale));
-      $canvas=imagecreatetruecolor($nw,$nh); $white=imagecolorallocate($canvas,255,255,255); imagefilledrectangle($canvas,0,0,$nw,$nh,$white);
-      imagecopyresampled($canvas,$img,0,0,0,0,$nw,$nh,$w,$h); imagedestroy($img);
-      $sub=$type.'/'.date('Y').'/'.date('m'); $dir=self::baseDir().'/'.$sub; if(!is_dir($dir))@mkdir($dir,0755,true);
-      $name=bin2hex(random_bytes(12)).'_thumb.jpg'; $full=$dir.'/'.$name;
-      imagejpeg($canvas,$full,$quality); imagedestroy($canvas);
-      return is_file($full)?'uploads/'.$sub.'/'.$name:null;
-    } catch (\Throwable $e) { return null; }
+      }catch(\Throwable $e){}
+      $sub=$type.'/'.date('Y').'/'.date('m');
+      $name=bin2hex(random_bytes(12)).'_thumb.jpg';
+      $full=self::baseDir().'/'.$sub.'/'.$name;
+      require_once __DIR__.'/LineImageCompressor.php';
+      if(!LineImageCompressor::fromBinary($raw,$full,['max_width'=>$size,'max_height'=>$size,'quality'=>$quality]))return null;
+      return 'uploads/'.$sub.'/'.$name;
+    }catch(\Throwable $e){return null;}
   }
 
   /**
