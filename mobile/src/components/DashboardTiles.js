@@ -42,7 +42,7 @@ export function DashboardMetric({ label, value, icon, width }) {
 const styles = StyleSheet.create({
   favoriteButton: { minWidth: 42, minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: '#f4f8f6', flexShrink: 0 },
   tool: { minHeight: 104, borderRadius: 21, borderWidth: 1, borderColor: '#c5e9dd', backgroundColor: '#fff', padding: 13, flexDirection: 'row-reverse', alignItems: 'center', gap: 10, overflow:'hidden', elevation: 3, shadowColor: '#126a53', shadowOffset: {width:0,height:3}, shadowOpacity: 0.09, shadowRadius: 9 },
-  compactTool: { minHeight: 98, paddingHorizontal: 10, paddingTop: 42, paddingBottom: 12, flexDirection: 'column', justifyContent: 'center', alignItems: 'center', gap: 8 },
+  compactTool: { minHeight: 98, paddingHorizontal: 10, paddingTop: 11, paddingBottom: 12, flexDirection: 'column', justifyContent: 'center', alignItems: 'center', gap: 8 },
   compactIcon: { width: 40, height: 40, borderRadius: 13 },
   compactCopy: { flex: 0, width: '100%', alignItems: 'center', minHeight: 36 },
   compactTitle: { fontSize: TYPE.label, textAlign: 'center' },
