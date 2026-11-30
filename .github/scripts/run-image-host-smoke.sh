@@ -68,7 +68,7 @@ import json,sys,hashlib
 from pathlib import Path
 data=json.load(open(sys.argv[1]))
 assert data.get('ok') is True, 'invalid host diagnostic'
-for rel in ['lib/Http.php','lib/Media.php','lib/LineImageCompressor.php','app/.user.ini']:
+for rel in ['lib/Http.php','lib/Media.php','lib/LineImageCompressor.php','app/.user.ini','app/.htaccess']:
     source=Path('php')/rel
     remote=data['sha256'].get(rel)
     assert isinstance(remote,str) and remote==hashlib.sha256(source.read_bytes()).hexdigest(),f'host SHA mismatch: {rel}'
@@ -80,6 +80,11 @@ open(sys.argv[2],'w').write(', '.join(limits))
 print('PASS: deployed PHP library and configuration SHA-256 parity')
 if limits: print('WARNING: shared host PHP runtime limits below 120 seconds: '+', '.join(limits))
 else: print('PASS: PHP runtime upload deadline >=120 seconds')
+context=data['ini']
+sapi=context.get('sapi','unknown')
+user_ini=context.get('user_ini_enabled','unknown')
+ttl=context.get('user_ini_cache_ttl','unknown')
+print(f'Host PHP diagnostic: sapi={sapi}, per-directory INI enabled={user_ini}, cache ttl={ttl}s')
 PY
 upload_status="$(curl -sS --max-time 60 --proto '=https' -H "X-Kh-Smoke-Token: $SMOKE_TOKEN" \
   -F action=upload -F "photo=@$WORK/valid.jpg;type=image/jpeg" -o "$WORK/receipt.json" -w '%{http_code}' "$PROBE_URL")"

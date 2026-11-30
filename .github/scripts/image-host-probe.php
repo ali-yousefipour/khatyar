@@ -33,13 +33,13 @@ try{
     $action=(string)($_GET['action']??$_POST['action']??'');
     if($action==='info' && ($_SERVER['REQUEST_METHOD']??'')==='GET'){
         $root=dirname(__DIR__,2);
-        $files=['lib/Http.php','lib/Media.php','lib/LineImageCompressor.php','app/.user.ini'];
+        $files=['lib/Http.php','lib/Media.php','lib/LineImageCompressor.php','app/.user.ini','app/.htaccess'];
         $digests=[];
         foreach($files as $rel){
             // Protected PHP libraries live two levels above the temporary
             // public /assets probe, but php/app/.user.ini is deployed to the
             // actual web root (one level above this probe).
-            $file=$rel==='app/.user.ini' ? dirname(__DIR__).'/.user.ini' : $root.'/'.$rel;
+            $file=in_array($rel,['app/.user.ini','app/.htaccess'],true) ? dirname(__DIR__).'/'.basename($rel) : $root.'/'.$rel;
             $digests[$rel]=is_file($file)?hash_file('sha256',$file):null;
         }
         imageSmokeJson(200,[
@@ -48,7 +48,12 @@ try{
                 'upload_max_filesize'=>ini_get('upload_max_filesize'),
                 'post_max_size'=>ini_get('post_max_size'),
                 'max_execution_time'=>ini_get('max_execution_time'),
-                'max_input_time'=>ini_get('max_input_time')
+                'max_input_time'=>ini_get('max_input_time'),
+                // Sanitized handler information only; never expose php.ini paths,
+                // credentials, loaded extensions or server environment variables.
+                'sapi'=>PHP_SAPI,
+                'user_ini_enabled'=>trim((string)ini_get('user_ini.filename'))!=='',
+                'user_ini_cache_ttl'=>(int)ini_get('user_ini.cache_ttl')
             ]
         ]);
     }
