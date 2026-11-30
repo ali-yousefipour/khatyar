@@ -8,7 +8,7 @@ const numberInRange=(value,fallback,min,max)=>{
   const valueNumber=Number(value);
   return Number.isFinite(valueNumber)?Math.max(min,Math.min(max,valueNumber)):fallback;
 };
-const TRANSPORT_IMAGE_MAX_BYTES=3*1024*1024;
+const TRANSPORT_IMAGE_MAX_BYTES=120*1024;
 let liveImageSettings=null;
 export function setUploadImageSettings(cfg){
   liveImageSettings=cfg&&typeof cfg==='object'?cfg:null;
@@ -19,7 +19,7 @@ export function normalizeImageSettings(cfg={},options={}){
   const width=numberInRange(setting.image_max_width??setting.max_width??setting.maxWidth,1024,240,4096);
   const height=numberInRange(setting.image_max_height??setting.max_height??setting.maxHeight,1920,240,4096);
   // image_max_bytes is always bytes, including small values. Only explicit
-  // legacy KB settings are multiplied; zero means the transport ceiling.
+  // legacy KB settings are multiplied; zero means the strict JPEG ceiling.
   const raw=setting.image_max_bytes??setting.max_bytes??setting.image_max_size??setting.max_image_bytes??setting.max_image_size??(setting.image_max_kb==null?0:Number(setting.image_max_kb)*1024);
   const maxBytes=numberInRange(raw,0,0,TRANSPORT_IMAGE_MAX_BYTES)||TRANSPORT_IMAGE_MAX_BYTES;
   const requestedQuality=options.jpegQuality??options.quality;
