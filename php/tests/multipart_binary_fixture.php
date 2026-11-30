@@ -2,6 +2,19 @@
 require_once __DIR__.'/../lib/Http.php';
 require_once __DIR__.'/../lib/Media.php';
 $body=Http::body(false);
+if(parse_url($_SERVER['REQUEST_URI']??'',PHP_URL_PATH)==='/api/my/presence-check'){
+  $paths=[];
+  try{
+    foreach(['selfie','vehicles_photo'] as $field){
+      if(($body[$field]??'')!=='data:image/jpeg;base64,')throw new RuntimeException('invalid contract');
+      $path=Media::saveValidatedJpegUpload($_FILES[$field],'test_binary_upload');
+      if(!$path||!is_file(Media::fullPath($path)))throw new RuntimeException('image not saved');
+      $paths[]=$path;
+    }
+    header('Content-Type: application/json');echo json_encode(['ok'=>true,'count'=>count($paths),'uuid'=>$body['client_uuid']??null]);
+  }finally{foreach($paths as $path)Media::delete($path);}
+  return;
+}
 $v=$body['photo_data']??$body['photo']??$body['attachment_data']??null;
 $method=new ReflectionMethod(Http::class,'payloadFingerprint');
 $modern=$method->invoke(null,$body);
