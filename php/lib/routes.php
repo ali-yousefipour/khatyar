@@ -16254,8 +16254,23 @@ route('POST','/api/company-request/upload',function($p,$b,$u){
   $hash=hash('sha256',$bin);
   $dup=Db::one("SELECT f.id,f.file_path,f.request_id FROM company_request_files f JOIN company_requests r ON r.id=f.request_id WHERE f.sha256=? AND r.user_id=? ORDER BY f.id DESC LIMIT 1",[$hash,(int)$u['id']]);
   if($dup){
-    if((int)$dup['request_id']===$id) return ['ok'=>true,'file_id'=>(int)$dup['id'],'file_path'=>$dup['file_path'],'duplicate'=>true,'mime_type'=>$mime,'size'=>strlen($bin),'quality'=>$validation['quality']??null];
-    Http::error('این تصویر قبلاً در یکی از درخواست‌های شما ارسال شده است',422);
+    if((int)$dup['request_id']!==$id) Http::error('این تصویر قبلاً در یکی از درخواست‌های شما ارسال شده است',422);
+    // Deduplication is successful only when the previous stored file is still
+    // present, inside the permitted root, and hash-readable. A dangling DB
+    // receipt must never be treated as a successful uploaded image.
+    $dupRel=(string)($dup['file_path']??'');
+    $dupRoot=realpath(dirname(__DIR__).'/public/uploads/company_requests');
+    $dupFile=$dupRel!==''&&preg_match('~^uploads/company_requests/[0-9]{4}/(?:0[1-9]|1[0-2])/[A-Za-z0-9._-]+[.](?:jpe?g|png|webp|pdf|bin)$~D',$dupRel)
+      ?realpath(dirname(__DIR__).'/public/'.$dupRel):false;
+    if(!$dupRoot||!$dupFile||!str_starts_with($dupFile,$dupRoot.DIRECTORY_SEPARATOR)||!is_file($dupFile))
+      Http::error('فایل قبلی روی سرور قابل تأیید نیست؛ ثبت موفقیت مجدد مجاز نیست.',409);
+    $dupSize=(int)(@filesize($dupFile)?:0);
+    $dupHash=@hash_file('sha256',$dupFile);
+    if($dupSize<4||$dupSize>$max||!is_string($dupHash)||!preg_match('/^[a-f0-9]{64}$/D',$dupHash))
+      Http::error('صحت فایل ذخیره‌شده قبلی تأیید نشد.',409);
+    return ['ok'=>true,'file_id'=>(int)$dup['id'],'file_path'=>$dupRel,'duplicate'=>true,
+      'mime_type'=>(new finfo(FILEINFO_MIME_TYPE))->file($dupFile),'size'=>$dupSize,
+      'stored_sha256'=>$dupHash,'quality'=>$validation['quality']??null];
   }
   $dir=dirname(__DIR__).'/public/uploads/company_requests/'.date('Y/m'); if(!is_dir($dir)&&!mkdir($dir,0775,true)&&!is_dir($dir)) Http::error('ایجاد پوشه فایل ناموفق بود',500);
   $base='req_'.$id.'_'.preg_replace('/[^a-zA-Z0-9_-]/','_',$doc).'_'.bin2hex(random_bytes(6));
