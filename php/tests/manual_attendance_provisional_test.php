@@ -59,4 +59,14 @@ $closed=_manual_provisional_apply($both,103,6);
 check(Db::$attendance[$closed]['check_out']!==null,'Pending entry and exit must generate a bounded session');
 check(str_contains($source,"if(\$status==='rejected'&&(\$req['type']??'')==='manual')_manual_provisional_revert(\$id)"),'Admin rejection must roll back provisional attendance');
 check(str_contains($source,'manual_request_submission_keys'),'Offline request UUID must be idempotent server-side');
+// Manual request recovery must be scoped to the authenticated owner and original UUID.
+$receiptStart=strpos($source,"route('GET','/api/my/manual-request-receipt'");
+$receiptEnd=strpos($source,"// درخواست‌های من",$receiptStart);
+check($receiptStart!==false&&$receiptEnd!==false,'Manual receipt lookup exists');
+$receiptCode=substr($source,$receiptStart,$receiptEnd-$receiptStart);
+check(str_contains($receiptCode,'WHERE k.user_id=? AND k.client_uuid=?'),'Receipt lookup uses owner and UUID');
+check(str_contains($receiptCode,'r.user_id=k.user_id')&&str_contains($receiptCode,"r.type='manual'"),'Receipt links only an owned manual request');
+check(str_contains($receiptCode,"['ok'=>true,'found'=>"),'Receipt distinguishes success from missing request');
+$http=file_get_contents(__DIR__.'/../lib/Http.php');
+check(str_contains($http,"if(\$path==='/api/my/requests'&&is_array(\$body)&& (\$body['type']??null)==='manual')")||str_contains($http,"if(\$path==='/api/my/requests'&&is_array(\$body)&&(\$body['type']??null)==='manual')"),'Only manual requests have a domain replay guarantee');
 echo "PASS manual pending attendance: entry, ordinary checkout, exit, rejection rollback, same-request idempotency\n";
