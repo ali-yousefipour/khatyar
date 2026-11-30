@@ -113,7 +113,8 @@ export default function DriverScreen({ route, navigation }) {
     if (!portraitDraft || !portraitConsent || portraitBusy || !driver.id) return;
     setPortraitBusy(true);
     try {
-      const saved = await request('/driver-photos/' + driver.id, { method: 'POST', body: { photo_data: portraitDraft, confirmed: true }, queueIfOffline: false, noStore: true, timeoutMs: 30000 });
+      const saved = await request('/driver-photos/' + driver.id, { method: 'POST', body: { photo_data: portraitDraft, confirmed: true }, queueIfOffline: false, noStore: true, timeoutMs: 60000 });
+      if(saved?.ok!==true||typeof saved.photo!=='string'||!saved.photo.startsWith('/api/media?'))throw new Error('رسید معتبر ثبت تصویر از سرور دریافت نشد؛ تصویر برای تلاش مجدد محفوظ است.');
       setPortrait(saved.photo); setPortraitDraft(null); setPortraitConsent(false);
       Alert.alert('ثبت تصویر', 'تصویر پرسنلی تاکسیران با موفقیت ذخیره شد.');
     } catch (error) { Alert.alert('ثبت تصویر ناموفق بود', error?.message || 'پس از اتصال به اینترنت دوباره تلاش کنید.'); }
