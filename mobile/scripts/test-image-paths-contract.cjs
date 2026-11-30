@@ -9,7 +9,7 @@ const capture=read('mobile/src/img.js');
 assert.match(capture,/prepareJpegUpload\(uri,'image\/jpeg'/);
 assert.doesNotMatch(capture,/return attempts\[|\|\| uri/,'Never return original uncompressed image');
 assert.match(read('php/app/api/report-bot-notify.php'),/\$b=Http::body\(false\)/,'Report bot must decode binary multipart envelope');
-assert.match(read('mobile/src/screens/CompanyRequestsScreen.js'),/compressToDataUri\(out.uri\)/,'Cropped documents must use same strict policy');
+assert.match(read('mobile/src/screens/CompanyRequestsScreen.js'),/compressToDataUri\(out.uri,\{document:true\}\)/,'Cropped documents must use same strict policy');
 const http=read('php/lib/Http.php');
 const routes=read('php/lib/routes.php');
 for(const key of ['image_quality','image_max_width','image_max_height','image_max_bytes'])

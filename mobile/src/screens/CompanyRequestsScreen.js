@@ -116,7 +116,7 @@ function CropEditor({ source, onDone, onCancel }) {
       const width=Math.max(1,Math.min(info.w-originX,Math.round(info.w*(box.right-box.left)/100)));
       const height=Math.max(1,Math.min(info.h-originY,Math.round(info.h*(box.bottom-box.top)/100)));
       const out=await ImageManipulator.manipulateAsync(source.uri,[{crop:{originX,originY,width,height}}],{compress:1,format:ImageManipulator.SaveFormat.JPEG,base64:false});
-      const dataUri=await compressToDataUri(out.uri);
+      const dataUri=await compressToDataUri(out.uri,{document:true});
       if(!dataUri) throw new Error('crop_base64_missing');
       onDone({uri:out.uri,dataUri,cropMeta:{crop:{left:box.left,top:box.top,right:100-box.right,bottom:100-box.bottom},originalWidth:info.w,originalHeight:info.h,capture_source:source.captureSource||'unknown'}});
     } catch(e) { Alert.alert('خطا','کراپ تصویر ناموفق بود. دوباره تصویر را انتخاب کنید.'); }
@@ -248,7 +248,7 @@ export default function CompanyRequestsScreen({ selectedDriver = null }) {
   function deleteRequest(item){
     Alert.alert('حذف درخواست','درخواست و تمام مدارک آن حذف شود؟',[{text:'انصراف',style:'cancel'},{text:'حذف',style:'destructive',onPress:async()=>{setLoading(true);try{await request('/company-request/'+item.id,{method:'DELETE'});await loadList();}catch(e){Alert.alert('خطا',e.message);}finally{setLoading(false);}}}]);
   }
-  async function chooseReceipt(){const p=await ImagePicker.requestMediaLibraryPermissionsAsync();if(!p.granted)return;const r=await launchLibrary({mediaTypes:['images'],quality:1});if(!r.canceled&&r.assets?.[0]){setBusyMessage('در حال آماده‌سازی تصویر رسید…');setBusy(true);try{const a=r.assets[0];const dataUri=await compressToDataUri(a.uri);if(!dataUri)throw new Error('jpeg_convert_failed');setReceipt({uri:a.uri,dataUri,cropMeta:{receipt:true,capture_source:'library'}});}catch(e){Alert.alert('خطا','آماده‌سازی تصویر رسید ناموفق بود.');}finally{setBusy(false);}}}
+  async function chooseReceipt(){const p=await ImagePicker.requestMediaLibraryPermissionsAsync();if(!p.granted)return;const r=await launchLibrary({mediaTypes:['images'],quality:1});if(!r.canceled&&r.assets?.[0]){setBusyMessage('در حال آماده‌سازی تصویر رسید…');setBusy(true);try{const a=r.assets[0];const dataUri=await compressToDataUri(a.uri,{document:true});if(!dataUri)throw new Error('jpeg_convert_failed');setReceipt({uri:a.uri,dataUri,cropMeta:{receipt:true,capture_source:'library'}});}catch(e){Alert.alert('خطا','آماده‌سازی تصویر رسید ناموفق بود.');}finally{setBusy(false);}}}
 
   if(loading) return <ActivityIndicator fullScreen size={100} message="در حال دریافت تنظیمات خدمات…"/>;
   if(capture==='portrait') return <PersonalPhotoCapture facing="front" showGuide={false} title="عکس پرسنلی متقاضی" instruction="صورت متقاضی را روبه‌روی دوربین قرار دهید" uniformNotice={true} onCapture={savePortrait} onCancel={()=>setCapture(null)}/>;

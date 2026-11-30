@@ -9,13 +9,14 @@ import {readVerifiedUser} from './offlineSession';
 import {markManualRequestSynced} from './manualAttendance';
 import {prepareJpegUpload} from './photoUpload';
 import { setLastApi } from './crashReporter';
-let latestApiObservation=null;
+let latestApiObservation=null,transportPolicy=null;
+export function setImageTransportConfig(value){transportPolicy=value&&typeof value==='object'?value:null;}
 export function getLatestApiObservation(){return latestApiObservation;}
 let accessToken=null;const memCache={};const CACHE_MAX_AGE_MS=10*60*1000;const pendingCacheWrites=new Set();
 let userCacheEpoch=0;
 const isAttendanceRead=path=>path==='/my/checkin-config'||path==='/my/work-timer';
 export async function clearUserScopedApiCache(){
-  userCacheEpoch++;latestApiObservation=null;
+  userCacheEpoch++;latestApiObservation=null;transportPolicy=null;
   for(const key of Object.keys(memCache))delete memCache[key];
   // Complete writes issued by the previous session before removing its keys.
   // Otherwise a late AsyncStorage.setItem may restore private cached data.
@@ -408,7 +409,7 @@ function imageTimeoutForBytes(bytes,requested=60000,policy={},bps=0){
 async function imageTransferTimeout(uris,requested){
   let bytes=0;
   for(const uri of uris){const stat=await FileSystem.getInfoAsync(uri).catch(()=>null);bytes+=Number(stat?.size||0);}
-  const cfg=typeof memCache!=='undefined'?memCache['cache:/my/app-config']||{}:{};
+  const cfg=(typeof transportPolicy!=='undefined'&&transportPolicy)||(typeof memCache!=='undefined'?memCache['cache:/my/app-config']||{}:{});
   return imageTimeoutForBytes(bytes,requested,cfg);
 }
 function isQueuedImageAsset(value){
@@ -859,8 +860,8 @@ async function sendPersistedQueueItem(item,forceNetwork=true,{reconcileOnly=fals
   return result;
 }
 export async function flushQueuedRequests(options={}){
-  return flushOfflineQueue((item,mode)=>sendPersistedQueueItem(item,true,mode),{force:!!options.force,paths:Array.isArray(options.paths)?options.paths:null,reconcileConflicts:true,config:memCache['cache:/my/app-config']||{}});
+  return flushOfflineQueue((item,mode)=>sendPersistedQueueItem(item,true,mode),{force:!!options.force,paths:Array.isArray(options.paths)?options.paths:null,reconcileConflicts:true,config:transportPolicy||memCache['cache:/my/app-config']||{}});
 }
 export async function retryQueuedRequest(clientUuid){
-  return retryOfflineItem(clientUuid,item=>sendPersistedQueueItem(item,true),memCache['cache:/my/app-config']||{});
+  return retryOfflineItem(clientUuid,item=>sendPersistedQueueItem(item,true),transportPolicy||memCache['cache:/my/app-config']||{});
 }

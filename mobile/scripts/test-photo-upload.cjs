@@ -59,5 +59,10 @@ const run=async(config,sizeSequence,sourceMime='image/png',options={})=>{
   assert.equal(tight.conversions[1].actions[0].resize.width,320);
   await assert.rejects(run({image_max_bytes:1000},[50000]),/محدودیت حجم/,'oversize output must never be returned');
   await assert.rejects(run({image_max_bytes:1000},[0]),/محدودیت حجم/,'unverifiable bytes must not be accepted');
+  const document=await run({image_quality:60,image_max_width:1600,image_max_height:1920,image_max_bytes:100000},[300000,230000,80000],'image/jpeg',{document:true});
+  assert.ok(document.conversions.every(c=>c.params.compress>=.45),'document compression cannot drop below readability proxy');
+  await assert.rejects(run({image_quality:30},[50000],'image/jpeg',{document:true}),/خوانایی/);
+  await assert.rejects(run({image_max_width:640,image_max_height:640},[50000],'image/jpeg',{document:true}),/خوانایی/);
+  console.log('PASS AUD-G-01 document quality floor and controlled rejection');
   console.log('PASS JPEG settings: quality, width, height, byte cap, cleanup, non-image preservation');
 })().catch(e=>{console.error(e);process.exitCode=1;});

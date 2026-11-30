@@ -60,10 +60,14 @@ export async function prepareJpegUpload(uri,mime,name,options={}){
   const cfg=await latestImageSettings();
   const policy=normalizeImageSettings(cfg,options);
   const quality=policy.quality/100,maxWidth=policy.maxWidth,maxHeight=policy.maxHeight,maxBytes=policy.maxBytes;
+  // A proxy readability floor, not OCR certification. Never exceed site caps.
+  const minRatio=options.document===true ? 0.45 : 0.1;
+  if(quality<minRatio)throw new Error('کیفیت تنظیم‌شده برای خوانایی مدارک کافی نیست.');
   const base=String(name||'image').replace(/\.[^.]+$/,'').replace(/[^a-zA-Z0-9_-]/g,'_')||'image';
   const info=await dimensionsOf(uri);
   if(!(info.width>0&&info.height>0))throw new Error('ابعاد تصویر انتخاب‌شده معتبر نیست.');
   const initialScale=Math.min(1,maxWidth/info.width,maxHeight/info.height);
+  if(options.document===true&&Math.max(info.width,info.height)*initialScale<800)throw new Error('ابعاد تنظیم‌شده برای خوانایی مدارک کافی نیست.');
   const sizeOf=async path=>{
     const stat=await FileSystem.getInfoAsync(path).catch(()=>null);
     return Number(stat?.size||0);
@@ -82,6 +86,7 @@ export async function prepareJpegUpload(uri,mime,name,options={}){
   let last=null,processingFailures=0;
   try{
   for(let attempt=0;attempt<5;attempt++){
+    if(options.document===true&&Math.max(width,height)<800)break;
     const resize=width<info.width||height<info.height?[{resize:{width,height}}]:[];
     let output;
     try{
@@ -94,7 +99,7 @@ export async function prepareJpegUpload(uri,mime,name,options={}){
       const safeScale=Math.min(1,800/info.width,maxHeight/info.height,initialScale);
       width=Math.min(width,Math.max(1,Math.floor(info.width*safeScale)));
       height=Math.min(height,Math.max(1,Math.floor(info.height*safeScale)));
-      ratio=Math.min(ratio,.5);
+      ratio=Math.max(minRatio,Math.min(ratio,.5));
       continue;
     }
     const bytes=maxBytes?await sizeOf(output.uri):0;
@@ -108,7 +113,7 @@ export async function prepareJpegUpload(uri,mime,name,options={}){
     if(last&&last!==uri&&last!==output.uri)
       await FileSystem.deleteAsync(last,{idempotent:true}).catch(()=>{});
     last=output.uri;
-    ratio=Math.max(.1,ratio*.75);
+    ratio=Math.max(minRatio,ratio*.75);
     width=Math.max(1,Math.floor(width*.85));
     height=Math.max(1,Math.floor(height*.85));
   }
