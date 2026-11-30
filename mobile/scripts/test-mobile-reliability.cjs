@@ -107,7 +107,9 @@ async function testOfflineReplayConcurrency() {
     sends++;
     return new Promise(resolve => {finishManual = resolve;});
   });
-  for(let i=0;i<30&&!finishManual;i++) await Promise.resolve();
+  // A queue handoff spans multiple real asynchronous storage boundaries.
+  // Wait for the worker rather than assuming it starts within 30 microtasks.
+  for(let i=0;i<30&&!finishManual;i++) await new Promise(resolve=>setImmediate(resolve));
   assert.equal(typeof finishManual, 'function', 'manual replay must begin');
   const automatic = ctx.queue.flush(async () => {sends++; return {ok:true};});
   finishManual({ok:true});
@@ -122,7 +124,9 @@ async function testOfflineReplayConcurrency() {
     sends++;
     return new Promise(resolve => {finishAutomatic = resolve;});
   }, {force:true});
-  for(let i=0;i<30&&!finishAutomatic;i++) await Promise.resolve();
+  // A queue handoff spans multiple real asynchronous storage boundaries.
+  // Wait for the worker rather than assuming it starts within 30 microtasks.
+  for(let i=0;i<30&&!finishAutomatic;i++) await new Promise(resolve=>setImmediate(resolve));
   assert.equal(typeof finishAutomatic, 'function', 'automatic replay must begin');
   const delayedManual = ctx.queue.retryOne('test-replay-24', async () => {
     sends++;
