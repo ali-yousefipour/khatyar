@@ -377,10 +377,17 @@ class Http {
           '/api/me/photo'=>['photo'],
           '/api/admin/messages'=>['attachment_data'],
           '/api/notices'=>['attachment_data'],
+          '/api/line-visits'=>['photo_data'],
+          '/api/reports'=>['attachment_data'],
+          '/api/company-request/upload'=>['file_base64'],
+          '/api/company-document/analyze'=>['file_base64'],
+          '/api/company-document/validate'=>['file_base64'],
         ];
         $allowedFields=$verb==='POST'?($directFields[$path]??[]):[];
         if($verb==='POST'&&preg_match('~^/api/admin/users/[0-9]+/photo$~D',(string)$path))$allowedFields=['photo'];
-        $restore=function($value,array $keys=[]) use (&$restore,&$used,&$imageBytes,$allowedFields) {
+        $reportAttachments=($verb==='POST'&&$path==='/api/reports')||($verb==='PUT'&&preg_match('~^/api/reports/[0-9]+$~D',(string)$path));
+        if($reportAttachments)$allowedFields=['attachment_data'];
+        $restore=function($value,array $keys=[]) use (&$restore,&$used,&$imageBytes,$allowedFields,$reportAttachments) {
           if (is_array($value) && count($value)===1 && isset($value['__khatyar_upload_ref'])) {
             $field=(string)$value['__khatyar_upload_ref'];
             if (!preg_match('/^kh_jpeg_(?:[0-9]|1[01])$/D',$field))
@@ -395,7 +402,7 @@ class Http {
             if($error=self::jpegUploadError($file))self::rejectJpeg($error);
             $imageBytes+=(int)$file['size'];
             if($imageBytes>12*1024*1024)self::rejectJpeg('jpeg_size');
-            if(count($keys)===1&&in_array($keys[0],$allowedFields,true))
+            if((count($keys)===1&&in_array($keys[0],$allowedFields,true))||($reportAttachments&&count($keys)===3&&$keys[0]==='attachments'&&ctype_digit((string)$keys[1])&&in_array($keys[2],['data','attachment_data'],true)))
               return KhatyarUploadedJpeg::fromValidatedUpload($file,$field);
             $raw=file_get_contents($tmp);
             if ($raw===false)self::error('خواندن فایل ارسالی ناموفق بود.',503);

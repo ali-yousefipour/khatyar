@@ -15751,8 +15751,14 @@ function _company_image_quality($bin,$documentType='',$clientMeta=[]){
   $out['status']=$out['score']>=$good?'ok':($out['score']>=$review?'warning':'poor');
   imagedestroy($thumb);imagedestroy($im);return $out;
 }
+function _company_read_upload_bytes($value){
+  if($value instanceof KhatyarUploadedJpeg)return file_get_contents($value->file()['tmp_name']);
+  if(!is_string($value))return false;
+  $data=str_contains($value,',')?explode(',',$value,2)[1]:$value;
+  return base64_decode($data,true); // old clients and PDF compatibility only
+}
 function _company_validate_image_payload($base64,$documentType='',$clientMeta=[]){
-  $data=(string)$base64;if(str_contains($data,','))$data=explode(',',$data,2)[1];$bin=base64_decode($data,true);
+  $bin=_company_read_upload_bytes($base64);
   if($bin===false||$bin==='') Http::error('تصویر معتبر ارسال نشده است',422);
   $fi=new finfo(FILEINFO_MIME_TYPE);$mime=$fi->buffer($bin)?:'application/octet-stream';
   if(!in_array($mime,['image/jpeg','image/png','image/webp'],true)) return ['quality'=>['score'=>100,'status'=>'ok','warnings'=>[]],'mime_type'=>$mime,'sha256'=>hash('sha256',$bin),'size'=>strlen($bin)];
@@ -15971,13 +15977,12 @@ route('POST','/api/company-request/upload',function($p,$b,$u){
   _company_files_schema_ensure();
   $id=(int)($b['request_id']??0); $req=_company_request_owned($id,$u,false);
   $doc=_company_doc_type_canonical($b['document_type']??''); if($doc==='') Http::error('نوع مدرک الزامی است',422);
-  $data=(string)($b['file_base64']??''); if(str_contains($data,',')) $data=explode(',',$data,2)[1]; $bin=base64_decode($data,true); if($bin===false||$bin==='') Http::error('فایل معتبر ارسال نشده است',422);
+  $bin=_company_read_upload_bytes($b['file_base64']??''); if($bin===false||$bin==='') Http::error('فایل معتبر ارسال نشده است',422);
   $max=max(1,(int)_company_setting_get('max_upload_mb',12))*1024*1024; if(strlen($bin)>$max) Http::error('حجم فایل بیش از حد مجاز است',413);
   $mime=_company_detect_mime($bin);
   $allowed=_company_setting_get('allowed_mime_types',['image/jpeg','image/png','image/webp','application/pdf']); if(!is_array($allowed))$allowed=['image/jpeg','image/png','image/webp','application/pdf'];
   if(!in_array($mime,$allowed,true)) Http::error('نوع فایل مجاز نیست',422);
   $clientMeta=$b['client_meta']??$b['crop_meta']??[];
-  $validation=in_array($mime,['image/jpeg','image/png','image/webp'],true)?_company_validate_image_payload(base64_encode($bin),$doc,$clientMeta):['quality'=>['score'=>100,'status'=>'ok','warnings'=>[]],'sha256'=>hash('sha256',$bin),'size'=>strlen($bin)];
   $validation=['ok'=>true,'quality'=>null,'checks_disabled'=>true];
   $hash=hash('sha256',$bin);
   $dup=Db::one("SELECT f.id,f.file_path,f.request_id FROM company_request_files f JOIN company_requests r ON r.id=f.request_id WHERE f.sha256=? AND r.user_id=? ORDER BY f.id DESC LIMIT 1",[$hash,(int)$u['id']]);

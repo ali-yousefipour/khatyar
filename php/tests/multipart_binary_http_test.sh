@@ -47,3 +47,15 @@ php -r '$b=file_get_contents($argv[1]);$v="audit metadata";file_put_contents($ar
 curl --fail --silent --show-error -F 'payload_json={"photo_data":{"__khatyar_upload_ref":"kh_jpeg_0"}}' -F "kh_jpeg_0=@$tmp/metadata.jpg;type=image/jpeg" http://127.0.0.1:18764/api/checklist/durable >"$tmp/metadata.json"
 php -r '$x=json_decode(file_get_contents($argv[1]),true,512,JSON_THROW_ON_ERROR);if(!$x["persisted"]||$x["same_bytes"]||$x["stored_sha256"]!==hash_file("sha256",$argv[2]))exit(1);' "$tmp/metadata.json" "$tmp/test.jpg"
 echo 'PASS AUD-B-02 metadata stripped and SHA-256 verified'
+
+# Explicitly migrated nested report and company fields must remain binary wrappers.
+for endpoint in reports line-visits company-request/upload company-document/analyze company-document/validate; do
+  case "$endpoint" in
+    reports) payload='{"attachments":[{"data":{"__khatyar_upload_ref":"kh_jpeg_0"}}]}' ;;
+    line-visits) payload='{"photo_data":{"__khatyar_upload_ref":"kh_jpeg_0"}}' ;;
+    *) payload='{"file_base64":{"__khatyar_upload_ref":"kh_jpeg_0"}}' ;;
+  esac
+  curl --fail --silent --show-error -F "payload_json=$payload" -F "kh_jpeg_0=@$tmp/test.jpg;type=image/jpeg" "http://127.0.0.1:18764/api/$endpoint" >"$tmp/migrated.json"
+  php -r '$x=json_decode(file_get_contents($argv[1]),true,512,JSON_THROW_ON_ERROR);if(!$x["binary"]||$x["legacy"]||!$x["same_bytes"])exit(1);' "$tmp/migrated.json"
+  echo "PASS AUD-C-01 binary handler field $endpoint"
+done

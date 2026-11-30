@@ -15,7 +15,7 @@ if(parse_url($_SERVER['REQUEST_URI']??'',PHP_URL_PATH)==='/api/my/presence-check
   }finally{foreach($paths as $path)Media::delete($path);}
   return;
 }
-$v=$body['photo_data']??$body['photo']??$body['attachment_data']??null;
+$v=$body['photo_data']??$body['photo']??$body['attachment_data']??$body['attachments'][0]['data']??$body['file_base64']??null;
 $method=new ReflectionMethod(Http::class,'payloadFingerprint');
 $modern=$method->invoke(null,$body);
 $legacy=$method->invoke(null,$body,true);
