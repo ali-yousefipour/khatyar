@@ -10512,6 +10512,23 @@ function ExpirySettings({v,setV,save}){
 }
 
 // ارسال پیامک: تب رانندگان + تب‌های انقضای پروانه/معاینه/بیمه
+function SmsReview({message,count,children,label="گیرنده",note=""}){
+  const body=String(message||"");
+  const unicode=/[^\x00-\x7F]/.test(body);
+  const extended="^{}\\[~]|€";
+  const units=unicode?body.length:Array.from(body).reduce((n,c)=>n+(extended.includes(c)?2:1),0);
+  const parts=units?Math.ceil(units/(unicode?(units<=70?70:67):(units<=160?160:153))):0;
+  return <section className="sms-review" aria-label="خلاصه ارسال">
+    <div className="sms-review-stats" aria-live="polite">
+      <div><small>{label}</small><strong>{fa(count||0)}</strong></div>
+      <div><small>نویسه</small><strong>{fa(body.length)}</strong></div>
+      <div><small>پارت تقریبی هر متن</small><strong>{fa(parts)}</strong></div>
+    </div>
+    {body&&<details className="sms-message-preview"><summary>پیش‌نمایش پیامک</summary><div className="sms-phone-preview"><span>پیامک سامانه خطیار</span><p>{body}</p></div></details>}
+    {note&&<p className="muted">{note}</p>}
+    <div className="sms-actionbar">{children}</div>
+  </section>;
+}
 function SmsCustomList(){
   const [text,setText]=useState("");
   const [message,setMessage]=useState("");
@@ -10553,7 +10570,7 @@ function SmsCustomList(){
     const CH=50; let sent=0, failed=0; const errs=[];
     for(let i=0;i<numbers.length;i+=CH){
       const chunk=numbers.slice(i,i+CH);
-      try{ await db.smsSendMixed([],chunk,message); sent+=chunk.length; }
+      try{ const r=await db.smsSendMixed([],chunk,message); if(!r?.ok)throw new Error(r?.error||"ارسال تأیید نشد"); const n=Math.max(0,Math.min(chunk.length,Number(r.sent)||0)); sent+=n;failed+=chunk.length-n; }
       catch(e){ failed+=chunk.length; if(errs.length<5) errs.push(e.message||String(e)); }
       setProgress(Math.round(Math.min(i+CH,numbers.length)/numbers.length*100));
     }
@@ -10580,9 +10597,9 @@ function SmsCustomList(){
       <textarea className="input" rows={4} style={{width:"100%"}} value={message} onChange={e=>setMessage(e.target.value)} placeholder="متن دلخواه پیامک را اینجا بنویسید…"/>
     </div>
 
-    <button className="btn p" onClick={doSend} disabled={busy||!numbers.length||!message.trim()}>
+    <SmsReview count={numbers.length} message={message} note="ارسال در بسته‌های حداکثر ۵۰ شماره انجام می‌شود."><button className="btn p" onClick={doSend} disabled={busy||!numbers.length||!message.trim()}>
       {busy?`در حال ارسال… ${progress!=null?fa(progress)+'٪':''}`:`✉ ارسال به ${fa(numbers.length)} شماره`}
-    </button>
+    </button></SmsReview>
 
     {result&&<div style={{marginTop:14,background:result.failed?"#fff8e6":"#eafaf1",border:"1px solid "+(result.failed?"#f0d98a":"#b6e6cd"),borderRadius:10,padding:12}}>
       ✓ ارسال به {fa(result.sent)} شماره موفق{result.failed>0?`، ${fa(result.failed)} شماره ناموفق`:""} از مجموع {fa(result.total)}.
@@ -10594,11 +10611,17 @@ function SmsCustomList(){
 function SmsSend(){
   const TABS=[["drivers","به رانندگان"],["custom","لیست دلخواه (تایپی/اکسل)"],["bill_bulk","آبونمان (گروهی)"],["taxi_lic","پروانهٔ تاکسیرانی"],["op_lic","پروانهٔ بهره‌برداری"],["inspection","معاینهٔ فنی"],["insurance","بیمهٔ شخص ثالث"]];
   const [tab,setTab]=useState("drivers");
-  return(<div className="panel admin-workspace-page admin-form-page"><h3>✉ ارسال پیامک</h3>
-    <div className="tabbar" style={{flexWrap:"wrap"}}>
-      {TABS.map(([k,t])=><button key={k} className={"tabbtn"+(tab===k?" on":"")} onClick={()=>setTab(k)}>{t}</button>)}
+  const [visited,setVisited]=useState(["drivers"]);
+  const activate=k=>{setVisited(prev=>prev.includes(k)?prev:[...prev,k]);setTab(k);};
+  return(<div className="panel admin-workspace-page admin-form-page sms-workspace" dir="rtl">
+    <header className="workspace-section-heading"><div><span>پیام‌ها و ارتباطات</span><h3>ارسال پیامک</h3><p>روش ارسال را انتخاب کنید و پیش از ارسال، گیرندگان و متن را بررسی کنید.</p></div></header>
+    <div className="sms-sender-info"><strong>فرستنده: سرویس پیامکی سامانه</strong><span>شماره فرستنده را سرویس پیامکی تعیین می‌کند؛ خط تاکسیرانی فقط برای انتخاب گیرندگان است.</span></div>
+    <div className="tabbar sms-methods" aria-label="روش ارسال پیامک">
+      {TABS.map(([k,t])=><button type="button" key={k} className={"tabbtn"+(tab===k?" on":"")} aria-pressed={tab===k} onClick={()=>activate(k)}>{t}</button>)}
     </div>
-    {tab==="drivers"?<SmsDrivers/>:tab==="custom"?<SmsCustomList/>:tab==="bill_bulk"?<SmsBillBulk/>:<SmsExpiry type={tab} title={TABS.find(x=>x[0]===tab)[1]}/>}
+    {TABS.filter(([k])=>visited.includes(k)).map(([k,t])=><section key={k} hidden={tab!==k} className="sms-method-panel" aria-label={t}>
+      {k==="drivers"?<SmsDrivers/>:k==="custom"?<SmsCustomList/>:k==="bill_bulk"?<SmsBillBulk/>:<SmsExpiry type={k} title={t}/>}
+    </section>)}
   </div>);
 }
 
@@ -10610,15 +10633,16 @@ function SmsBillBulk(){
   const [showPrev,setShowPrev]=useState(false);
   // گیرندگان خارج از لیست
   const [extra,setExtra]=useState([]); // [{name,phone}]
-  const [exName,setExName]=useState(""); const [exPhone,setExPhone]=useState("");
+  const [exName,setExName]=useState(""); const [exPhone,setExPhone]=useState("");const [contactQuery,setContactQuery]=useState("");const [lineQuery,setLineQuery]=useState("");const contactDialog=useRef(null);const contactTrigger=useRef(null);
   const loadOpts=()=>GET("/admin/bill-sms/options").then(setOpts).catch(()=>{});
   useEffect(()=>{loadOpts();},[]);
   const toggleLine=(code)=>setSelLines(s=>s.includes(code)?s.filter(x=>x!==code):[...s,code]);
   const filterBody=()=>({ from_date:fromDate, to_date:toDate, pay_date:oneDate, lines:selLines.length?selLines:undefined });
+  const filterKey=JSON.stringify(filterBody());const [previewKey,setPreviewKey]=useState("");const previewValid=previewKey===filterKey;
   const doPreview=async()=>{ setLoading(true); setResult(null); setShowPrev(false);
-    try{ const r=await SEND("POST","/admin/bill-sms/preview",filterBody()); setPreview(r); }
+    try{ const r=await SEND("POST","/admin/bill-sms/preview",filterBody()); setPreview(r);setPreviewKey(filterKey); }
     catch(e){ alert(e.message||"خطا"); setPreview(null); } setLoading(false); };
-  const doSend=async()=>{ if(!preview||!preview.count) return;
+  const doSend=async()=>{ if(!preview||!preview.count||!previewValid||loading||sending) return;
     if(!confirm(`ارسال پیامک به ${fa(preview.count)} راننده${extra.length?` و ${fa(extra.length)} گیرندهٔ خارج از لیست`:""}؟`)) return;
     setSending(true);
     try{ const r=await SEND("POST","/admin/bill-sms/send",{...filterBody(),extra_numbers:extra.map(e=>e.phone)}); setResult(r); setPreview(null); setShowPrev(false); }
@@ -10651,8 +10675,8 @@ function SmsBillBulk(){
     {/* انتخاب چند خط از خطوط در دسترس */}
     <div style={{background:"var(--brand-soft)",borderRadius:10,padding:12,marginBottom:10}}>
       <b style={{fontSize:13}}>۲) انتخاب خط (می‌توانید چند خط انتخاب کنید — خالی = همهٔ خطوط شما)</b>
-      <div className="chiprow" style={{marginTop:8,maxHeight:120,overflowY:"auto"}}>
-        {opts.lines.map(l=><span key={l.id} className={"chip"+(selLines.includes(String(l.code))?" on":"")} style={{cursor:"pointer",background:selLines.includes(String(l.code))?"var(--brand)":undefined,color:selLines.includes(String(l.code))?"#fff":undefined}} onClick={()=>toggleLine(String(l.code))}>خط {l.code}{l.origin?` (${l.origin})`:""}</span>)}
+      <input className="input" type="search" aria-label="جستجوی خطوط آبونمان" placeholder="جستجوی کد، مبدا یا مقصد خط…" value={lineQuery} onChange={e=>setLineQuery(e.target.value)}/><div className="chiprow" style={{marginTop:8,maxHeight:120,overflowY:"auto"}}>
+        {opts.lines.filter(l=>[l.code,l.origin,l.destination].some(v=>String(v||"").includes(lineQuery.trim()))).map(l=><span key={l.id} className={"chip"+(selLines.includes(String(l.code))?" on":"")} style={{cursor:"pointer",background:selLines.includes(String(l.code))?"var(--brand)":undefined,color:selLines.includes(String(l.code))?"#fff":undefined}} onClick={()=>toggleLine(String(l.code))}>خط {l.code}{l.origin?` (${l.origin})`:""}</span>)}
         {!opts.lines.length&&<span className="muted">خطی در دسترس نیست.</span>}
       </div>
     </div>
@@ -10682,7 +10706,7 @@ function SmsBillBulk(){
         <b>{fa(preview.count)} راننده</b> با مجموع <b>{fa(preview.total_amount.toLocaleString())} ریال</b> بدهی آبونمان پرداخت‌نشده.
         {preview.total_match!==undefined&&preview.count===0&&preview.total_match>0&&<div style={{color:"#b45309",fontSize:12.5,marginTop:6}}>⚠ {fa(preview.total_match)} فیش با این فیلتر یافت شد اما {fa(preview.no_phone)} مورد شمارهٔ موبایل ندارند، یا همگی پرداخت‌شده‌اند. لطفاً فیلتر تاریخ/خط را بررسی کنید.</div>}
         {preview.no_phone>0&&preview.count>0&&<div style={{color:"#b45309",fontSize:12,marginTop:4}}>({fa(preview.no_phone)} فیش بدون موبایل از فهرست کنار گذاشته شد.)</div>}
-        {preview.count>0&&<button className="btn p" style={{marginRight:12}} onClick={doSend} disabled={sending}>{sending?"در حال ارسال…":`✉ ارسال به ${fa(preview.count)} راننده`}</button>}
+        {preview.count>0&&!previewValid&&<p role="alert">فیلتر تغییر کرده است؛ پیش‌نمایش را دوباره دریافت کنید.</p>}
       </div>
 
       {/* گیرندگان خارج از لیست */}
@@ -10700,10 +10724,13 @@ function SmsBillBulk(){
             <b style={{cursor:"pointer"}} onClick={()=>setExtra(extra.filter((_,j)=>j!==i))}>✕</b></span>)}
         </div>}
         {opts.contacts.length>0&&<div>
-          <span className="label">دفترچهٔ مخاطبین (لمس برای افزودن):</span>
-          <div className="chiprow" style={{marginTop:6}}>
-            {opts.contacts.map(c=><span key={c.id} className="chip" style={{cursor:"pointer"}} onClick={()=>addFromContact(c)}>{c.name||c.phone} ({c.phone})</span>)}
-          </div>
+          <button type="button" ref={contactTrigger} className="btn g" onClick={()=>{contactDialog.current?.showModal();}}>انتخاب از دفترچه مخاطبین</button>
+          <dialog ref={contactDialog} className="sms-contact-dialog" aria-label="دفترچه مخاطبین" onClose={()=>{contactTrigger.current?.focus();}}>
+            <div className="sms-contact-heading"><h3>انتخاب مخاطبان ذخیره‌شده</h3><button type="button" className="btn g" aria-label="بستن دفترچه" onClick={()=>contactDialog.current?.close()}>×</button></div>
+            <input autoFocus className="input" type="search" aria-label="جستجوی دفترچه مخاطبین" placeholder="جستجوی نام یا شماره…" value={contactQuery} onChange={e=>setContactQuery(e.target.value)}/>
+            <div className="sms-contact-list">{opts.contacts.filter(c=>[c.name,c.phone].some(v=>String(v||"").includes(contactQuery.trim()))).map(c=><label key={c.id} className="sms-contact-row"><input type="checkbox" checked={extra.some(e=>e.phone===c.phone)} onChange={e=>e.target.checked?setExtra(prev=>prev.some(v=>v.phone===c.phone)?prev:[...prev,{name:c.name,phone:c.phone}]):setExtra(prev=>prev.filter(v=>v.phone!==c.phone))}/><span>{c.name||"بدون نام"}</span><span dir="ltr">{c.phone}</span></label>)}</div>
+            <div className="sms-contact-heading"><button type="button" className="btn g" onClick={()=>setExtra(prev=>{const next=[...prev];for(const c of opts.contacts.filter(c=>[c.name,c.phone].some(v=>String(v||"").includes(contactQuery.trim())))){if(!next.some(v=>v.phone===c.phone))next.push({name:c.name,phone:c.phone});}return next;})}>انتخاب همه نتایج</button><button type="button" className="btn p" onClick={()=>contactDialog.current?.close()}>تأیید ({fa(extra.length)})</button></div>
+          </dialog>
         </div>}
       </div>
 
@@ -10712,6 +10739,7 @@ function SmsBillBulk(){
         <tbody>{preview.recipients.map((r,i)=><tr key={i}><td>{r.person_title||"—"}</td><td>{r.national_id||"—"}</td><td>{r.plate||"—"}</td><td style={{fontSize:11}}>{r.line_text||"—"}</td><td>{fa(r.bill_count)}</td><td>{fa(Number(r.total_amount).toLocaleString())}</td><td>{r.phone}</td></tr>)}</tbody></table>
       </div>}
     </div>}
+    {preview&&preview.count>0&&<SmsReview count={preview.count+extra.length} label="پیام اختصاصی / گیرنده اضافی" message={preview.last_msg||""} note="متن نمایش‌داده‌شده نمونه است. هر فیش جداگانه ارسال می‌شود."><button className="btn p" onClick={doSend} disabled={sending||loading||!previewValid}>{sending?"در حال ارسال…":`ارسال ${fa(preview.count+extra.length)} پیام`}</button></SmsReview>}
     <BillBulkReport/>
   </div>);
 }
@@ -10730,43 +10758,45 @@ function BillBulkReport(){
 
 // تب رانندگان: انتخاب بر اساس خط، چک‌باکس، و ورود دستی شماره
 function SmsDrivers(){
-  const [tpls,setTpls]=useState([]); const [lines,setLines]=useState([]); const [lineId,setLineId]=useState("");
+  const [tpls,setTpls]=useState([]); const [lines,setLines]=useState([]); const [lineId,setLineId]=useState("");const [lineQuery,setLineQuery]=useState("");
   const [drivers,setDrivers]=useState([]); const [sel,setSel]=useState({}); const [manual,setManual]=useState([]); const [mInput,setMInput]=useState("");
-  const [msg,setMsg]=useState(""); const [busy,setBusy]=useState(false); const [q,setQ]=useState("");
-  useEffect(()=>{ db.smsTemplates().then(t=>setTpls(t||[])).catch(()=>{}); db.lines().then(l=>setLines(l||[])).catch(()=>{}); db.smsDrivers().then(d=>setDrivers(d||[])).catch(()=>{}); },[]);
-  const loadLine=(id)=>{ setLineId(id); if(!id){ db.smsDrivers().then(d=>setDrivers(d||[])).catch(()=>{}); return;} db.smsDriversByLine(id).then(d=>setDrivers(d||[])).catch(()=>{}); };
+  const [msg,setMsg]=useState(""); const [busy,setBusy]=useState(false); const [q,setQ]=useState(""); const [recipientError,setRecipientError]=useState(""); const [loadingDrivers,setLoadingDrivers]=useState(false); const lineRequest=useRef(0);
+  useEffect(()=>{ db.smsTemplates().then(t=>setTpls(t||[])).catch(()=>{}); db.lines().then(l=>setLines(l||[])).catch(()=>{}); loadLine(""); },[]);
+  const loadLine=(id)=>{ const serial=++lineRequest.current;setLineId(id);setDrivers([]);setRecipientError("");setLoadingDrivers(true); (id?db.smsDriversByLine(id):db.smsDrivers()).then(d=>{if(serial===lineRequest.current)setDrivers(d||[]);}).catch(e=>{if(serial===lineRequest.current)setRecipientError(e.message||"دریافت رانندگان ناموفق بود");}).finally(()=>{if(serial===lineRequest.current)setLoadingDrivers(false);}); };
   const toggle=(id)=>setSel(s=>({...s,[id]:!s[id]}));
   const chosen=drivers.filter(d=>sel[d.id]);
   const filtered=q.trim()?drivers.filter(d=>(d.name||"").includes(q.trim())||(d.mobile||"").includes(q.trim())):drivers;
   const selectAll=()=>{ const ns={...sel}; filtered.forEach(d=>ns[d.id]=true); setSel(ns); };
-  const addManual=()=>{ const m=mInput.replace(/\s/g,""); if(!/^0\d{10}$/.test(m))return alert("شماره را به‌صورت ۱۱ رقمی و با ۰ ابتدا وارد کنید"); if(!manual.includes(m))setManual([...manual,m]); setMInput(""); };
-  const totalCount=chosen.length+manual.length;
+  const addManual=()=>{ const raw=String(mInput).replace(/[۰-۹]/g,d=>"۰۱۲۳۴۵۶۷۸۹".indexOf(d)).replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d));const values=raw.split(/[\s,،;]+/).filter(Boolean);if(!values.length||values.some(m=>!/^0\d{10}$/.test(m)))return alert("شماره‌ها را به‌صورت ۱۱ رقمی و با ۰ ابتدا وارد کنید");setManual(prev=>Array.from(new Set([...prev,...values])));setMInput(""); };
+  const totalCount=new Set([...chosen.map(d=>String(d.mobile||"").replace(/\s/g,"")),...manual].filter(Boolean)).size;
   const send=async()=>{
     if(!msg.trim())return alert("متن پیامک را وارد یا قالبی انتخاب کنید");
     if(!totalCount)return alert("حداقل یک گیرنده انتخاب یا وارد کنید");
+    if(loadingDrivers||recipientError)return alert("ابتدا فهرست گیرندگان را کامل دریافت کنید");
+    if(totalCount>50)return alert("حداکثر ۵۰ گیرنده در این روش مجاز است؛ برای فهرست بزرگ از تب لیست دلخواه استفاده کنید.");
     if(!confirm(`ارسال پیامک به ${fa(totalCount)} گیرنده؟`))return;
     setBusy(true);
     try{ const r=await db.smsSendMixed(chosen.map(d=>d.id),manual,msg.trim()); alert(r.ok?`پیامک به ${fa(r.sent)} شماره ارسال شد.`:("خطا: "+(r.error||""))); }
     catch(e){ alert(e.message||"خطا در ارسال"); } setBusy(false);
   };
   return(<div>
-    <div className="label">قالب پیامک:</div>
+    <div className="sms-section-title">۱. متن پیامک</div><div className="label">قالب پیامک:</div>
     <div className="row" style={{gap:8,flexWrap:"wrap",margin:"6px 0 12px"}}>
       {tpls.length?tpls.map((t,i)=><button key={i} className="btn g" onClick={()=>setMsg(t.body||"")}>{t.title||("قالب "+(i+1))}</button>):<span className="muted" style={{fontSize:12}}>قالبی تعریف نشده — می‌توانید متن دلخواه بنویسید.</span>}
     </div>
     <textarea className="input" rows="3" placeholder="متن پیامک…" value={msg} onChange={e=>setMsg(e.target.value)}/>
     <div className="row" style={{gap:8,margin:"10px 0",flexWrap:"wrap",alignItems:"flex-end"}}>
-      <div><label className="label">انتخاب بر اساس خط</label>
-        <select className="input" style={{maxWidth:220}} value={lineId} onChange={e=>loadLine(e.target.value)}>
+      <div><label className="label">خط تاکسیرانی (گیرندگان)</label>
+        <input className="input" type="search" aria-label="جستجوی خط تاکسیرانی" placeholder="جستجوی خط…" value={lineQuery} onChange={e=>setLineQuery(e.target.value)}/><select aria-label="خط تاکسیرانی" className="input" style={{maxWidth:220}} value={lineId} onChange={e=>loadLine(e.target.value)}>
           <option value="">همهٔ خطوط مجاز</option>
-          {lines.map(l=><option key={l.id} value={l.id}>خط {l.code} ({l.origin}→{l.destination})</option>)}
+          {lines.filter(l=>String(l.id)===String(lineId)||[l.code,l.origin,l.destination].some(v=>String(v||"").includes(lineQuery.trim()))).map(l=><option key={l.id} value={l.id}>خط {l.code} ({l.origin}→{l.destination})</option>)}
         </select>
       </div>
       <input className="input" style={{maxWidth:160}} placeholder="جستجوی راننده…" value={q} onChange={e=>setQ(e.target.value)}/>
-      <button className="btn g" onClick={selectAll}>انتخاب همه</button>
+      <button className="btn g" disabled={loadingDrivers||!filtered.length} onClick={selectAll}>انتخاب همه نتایج</button>
       <button className="btn g" onClick={()=>setSel({})}>پاک‌کردن</button>
     </div>
-    {drivers.length===0?<p className="muted">راننده‌ای با موبایل یافت نشد.</p>:
+    {recipientError?<p role="alert" className="workspace-inline-error">{recipientError} <button className="btn g" onClick={()=>loadLine(lineId)}>تلاش دوباره</button></p>:loadingDrivers?<p role="status">در حال دریافت رانندگان…</p>:filtered.length===0?<p className="muted">راننده‌ای با موبایل مطابق فیلتر یافت نشد.</p>:
     <div style={{maxHeight:280,overflow:"auto",border:"1px solid var(--line)",borderRadius:10}}>
       {filtered.map(d=><label key={d.id} className="row" style={{gap:8,padding:"8px 12px",borderBottom:"1px solid var(--line)",cursor:"pointer"}}>
         <input type="checkbox" checked={!!sel[d.id]} onChange={()=>toggle(d.id)}/>
@@ -10774,25 +10804,25 @@ function SmsDrivers(){
       </label>)}
     </div>}
     <div style={{marginTop:14}}>
-      <div className="label">ورود دستی شمارهٔ موبایل:</div>
+      <div className="sms-section-title">۲. شماره‌های دستی</div><div className="label">یک یا چند شماره موبایل:</div>
       <div className="row" style={{gap:8,marginTop:6}}>
-        <input className="input" dir="ltr" style={{maxWidth:180}} placeholder="09xxxxxxxxx" value={mInput} onChange={e=>setMInput(e.target.value)} onKeyDown={e=>e.key==='Enter'&&addManual()}/>
+        <input className="input" dir="ltr" style={{maxWidth:180}} aria-label="شماره‌های دستی" placeholder="09xxxxxxxxx" value={mInput} onChange={e=>setMInput(e.target.value)} onKeyDown={e=>e.key==='Enter'&&addManual()}/>
         <button className="btn g" onClick={addManual}>+ افزودن شماره</button>
       </div>
-      {manual.length>0&&<div className="chiprow" style={{marginTop:8}}>{manual.map(m=><span key={m} className="chip" dir="ltr">{m} <b onClick={()=>setManual(manual.filter(x=>x!==m))}>×</b></span>)}</div>}
+      {manual.length>0&&<div className="chiprow" style={{marginTop:8}}>{manual.map(m=><span key={m} className="chip" dir="ltr">{m} <button type="button" className="sms-chip-remove" aria-label={"حذف "+m} onClick={()=>setManual(prev=>prev.filter(x=>x!==m))}>×</button></span>)}</div>}
     </div>
-    <button className="btn p" style={{marginTop:16}} disabled={busy} onClick={send}>{busy?"در حال ارسال…":`ارسال به ${fa(totalCount)} گیرنده`}</button>
+    <SmsReview count={totalCount} message={msg} note={totalCount>50?"این روش حداکثر ۵۰ گیرنده دارد.":"هزینه نهایی توسط سرویس پیامک تعیین می‌شود."}><button className="btn p" disabled={busy||loadingDrivers||!!recipientError||!msg.trim()||!totalCount||totalCount>50} onClick={send}>{busy?"در حال ارسال…":`ارسال به ${fa(totalCount)} گیرنده`}</button></SmsReview>
   </div>);
 }
 
 // تب انقضا: پروانه/معاینه/بیمه
 function SmsExpiry({type,title}){
   const [mode,setMode]=useState("expiring"); const [days,setDays]=useState(30);
-  const [lines,setLines]=useState([]); const [selLines,setSelLines]=useState([]);
-  const [data,setData]=useState(null); const [busy,setBusy]=useState(false); const [sampleNo,setSampleNo]=useState("");
+  const [lines,setLines]=useState([]); const [selLines,setSelLines]=useState([]);const [lineQuery,setLineQuery]=useState("");
+  const [data,setData]=useState(null); const [busy,setBusy]=useState(false); const [sampleNo,setSampleNo]=useState("");const [previewKey,setPreviewKey]=useState("");const filterKey=JSON.stringify([type,mode,days,selLines]);const previewValid=previewKey===filterKey;
   useEffect(()=>{ db.lines().then(l=>setLines(l||[])).catch(()=>{}); },[]);
-  const preview=async()=>{ setBusy(true); try{ const r=await db.expiryPreview(type,mode,days,selLines.join(",")); setData(r); }catch(e){ alert(e.message||"خطا"); } setBusy(false); };
-  const sendAll=async()=>{ if(!data||!data.count)return alert("ابتدا پیش‌نمایش بگیرید"); if(!confirm(`ارسال پیامک به ${fa(data.count)} نفر؟`))return; setBusy(true);
+  const preview=async()=>{ setBusy(true); try{ const r=await db.expiryPreview(type,mode,days,selLines.join(",")); setData(r);setPreviewKey(filterKey); }catch(e){ alert(e.message||"خطا");setData(null); } setBusy(false); };
+  const sendAll=async()=>{ if(!data||!data.count||!previewValid)return alert("ابتدا پیش‌نمایش فیلتر فعلی را دریافت کنید"); if(!confirm(`ارسال پیامک به ${fa(data.count)} نفر؟`))return; setBusy(true);
     try{ const r=await db.expirySend(type,mode,days,selLines); alert(r.ok?`ارسال شد: ${fa(r.sent)} موفق${r.failed?`، ${fa(r.failed)} ناموفق`:""}`:("خطا: "+(r.error||""))); }catch(e){ alert(e.message||"خطا"); } setBusy(false); };
   const sendSample=async()=>{ if(!/^0\d{10}$/.test(sampleNo.replace(/\s/g,"")))return alert("شمارهٔ نمونه را درست وارد کنید"); try{ const r=await db.expirySample(type,mode,sampleNo.replace(/\s/g,"")); alert(r.ok?"پیامک نمونه ارسال شد.":("خطا: "+(r.error||""))); }catch(e){ alert(e.message||"خطا"); } };
   const toggleLine=(id)=>setSelLines(s=>s.includes(id)?s.filter(x=>x!==id):[...s,id]);
@@ -10810,7 +10840,7 @@ function SmsExpiry({type,title}){
     </div>
     <div style={{marginBottom:12}}>
       <div className="label">محدود به خطوط (خالی = همهٔ خطوط):</div>
-      <div className="chiprow" style={{marginTop:6}}>{lines.map(l=><label key={l.id} className="chip" style={{cursor:"pointer",background:selLines.includes(l.id)?"var(--brand)":"",color:selLines.includes(l.id)?"#fff":""}}><input type="checkbox" style={{marginInlineEnd:4}} checked={selLines.includes(l.id)} onChange={()=>toggleLine(l.id)}/>خط {l.code}</label>)}</div>
+      <input className="input" type="search" aria-label="جستجوی خطوط انقضا" placeholder="جستجوی خط…" value={lineQuery} onChange={e=>setLineQuery(e.target.value)}/><div className="chiprow" style={{marginTop:6}}>{lines.filter(l=>[l.code,l.origin,l.destination].some(v=>String(v||"").includes(lineQuery.trim()))).map(l=><label key={l.id} className="chip" style={{cursor:"pointer",background:selLines.includes(l.id)?"var(--brand)":"",color:selLines.includes(l.id)?"#fff":""}}><input type="checkbox" style={{marginInlineEnd:4}} checked={selLines.includes(l.id)} onChange={()=>toggleLine(l.id)}/>خط {l.code}</label>)}</div>
     </div>
     {data&&<div className="card-p" style={{marginBottom:12}}>
       <b>{fa(data.count)} گیرنده یافت شد.</b>
@@ -10822,9 +10852,10 @@ function SmsExpiry({type,title}){
     </div>}
     <div className="row" style={{gap:8,flexWrap:"wrap",alignItems:"flex-end"}}>
       <input className="input" dir="ltr" style={{maxWidth:170}} placeholder="شمارهٔ نمونه 09..." value={sampleNo} onChange={e=>setSampleNo(e.target.value)}/>
-      <button className="btn g" onClick={sendSample}>ارسال پیامک نمونه</button>
-      <button className="btn p" disabled={busy||!data||!data.count} onClick={sendAll}>{busy?"در حال ارسال…":`ارسال به همه (${data?fa(data.count):"۰"})`}</button>
+      <button className="btn g" disabled={busy} onClick={sendSample}>ارسال پیامک نمونه</button>
     </div>
+    {data&&!previewValid&&<p role="alert">فیلتر تغییر کرده است؛ پیش‌نمایش را دوباره دریافت کنید.</p>}
+    <SmsReview count={previewValid?data?.count:0} message={previewValid?data?.recipients?.[0]?.message:""} note="متن نمایش‌داده‌شده نمونه است؛ متن واقعی برای هر گیرنده جداگانه تولید می‌شود."><button className="btn p" disabled={busy||!data||!data.count||!previewValid} onClick={sendAll}>{busy?"در حال ارسال…":`ارسال به همه (${previewValid&&data?fa(data.count):"۰"})`}</button></SmsReview>
   </div>);
 }
 

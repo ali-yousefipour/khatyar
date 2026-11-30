@@ -1541,3 +1541,35 @@ table{font-size:13px}
  .attendance-detail-dialog .attendance-audit-values-head,.attendance-detail-dialog .attendance-audit-values-row{grid-template-columns:minmax(60px,.8fr) repeat(2,minmax(0,1fr));font-size:10px;gap:4px}
  .attendance-detail-dialog .attendance-audit-values-row span{overflow-wrap:anywhere;word-break:break-word}
 }
+
+/* SMS workspace: scoped to preserve all other panel forms. */
+.sms-workspace{container-type:inline-size}
+.sms-workspace .sms-sender-info{display:grid;gap:4px;padding:14px 16px;margin:12px 0 16px;background:var(--brand-soft);border:1px solid var(--line);border-radius:12px}
+.sms-workspace .sms-sender-info span{font-size:12px;color:var(--ink)}
+.sms-workspace .sms-methods{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;margin-bottom:20px}
+.sms-workspace .sms-methods .tabbtn{min-height:44px;white-space:normal;line-height:1.55}
+.sms-workspace .sms-method-panel[hidden]{display:none!important}
+.sms-workspace .sms-method-panel{min-width:0}
+.sms-workspace .sms-section-title{font-size:14px;font-weight:800;margin:16px 0 8px;color:var(--ink)}
+.sms-workspace .sms-review{border:1px solid var(--line);border-radius:14px;background:var(--card);padding:14px;margin:16px 0 8px}
+.sms-workspace .sms-review-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.sms-workspace .sms-review-stats>div{background:var(--paper);border-radius:10px;padding:10px;display:grid;gap:3px}
+.sms-workspace .sms-review-stats small{color:var(--muted);font-size:11px}
+.sms-workspace .sms-review-stats strong{font-size:18px;color:var(--brand-2)}
+.sms-workspace .sms-message-preview{margin:12px 0}
+.sms-workspace .sms-message-preview summary{cursor:pointer;font-weight:700;min-height:32px}
+.sms-workspace .sms-phone-preview{border:1px solid var(--line);border-radius:16px;background:var(--paper);padding:12px;max-width:380px;margin:8px auto}
+.sms-workspace .sms-phone-preview span{color:var(--muted);font-size:11px}
+.sms-workspace .sms-phone-preview p{background:var(--brand-soft);padding:12px;border-radius:12px;white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0 0}
+.sms-workspace .sms-actionbar{position:sticky;bottom:0;background:var(--card);padding:10px 0 4px;display:flex;justify-content:flex-end;z-index:2}
+.sms-workspace .sms-actionbar .btn{min-height:44px;min-width:180px;background:var(--brand-2)}
+.sms-workspace .sms-chip-remove{border:0;background:transparent;color:var(--danger);min-width:30px;min-height:30px;cursor:pointer;font:inherit}
+.sms-workspace button:focus-visible,.sms-workspace input:focus-visible,.sms-workspace summary:focus-visible,.sms-workspace select:focus-visible{outline:2px solid var(--brand-2);outline-offset:3px}
+@container (max-width:520px){.sms-workspace .sms-methods{grid-template-columns:repeat(2,minmax(0,1fr))}.sms-workspace .sms-actionbar .btn{width:100%;min-width:0}.sms-workspace .sms-review-stats>div{padding:7px}.sms-workspace .sms-review-stats strong{font-size:16px}}
+
+.sms-workspace .sms-contact-dialog{direction:rtl;border:1px solid var(--line);border-radius:16px;background:var(--card);color:var(--ink);width:min(560px,calc(100vw - 32px));max-height:85dvh;padding:18px;box-shadow:0 12px 48px #102e2b33}
+.sms-workspace .sms-contact-dialog::backdrop{background:#102e2b88}
+.sms-workspace .sms-contact-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:10px 0}
+.sms-workspace .sms-contact-list{display:grid;max-height:45dvh;overflow:auto;margin:12px 0}
+.sms-workspace .sms-contact-row{display:flex;align-items:center;gap:10px;padding:12px 4px;border-bottom:1px solid var(--line);min-height:44px}
+.sms-workspace .sms-contact-row span:last-child{margin-inline-start:auto}
