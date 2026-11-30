@@ -15,6 +15,8 @@ async function testCompression() {
   let calls = [];
   let failures = 0;
   const context = load('img.js', {
+    AsyncStorage:{getItem:async()=>null},
+    FileSystem:{getInfoAsync:async()=>({exists:true,size:10000}),readAsStringAsync:async()=> 'jpeg-data',EncodingType:{Base64:'base64'},deleteAsync:async()=>{}},
     Image: { getSize: (uri, success) => success(dimensions.width, dimensions.height) },
     ImageManipulator: { SaveFormat: { JPEG: 'jpeg' }, manipulateAsync: async (uri, actions, options) => {
       calls.push({ actions, options });
@@ -22,7 +24,8 @@ async function testCompression() {
       return { uri: 'compressed.jpg', base64: 'jpeg-data' };
     } },
   });
-  vm.runInContext(context.source, context);
+  const compressor=fs.readFileSync(path.join(root,'photoUpload.js'),'utf8').replace(/^import .*;\r?\n/gm,'').replace(/export /g,'');
+  vm.runInContext(compressor+'\n'+context.source, context);
   vm.runInContext('setImageConfig({image_quality:70,image_max_width:1024,image_max_height:1200})', context);
   assert.equal(await vm.runInContext('compressToDataUri("photo.jpg")', context), 'data:image/jpeg;base64,jpeg-data');
   assert.deepEqual(JSON.parse(JSON.stringify(calls[0].actions)), [{ resize: { width: 600, height: 1200 } }]);
