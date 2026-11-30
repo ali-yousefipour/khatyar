@@ -68,7 +68,7 @@ import json,sys,hashlib
 from pathlib import Path
 data=json.load(open(sys.argv[1]))
 assert data.get('ok') is True, 'invalid host diagnostic'
-for rel in ['lib/Http.php','lib/Media.php','lib/LineImageCompressor.php','app/.user.ini']:
+for rel in ['lib/Http.php','lib/Media.php','lib/LineImageCompressor.php','app/.user.ini','app/.htaccess']:
     source=Path('php')/rel
     remote=data['sha256'].get(rel)
     assert isinstance(remote,str) and remote==hashlib.sha256(source.read_bytes()).hexdigest(),f'host SHA mismatch: {rel}'
