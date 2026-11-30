@@ -47,7 +47,12 @@ export default function PersonnelVehicleAssetScreen(){const[phase,setPhase]=useS
     // uploadFile performs the single canonical JPG conversion using the
     // current backend size/quality settings; avoid a double JPEG transcode.
     const uploaded=await uploadFile('/personnel-vehicle-asset-upload.php',{asset_id:assetId,asset_type:access.asset_type,photo_key},'file',sourceUri,`${photo_key}.jpg`,'image/jpeg',{queueIfOffline:false,timeoutMs:90000});
-    if(!uploaded||uploaded.ok===false||String(uploaded.photo_key||'')!==photo_key||!uploaded.data_uri)throw Error(`سرور ذخیره تصویر «${photo_key}» را تأیید نکرد.`);
+    if(uploaded?.ok!==true||uploaded?.queued===true||Number(uploaded?.asset_id)!==assetId||
+       String(uploaded?.photo_key||'')!==photo_key||
+       !/^\/api\/personnel-vehicle-asset-photo[.]php\?asset_id=\d+&photo_key=[a-z_]+/.test(String(uploaded?.data_uri||''))||
+       !Number.isSafeInteger(Number(uploaded?.bytes))||Number(uploaded.bytes)<4||Number(uploaded.bytes)>120*1024||
+       !/^[a-f0-9]{64}$/.test(String(uploaded?.sha256||'')))
+      throw Error(`سرور ذخیره تصویر «${photo_key}» را با هش، حجم و مسیر خصوصی معتبر تأیید نکرد. عکس قبلی حفظ شد.`);
    }
    setUploadProgress('بررسی ثبت نهایی روی سرور…');
    const fresh=await request('/personnel-vehicle-assets.php?op=mine',{noStore:true,forceNetwork:true,queueIfOffline:false});
