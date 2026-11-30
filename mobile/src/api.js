@@ -959,9 +959,11 @@ async function sendPersistedQueueItem(item,forceNetwork=true,{reconcileOnly=fals
     delete body.photo_integrity;
   }
   if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
-  result=await request(item.path,{method:item.method||'POST',body,queueIfOffline:false,noStore:true,forceNetwork,...(item.path==='/checklist/durable'||item.path==='/my/presence-check'?{timeoutMs:60000}:{})});
+  result=await request(item.path,{method:item.method||'POST',body,queueIfOffline:false,noStore:true,forceNetwork,...(item.path==='/checklist/durable'||item.path==='/my/presence-check'||/^\/driver-photos\/\d+$/.test(item.path)?{timeoutMs:60000}:{})});
   }
   if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
+  if(/^\/driver-photos\/\d+$/.test(item.path)&&!(result?.ok===true&&typeof result.photo==='string'&&result.photo.startsWith('/api/media?')))
+    throw Object.assign(new Error('رسید معتبر تصویر راننده دریافت نشد؛ تصویر در صف محفوظ است.'),{status:502});
   if(Number(item.body?.image_receipt_version)===1)validateImageOperationReceipt(item,result);
   if(item.path==='/official-visits'&&Number(item.body?.image_receipt_version)!==1&&Number.isSafeInteger(Number(result?.id))&&Number(result.id)>0&&result?.ok!==false)result={...result,ok:true};
   if(item.path==='/official-visits'&&!(result?.ok===true&&Number.isSafeInteger(Number(result.id))&&Number(result.id)>0))
