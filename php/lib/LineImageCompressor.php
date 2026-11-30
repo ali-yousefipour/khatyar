@@ -63,7 +63,7 @@ final class LineImageCompressor
         return null;
     }
 
-    public static function fromBinary(string $binary, string $absolutePath): bool
+    public static function fromBinary(string $binary, string $absolutePath, ?array $limits = null): bool
     {
         if (!function_exists('imagecreatefromstring') || !function_exists('imagejpeg')) return false;
         // A legacy input may exceed the new wire budget, but a newly
@@ -77,6 +77,11 @@ final class LineImageCompressor
         $src = @imagecreatefromstring($binary);
         if (!$src) return false;
         $cfg = self::settings();
+        if (is_array($limits)) {
+            foreach (['max_width','max_height'] as $name)
+                if (isset($limits[$name])) $cfg[$name] = max(1,min((int)$cfg[$name],(int)$limits[$name]));
+            if (isset($limits['quality'])) $cfg['quality'] = max(1,min((int)$cfg['quality'],(int)$limits['quality']));
+        }
         $dir = dirname($absolutePath);
         if (!is_dir($dir) && !@mkdir($dir, 0755, true) && !is_dir($dir)) {
             imagedestroy($src);
