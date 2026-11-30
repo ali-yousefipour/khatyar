@@ -162,6 +162,20 @@ async function testOfflineReplayConcurrency() {
   await ctx.queue.flush(async()=>{retried++;return {ok:true};},{force:true});
   await assert.rejects(ctx.queue.retryOne(rateLimited.client_uuid,async()=>{retried++;return {ok:true};}),e=>e.status===429);
   assert.equal(retried,0,'forced automatic and manual replay cannot bypass server cooldown');
+  // Persistent image evidence must stop automatic replay after six failures,
+  // but remain available for an explicit, authenticated manual retry.
+  await ctx.queue.enqueue({path:'/reports',client_uuid:'bounded-jpeg-replay-23',body:{type:'photo'}});
+  let imageAttempts=0;
+  for(let n=0;n<8;n++){
+    await ctx.queue.flush(async()=>{imageAttempts++;throw Object.assign(new Error('temporary outage'),{status:500});},
+      {force:true,paths:['/reports']});
+  }
+  assert.equal(imageAttempts,6,'the global automatic retry ceiling is six');
+  const stuck=(await ctx.queue.pending()).find(x=>x.client_uuid==='bounded-jpeg-replay-23');
+  assert.equal(stuck?.delivery_status,'manual_retry','exhausted JPEG upload must remain retrievable');
+  await ctx.queue.retryOne(stuck.client_uuid,async()=>({ok:true,id:77}));
+  assert.equal((await ctx.queue.pending()).some(x=>x.client_uuid===stuck.client_uuid),false,
+    'an explicit successful manual retry clears its own immutable queue record');
 
 
 }
