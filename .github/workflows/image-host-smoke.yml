@@ -6,6 +6,9 @@ on:
       - '.github/scripts/image-host-probe.php'
       - '.github/scripts/run-image-host-smoke.sh'
       - '.github/workflows/image-host-smoke.yml'
+      - 'php/app/.htaccess'
+      - 'php/app/.user.ini'
+      - 'php/tests/host_php_timeout_configuration_contract_test.cjs'
   push:
     branches: [main]
     paths:
@@ -36,6 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           php -l .github/scripts/image-host-probe.php
+          node php/tests/host_php_timeout_configuration_contract_test.cjs
           bash -n .github/scripts/run-image-host-smoke.sh
           grep -q 'X_KH_SMOKE_TOKEN' .github/scripts/image-host-probe.php
           grep -q 'hash_equals' .github/scripts/image-host-probe.php
