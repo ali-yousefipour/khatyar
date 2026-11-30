@@ -1,5 +1,6 @@
 import React,{useCallback,useEffect,useMemo,useRef,useState}from'react';
-import{Alert,ActivityIndicator,Image,Linking,ScrollView,StyleSheet,Text,TextInput,TouchableOpacity,View,Modal}from'react-native';
+import {Alert,ActivityIndicator,Linking,ScrollView,StyleSheet,Text,TextInput,TouchableOpacity,View,Modal} from 'react-native';
+import Image from '../components/CachedImage';
 import*as Location from'expo-location';import{launchCamera,requestCameraAccess}from'../cameraLock';import{compressToDataUri}from'../img';import{getAppConfig}from'../appconfig';import{WebView}from'react-native-webview';
 import{request,imageSource}from'../api';import{C,FONT}from'../theme';
 const fa=n=>String(n??'').replace(/\d/g,d=>'۰۱۲۳۴۵۶۷۸۹'[d]);
