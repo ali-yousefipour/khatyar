@@ -53,7 +53,7 @@ try {
   $file=$_FILES['file'];
   if((int)($file['error']??UPLOAD_ERR_NO_FILE)!==UPLOAD_ERR_OK)pvu_fail('بارگذاری فایل تصویر ناموفق بود');
   $size=(int)($file['size']??0);
-  if($size<=0||$size>10*1024*1024)pvu_fail('حجم تصویر باید حداکثر ۱۰ مگابایت باشد');
+  if($size<=0||$size>120*1024)pvu_fail('حجم تصویر JPG باید حداکثر ۱۲۰ کیلوبایت باشد');
   $tmp=(string)($file['tmp_name']??'');
   if($tmp===''||!is_uploaded_file($tmp))pvu_fail('فایل بارگذاری‌شده معتبر نیست');
 
