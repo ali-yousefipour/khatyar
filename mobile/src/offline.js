@@ -294,6 +294,7 @@ function serverRetryPending(item,now=Date.now()){
 }
 function isTemporaryDeliveryFailure(error){
   const status=Number(error?.status||0);
+  if(error?.transportStage==='native_multipart')return true;
   if(status===408||status===429||status===409&&Number(error?.retryAfterMs||0)>0||status>=500&&status<=599||status===401)return true;
   if(status>=400&&status<500)return false;
   const message=String(error?.message||error||'');
@@ -325,7 +326,7 @@ function orderedReplayItems(queue){
     ...queue.filter(item=>item?.path!=='/my/checkin'&&item?.path!=='/my/checkout'&&item?.path!=='/my/presence-check'&&!/^\/(?:locations|activity\/)/.test(item.path)),
     ...queue.filter(item=>/^\/(?:locations|activity\/)/.test(item.path))];
 }
-export async function flush(send,{force=false,paths=null,reconcileConflicts=false,config={}}={}){const policy=deliveryPolicy(config);if(flushPromise)return flushPromise;if(!force&&Date.now()-lastAutomaticFlushAt<policy.interval)return 0;if(!force)lastAutomaticFlushAt=Date.now();flushPromise=(async()=>{let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isInternetReachable:true}}if(!force&&net.isConnected===false)return 0;const queue=await withStorageLock(async()=>{const rows=await pending();await recoverOrphanedAssets(rows).catch(()=>{});return rows;});if(!queue.length)return 0;let synced=0,attempted=0,attendanceBlocked=false;const selected=Array.isArray(paths)?new Set(paths.map(String)):null;for(const item of orderedReplayItems(queue)){if(selected&&!selected.has(String(item.path||'')))continue;
+export async function flush(send,{force=false,paths=null,reconcileConflicts=false,config={},maxStartWindowMs=0}={}){const deadline=Number(maxStartWindowMs)>0?Date.now()+Number(maxStartWindowMs):Infinity;const policy=deliveryPolicy(config);if(flushPromise)return flushPromise;if(!force&&Date.now()-lastAutomaticFlushAt<policy.interval)return 0;if(!force)lastAutomaticFlushAt=Date.now();flushPromise=(async()=>{let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isInternetReachable:true}}if(!force&&net.isConnected===false)return 0;const queue=await withStorageLock(async()=>{const rows=await pending();await recoverOrphanedAssets(rows).catch(()=>{});return rows;});if(!queue.length)return 0;let synced=0,attempted=0,attendanceBlocked=false;const selected=Array.isArray(paths)?new Set(paths.map(String)):null;for(const item of orderedReplayItems(queue)){if(Date.now()>=deadline)break;if(selected&&!selected.has(String(item.path||'')))continue;
       const owner=await readVerifiedUser().catch(()=>null);
       if(!owner?.id || !item.owner_user_id || String(item.owner_user_id)!==String(owner.id))continue;
       const attendance=item.path==='/my/checkin'||item.path==='/my/checkout';
