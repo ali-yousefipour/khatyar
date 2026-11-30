@@ -256,7 +256,20 @@ export async function getAppLoginConfig(){
 }
 export async function requestAppLoginOtp(username,device_id){return _sessionFormPost('/session/app-login-request',{username,device_id})}
 export async function verifyAppLoginOtp(body){return _sessionFormPost('/session/app-login-verify',body)}
-export function imageSource(val){if(!val)return null;if(typeof val!=='string')return val;if(val.indexOf('data:')===0)return{uri:val};if(val.indexOf('/api/')===0){const base=apiBase().replace(/\/api$/,'');return{uri:base+val,headers:accessToken?{Authorization:'Bearer '+accessToken,'X-Access-Token':accessToken}:{}}}if(val.indexOf('http')===0)return{uri:val};return{uri:val}}
+export function imageSource(val){
+  if(!val)return null;if(typeof val!=='string')return val;
+  if(val.indexOf('data:')===0)return{uri:val};
+  const base=apiBase().replace(/\/api$/,'');
+  let uri=val.indexOf('/api/')===0?base+val:val;
+  const firstParty=uri.indexOf(base+'/api/')===0;
+  // Android already authenticates via headers. Strip the rotating, short-lived
+  // signed media query token so the cache identity is stable across responses.
+  if(firstParty&&accessToken&&uri.startsWith(base+'/api/media?')){
+    const [path,query]=uri.split('?');
+    uri=path+'?'+query.split('&').filter(pair=>pair.split('=')[0]!=='token').join('&');
+  }
+  return {uri,...(firstParty&&accessToken?{headers:{Authorization:'Bearer '+accessToken,'X-Access-Token':accessToken}}:{})};
+}
 async function queueMultipart(path,fields,fileField,fileUri,fileName,mimeType,ensureSameAccount=()=>{}){
   const id=String(fields?.client_uuid||`q_${Date.now().toString(36)}_${Math.random().toString(36).slice(2,10)}`);
   const owner=await readVerifiedUser();
