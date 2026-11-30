@@ -45,7 +45,7 @@ jobs:
           php-version: '8.2'
           extensions: pdo_mysql
           coverage: none
-      - name: Validate real MySQL reconciliation and checklist transactions
+      - name: AUD-A-01/A-02/I-01 - MySQL receipts, report rollback and schema constraints
         env:
           DELIVERY_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=delivery_test;charset=utf8mb4
           DELIVERY_TEST_USER: root

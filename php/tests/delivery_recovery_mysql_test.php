@@ -148,3 +148,11 @@ must(_image_operation_receipt(7,'/reports',$reportBody['client_uuid'])===null,'n
 Db::$failReportAttachment=false;
 must(_submit_durable_report($reportBody,['id'=>7])['ok'],'retry after rollback');
 echo "PASS AUD-A-02 atomic report and attachments, routing, owner isolation, lost response, rollback\n";
+
+// Assert schema constraints rather than assuming CREATE TABLE IF NOT EXISTS was sufficient.
+$pk=$db->query("SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='image_operation_receipts_v1' AND INDEX_NAME='PRIMARY' AND NON_UNIQUE=0")->fetchColumn();
+must($pk==='user_id,endpoint,operation_uuid','receipt key mismatch');
+must(_report_image_receipts_ready(),'all report transaction tables must be InnoDB');
+$gate=file_get_contents(__DIR__.'/../../.github/workflows/deploy-php.yml');
+must(str_contains($gate,'report_image_transaction_schema')&&str_contains($gate,'imagePk')&&str_contains($gate,'imageEngine'),'schema verification deployment gate');
+echo "PASS AUD-I-01 composite receipt key and report transaction schema\n";

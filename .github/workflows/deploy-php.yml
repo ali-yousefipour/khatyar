@@ -1024,6 +1024,14 @@ jobs:
               if($imagePk!=='user_id,endpoint,operation_uuid')throw new RuntimeException('Image receipt unique key mismatch');
               $imageEngine=$pdo->query("SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='image_operation_receipts_v1'")->fetchColumn();
               if(strtoupper((string)$imageEngine)!=='INNODB')throw new RuntimeException('Image receipt transaction engine mismatch');
+              $stage = 'report_image_transaction_schema';
+              $reportTables=$pdo->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND ENGINE='InnoDB' AND TABLE_NAME IN ('reports','report_attachments','report_routes','report_cc','report_audit','users')")->fetchColumn();
+              if((int)$reportTables!==6)throw new RuntimeException('Report transaction tables not ready');
+              $pdo->query("SELECT id,sender_id,subject,body,priority,confidential_history,attachment_name,attachment_path,created_at FROM reports LIMIT 0");
+              $pdo->query("SELECT report_id,file_name,file_path,thumbnail_path,mime_type FROM report_attachments LIMIT 0");
+              $pdo->query("SELECT report_id,to_user_id,actor_id,action FROM report_routes LIMIT 0");
+              $pdo->query("SELECT report_id,to_user_id,added_by FROM report_cc LIMIT 0");
+              $pdo->query("SELECT report_id,actor_id,action,note,meta FROM report_audit LIMIT 0");
               $stage = 'report_inbox_indexes';
               // Add only missing index prefixes, outside the authenticated API hot path.
               $indexRows=$pdo->query("SELECT INDEX_NAME,SEQ_IN_INDEX,COLUMN_NAME,SUB_PART FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='report_routes' ORDER BY INDEX_NAME,SEQ_IN_INDEX")->fetchAll(PDO::FETCH_ASSOC);
