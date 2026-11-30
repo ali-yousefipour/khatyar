@@ -82,7 +82,7 @@ class Media {
     $raw = base64_decode($data, true);
     if ($raw === false || !self::assertSafeType($raw)) return null;
 
-    if(!preg_match('/^[a-z0-9_-]+$/D',(string)$type))return null;
+    if(!preg_match('/^[a-z0-9_-]+(?:\/[a-z0-9_-]+)*$/D',(string)$type))return null;
     $sub=$type.'/'.date('Y').'/'.date('m');
     $dir=self::baseDir().'/'.$sub;
     $name=bin2hex(random_bytes(12)).'.jpg';
@@ -192,7 +192,7 @@ class Media {
     $dim=@getimagesize($tmp);
     if (!is_array($dim) || ($dim[2]??0)!==IMAGETYPE_JPEG
         || $dim[0]<32 || $dim[1]<32 || $dim[0]>4096 || $dim[1]>4096) return null;
-    if (!preg_match('/^[a-z0-9_-]+$/D',$type))return null;
+    if (!preg_match('/^[a-z0-9_-]+(?:\/[a-z0-9_-]+)*$/D',$type))return null;
     $sub=$type.'/'.date('Y').'/'.date('m');
     $dir=self::baseDir().'/'.$sub;
     if(!is_dir($dir) && !@mkdir($dir,0755,true) && !is_dir($dir))return null;
@@ -233,7 +233,7 @@ class Media {
     $raw = @file_get_contents($file['tmp_name']);
     if ($raw === false || !self::assertSafeType($raw)) return null;
 
-    if(!preg_match('/^[a-z0-9_-]+$/D',(string)$type))return null;
+    if(!preg_match('/^[a-z0-9_-]+(?:\/[a-z0-9_-]+)*$/D',(string)$type))return null;
     $sub=$type.'/'.date('Y').'/'.date('m');
     $dir=self::baseDir().'/'.$sub;
     $name=bin2hex(random_bytes(12)).'.jpg';
@@ -249,7 +249,7 @@ class Media {
 
   /** Atomic, size-bounded JPEG thumbnail for authenticated media. */
   static function makeThumbnail($rel, $type = 'thumbs') {
-    if(!preg_match('/^[a-z0-9_-]+$/D',(string)$type))return null;
+    if(!preg_match('/^[a-z0-9_-]+(?:\/[a-z0-9_-]+)*$/D',(string)$type))return null;
     $src=self::fullPath($rel);
     if(!$src||!is_file($src))return null;
     try{
