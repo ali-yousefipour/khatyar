@@ -29,7 +29,7 @@ import {ensureLocalRandomSchedule, clearLocalRandomSchedule, currentPresencePoli
 import {getProvisionalManual, provisionalOpen, reconcileProvisionalManual, markManualOrdinaryCheckout} from '../manualAttendance';
 import NetInfo from '@react-native-community/netinfo';
 import WifiManager from 'react-native-wifi-reborn';
-import { isTileCached, loadLocalTilesAround } from '../mapCache';
+import { isTileCached, loadLocalTilesAround, resolveVisibleOsmTile } from '../mapCache';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
 // فاصلهٔ هاورساین به متر
@@ -552,7 +552,7 @@ function CheckInCore({ viewportHeight }) {
     };
   }, [user?.id]);
   useFocusEffect(useCallback(()=>{refreshAttendanceQueue();},[user?.id]));
-  useEffect(()=>{ let alive=true; (async()=>{ const mode=await AsyncStorage.getItem('map_offline_mode')||'smart'; const provider=await AsyncStorage.getItem('map_offline_provider')||'osm'; const net=await NetInfo.fetch(); const cached=await isTileCached(provider); const offline=mode==='offline'||(mode==='smart'&&!net.isConnected); let tiles={}; if(offline&&cached){ const c=pos||{lat:36.297,lng:59.606}; tiles=await loadLocalTilesAround(c.lat,c.lng,15,3); } if(alive)setMapRuntime({mode,provider,offline:offline&&cached,tiles}); })().catch(()=>{}); return()=>{alive=false}; },[pos?.lat,pos?.lng]);
+  useEffect(()=>{ let alive=true; (async()=>{ const mode=await AsyncStorage.getItem('map_offline_mode')||'smart'; const provider=await AsyncStorage.getItem('map_offline_provider')||'osm'; const net=await NetInfo.fetch(); const offline=mode==='offline'||(mode==='smart'&&net.isConnected===false); let tiles={}; if(offline){ const c=pos||{lat:36.297,lng:59.606}; tiles=await loadLocalTilesAround(c.lat,c.lng,15,3,provider); } if(alive)setMapRuntime({mode,provider,offline,tiles}); })().catch(()=>{}); return()=>{alive=false}; },[pos?.lat,pos?.lng]);
 
 
   // تشخیص خودکار نزدیک‌ترین خط تعریف‌شده برای کاربر بر اساس موقعیت دقیق GPS؛ انتخاب دستی خط حذف شده است.
@@ -1225,6 +1225,17 @@ function CheckInCore({ viewportHeight }) {
   // هنگام حضور باز، نقشه محدوده تمام خطوط مجاز را نشان می‌دهد؛ بنابراین خروج در خطی غیر از خط ورود نیز قابل مشاهده و کنترل است.
   const mapLine = { geofences: (cfg?.lines || []).flatMap((l) => l.geofences || []) };
   const mapHtml = buildMapHtml(mapLine, pos, appCfg, mapRuntime);
+  const onMapTileMessage=async event=>{
+    try{
+      const data=JSON.parse(event.nativeEvent.data||'{}');
+      if(data?.kind!=='kh_map_tile'||mapRuntime.provider!=='osm')return;
+      const {z,x,y}=data;
+      if(![z,x,y].every(Number.isInteger)||z<0||z>19||x<0||y<0||x>=2**z||y>=2**z)return;
+      const key=z+'_'+x+'_'+y;
+      const tile=await resolveVisibleOsmTile(z,x,y,{offline:mapRuntime.offline});
+      mapWebRef.current?.injectJavaScript('window.khApplyTile&&window.khApplyTile('+JSON.stringify(key)+','+JSON.stringify(tile)+');true;');
+    }catch{}
+  };
   const availableMethods = [['gps', 'GPS', 'crosshairs-gps'], ['wifi', 'Wi-Fi', 'wifi']].filter(([key]) => {
     if (key === 'wifi') return (cfg?.lines || []).some((item) => {
       const allowed = Array.isArray(item.checkin_methods) ? item.checkin_methods.filter((x) => !['qr','nfc','rfid','bt','bluetooth'].includes(String(x).toLowerCase())) : [];
@@ -1242,7 +1253,7 @@ function CheckInCore({ viewportHeight }) {
       </View>}
       {/* نقشه */}
       <View style={[s.mapBox,s.mapFullScreen,{height:viewportHeight > 0 ? viewportHeight : 420}]}>
-        <WebView ref={mapWebRef} originWhitelist={['*', 'file://']} source={{ html: mapHtml }}
+        <WebView ref={mapWebRef} cacheEnabled={true} cacheMode="LOAD_DEFAULT" onMessage={onMapTileMessage} originWhitelist={['*', 'file://']} source={{ html: mapHtml }}
           style={{ flex: 1 }} scrollEnabled={false}
           javaScriptEnabled domStorageEnabled mixedContentMode="always"
           setSupportMultipleWindows={false}
@@ -1706,7 +1717,7 @@ function SlideButton({ mode, onComplete, disabled }) {
 
 // ساخت HTML نقشهٔ Leaflet
 function buildMapHtml(line, pos, appCfg, mapRuntime={}) {
-  const provider = (appCfg && appCfg.map_provider) || 'osm';
+  const provider = mapRuntime.provider || (appCfg && appCfg.map_provider) || 'osm';
   const neshanKey = (appCfg && appCfg.neshan_api_key) || '';
   const fences = (line?.geofences || []).map((g) => {
     if (g.type === 'circle' && g.center_lat != null) return { t: 'c', lat: +g.center_lat, lng: +g.center_lng, r: +g.radius_m || 150, c: g.color || '#0d7a5f' };
@@ -1749,6 +1760,8 @@ var FENCES=${JSON.stringify(fences)};
 var POS=${pos ? JSON.stringify({lat:pos.lat,lng:pos.lng,acc:pos.acc||20}) : 'null'};
 var LOCAL_TILES=${JSON.stringify(mapRuntime.tiles||{})};
 var OFFLINE_MODE=${mapRuntime.offline?'true':'false'};
+var MAP_PROVIDER=${JSON.stringify(provider)};
+var TILE_SOURCES=${JSON.stringify(sources)};
 var INIT_CENTER=${pos ? JSON.stringify([pos.lat,pos.lng]) : (fences[0] ? (fences[0].t==='c' ? JSON.stringify([fences[0].lat,fences[0].lng]) : JSON.stringify(fences[0].poly[0])) : '[36.297,59.606]')};
 
 // --- تبدیل geo به pixel ---
@@ -1766,6 +1779,11 @@ function geoToScreen(lat,lng){
 
 // --- رندر تایل‌های OSM ---
 var tileEls={};
+window.khApplyTile=function(key,value){
+  var el=tileEls[key];if(!el)return;
+  if(value){LOCAL_TILES[key]=value;el.src=value;}
+  else{el.style.background='#d4dde6';if(!OFFLINE_MODE)el.src='https://tile.openstreetmap.org/'+key.split('_').join('/')+'.png';}
+};
 function renderTiles(){
   var dom=document.getElementById('osm');
   var used={};
@@ -1784,7 +1802,12 @@ function renderTiles(){
         el.width=256; el.height=256;
         var local=LOCAL_TILES[key];
         var s=['a','b','c'][Math.abs(tx+ty)%3];
-        el.src=local || (OFFLINE_MODE ? '' : 'https://'+s+'.tile.openstreetmap.org/'+zoom+'/'+tx+'/'+ty+'.png');
+        if(local)el.src=local;
+        else if(MAP_PROVIDER==='osm'&&window.ReactNativeWebView){
+          window.ReactNativeWebView.postMessage(JSON.stringify({kind:'kh_map_tile',z:zoom,x:tx,y:ty}));
+        }else if(!OFFLINE_MODE){
+          el.src=TILE_SOURCES[0].replace('{s}',s).replace('{z}',zoom).replace('{x}',tx).replace('{y}',ty);
+        }
         el.onerror=function(){ this.style.background='#d4dde6'; this.onerror=null; };
         el.style.position='absolute'; el.crossOrigin='anonymous';
         dom.appendChild(el); tileEls[key]=el;
