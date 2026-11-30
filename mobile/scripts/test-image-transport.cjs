@@ -162,10 +162,40 @@ vm.runInContext(code+'\nthis.multipart={containsEmbeddedImage,sendImagePayloadMu
   assert.equal(nativeOptions.headers['content-type'],undefined);
   assert.equal(nativeCalls,4);
   assert.ok(!deleted.includes(nestedPhoto),'manual replay must preserve persisted selfie');
+  // Every single-photo envelope uses the same native transport, including
+  // official visits and notices, rather than a path-specific allowlist.
+  const official={client_uuid:'visit_stable_42',official_id:3,line_id:8,note:'visit',photo_data:{__khatyar_offline_asset:checklistPhoto,mime:'image/jpeg',asset_sha256:sha},image_receipt_version:1,image_sha256:sha};
+  let targets=[];
+  FileSystem.createUploadTask=(url,uri,options)=>{
+    targets.push(url);nativeOptions=options;
+    return {uploadAsync:async()=>({status:200,headers:{},body:'{"ok":true,"id":42}'}),cancelAsync:async()=>{}};
+  };
+  for(const endpoint of ['/official-visits','/notices','/driver-photos/42','/me/photo','/admin/form-submit','/company-request/upload','/school-service/inspections','/mission-visits/start']){
+    await ctx.multipart.sendImagePayloadMultipart(endpoint,'POST',endpoint==='/official-visits'?official:{photo_data:jpg,client_uuid:'stable'}, {},60000);
+    assert.equal(nativeOptions.mimeType,'image/jpeg');
+    assert.equal(JSON.parse(nativeOptions.parameters.payload_json).client_uuid,endpoint==='/official-visits'?'visit_stable_42':'stable');
+  }
+  assert.equal(targets.length,8);
+  // Multi-photo requests use Expo File objects, preserving the special
+  // presence field names and generic JSON envelope for reports.
+  ctx.ExpoImageFile=class {constructor(uri){this.uri=uri;this.type='image/jpeg';}};
+  let multi=[];
+  ctx.expoImageFetch=async(url,init)=>{multi.push({url,init});return {status:200,ok:true,headers:{get:()=>null},text:async()=>'{"ok":true,"id":42}'};};
+  await ctx.multipart.sendPresenceJpegMultipart('/my/presence-check',queued,{},60000);
+  assert.equal(multi.length,1);
+  assert.deepEqual(multi[0].init.body.entries.map(x=>x[0]),['request_id','client_uuid','selfie','vehicles_photo']);
+  assert.ok(multi[0].init.body.entries.filter(x=>['selfie','vehicles_photo'].includes(x[0])).every(x=>x[1] instanceof ctx.ExpoImageFile));
+  await ctx.multipart.sendImagePayloadMultipart('/reports','POST',{attachments:[{data:jpg},{data:jpg}]},{},60000);
+  assert.equal(multi.length,2);
+  assert.equal(multi[1].init.body.entries.filter(x=>x[1] instanceof ctx.ExpoImageFile).length,2);
+  ctx.expoImageFetch=async()=>{throw Error('multi network failure');};
+  await assert.rejects(ctx.multipart.sendImagePayloadMultipart('/reports','POST',{attachments:[{data:jpg},{data:jpg}]},{},60000),/multi network failure/);
+  assert.equal(multi.length,2,'no second transport after failure');
+  delete ctx.ExpoImageFile;delete ctx.expoImageFetch;
   delete FileSystem.createUploadTask;
   ctx.fetchTimeout=previousFetch;
-  // A regular leave request must not enter manual-specific native routing.
-  assert.match(source,/path==='\/my\/requests'&&body\?\.type==='manual'/);
+  assert.match(source,/async function sendJpegMultipartWire\(/);
+  assert.match(source,/export async function submitDurableOfficialVisit\(/);
   assert.match(source,/\/my\/manual-request-receipt\?uuid=/);
   assert.match(source,/path==='\/my\/requests'&&sendBody\?\.type==='manual'&&upper==='POST'&&queueable&&!forceNetwork/);
   ctx.fetchTimeout=async()=>{throw Error('network failure');};
