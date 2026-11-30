@@ -906,6 +906,12 @@ function validateImageOperationReceipt(item,receipt){
   return receipt;
 }
 async function fetchDeliveryReceipt(item){
+  if(/^\/driver-photos\/\d+$/.test(item.path)){
+    const result=await request(item.path+'/receipt?uuid='+encodeURIComponent(item.client_uuid),{noStore:true,forceNetwork:true,queueIfOffline:false,timeoutMs:12000});
+    if(result?.ok!==true||typeof result.found!=='boolean'||(result.found&&result.receipt?.client_uuid!==item.client_uuid))
+      throw Object.assign(new Error('رسید عملیات تصویر نامعتبر است.'),{status:502});
+    return result.found?result.receipt:null;
+  }
   if(Number(item.body?.image_receipt_version)===1){
     const url='/my/image-operation-receipt?endpoint='+encodeURIComponent(item.path)+'&uuid='+encodeURIComponent(String(item.client_uuid));
     const data=await request(url,{noStore:true,forceNetwork:true,queueIfOffline:false,timeoutMs:12000});
@@ -941,6 +947,7 @@ async function sendPersistedQueueItem(item,forceNetwork=true,{reconcileOnly=fals
   // A missing receipt never acknowledges an operation or changes its UUID.
   const epoch=userCacheEpoch;
   let body=item.body||{},result=null;
+  if(/^\/driver-photos\/\d+$/.test(item.path))body={...body,client_uuid:item.client_uuid};
   if(reconcileOnly||Number(item.attempts||0)>0||item.delivery_status==='needs_reconciliation'||item.delivery_status==='sending'){
     try{result=await fetchDeliveryReceipt(item);}
     catch(error){if(error?.status!==404||reconcileOnly)throw error;}
@@ -965,7 +972,7 @@ async function sendPersistedQueueItem(item,forceNetwork=true,{reconcileOnly=fals
   result=await request(item.path,{method:item.method||'POST',body,queueIfOffline:false,noStore:true,forceNetwork,...(item.path==='/checklist/durable'||item.path==='/my/presence-check'||/^\/driver-photos\/\d+$/.test(item.path)?{timeoutMs:60000}:{})});
   }
   if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
-  if(/^\/driver-photos\/\d+$/.test(item.path)&&!(result?.ok===true&&typeof result.photo==='string'&&result.photo.startsWith('/api/media?')))
+  if(/^\/driver-photos\/\d+$/.test(item.path)&&!(result?.ok===true&&typeof result.photo==='string'&&result.photo.startsWith('/api/media?')&&result.client_uuid===item.client_uuid))
     throw Object.assign(new Error('رسید معتبر تصویر راننده دریافت نشد؛ تصویر در صف محفوظ است.'),{status:502});
   if(Number(item.body?.image_receipt_version)===1)validateImageOperationReceipt(item,result);
   if(item.path==='/official-visits'&&Number(item.body?.image_receipt_version)!==1&&Number.isSafeInteger(Number(result?.id))&&Number(result.id)>0&&result?.ok!==false)result={...result,ok:true};
