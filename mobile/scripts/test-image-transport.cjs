@@ -92,11 +92,11 @@ vm.runInContext(code+'\nthis.multipart={containsEmbeddedImage,sendImagePayloadMu
   ctx.prepareJpegUpload=async(uri,mime,name,options)=>{budgets.push(options.maxBytes);return {uri,mime:'image/jpeg',name};};
   await ctx.multipart.sendImagePayloadMultipart('/my/reports','POST',{images:Array(12).fill({__khatyar_offline_asset:nestedPhoto,mime:'image/jpeg'})},{},60000);
   assert.equal(budgets.length,12);
-  assert.ok(budgets.every(n=>n===1024*1024),'12 images must share the bounded multipart budget');
+  assert.ok(budgets.every(n=>n===120*1024),'every JPEG in a 12-image multipart request must respect the 120 KiB ceiling');
   await assert.rejects(ctx.multipart.sendImagePayloadMultipart('/my/reports','POST',{images:Array(13).fill(jpg)},{},60000),e=>e.status===413);
   assert.equal(budgets.length,12,'oversize image count rejected before file work');
   await ctx.multipart.sendImagePayloadMultipart('/my/reports','POST',{images:['data:image/jpeg;base64,YW\r\nJj']},{},60000);
-  assert.equal(budgets.at(-1),3*1024*1024);
+  assert.equal(budgets.at(-1),120*1024);
   // Exercise the native uploader with the actual checklist envelope and
   // pinned original bytes. A transport failure must not issue a second POST.
   const previousFetch=ctx.fetchTimeout;

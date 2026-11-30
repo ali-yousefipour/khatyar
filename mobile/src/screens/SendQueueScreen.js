@@ -46,6 +46,7 @@ function deliveryLabel(item){
     case 'needs_authorization':return 'نیازمند بررسی دسترسی';
     case 'rejected':return 'ردشده؛ نیازمند رسیدگی';
     case 'retryable':return 'خطای موقت؛ قابل تلاش مجدد';
+    case 'manual_retry':return '۶ تلاش خودکار ناموفق؛ ارسال دستی لازم است';
     default:return 'در انتظار ارسال';
   }
 }

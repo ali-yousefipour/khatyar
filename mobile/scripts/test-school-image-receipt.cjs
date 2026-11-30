@@ -1,0 +1,16 @@
+'use strict';
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const screen=fs.readFileSync(path.resolve(__dirname,'../src/screens/SchoolServiceScreen.js'),'utf8');
+const backend=fs.readFileSync(path.resolve(__dirname,'../../php/lib/school_service_routes_extra.php'),'utf8');
+assert.match(screen,/const isQueued=queued\|\|r\?\.queued===true/,'queue acknowledgement must remain distinct from server receipt');
+assert.match(screen,/r\?\.ok!==true/,'response requires explicit ok flag');
+assert.match(screen,/Number\.isSafeInteger\(id\)/,'server row id is validated');
+assert.match(screen,/r\?\.photo\?\.file_path/,'fresh school photo receipt includes stored path');
+assert.match(screen,/r\?\.photo\?\.file_size/,'fresh school photo receipt includes size');
+assert.match(screen,/bytes>120\*1024/,'oversized school photo receipt rejected');
+assert.match(screen,/عکس برای تلاش مجدد حفظ شد/,'errors preserve in-memory photo');
+assert.match(backend,/return \['ok'=>true,'id'=>\$id,'photo'=>\['file_path'=>\$rel,'file_size'=>\$size\]\]/,'school endpoint returns binding photo path and size');
+assert.match(backend,/return \['ok'=>true,'id'=>\$pid,'file_path'=>\$rel/,'edit photo endpoint returns file path');
+console.log('PASS school-service new/edit photo: durable queue, server receipt, 120 KiB size and retained evidence');

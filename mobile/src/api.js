@@ -481,8 +481,8 @@ function containsEmbeddedImage(value){
   return !!value&&typeof value==='object'&&Object.values(value).some(containsEmbeddedImage);
 }
 async function sendImagePayloadMultipart(path,method,body,headers,timeoutMs,ensureSameAccount=()=>{}){
-  // The server accepts at most 16 MiB per multipart request and 3 MiB
-  // per JPEG. Bound the total image budget before preparing any files,
+  // The server accepts up to 12 compressed JPEGs per request, each at most
+  // 120 KiB. Non-image documents have a separate, explicitly typed contract. Bound the total image budget before preparing any files,
   // leaving room for multipart headers, JSON fields and other metadata.
   const countImages=value=>{
     if(isQueuedImageAsset(value)||typeof value==='string'&&/^data:image\/[a-z0-9.+-]+;base64,/i.test(value))return 1;
@@ -491,7 +491,7 @@ async function sendImagePayloadMultipart(path,method,body,headers,timeoutMs,ensu
   };
   const count=countImages(body);
   if(count>12)throw Object.assign(new Error('تعداد تصاویر ارسالی بیش از حد مجاز است.'),{status:413});
-  const imageBudget=Math.min(3*1024*1024,Math.floor(12*1024*1024/Math.max(1,count)));
+  const imageBudget=Math.min(120*1024,Math.floor(12*120*1024/Math.max(1,count)));
   const temp=[],attachments=[];
   const encode=async value=>{
     if(isQueuedImageAsset(value)){

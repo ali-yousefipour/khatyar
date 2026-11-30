@@ -32,10 +32,11 @@ assert.match(fontscale,/changes\.current \+= 1/,'every local font adjustment inv
 const source=read('mobile/src/profilePhotoCache.js');
 const compiled=source.replace(/^import .*;\r?\n/gm,'').replace(/export (async function|function)/g,'$1')+'\nObject.assign(exports,{cacheProfilePhoto,readProfilePhotoCache});';
 const store=new Map(),files=new Map(),deleted=[];
-let failDownload=false;
+let failDownload=false,currentAccountId=42;
 const storage={
   getItem:async k=>store.has(k)?store.get(k):null,
   setItem:async(k,v)=>{store.set(k,v);},
+  removeItem:async k=>{store.delete(k);},
 };
 const fileSystem={
   documentDirectory:'file:///documents/',
@@ -52,7 +53,7 @@ const modules={
   'expo-file-system/legacy':fileSystem,
   './api':{imageSource:source=>({uri:source})}
 };
-vm.runInNewContext(compiled,{exports:sandboxExports,FileSystem:fileSystem,AsyncStorage:storage,imageSource:source=>({uri:source}),Date,Math,Map,JSON,RegExp,Number,String});
+vm.runInNewContext(compiled,{exports:sandboxExports,FileSystem:fileSystem,AsyncStorage:storage,imageSource:source=>({uri:source}),readVerifiedUser:async()=>({id:currentAccountId}),Date,Math,Map,JSON,RegExp,Number,String});
 (async()=>{
   const {cacheProfilePhoto,readProfilePhotoCache}=sandboxExports;
   const first=await cacheProfilePhoto(42,'https://example.invalid/photo-1.jpg');
@@ -63,6 +64,10 @@ vm.runInNewContext(compiled,{exports:sandboxExports,FileSystem:fileSystem,AsyncS
   assert.equal(files.has(first),false,'old image must be deleted only after new image is persisted');
   assert.equal(files.get(second),'https://example.invalid/photo-2.jpg');
   assert.equal((await readProfilePhotoCache(42)).uri,second);
+  currentAccountId=43;
+  assert.equal(await readProfilePhotoCache(42),null,'cross-account read cannot expose old cached avatar');
+  assert.equal(await cacheProfilePhoto(42,'https://example.invalid/attacker.jpg'),null,'cross-account update is denied');
+  currentAccountId=42;
   failDownload=true;
   const fallback=await cacheProfilePhoto(42,'https://example.invalid/photo-broken.jpg');
   assert.equal(fallback,second,'failed avatar refresh must preserve the existing working image');

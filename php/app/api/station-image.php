@@ -14,4 +14,19 @@ if(!$admin){$ok=Db::one('SELECT 1 x FROM user_lines WHERE user_id=? AND line_id=
 $rel='/' . ltrim(str_replace('\\','/',(string)$row['photo_path']),'/');if(strpos($rel,'/uploads/line-locations/')!==0||strpos($rel,'..')!==false)image_fail(404,'مسیر تصویر نامعتبر است');
 $base=realpath(dirname(__DIR__).'/uploads/line-locations');$file=realpath(dirname(__DIR__).$rel);if(!$base||!$file||strpos($file,$base.DIRECTORY_SEPARATOR)!==0||!is_file($file))image_fail(404,'فایل تصویر یافت نشد');
 $mime=function_exists('mime_content_type')?mime_content_type($file):'image/jpeg';if(stripos($mime,'image/')!==0)image_fail(415,'فایل تصویر معتبر نیست');
-header('Content-Type: '.$mime);header('Content-Length: '.filesize($file));header('Cache-Control: private, max-age=3600');readfile($file);exit;
+// Revalidate authorization before any conditional response. Never put a
+// private, token-protected station photograph in a shared browser/proxy cache.
+$hash=@hash_file('sha256',$file);
+if(!is_string($hash))image_fail(503,'بررسی صحت فایل تصویر ممکن نشد');
+$etag='"'.$hash.'"';
+$mtime=@filemtime($file);
+header('Content-Type: '.$mime);
+header('X-Content-Type-Options: nosniff');
+header('Cache-Control: private, no-cache, must-revalidate');
+header('Vary: Authorization, Cookie');
+header('ETag: '.$etag);
+if($mtime!==false)header('Last-Modified: '.gmdate('D, d M Y H:i:s',$mtime).' GMT');
+$matches=array_map('trim',explode(',',(string)($_SERVER['HTTP_IF_NONE_MATCH']??'')));
+if(in_array($etag,$matches,true)){http_response_code(304);exit;}
+header('Content-Length: '.filesize($file));
+readfile($file);exit;

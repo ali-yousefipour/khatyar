@@ -3,11 +3,20 @@ import * as Network from 'expo-network';
 import * as FileSystem from 'expo-file-system/legacy';
 import { readVerifiedUser } from './offlineSession';
 const KEY='offline_queue_v2';const PORTRAIT_KEY='offline_driver_portraits_v1';
+const MAX_AUTOMATIC_DELIVERY_ATTEMPTS=6;
 const isPortrait=item=>/^\/driver-photos\/\d+$/.test(item?.path||'');
 async function saveQueues(rows){
-  // Persist portraits first; an interrupted migration may duplicate metadata but not lose evidence.
-  await AsyncStorage.setItem(PORTRAIT_KEY,JSON.stringify(rows.filter(isPortrait)));
-  await AsyncStorage.setItem(KEY,JSON.stringify(rows.filter(x=>!isPortrait(x))));
+  // Only write a queue when its content changed. An interrupted storage
+  // acknowledgement must be reconciled against the key that actually
+  // committed, not a preceding unrelated portrait/normal queue write.
+  // This also preserves the independent driver-portrait outbox on failure.
+  const normal=JSON.stringify(rows.filter(x=>!isPortrait(x)));
+  const portraits=JSON.stringify(rows.filter(isPortrait));
+  const [storedNormal,storedPortraits]=await Promise.all([
+    AsyncStorage.getItem(KEY),AsyncStorage.getItem(PORTRAIT_KEY)
+  ]);
+  if(normal!==storedNormal)await AsyncStorage.setItem(KEY,normal);
+  if(portraits!==storedPortraits)await AsyncStorage.setItem(PORTRAIT_KEY,portraits);
 }let flushPromise=null;let lastAutomaticFlushAt=0;let storageLock=Promise.resolve();const retryLocks=new Map();
 const queueListeners=new Set();
 export function subscribeOfflineQueueChanges(listener){queueListeners.add(listener);return()=>queueListeners.delete(listener);}
@@ -110,7 +119,7 @@ async function persistMultipartFile(item,uuid,created){
   const before=await FileSystem.getInfoAsync(item.fileUri,{md5:true});
   if(!before.exists||!before.md5||!(Number(before.size)>0))throw new Error('فایل پیوست قابل اعتبارسنجی نیست.');
   const isJpeg=String(item.mimeType||'').toLowerCase()==='image/jpeg';
-  if(isJpeg&&before.size>3*1024*1024)throw new Error('حجم تصویر بیشتر از سقف مجاز است.');
+  if(isJpeg&&before.size>120*1024)throw new Error('حجم تصویر JPG بیشتر از ۱۲۰ کیلوبایت است.');
   const sha=isJpeg?sha256Base64(await FileSystem.readAsStringAsync(item.fileUri,{encoding:FileSystem.EncodingType.Base64})):null;
   created.push(partial,uri);
   await FileSystem.copyAsync({from:item.fileUri,to:partial});
@@ -362,7 +371,7 @@ export async function flushPortraits(send,{force=false,paths=null,config={},maxS
       const owner=await readVerifiedUser().catch(()=>null);
       if(!owner?.id||(expectedOwnerId!=null&&String(owner.id)!==String(expectedOwnerId)))break;
       if(String(owner.id)!==String(item.owner_user_id)||retryLocks.has(String(item.client_uuid)))continue;
-      if(Number(item.attempts||0)>=6||['rejected','needs_authorization'].includes(item.delivery_status)||serverRetryPending(item)||(!force&&Number(item.next_attempt_at||0)>Date.now()))continue;
+      if(Number(item.attempts||0)>=MAX_AUTOMATIC_DELIVERY_ATTEMPTS||['rejected','needs_authorization'].includes(item.delivery_status)||serverRetryPending(item)||(!force&&Number(item.next_attempt_at||0)>Date.now()))continue;
       try{await retryOne(item.client_uuid,send,config,true);count++;}catch(e){if(isTemporaryDeliveryFailure(e))break;}
       if(count>=2)break;
     }
@@ -389,7 +398,9 @@ export async function flush(send,{force=false,paths=null,reconcileConflicts=fals
       }
       const attempts=Number(item.attempts||0),last=Number(item.last_attempt_at||0);
       // Portraits have their own bounded retry policy; explicit manual retry remains available.
-      if(/^\/driver-photos\/\d+$/.test(item.path)&&attempts>=6)continue;
+      // Exhausted automatic retries stay on disk; only an explicit per-item
+      // retry may resume them. Avoid endless retries during server incidents.
+      if(attempts>=MAX_AUTOMATIC_DELIVERY_ATTEMPTS)continue;
       const now=Date.now();const blocked=['rejected','needs_reconciliation'].includes(item.delivery_status);const next=Number(item.next_attempt_at||0)||(last?last+Math.min(15*60*1000,Math.max(30*1000,attempts*30*1000)):0);const canReconcile=reconcileConflicts&&item.delivery_status==='needs_reconciliation'&&
         (['/my/checkin','/my/checkout','/my/presence-check','/checklist/durable'].includes(item.path)||item.path==='/my/requests'&&item.body?.type==='manual'||['/reports','/official-visits'].includes(item.path)&&Number(item.body?.image_receipt_version)===1)&&
         !serverRetryPending(item,now)&&(force||Number(item.reconcile_after||0)<=now);
@@ -418,7 +429,7 @@ export async function flush(send,{force=false,paths=null,reconcileConflicts=fals
         await removeSynced([item.client_uuid],{item,result:res});synced++;
       }catch(e){
         const tried=attempts+(e?.capacityPaused?0:1);
-        await updateItem(item,{delivery_status:/^\/driver-photos\/\d+$/.test(item.path)&&tried>=6?'rejected':deliveryStatus(e),attempts:tried,last_attempt_at:Date.now(),...deliveryRetryTimes(e,Math.max(1,tried),Date.now(),policy),last_error:String(e?.message||e).slice(0,500)});
+        await updateItem(item,{delivery_status:tried>=MAX_AUTOMATIC_DELIVERY_ATTEMPTS&&deliveryStatus(e)==='retryable'?'manual_retry':deliveryStatus(e),attempts:tried,last_attempt_at:Date.now(),...deliveryRetryTimes(e,Math.max(1,tried),Date.now(),policy),last_error:String(e?.message||e).slice(0,500)});
         // A disputed checkout/check-in boundary needs authoritative
         // reconciliation before sending later attendance from this device.
         // Continuing would generate misleading "already open" failures.
@@ -460,7 +471,7 @@ export async function retryOne(clientUuid,send,config={},portraitWorker=false){
       await removeSynced([item.client_uuid],{item,result:res});return res;
     }catch(e){
       const tried=Number(item.attempts||0)+(e?.capacityPaused?0:1);
-      await updateItem(item,{delivery_status:/^\/driver-photos\/\d+$/.test(item.path)&&tried>=6?'rejected':deliveryStatus(e),attempts:tried,last_attempt_at:Date.now(),...deliveryRetryTimes(e,Math.max(1,tried),Date.now(),policy),last_error:String(e?.message||e).slice(0,500)});
+      await updateItem(item,{delivery_status:tried>=MAX_AUTOMATIC_DELIVERY_ATTEMPTS&&deliveryStatus(e)==='retryable'?'manual_retry':deliveryStatus(e),attempts:tried,last_attempt_at:Date.now(),...deliveryRetryTimes(e,Math.max(1,tried),Date.now(),policy),last_error:String(e?.message||e).slice(0,500)});
       throw e;
     }
   })();

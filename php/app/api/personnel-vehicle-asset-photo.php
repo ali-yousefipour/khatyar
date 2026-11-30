@@ -1,0 +1,66 @@
+<?php
+/** Private, owner-scoped streaming endpoint for personnel vehicle images. */
+declare(strict_types=1);
+ini_set('display_errors','0');
+error_reporting(E_ALL);
+$ROOT=__DIR__.'/../../';
+require_once $ROOT.'lib/Db.php';
+require_once $ROOT.'lib/Jwt.php';
+require_once $ROOT.'lib/Http.php';
+$CONFIG=require $ROOT.'config.php';
+function pvp_error(int $status,string $message): never {
+ http_response_code($status);
+ header('Content-Type: application/json; charset=utf-8');
+ header('Cache-Control: no-store');
+ echo json_encode(['ok'=>false,'error'=>$message],JSON_UNESCAPED_UNICODE);
+ exit;
+}
+try {
+ if(($_SERVER['REQUEST_METHOD']??'GET')!=='GET')pvp_error(405,'روش درخواست پشتیبانی نمی‌شود');
+ $token=Http::bearer();
+ $auth=$token?Jwt::verify($token,$CONFIG['jwt_secret']):null;
+ if(!is_array($auth)||!(int)($auth['sub']??0))pvp_error(401,'نشست معتبر نیست');
+ $user=Db::one('SELECT id,is_active,is_admin FROM users WHERE id=? LIMIT 1',[(int)$auth['sub']]);
+ if(!$user||(int)$user['is_active']!==1)pvp_error(401,'کاربر معتبر نیست');
+ $id=filter_var($_GET['asset_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+ $key=(string)($_GET['photo_key']??'');
+ if(!$id||!preg_match('/^[a-z_]{3,48}$/D',$key))pvp_error(422,'شناسه تصویر معتبر نیست');
+ $photo=Db::one('SELECT a.user_id,p.data_uri FROM personnel_vehicle_assets a INNER JOIN personnel_vehicle_asset_photos p ON p.asset_id=a.id WHERE a.id=? AND p.photo_key=? LIMIT 1',[(int)$id,$key]);
+ if(!$photo)pvp_error(404,'تصویر یافت نشد');
+ if((int)$photo['user_id']!==(int)$user['id']&&!(int)$user['is_admin'])pvp_error(403,'دسترسی به این تصویر مجاز نیست');
+ $uri=trim((string)$photo['data_uri']);
+ $base='/uploads/personnel-vehicle-assets/'.(int)$photo['user_id'].'/';
+ $expected=$base.(int)$id.'_'.$key.'.jpg';
+ $path=parse_url($uri,PHP_URL_PATH);
+ $legacy=null;
+ if(is_string($path)&&$path===$expected) {
+   $root=realpath(dirname(__DIR__).'/uploads/personnel-vehicle-assets');
+   $file=realpath(dirname(__DIR__).$expected);
+   if(!$root||!$file||!str_starts_with($file,$root.DIRECTORY_SEPARATOR)||!is_file($file))pvp_error(404,'فایل تصویر یافت نشد');
+   $size=filesize($file);
+   if(!$size||$size>10*1024*1024)pvp_error(415,'فایل تصویر نامعتبر است');
+   $mime=(new finfo(FILEINFO_MIME_TYPE))->file($file);
+   if($mime!=='image/jpeg')pvp_error(415,'فرمت تصویر معتبر نیست');
+   $etag='"'.hash_file('sha256',$file).'"';
+   $modified=@filemtime($file);
+ } elseif(preg_match('~^data:image/(?:jpeg|jpg);base64,([A-Za-z0-9+/=]+)$~D',$uri,$matches)) {
+   // Read-only compatibility with database images saved by older builds.
+   $legacy=base64_decode($matches[1],true);
+   if(!is_string($legacy)||strlen($legacy)>10*1024*1024||@getimagesizefromstring($legacy)===false)pvp_error(415,'تصویر قدیمی معتبر نیست');
+   $etag='"'.hash('sha256',$legacy).'"';
+   $modified=false;$size=strlen($legacy);
+ } else pvp_error(404,'مسیر تصویر نامعتبر است');
+ header('X-Content-Type-Options: nosniff');
+ header('Content-Type: image/jpeg');
+ header('Cache-Control: private, no-cache, must-revalidate');
+ header('Vary: Authorization, X-Access-Token, Cookie');
+ header('ETag: '.$etag);
+ if($modified!==false)header('Last-Modified: '.gmdate('D, d M Y H:i:s',$modified).' GMT');
+ if(in_array($etag,array_map('trim',explode(',',(string)($_SERVER['HTTP_IF_NONE_MATCH']??''))),true)){http_response_code(304);exit;}
+ header('Content-Length: '.(int)$size);
+ if($legacy!==null)echo $legacy;
+ else readfile($file);
+} catch(Throwable $e) {
+ error_log('pvp_photo_failed '.get_class($e));
+ pvp_error(503,'دریافت تصویر موقتاً ممکن نیست');
+}
