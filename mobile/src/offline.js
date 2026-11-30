@@ -25,13 +25,14 @@ async function preserveQueuedPhoto(item, clientUuid) {
 async function persistEmbeddedAssets(value,clientUuid,created,index={n:0}) {
   if(typeof value==='string') {
     const match=/^data:(image\/(?:jpeg|png|webp)|application\/pdf);base64,([A-Za-z0-9+/=\r\n]+)$/i.exec(value);
-    if(!match || value.length<8192)return value;
+    if(!match || (value.length<8192&&!index.forceImages))return value;
     const dir=FileSystem.documentDirectory;
     if(!dir)throw new Error('فضای دائمی برای ذخیره پیوست آفلاین در دسترس نیست.');
     const ext=match[1]==='application/pdf'?'pdf':match[1].split('/')[1];
     const uri=`${dir}offline-asset-${String(clientUuid).replace(/[^a-zA-Z0-9_-]/g,'')}-${++index.n}.${ext}`;
-    await FileSystem.writeAsStringAsync(uri,match[2],{encoding:FileSystem.EncodingType.Base64});
+    // Register the destination first, so a partial write is cleaned on failure.
     created.push(uri);
+    await FileSystem.writeAsStringAsync(uri,match[2],{encoding:FileSystem.EncodingType.Base64});
     return {__khatyar_offline_asset:uri,mime:match[1]};
   }
   if(Array.isArray(value)) {
@@ -96,7 +97,9 @@ export async function enqueue(item={}) {
     const created=[];
     try {
       stored=await preserveQueuedPhoto(item,clientUuid);
-      stored={...stored,body:await persistEmbeddedAssets(stored.body,clientUuid,created)};
+      stored={...stored,body:await persistEmbeddedAssets(stored.body,clientUuid,created,{n:0,forceImages:item.path==='/my/presence-check'})};
+      if(item.path==='/my/presence-check'&&(!stored.body?.selfie?.__khatyar_offline_asset||!stored.body?.vehicles_photo?.__khatyar_offline_asset))
+        throw new Error('هر دو تصویر صحت‌سنجی باید در حافظه دائمی ذخیره شوند.');
     } catch(error) {
       for(const uri of created)await FileSystem.deleteAsync(uri,{idempotent:true}).catch(()=>{});
       if(stored)await deleteQueuedPhoto(stored);
@@ -244,6 +247,8 @@ export async function retryOne(clientUuid,send){
     const owner=await readVerifiedUser().catch(()=>null);
     if(!owner?.id || !item.owner_user_id || String(item.owner_user_id)!==String(owner.id))
       throw new Error('این مورد مربوط به حساب دیگری است یا ورود شما تأیید نشده است.');
+    if(item.path==='/my/presence-check'&&!item.body?.immediate&&queue.some(other=>other.path==='/my/checkin'&&String(other.owner_user_id)===String(item.owner_user_id)))
+      throw new Error('ابتدا باید رسید ثبت ورود از سرور دریافت شود. تصاویر محفوظ هستند.');
     if(item.path==='/my/checkout'&&item.body?.checkin_client_uuid){
       const outstanding=await pending();
       if(outstanding.some(other=>other.path==='/my/checkin'&&

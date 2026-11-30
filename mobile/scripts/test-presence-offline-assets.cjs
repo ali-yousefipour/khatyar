@@ -1,11 +1,11 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const source=fs.readFileSync(path.join(__dirname,'../src/offline.js'),'utf8').replace(/^import .*;\s*$/gm,'').replace(/\bexport\s+/g,'');
-const store=new Map(),files=new Map();
+const store=new Map(),files=new Map();let failSecond=false;
 const FileSystem={
  documentDirectory:'file:///document/',
  EncodingType:{Base64:'base64'},
- writeAsStringAsync:async(uri,data)=>files.set(uri,data),
+ writeAsStringAsync:async(uri,data)=>{files.set(uri,data);if(failSecond&&uri.endsWith('-2.jpeg'))throw Error('disk full');},
  deleteAsync:async(uri)=>files.delete(uri),
 };
 const AsyncStorage={
@@ -15,7 +15,7 @@ const AsyncStorage={
 };
 const context={AsyncStorage,FileSystem,Network:{getNetworkStateAsync:async()=>({isConnected:true,isInternetReachable:true})},readVerifiedUser:async()=>({id:7}),Date,Math,Promise};
 vm.createContext(context);
-vm.runInContext(source+'\nthis.queue={enqueue,pending,flush};',context);
+vm.runInContext(source+'\nthis.queue={enqueue,pending,flush,retryOne};',context);
 const PHOTO='data:image/jpeg;base64,'+'A'.repeat(10000);
 const PHOTO2='data:image/jpeg;base64,'+'B'.repeat(11000);
 async function main(){
@@ -40,6 +40,20 @@ async function main(){
  assert.equal(second,1);assert.equal(attempts,1);
  assert.equal((await context.queue.pending()).length,0,'confirmed upload removes pending queue record');
  assert.equal(files.size,0,'confirmed upload cleans both local copies');
+ const small={...record,client_uuid:'presence_small',body:{...record.body,selfie:'data:image/jpeg;base64,YWJj',vehicles_photo:'data:image/jpeg;base64,ZGVm'}};
+ await context.queue.enqueue(small);
+ let smallRow=(await context.queue.pending())[0];
+ assert.ok(smallRow.body.selfie.__khatyar_offline_asset&&smallRow.body.vehicles_photo.__khatyar_offline_asset,'even small photos are files');
+ await context.queue.enqueue({path:'/my/checkin',client_uuid:'pending_entry',body:{}});
+ await assert.rejects(context.queue.retryOne('presence_small',async()=>{throw Error('must not send');}),/رسید ثبت ورود/);
+ await context.queue.flush(async()=>({ok:true,id:23}),{force:true});
+ assert.equal(files.size,0);
+ await assert.rejects(context.queue.enqueue({...small,client_uuid:'missing_photo',body:{...small.body,vehicles_photo:null}}),/هر دو تصویر/);
+ assert.equal(files.size,0,'missing photo cannot leave orphan');
+ failSecond=true;
+ await assert.rejects(context.queue.enqueue({...small,client_uuid:'partial_photo'}),/disk full/);
+ assert.equal(files.size,0,'partially written second photo and first photo cleaned');
+ assert.equal((await context.queue.pending()).length,0);
  console.log('PASS presence offline photos: durable two-image storage, retry on 503, deduplication and cleanup after server receipt');
 }
 main().catch(e=>{console.error(e);process.exitCode=1});

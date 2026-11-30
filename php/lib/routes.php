@@ -1248,7 +1248,7 @@ route('GET', '/api/admin/presence-checks', function($p,$b,$u){
   if ($uid) { $cond .= " AND pc.user_id=?"; $args[] = $uid; }
   $rows = Db::all("SELECT pc.id, pc.user_id, CONCAT(us.first_name,' ',us.last_name) name, r.title role,
       pc.slot, pc.slot_date, pc.lat, pc.lng, pc.captured_at,
-      (pc.selfie IS NOT NULL) has_selfie, (pc.vehicles_photo IS NOT NULL) has_vehicles
+      ((pc.selfie_path IS NOT NULL AND pc.selfie_path<>'') OR (pc.selfie IS NOT NULL AND pc.selfie<>'')) has_selfie, ((pc.vehicles_photo_path IS NOT NULL AND pc.vehicles_photo_path<>'') OR (pc.vehicles_photo IS NOT NULL AND pc.vehicles_photo<>'')) has_vehicles
     FROM presence_checks pc JOIN users us ON us.id=pc.user_id LEFT JOIN roles r ON r.id=us.role_id
     WHERE $cond ORDER BY pc.slot_date DESC, pc.slot DESC, name", $args);
   foreach ($rows as &$r) $r['captured_fa'] = fa_datetime($r['captured_at']); // وقت تهران (سرور)
@@ -1298,7 +1298,7 @@ route('GET', '/api/admin/presence-checks/export', function($p,$b,$u){
   $cond = "pc.slot_date BETWEEN ? AND ?"; $args=[$from,$to];
   if ($uid) { $cond .= " AND pc.user_id=?"; $args[]=$uid; }
   $rows = Db::all("SELECT pc.id, CONCAT(us.first_name,' ',us.last_name) name, r.title role, pc.slot, pc.slot_date,
-      pc.lat, pc.lng, pc.captured_at, (pc.selfie IS NOT NULL) has_selfie, (pc.vehicles_photo IS NOT NULL) has_vehicles
+      pc.lat, pc.lng, pc.captured_at, ((pc.selfie_path IS NOT NULL AND pc.selfie_path<>'') OR (pc.selfie IS NOT NULL AND pc.selfie<>'')) has_selfie, ((pc.vehicles_photo_path IS NOT NULL AND pc.vehicles_photo_path<>'') OR (pc.vehicles_photo IS NOT NULL AND pc.vehicles_photo<>'')) has_vehicles
     FROM presence_checks pc JOIN users us ON us.id=pc.user_id LEFT JOIN roles r ON r.id=us.role_id
     WHERE $cond ORDER BY pc.slot_date DESC, pc.slot DESC, name", $args);
   // Exported URLs expire after one day and are restricted to their own image.

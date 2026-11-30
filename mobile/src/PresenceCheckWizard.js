@@ -3,7 +3,7 @@ import{Alert,AppState,BackHandler,ScrollView,StyleSheet,Text,TouchableOpacity,Vi
 import{useNavigation,useRoute,useIsFocused}from'@react-navigation/native';
 import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import AsyncStorage from'@react-native-async-storage/async-storage';
-import{request}from'./api';
+import{submitDurablePresence}from'./api';
 import{C,FONT}from'./theme';
 import{getAppConfig}from'./appconfig';
 import PersonalPhotoCapture from'./PersonalPhotoCapture';
@@ -39,6 +39,7 @@ export default function PresenceCheckWizard(){
  const[error,setError]=useState('');
  const[expired,setExpired]=useState(false);
  const[queued,setQueued]=useState(false);
+ const[needsReview,setNeedsReview]=useState(false);
  const coordsRef=useRef(null);
  const finishedRef=useRef(false);
  const submissionBusyRef=useRef(false);
@@ -55,7 +56,7 @@ export default function PresenceCheckWizard(){
  useEffect(()=>{
    if(step==='selfie')playSound('presenceSelfie').catch(()=>{});
    if(step==='vehicles')playSound('presenceStationPhoto').catch(()=>{});
-   if(step==='done')playSound('presenceSuccess').catch(()=>{});
+   if(step==='done'&&!needsReview&&!queued)playSound('presenceSuccess').catch(()=>{});
  },[step]);
 
  useEffect(()=>{
@@ -79,7 +80,7 @@ export default function PresenceCheckWizard(){
    const update=()=>{
      const remaining=Math.max(0,Math.ceil(presenceRemainingMs(requestId,deadlineMs)/1000));
      setSecs(remaining);
-     if(remaining===0&&!finishedRef.current&&!sending){
+     if(remaining===0&&!finishedRef.current&&!submissionBusyRef.current&&!sending){
        setExpired(true);
        terminalRef.current=true;
        emitPresenceWizardState(requestId,'expired');
@@ -106,7 +107,7 @@ export default function PresenceCheckWizard(){
    if(finishedRef.current)return true;
    if(submissionBusyRef.current)return false;
    if(presenceRemainingMs(requestId,deadlineMs)<=0){
-     setExpired(true);terminalRef.current=true;emitPresenceWizardState(requestId,'expired');setStep('expired');return;
+     setExpired(true);terminalRef.current=true;emitPresenceWizardState(requestId,'expired');setStep('expired');return false;
    }
    submissionBusyRef.current=true;
    if(!captureTimeRef.current)captureTimeRef.current=new Date().toISOString();
@@ -114,9 +115,7 @@ export default function PresenceCheckWizard(){
    setError('');
    setSending(true);
    try{
-     const r=await request('/my/presence-check',{
-       method:'POST',
-       body:{
+     const r=await submitDurablePresence({
          slot,
          selfie,
          vehicles_photo:vehiclesUrl,
@@ -127,13 +126,10 @@ export default function PresenceCheckWizard(){
          immediate,
          captured_at:captureTimeRef.current,
          client_uuid:'presence_'+String(user?.id||'')+'_'+String(requestId||deadlineMs).replace(/[^a-zA-Z0-9_-]/g,'_')
-       },
-       timeoutMs:25000,
-       noStore:true,
-       queueIfOffline:true
-     });
+     },{queueIfOffline:true});
      if(!r?.ok||(!r?.queued&&(!Number.isSafeInteger(Number(r?.id))||Number(r.id)<=0)))throw new Error('ثبت یا ذخیره در صف تأیید نشد.');
      setQueued(!!r.queued);
+     setNeedsReview(!!r.needsReview);
      // The server or durable offline queue already acknowledged this request.
      // A secondary local status write must not turn that acknowledgement into
      // an error or leave the user stuck on the photo preview.
@@ -215,8 +211,8 @@ export default function PresenceCheckWizard(){
        <Text style={s.body}>لطفاً تا دریافت پاسخ سرور صبر کنید.</Text>
      </>}
      {step==='done'&&<>
-       <MaterialCommunityIcons name="check-decagram-outline" size={54} color="#087c58" style={s.icon} /><Text style={s.title}>{queued?'صحت‌سنجی انجام شد — در صف ارسال':'صحت‌سنجی با موفقیت ثبت شد'}</Text>
-       <Text style={s.body}>{queued?'تصاویر در گوشی ذخیره شده‌اند و پس از برقراری ارتباط ارسال می‌شوند.':'حضور شما با موفقیت ثبت شد.'}</Text>
+       <MaterialCommunityIcons name={needsReview?'alert-circle-outline':queued?'cloud-upload-outline':'check-decagram-outline'} size={54} color={needsReview?C.danger:'#087c58'} style={s.icon} /><Text style={s.title}>{needsReview?'تصاویر محفوظ‌اند — نیازمند بررسی':queued?'تصاویر ذخیره شدند — در صف ارسال':'صحت‌سنجی با موفقیت ثبت شد'}</Text>
+       <Text style={s.body}>{needsReview?'ثبت سرور تأیید نشده است. علت خطا را در صف ارسال بررسی کنید.':queued?'هر دو تصویر در گوشی ذخیره شده‌اند؛ ثبت نهایی پس از دریافت رسید سرور انجام می‌شود.':'حضور شما با موفقیت ثبت شد.'}</Text>
        <TouchableOpacity style={s.btn} activeOpacity={0.85} onPress={closeWizard}><Text style={s.btnTxt}>بستن</Text></TouchableOpacity>
      </>}
      {step==='expired'&&<>
