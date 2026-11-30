@@ -22,4 +22,13 @@ foreach(['mission_visits/start','mission_visits/finish','line_visits','reports']
 }
 foreach(['../secret','mission_visits/../secret','/tmp','a//b','a/.','a/../../b'] as $type)
  requireMedia(Media::saveBase64($value,$type,400,65)===null,'path traversal denied: '.$type);
+requireMedia(Media::fullPath('uploads/../etc/passwd')===null,'relative traversal denied');
+requireMedia(Media::fullPath('uploads/mission_visits/../../etc/passwd')===null,'nested traversal denied');
+requireMedia(Media::fullPath('uploads/mission_visits\\evil.jpg')===null,'Windows path separator denied');
+$escape=Media::baseDir().'/symlink_audit_'.bin2hex(random_bytes(5));
+if(function_exists('symlink')&&@symlink(sys_get_temp_dir(),$escape)){
+  try{
+    requireMedia(Media::fullPath('uploads/'.basename($escape).'/outside.jpg')===null,'symlink escape denied');
+  }finally{@unlink($escape);}
+}
 echo "PASS nested mission photo storage, 120 KiB JPEG ceiling and traversal rejection\n";
