@@ -11,6 +11,7 @@ import {readVerifiedUser} from './offlineSession';
 import {markManualRequestSynced} from './manualAttendance';
 import {prepareJpegUpload} from './photoUpload';
 import { setLastApi } from './crashReporter';
+import {clearPrivateImageCache} from './mediaCache';
 let latestApiObservation=null,transportPolicy=null;
 export function setImageTransportConfig(value){transportPolicy=value&&typeof value==='object'?value:null;}
 export function getLatestApiObservation(){return latestApiObservation;}
@@ -22,10 +23,11 @@ let userCacheEpoch=0;
 const isAttendanceRead=path=>path==='/my/checkin-config'||path==='/my/work-timer';
 export async function clearUserScopedApiCache(){
   userCacheEpoch++;latestApiObservation=null;transportPolicy=null;connectionObservation=null;notifyConnectionObservation();
+  const clearingImages=clearPrivateImageCache();
   for(const key of Object.keys(memCache))delete memCache[key];
   // Complete writes issued by the previous session before removing its keys.
   // Otherwise a late AsyncStorage.setItem may restore private cached data.
-  await Promise.allSettled([...pendingCacheWrites]);
+  await Promise.allSettled([...pendingCacheWrites,clearingImages]);
   try{const keys=(await AsyncStorage.getAllKeys()).filter(key=>key.startsWith('cache:'));if(keys.length)await AsyncStorage.multiRemove(keys);}catch(_){}
 }
 
@@ -288,7 +290,20 @@ export async function getAppLoginConfig(){
 }
 export async function requestAppLoginOtp(username,device_id){return _sessionFormPost('/session/app-login-request',{username,device_id})}
 export async function verifyAppLoginOtp(body){return _sessionFormPost('/session/app-login-verify',body)}
-export function imageSource(val){if(!val)return null;if(typeof val!=='string')return val;if(val.indexOf('data:')===0)return{uri:val};if(val.indexOf('/api/')===0){const base=apiBase().replace(/\/api$/,'');return{uri:base+val,headers:accessToken?{Authorization:'Bearer '+accessToken,'X-Access-Token':accessToken}:{}}}if(val.indexOf('http')===0)return{uri:val};return{uri:val}}
+export function imageSource(val){
+  if(!val)return null;if(typeof val!=='string')return val;
+  if(val.indexOf('data:')===0)return{uri:val};
+  const base=apiBase().replace(/\/api$/,'');
+  let uri=val.indexOf('/api/')===0?base+val:val;
+  const firstParty=uri.indexOf(base+'/api/')===0;
+  // Android already authenticates via headers. Strip the rotating, short-lived
+  // signed media query token so the cache identity is stable across responses.
+  if(firstParty&&accessToken&&uri.startsWith(base+'/api/media?')){
+    const [path,query]=uri.split('?');
+    uri=path+'?'+query.split('&').filter(pair=>pair.split('=')[0]!=='token').join('&');
+  }
+  return {uri,...(firstParty&&accessToken?{headers:{Authorization:'Bearer '+accessToken,'X-Access-Token':accessToken}}:{})};
+}
 async function queueMultipart(path,fields,fileField,fileUri,fileName,mimeType,ensureSameAccount=()=>{}){
   const id=String(fields?.client_uuid||`q_${Date.now().toString(36)}_${Math.random().toString(36).slice(2,10)}`);
   const owner=await readVerifiedUser();
@@ -415,7 +430,7 @@ async function sendPresenceJpegMultipart(path,body,headers,timeoutMs,ensureSameA
   try{
     for(const [key,value] of Object.entries(body||{})){
       if(key==='selfie'||key==='vehicles_photo'){
-        let sourceUri='',sourceMime='image/jpeg';
+        let sourceUri='',sourceMime='image/jpeg',pinned=false;
         if(value&&typeof value==='object'&&typeof value.__khatyar_offline_asset==='string'){
           // Stream a queued JPG directly from durable storage instead of
           // inflating and rewriting its bytes through JS base64 on each retry.
@@ -428,6 +443,8 @@ async function sendPresenceJpegMultipart(path,body,headers,timeoutMs,ensureSameA
             throw new Error('مسیر تصویر ذخیره‌شده صحت‌سنجی نامعتبر است.');
           const info=await FileSystem.getInfoAsync(sourceUri);
           if(!info?.exists||!(Number(info.size)>0))throw new Error('تصویر صحت‌سنجی ذخیره‌شده در صف یافت نشد یا خالی است.');
+          pinned=sourceMime==='image/jpeg'&&/^[a-f0-9]{64}$/.test(String(value.asset_sha256||''));
+          if(pinned&&(Number(info.size)>3*1024*1024||Number(info.size)!==Number(value.asset_size)))throw Object.assign(new Error('حجم تصویر ثابت صحت‌سنجی با فایل ثبت‌شده مطابقت ندارد.'),{status:422});
         }else if(typeof value==='string'){
           const match=/^data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/=]+)$/i.exec(value);
           if(!match)throw new Error('فرمت تصویر صحت‌سنجی معتبر نیست.');
@@ -436,7 +453,9 @@ async function sendPresenceJpegMultipart(path,body,headers,timeoutMs,ensureSameA
           temp.push(sourceUri);
           await FileSystem.writeAsStringAsync(sourceUri,match[2],{encoding:FileSystem.EncodingType.Base64});
         }else throw new Error('تصویر صحت‌سنجی در صف یا درخواست موجود نیست.');
-        const photo=await prepareJpegUpload(sourceUri,sourceMime,key+'.jpg',{
+        // A persisted, verified JPEG is immutable across retries even if the
+        // administrator changes compression policy after the original capture.
+        const photo=pinned?{uri:sourceUri,mime:'image/jpeg',name:key+'.jpg'}:await prepareJpegUpload(sourceUri,sourceMime,key+'.jpg',{
           alreadyCompressed:sourceMime==='image/jpeg'
         });
         if(photo.uri!==sourceUri)temp.push(photo.uri);
@@ -508,7 +527,9 @@ async function sendImagePayloadMultipart(path,method,body,headers,timeoutMs,ensu
       // change in policy must not silently change the image under the same UUID.
       const pinned=['/checklist/durable','/reports','/official-visits'].includes(path)&&Number(body.image_receipt_version)===1;
       if(pinned&&(mime!=='image/jpeg'||!value.asset_sha256||(path!=='/reports'&&value.asset_sha256!==body.image_sha256)||info.size>imageBudget))throw Object.assign(new Error('تصویر ثابت چک‌لیست با هش یا سقف مجاز سازگار نیست.'),{status:422});
-      const jpg=pinned?{uri,mime,name:field+'.jpg'}:await prepareJpegUpload(uri,mime,field+'.jpg',{alreadyCompressed:mime==='image/jpeg',maxBytes:imageBudget});
+      const pinnedManual=path==='/my/requests'&&body?.type==='manual'&&mime==='image/jpeg'&&/^[a-f0-9]{64}$/.test(String(value.asset_sha256||''));
+      if(pinnedManual&&(info.size>imageBudget||Number(info.size)!==Number(value.asset_size)))throw Object.assign(new Error('تصویر ثابت تردد دستی با فایل ثبت‌شده مطابقت ندارد.'),{status:422});
+      const jpg=pinned||pinnedManual?{uri,mime,name:field+'.jpg'}:await prepareJpegUpload(uri,mime,field+'.jpg',{alreadyCompressed:mime==='image/jpeg',maxBytes:imageBudget});
       if(jpg.uri!==uri)temp.push(jpg.uri);
       attachments.push({field,uri:jpg.uri});
       return {__khatyar_upload_ref:field};
@@ -715,8 +736,10 @@ export async function submitDurablePresence(body,{queueIfOffline=true}={}){
   if(!body?.request_id||!body?.client_uuid||!body?.captured_at||
      ![body.selfie,body.vehicles_photo].every(value=>typeof value==='string'&&/^data:image\/jpeg;base64,[a-z0-9+/=]+$/i.test(value)))
     throw Object.assign(new Error('اطلاعات یا دو تصویر JPG صحت‌سنجی کامل نیست.'),{status:422});
+  const owner=await readVerifiedUser();
+  if(!owner?.id||epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
   const payload=eventBody(body),path='/my/presence-check';
-  await enqueue({path,body:payload,method:'POST',type:'presence',client_uuid:payload.client_uuid,client_time:payload.client_time});
+  await enqueue({path,body:payload,method:'POST',type:'presence',client_uuid:payload.client_uuid,client_time:payload.client_time,expected_owner_user_id:owner.id});
   const same=()=>{if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');};
   same();
   const queued={ok:true,queued:true,client_uuid:payload.client_uuid};
@@ -931,12 +954,13 @@ async function fetchDeliveryReceipt(item){
 }
 async function sendPersistedQueueItem(item,forceNetwork=true,{reconcileOnly=false}={}) {
   if(!item?.path)throw new Error('صف نامعتبر است');
+  const epoch=userCacheEpoch;
+  if(!await prepareQueueSession(item.owner_user_id)||epoch!==userCacheEpoch)throw Object.assign(new Error('نشست حساب مربوط به صف معتبر نیست.'),{status:401});
   if(item.kind==='multipart')return uploadFile(item.path,item.fields||{},item.fileField||'file',
     item.fileUri||null,item.fileName||'upload.bin',item.mimeType||'application/octet-stream',
     {queueIfOffline:false,clientUuid:item.client_uuid,queuedFileIntegrity:item.fileIntegrity});
   // Check old/uncertain attempts before reading or retransmitting photos.
   // A missing receipt never acknowledges an operation or changes its UUID.
-  const epoch=userCacheEpoch;
   let body=item.body||{},result=null;
   if(reconcileOnly||Number(item.attempts||0)>0||item.delivery_status==='needs_reconciliation'||item.delivery_status==='sending'){
     try{result=await fetchDeliveryReceipt(item);}
