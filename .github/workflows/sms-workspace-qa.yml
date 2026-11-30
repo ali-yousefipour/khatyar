@@ -18,6 +18,7 @@ jobs:
         with:
           node-version: 22
       - run: npm install --prefix php --no-save --no-package-lock typescript@5.9.3
-      - run: bash php/tools/build_panel_bundle.sh
+      - run: bash tools/build_panel_bundle.sh
+        working-directory: php
       - run: node --check php/app/assets/panel.bundle.js
       - run: node php/tests/sms_workspace_ui_test.cjs
