@@ -404,6 +404,17 @@ function containsEmbeddedImage(value){
   return !!value&&typeof value==='object'&&Object.values(value).some(containsEmbeddedImage);
 }
 async function sendImagePayloadMultipart(path,method,body,headers,timeoutMs,ensureSameAccount=()=>{}){
+  // The server accepts at most 16 MiB per multipart request and 3 MiB
+  // per JPEG. Bound the total image budget before preparing any files,
+  // leaving room for multipart headers, JSON fields and other metadata.
+  const countImages=value=>{
+    if(isQueuedImageAsset(value)||typeof value==='string'&&/^data:image\/[a-z0-9.+-]+;base64,/i.test(value))return 1;
+    if(value&&typeof value==='object')return Object.values(value).reduce((n,part)=>n+countImages(part),0);
+    return 0;
+  };
+  const count=countImages(body);
+  if(count>12)throw Object.assign(new Error('تعداد تصاویر ارسالی بیش از حد مجاز است.'),{status:413});
+  const imageBudget=Math.min(3*1024*1024,Math.floor(12*1024*1024/Math.max(1,count)));
   const temp=[],attachments=[];
   const encode=async value=>{
     if(isQueuedImageAsset(value)){
@@ -416,21 +427,21 @@ async function sendImagePayloadMultipart(path,method,body,headers,timeoutMs,ensu
       if(!info?.exists||!(Number(info.size)>0))throw new Error('تصویر ذخیره‌شده در صف یافت نشد یا خالی است؛ درخواست محفوظ ماند.');
       const field='kh_jpeg_'+attachments.length;
       const mime=String(value.mime).toLowerCase();
-      const jpg=await prepareJpegUpload(uri,mime,field+'.jpg',{alreadyCompressed:mime==='image/jpeg'});
+      const jpg=await prepareJpegUpload(uri,mime,field+'.jpg',{alreadyCompressed:mime==='image/jpeg',maxBytes:imageBudget});
       if(jpg.uri!==uri)temp.push(jpg.uri);
       attachments.push({field,uri:jpg.uri});
       return {__khatyar_upload_ref:field};
     }
     if(typeof value==='string'&&/^data:image\/[a-z0-9.+-]+;base64,/i.test(value)){
-      const match=/^data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/=]+)$/i.exec(value);
+      const match=/^data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/=\r\n]+)$/i.exec(value);
       if(!match)throw new Error('فرمت پیوست تصویری نامعتبر است.');
       if(attachments.length>=12)throw new Error('تعداد تصاویر ارسالی بیش از حد مجاز است.');
       const field='kh_jpeg_'+attachments.length;
       const ext=match[1].toLowerCase()==='image/jpeg'?'jpg':match[1].toLowerCase()==='image/png'?'png':match[1].toLowerCase()==='image/webp'?'webp':'img';
       const uri=FileSystem.cacheDirectory+field+'_'+Date.now()+'_'+Math.random().toString(36).slice(2)+'.'+ext;
       temp.push(uri);
-      await FileSystem.writeAsStringAsync(uri,match[2],{encoding:FileSystem.EncodingType.Base64});
-      const jpg=await prepareJpegUpload(uri,match[1],field+'.jpg',{alreadyCompressed:match[1].toLowerCase()==='image/jpeg'});
+      await FileSystem.writeAsStringAsync(uri,match[2].replace(/[\r\n]/g,''),{encoding:FileSystem.EncodingType.Base64});
+      const jpg=await prepareJpegUpload(uri,match[1],field+'.jpg',{alreadyCompressed:match[1].toLowerCase()==='image/jpeg',maxBytes:imageBudget});
       if(jpg.uri!==uri)temp.push(jpg.uri);
       attachments.push({field,uri:jpg.uri});
       return {__khatyar_upload_ref:field};
