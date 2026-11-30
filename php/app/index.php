@@ -66,9 +66,9 @@ if ($path === '/health' || $path === '/api/health') {
     if (method_exists('Db', 'capacityResponse')) Db::capacityResponse($e);
     error_log('health db unavailable type='.get_class($e).' driver_code='.(int)($e instanceof PDOException ? ($e->errorInfo[1] ?? 0) : 0));
   } finally { Db::releaseIdle(); }
-  $siteV = '2.0.27'; $appV = '2.0.27';
+  $siteV = '2.0.28'; $appV = '2.0.28';
   $releaseNotes = [
-    'version' => '2.0.27',
+    'version' => '2.0.28',
     'title' => 'تغییرات نسخه ۲.۰.۲۴',
     'items' => [
       'ایمن‌سازی رسید درخواست‌ها و جلوگیری از ثبت تکراری یا تداخل حساب‌ها',
