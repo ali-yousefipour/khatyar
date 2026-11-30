@@ -36,14 +36,18 @@ async function sendLocationSample(sample){
   try{return await locationSendPromise;}finally{locationSendPromise=null;}
 }
 try{TaskManager.defineTask(BG_TASK,async({data,error})=>{
-  // Queue delivery must not depend on fresh coordinates or current shift.
-  await runOfflineQueueSync({allowBackground:true});
-  if(error||!data?.locations?.length)return;
-  await runWorkWatchdog({source:'location_task_watchdog'}).catch(()=>{});
-  const l=data.locations[data.locations.length-1],acc=l.coords.accuracy;
-  const providers=await Location.getProviderStatusAsync().catch(()=>null);
-  const viaGsm=providers?.gpsAvailable===false||(acc??0)>80;
-  await sendLocationSample({lat:l.coords.latitude,lng:l.coords.longitude,acc,ts:l.timestamp,viaGsm,mocked:!!(l.mocked||l.coords.mocked)}).catch(()=>{});
+  // Keep the existing location/watchdog path independent of queue upload latency.
+  try{
+    if(error||!data?.locations?.length)return;
+    await runWorkWatchdog({source:'location_task_watchdog'}).catch(()=>{});
+    const l=data.locations[data.locations.length-1],acc=l.coords.accuracy;
+    const providers=await Location.getProviderStatusAsync().catch(()=>null);
+    const viaGsm=providers?.gpsAvailable===false||(acc??0)>80;
+    await sendLocationSample({lat:l.coords.latitude,lng:l.coords.longitude,acc,ts:l.timestamp,viaGsm,mocked:!!(l.mocked||l.coords.mocked)}).catch(()=>{});
+  }finally{
+    // Even absent coordinates or off-shift, attempt the independent queue.
+    await runOfflineQueueSync({allowBackground:true});
+  }
 });}catch{}
 export async function startTracking(){
   if(trackingStartPromise)return trackingStartPromise;
