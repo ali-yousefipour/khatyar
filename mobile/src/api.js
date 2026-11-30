@@ -6,7 +6,7 @@ import {File as ExpoImageFile} from 'expo-file-system';
 import {fetch as expoImageFetch} from 'expo/fetch';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { apiBase } from './config';
-import { enqueue, pending as pendingOfflineItems, flush as flushOfflineQueue, hasPendingPath, retryOne as retryOfflineItem, sha256Base64, imageManifestDigest } from './offline';
+import { enqueue, pending as pendingOfflineItems, flush as flushOfflineQueue, flushPortraits, hasPendingPath, retryOne as retryOfflineItem, sha256Base64, imageManifestDigest } from './offline';
 import {readVerifiedUser} from './offlineSession';
 import {markManualRequestSynced} from './manualAttendance';
 import {prepareJpegUpload} from './photoUpload';
@@ -1026,7 +1026,12 @@ async function sendPersistedQueueItem(item,forceNetwork=true,{reconcileOnly=fals
   return result;
 }
 export async function flushQueuedRequests(options={}){
-  return flushOfflineQueue((item,mode)=>sendPersistedQueueItem(item,true,mode),{force:!!options.force,paths:Array.isArray(options.paths)?options.paths:null,reconcileConflicts:true,config:transportPolicy||memCache['cache:/my/app-config']||{},maxStartWindowMs:options.maxStartWindowMs||0,expectedOwnerId:options.expectedOwnerId??null});
+  const settings={force:!!options.force,paths:Array.isArray(options.paths)?options.paths:null,reconcileConflicts:true,config:transportPolicy||memCache['cache:/my/app-config']||{},maxStartWindowMs:options.maxStartWindowMs||0,expectedOwnerId:options.expectedOwnerId??null};
+  const send=(item,mode)=>sendPersistedQueueItem(item,true,mode);
+  // Separate workers; transport still enforces the shared network capacity budget.
+  const results=await Promise.allSettled([flushOfflineQueue(send,settings),flushPortraits(send,settings)]);
+  if(results.every(x=>x.status==='rejected'))throw results[0].reason;
+  return results.reduce((sum,x)=>sum+(x.status==='fulfilled'?Number(x.value||0):0),0);
 }
 export async function retryQueuedRequest(clientUuid){
   return retryOfflineItem(clientUuid,item=>sendPersistedQueueItem(item,true),transportPolicy||memCache['cache:/my/app-config']||{});
