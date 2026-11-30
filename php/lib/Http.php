@@ -84,6 +84,11 @@ class Http {
       return function_exists('_report_image_receipts_ready')&&_report_image_receipts_ready();
     if($path==='/api/my/presence-check')
       return is_array($body)&&is_string($body['request_id']??null)&&$body['request_id']!=='';
+    // The manual handler atomically reserves a per-user UUID and stores the
+    // request and provisional punch in one transaction. Other request types
+    // do not have that replay guarantee.
+    if($path==='/api/my/requests'&&is_array($body)&&($body['type']??null)==='manual')
+      return is_string($body['client_uuid']??null)&&preg_match('/^[a-zA-Z0-9_-]{12,110}$/D',$body['client_uuid'])===1;
     return false;
   }
   private static function respondToReceipt(array $row, string $fingerprint, string $requestHash, bool $domainSafe=false,$body=null): bool {
