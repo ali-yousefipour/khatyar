@@ -17,6 +17,10 @@ const AsyncStorage = {
 const FileSystem = {
   documentDirectory:'file:///verified/',
   EncodingType:{Base64:'base64'},
+  readAsStringAsync:async uri=>photos.get(uri),
+  getInfoAsync:async uri=>({exists:photos.has(uri),size:(photos.get(uri)||'').length,md5:require('node:crypto').createHash('md5').update(photos.get(uri)||'').digest('hex')}),
+  moveAsync:async({from,to})=>{photos.set(to,photos.get(from));photos.delete(from);},
+  readDirectoryAsync:async()=>[...photos.keys()].map(uri=>uri.slice('file:///verified/'.length)),
   async writeAsStringAsync(u,s) { photos.set(u,s); },
   async deleteAsync(u) { photos.delete(u); },
 };

@@ -27,8 +27,14 @@ const ctx={FormData:FormDataMock,FileSystem,
   apiBase:()=> 'https://khat-yar.ir/api',
   Date,Math,JSON,FormDataMock};
 vm.createContext(ctx);
-vm.runInContext(code+'\nthis.multipart={containsEmbeddedImage,sendImagePayloadMultipart,sendPresenceJpegMultipart};',ctx);
+vm.runInContext(code+'\nthis.multipart={containsEmbeddedImage,sendImagePayloadMultipart,sendPresenceJpegMultipart,imageTimeoutForBytes};',ctx);
 (async()=>{
+  const timeout=ctx.multipart.imageTimeoutForBytes;
+  assert.equal(timeout(12000,60000),60000);
+  assert.equal(timeout(12*1024*1024,60000),300000);
+  assert.ok(timeout(3*1024*1024,60000)>60000);
+  assert.equal(timeout(12*1024*1024,60000,{image_timeout_max_ms:120000}),120000);
+  assert.equal(timeout(12*1024*1024,60000,{image_uplink_estimate_bps:10000000}),60000);
   const jpg='data:image/jpeg;base64,YWJj';
   const post={request_id:'local_1_1795930200_1795930300',client_uuid:'stable',
     selfie:jpg,vehicles_photo:jpg};

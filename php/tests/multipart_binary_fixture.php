@@ -15,7 +15,7 @@ if(parse_url($_SERVER['REQUEST_URI']??'',PHP_URL_PATH)==='/api/my/presence-check
   }finally{foreach($paths as $path)Media::delete($path);}
   return;
 }
-$v=$body['photo_data']??$body['photo']??$body['attachment_data']??null;
+$v=$body['photo_data']??$body['photo']??$body['attachment_data']??$body['attachments'][0]['data']??$body['file_base64']??null;
 $method=new ReflectionMethod(Http::class,'payloadFingerprint');
 $modern=$method->invoke(null,$body);
 $legacy=$method->invoke(null,$body,true);
@@ -24,7 +24,8 @@ if($v instanceof KhatyarUploadedJpeg){
   $originalHash=hash_file('sha256',$v->file()['tmp_name']);
   $rel=Media::saveBase64($v,'test_binary_upload');
   $out['persisted']=is_string($rel)&&is_file(Media::fullPath($rel))&&getimagesize(Media::fullPath($rel))[2]===IMAGETYPE_JPEG;
-  $out['same_bytes']=$out['persisted']&&hash_file('sha256',Media::fullPath($rel))===$originalHash;
+  $out['stored_sha256']=$out['persisted']?hash_file('sha256',Media::fullPath($rel)):null;
+  $out['same_bytes']=$out['persisted']&&$out['stored_sha256']===$originalHash;
   if($rel)Media::delete($rel);
 }
 header('Content-Type: application/json');echo json_encode($out,JSON_THROW_ON_ERROR);

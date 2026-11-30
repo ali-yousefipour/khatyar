@@ -1,0 +1,57 @@
+name: Audit 2.0.31 traceable acceptance tests
+on:
+  pull_request:
+    paths:
+      - 'mobile/**'
+      - 'php/**'
+      - '.github/workflows/audit-v2031-closure.yml'
+      - '.github/workflows/deploy-php.yml'
+      - '.github/workflows/diagnose-production-api.yml'
+      - 'docs/AUDIT_V2031_CLOSURE.md'
+permissions:
+  contents: read
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: gd, fileinfo, exif
+          coverage: none
+      - name: AUD-A-03/E-01/E-02/E-03/D-02 - local proof, disk failure, restart, retry policy
+        run: node mobile/scripts/test-presence-offline-assets.cjs
+      - name: AUD-A-04 - receipt validation and uncertain delivery
+        run: node mobile/scripts/test-presence-offline-fallback.cjs
+      - name: AUD-B-01/B-02/C-01 - real multipart JPEG validation and migrated fields
+        working-directory: php
+        run: bash tests/multipart_binary_http_test.sh
+      - name: AUD-B-03 - deny script and partial upload paths
+        run: |
+          grep -F 'Never execute uploaded scripts' php/app/.htaccess
+          grep -F 'phtml|phar|cgi|pl|sh)(?:[./]|$)' php/app/.htaccess
+          grep -F 'RewriteRule ^uploads/.*[.]partial$ - [F,L,NC]' php/app/.htaccess
+      - name: AUD-D-01/D-03 - dynamic upload deadlines, rate limits, network recovery
+        run: |
+          node mobile/scripts/test-image-transport.cjs
+          node mobile/scripts/test-network-response-contract.cjs
+          node mobile/scripts/test-network-permission-recovery.cjs
+      - name: AUD-F-01 - privacy-safe request correlation and database capacity handling
+        run: php php/tests/db_connection_capacity_test.php
+      - name: AUD-G-01/G-02 - image settings, size cap, document guard and cache
+        run: |
+          node mobile/scripts/test-photo-upload.cjs
+          node mobile/scripts/test-image-paths-contract.cjs
+          node mobile/scripts/test-image-config-cache.cjs
+      - name: Write traceability summary
+        if: always()
+        run: |
+          echo '### Audit test mapping' >> "$GITHUB_STEP_SUMMARY"
+          echo 'See the individually named test steps; a skipped step is not a pass.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'AUD-A-01/A-02/I-01 additionally run in Delivery recovery MySQL integration.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Real-device and production acceptance are not covered by this job.' >> "$GITHUB_STEP_SUMMARY"

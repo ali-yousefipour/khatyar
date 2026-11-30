@@ -7,6 +7,7 @@ on:
       - 'php/app/index.php'
       - 'php/migrations/20261121_attendance_action_receipts.sql'
       - 'php/migrations/20261130_checklist_action_receipts.sql'
+      - 'php/migrations/20261130_image_operation_receipts_v1.sql'
       - '.github/workflows/deploy-php.yml'
       - 'php/tests/delivery_recovery_mysql_test.php'
       - '.github/workflows/delivery-recovery-mysql.yml'
@@ -18,6 +19,7 @@ on:
       - 'php/app/index.php'
       - 'php/migrations/20261121_attendance_action_receipts.sql'
       - 'php/migrations/20261130_checklist_action_receipts.sql'
+      - 'php/migrations/20261130_image_operation_receipts_v1.sql'
       - '.github/workflows/deploy-php.yml'
       - 'php/tests/delivery_recovery_mysql_test.php'
       - '.github/workflows/delivery-recovery-mysql.yml'
@@ -43,7 +45,7 @@ jobs:
           php-version: '8.2'
           extensions: pdo_mysql
           coverage: none
-      - name: Validate real MySQL reconciliation and checklist transactions
+      - name: AUD-A-01/A-02/I-01 - MySQL receipts, report rollback and schema constraints
         env:
           DELIVERY_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=delivery_test;charset=utf8mb4
           DELIVERY_TEST_USER: root

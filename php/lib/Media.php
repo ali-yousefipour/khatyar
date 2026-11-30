@@ -68,8 +68,7 @@ class Media {
       $dim=@getimagesize((string)($file['tmp_name']??''));
       if(is_array($dim)&&($dim[2]??0)===IMAGETYPE_JPEG&&$dim[0]>=32&&$dim[1]>=32
           &&$dim[0]<=$allowedW&&$dim[1]<=$allowedH){
-        $stored=self::saveValidatedJpegUpload($file,$type);
-        if($stored)return $stored;
+        return self::saveValidatedJpegUpload($file,$type);
       }
       return self::saveUploadedFile($file,$type,$maxW,$quality);
     }
@@ -170,6 +169,42 @@ class Media {
    * decode and recompress it on the shared PHP host. The caller must pass an
    * authenticated, validated multipart upload.
    */
+  // Remove EXIF/XMP/IPTC/comments without altering entropy-coded pixels.
+  // Parse markers between progressive scans as well as the initial header.
+  static function stripJpegMetadata(string $raw): ?string {
+    $length=strlen($raw);
+    if($length<4||substr($raw,0,2)!=="\xFF\xD8")return null;
+    $out=substr($raw,0,2);$i=2;$scan=false;
+    while($i<$length){
+      if($scan){
+        $start=$i;
+        while(($pos=strpos($raw,"\xFF",$i))!==false){
+          $j=$pos+1;
+          while($j<$length&&ord($raw[$j])===255)$j++;
+          if($j>=$length)return null;
+          $marker=ord($raw[$j]);
+          if($marker===0||($marker>=208&&$marker<=215)){$i=$j+1;continue;}
+          $out.=substr($raw,$start,$pos-$start);$i=$pos;$scan=false;break;
+        }
+        if($scan)return null;
+      }
+      $start=$i;
+      if(ord($raw[$i])!==255)return null;
+      while($i<$length&&ord($raw[$i])===255)$i++;
+      if($i>=$length)return null;
+      $marker=ord($raw[$i++]);
+      if($marker===217)return $i===$length?$out.substr($raw,$start,$i-$start):null;
+      if($marker===0||$marker===216||$marker===1||($marker>=208&&$marker<=215))return null;
+      if($i+2>$length)return null;
+      $size=unpack('n',substr($raw,$i,2))[1];
+      if($size<2||$i+$size>$length)return null;
+      $end=$i+$size;
+      if(!in_array($marker,[225,237,254],true))$out.=substr($raw,$start,$end-$start);
+      $i=$end;
+      if($marker===218)$scan=true;
+    }
+    return null;
+  }
   static function saveValidatedJpegUpload($file, $type='presence') {
     if (!is_array($file) || (int)($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) return null;
     $tmp=(string)($file['tmp_name'] ?? '');
@@ -185,7 +220,23 @@ class Media {
     if(!is_dir($dir) && !@mkdir($dir,0755,true) && !is_dir($dir))return null;
     $name=bin2hex(random_bytes(12)).'.jpg';
     $full=$dir.'/'.$name;
-    if(!@move_uploaded_file($tmp,$full))return null;
+    $raw=@file_get_contents($tmp);
+    if($raw===false||strlen($raw)!==$size)return null;
+    // Mobile captures are expected to be orientation-normalized. Do not
+    // silently rotate visual evidence by dropping a non-normal orientation.
+    if(str_contains($raw,"Exif\x00\x00")){
+      if(!function_exists('exif_read_data'))return null;
+      $exif=@exif_read_data($tmp);
+      if(!is_array($exif)||(int)($exif['Orientation']??1)!==1)return null;
+    }
+    $normalized=self::stripJpegMetadata($raw);
+    if($normalized===null)return null;
+    $expected=hash('sha256',$normalized);
+    $partial=$full.'.partial';
+    if(@file_put_contents($partial,$normalized,LOCK_EX)!==strlen($normalized)||
+      !hash_equals($expected,(string)@hash_file('sha256',$partial))||
+      !@rename($partial,$full)){@unlink($partial);return null;}
+    if(!hash_equals($expected,(string)@hash_file('sha256',$full))){@unlink($full);return null;}
     @chmod($full,0644);
     return 'uploads/'.$sub.'/'.$name;
   }

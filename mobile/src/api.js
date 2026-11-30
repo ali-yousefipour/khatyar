@@ -4,17 +4,19 @@ import * as Network from 'expo-network';
 import * as FileSystem from 'expo-file-system/legacy';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { apiBase } from './config';
-import { enqueue, pending as pendingOfflineItems, flush as flushOfflineQueue, hasPendingPath, retryOne as retryOfflineItem } from './offline';
+import { enqueue, pending as pendingOfflineItems, flush as flushOfflineQueue, hasPendingPath, retryOne as retryOfflineItem, sha256Base64, imageManifestDigest } from './offline';
+import {readVerifiedUser} from './offlineSession';
 import {markManualRequestSynced} from './manualAttendance';
 import {prepareJpegUpload} from './photoUpload';
 import { setLastApi } from './crashReporter';
-let latestApiObservation=null;
+let latestApiObservation=null,transportPolicy=null;
+export function setImageTransportConfig(value){transportPolicy=value&&typeof value==='object'?value:null;}
 export function getLatestApiObservation(){return latestApiObservation;}
 let accessToken=null;const memCache={};const CACHE_MAX_AGE_MS=10*60*1000;const pendingCacheWrites=new Set();
 let userCacheEpoch=0;
 const isAttendanceRead=path=>path==='/my/checkin-config'||path==='/my/work-timer';
 export async function clearUserScopedApiCache(){
-  userCacheEpoch++;latestApiObservation=null;
+  userCacheEpoch++;latestApiObservation=null;transportPolicy=null;
   for(const key of Object.keys(memCache))delete memCache[key];
   // Complete writes issued by the previous session before removing its keys.
   // Otherwise a late AsyncStorage.setItem may restore private cached data.
@@ -224,34 +226,16 @@ export async function getAppLoginConfig(){
 export async function requestAppLoginOtp(username,device_id){return _sessionFormPost('/session/app-login-request',{username,device_id})}
 export async function verifyAppLoginOtp(body){return _sessionFormPost('/session/app-login-verify',body)}
 export function imageSource(val){if(!val)return null;if(typeof val!=='string')return val;if(val.indexOf('data:')===0)return{uri:val};if(val.indexOf('/api/')===0){const base=apiBase().replace(/\/api$/,'');return{uri:base+val,headers:accessToken?{Authorization:'Bearer '+accessToken,'X-Access-Token':accessToken}:{}}}if(val.indexOf('http')===0)return{uri:val};return{uri:val}}
-async function queueMultipart(path,fields,fileField,fileUri,fileName,mimeType){
+async function queueMultipart(path,fields,fileField,fileUri,fileName,mimeType,ensureSameAccount=()=>{}){
   const id=String(fields?.client_uuid||`q_${Date.now().toString(36)}_${Math.random().toString(36).slice(2,10)}`);
-  let persistedUri=fileUri;
-  const copied=[];
-  try{
-    if(fileUri&&!/^https?:\/\//i.test(String(fileUri))){
-      const dir=FileSystem.documentDirectory;
-      if(!dir)throw new Error('فضای دائمی برای نگهداری فایل آفلاین در دسترس نیست.');
-      const safe=String(fileName||'upload.bin').replace(/[^a-zA-Z0-9._-]/g,'_');
-      // A duplicate client UUID must never overwrite a previously queued file.
-      const nonce=Math.random().toString(36).slice(2,10);
-      const target=`${dir}offline-${id}-${nonce}-${safe}`;
-      await FileSystem.copyAsync({from:fileUri,to:target});
-      persistedUri=target;copied.push(target);
-    }
-    await enqueue({path,kind:'multipart',fields:fields||{},fileField:fileField||'file',fileUri:persistedUri,
-      fileName:fileName||'photo.jpg',mimeType:mimeType||'image/jpeg',client_uuid:id,client_time:Date.now(),type:path});
-    // enqueue() is idempotent. A duplicate UUID reuses its original record:
-    // discard this call's temporary copy, never the earlier queued attachment.
-    if(copied.length){
-      const queued=(await pendingOfflineItems()).find(x=>String(x.client_uuid||'')===id);
-      if(queued?.fileUri!==persistedUri)await FileSystem.deleteAsync(persistedUri,{idempotent:true}).catch(()=>{});
-    }
-    return{queued:true,ok:true,id,client_uuid:id,client_time:Date.now()};
-  }catch(error){
-    for(const uri of copied)await FileSystem.deleteAsync(uri,{idempotent:true}).catch(()=>{});
-    throw error;
-  }
+  const owner=await readVerifiedUser();
+  ensureSameAccount();
+  if(!owner?.id)throw new Error('نشست تغییر کرده است');
+  await enqueue({path,kind:'multipart',fields:fields||{},fileField:fileField||'file',fileUri,
+    fileName:fileName||'photo.jpg',mimeType:mimeType||'image/jpeg',client_uuid:id,client_time:Date.now(),type:path,
+    expected_owner_user_id:owner.id,copy_multipart:true});
+  ensureSameAccount();
+  return {queued:true,ok:true,id,client_uuid:id,client_time:Date.now()};
 }
 async function uploadMultipartXHR(url,fields,fileField,fileUri,fileName,mimeType,timeoutMs=60000){
   return new Promise((resolve,reject)=>{
@@ -291,12 +275,13 @@ export async function uploadFile(path,fields={},fileField='file',fileUri=null,fi
   try{net=await Network.getNetworkStateAsync()}catch(_){net={isConnected:true,isInternetReachable:true}}
   ensureSameAccount();
   const definitelyOffline=net?.isConnected===false;
-  const timeout=opts.timeoutMs||60000;
+  let timeout=opts.timeoutMs||60000;
   // All image-bearing multipart endpoints upload a compressed JPG file, not
   // a JSON/base64 payload. Preserve the request UUID across auth renewal.
   const preparedOriginalUri=fileUri;
   const prepared=await prepareJpegUpload(fileUri,mimeType,fileName,opts);
   fileUri=prepared.uri; mimeType=prepared.mime; fileName=prepared.name;
+  if(fileUri&&String(mimeType).startsWith('image/'))timeout=await imageTransferTimeout([fileUri],timeout);
   let receivedHttpResponse=false;
   const doFetch=async()=>{
     ensureSameAccount();
@@ -321,7 +306,7 @@ export async function uploadFile(path,fields={},fileField='file',fileUri=null,fi
   };
   try{
     ensureSameAccount();
-    if(opts.queueIfOffline!==false&&definitelyOffline)return await queueMultipart(path,sendFields,fileField,fileUri,fileName,mimeType);
+    if(opts.queueIfOffline!==false&&definitelyOffline)return await queueMultipart(path,sendFields,fileField,fileUri,fileName,mimeType,ensureSameAccount);
     return await doFetch();
   }catch(firstError){
     // A received HTTP response (including 4xx, 5xx or malformed JSON) must
@@ -347,7 +332,7 @@ export async function uploadFile(path,fields={},fileField='file',fileUri=null,fi
 // presence photos as binary multipart files. The backend accepts the same
 // selfie/vehicles_photo field names; the UUID remains stable across retries.
 async function sendPresenceJpegMultipart(path,body,headers,timeoutMs,ensureSameAccount=()=>{}){
-  const temp=[];
+  const temp=[],uploads=[];
   const form=new FormData();
   if(!body?.selfie||!body?.vehicles_photo)throw Object.assign(new Error('هر دو تصویر صحت‌سنجی الزامی است.'),{status:422});
   try{
@@ -378,6 +363,7 @@ async function sendPresenceJpegMultipart(path,body,headers,timeoutMs,ensureSameA
           alreadyCompressed:sourceMime==='image/jpeg'
         });
         if(photo.uri!==sourceUri)temp.push(photo.uri);
+        uploads.push(photo.uri);
         form.append(key,{uri:photo.uri,name:key+'.jpg',type:'image/jpeg'});
       }else if(value!==null&&value!==undefined){
         form.append(key,typeof value==='object'?JSON.stringify(value):String(value));
@@ -386,7 +372,7 @@ async function sendPresenceJpegMultipart(path,body,headers,timeoutMs,ensureSameA
     const multipartHeaders={...headers};
     delete multipartHeaders['content-type'];
     ensureSameAccount();
-    return await fetchTimeout(apiBase()+path,{method:'POST',headers:multipartHeaders,body:form},timeoutMs);
+    return await fetchTimeout(apiBase()+path,{method:'POST',headers:multipartHeaders,body:form},await imageTransferTimeout(uploads,timeoutMs));
   }finally{
     for(const uri of temp)await FileSystem.deleteAsync(uri,{idempotent:true}).catch(()=>{});
   }
@@ -394,6 +380,20 @@ async function sendPresenceJpegMultipart(path,body,headers,timeoutMs,ensureSameA
 // Generic transport for image-bearing JSON writes. Keep nested business
 // payloads intact using a JSON envelope and binary JPEG attachment references.
 // Legacy PHP route handlers still receive the exact original object shape.
+// Conservative configured uplink estimate. Bounds are clamped to safe limits.
+function imageTimeoutForBytes(bytes,requested=60000,policy={},bps=0){
+  const bound=(v,d,lo,hi)=>Number.isFinite(Number(v))&&Number(v)>0?Math.max(lo,Math.min(hi,Number(v))):d;
+  const min=bound(policy.image_timeout_min_ms,60000,15000,300000);
+  const max=Math.max(min,bound(policy.image_timeout_max_ms,300000,60000,600000));
+  const speed=bound(bps||policy.image_uplink_estimate_bps,500000,64000,50000000);
+  return Math.ceil(Math.min(max,Math.max(min,Number(requested)||0,20000+Math.max(0,Number(bytes)||0)*8/speed*1500)));
+}
+async function imageTransferTimeout(uris,requested){
+  let bytes=0;
+  for(const uri of uris){const stat=await FileSystem.getInfoAsync(uri).catch(()=>null);bytes+=Number(stat?.size||0);}
+  const cfg=(typeof transportPolicy!=='undefined'&&transportPolicy)||(typeof memCache!=='undefined'?memCache['cache:/my/app-config']||{}:{});
+  return imageTimeoutForBytes(bytes,requested,cfg);
+}
 function isQueuedImageAsset(value){
   return !!value&&typeof value==='object'&&typeof value.__khatyar_offline_asset==='string'&&/^image\/[a-z0-9.+-]+$/i.test(String(value.mime||''));
 }
@@ -427,7 +427,11 @@ async function sendImagePayloadMultipart(path,method,body,headers,timeoutMs,ensu
       if(!info?.exists||!(Number(info.size)>0))throw new Error('تصویر ذخیره‌شده در صف یافت نشد یا خالی است؛ درخواست محفوظ ماند.');
       const field='kh_jpeg_'+attachments.length;
       const mime=String(value.mime).toLowerCase();
-      const jpg=await prepareJpegUpload(uri,mime,field+'.jpg',{alreadyCompressed:mime==='image/jpeg',maxBytes:imageBudget});
+      // Strong receipts pin the uploaded bytes to the persisted capture. A
+      // change in policy must not silently change the image under the same UUID.
+      const pinned=['/checklist/durable','/reports'].includes(path)&&Number(body.image_receipt_version)===1;
+      if(pinned&&(mime!=='image/jpeg'||!value.asset_sha256||(path==='/checklist/durable'&&value.asset_sha256!==body.image_sha256)||info.size>imageBudget))throw Object.assign(new Error('تصویر ثابت چک‌لیست با هش یا سقف مجاز سازگار نیست.'),{status:422});
+      const jpg=pinned?{uri,mime,name:field+'.jpg'}:await prepareJpegUpload(uri,mime,field+'.jpg',{alreadyCompressed:mime==='image/jpeg',maxBytes:imageBudget});
       if(jpg.uri!==uri)temp.push(jpg.uri);
       attachments.push({field,uri:jpg.uri});
       return {__khatyar_upload_ref:field};
@@ -465,7 +469,7 @@ async function sendImagePayloadMultipart(path,method,body,headers,timeoutMs,ensu
     for(const file of attachments)form.append(file.field,{uri:file.uri,name:file.field+'.jpg',type:'image/jpeg'});
     const h={...headers};delete h['content-type'];
     ensureSameAccount();
-    return await fetchTimeout(apiBase()+path,{method,headers:h,body:form},timeoutMs);
+    return await fetchTimeout(apiBase()+path,{method,headers:h,body:form},await imageTransferTimeout(attachments.map(x=>x.uri),timeoutMs));
   }finally{
     for(const uri of temp)await FileSystem.deleteAsync(uri,{idempotent:true}).catch(()=>{});
   }
@@ -623,8 +627,12 @@ export async function submitDurablePresence(body,{queueIfOffline=true}={}){
 }
 export async function submitDurableChecklist(body){
   const epoch=userCacheEpoch;
-  const payload=eventBody(body),path='/checklist/durable';
-  await enqueue({path,body:payload,method:'POST',type:'checklist',client_uuid:payload.client_uuid,client_time:payload.client_time});
+  const path='/checklist/durable';
+  const owner=await readVerifiedUser();
+  if(!owner?.id||epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
+  const raw=typeof body?.photo_data==='string'?/^data:image\/jpeg;base64,([a-z0-9+/=\r\n]+)$/i.exec(body.photo_data):null;
+  const payload=eventBody(raw?{...body,image_receipt_version:1,image_sha256:sha256Base64(raw[1])}:body);
+  await enqueue({path,body:payload,method:'POST',type:'checklist',client_uuid:payload.client_uuid,client_time:payload.client_time,expected_owner_user_id:owner.id});
   const same=()=>{if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');};
   same();
   const queued={ok:true,queued:true,client_uuid:payload.client_uuid};
@@ -644,12 +652,44 @@ export async function submitDurableChecklist(body){
     const items=await pendingOfflineItems();
     same();
     if(!items.some(x=>String(x.client_uuid)===payload.client_uuid)){
-      const receipt=await fetchDeliveryReceipt({path,body:payload,client_uuid:payload.client_uuid});
+      const receipt=await fetchDeliveryReceipt({path,body:payload,client_uuid:payload.client_uuid,owner_user_id:owner?.id});
       same();
       if(receipt?.ok===true&&Number.isSafeInteger(Number(receipt.id))&&Number(receipt.id)>0)return receipt;
       throw new Error('رسید چک‌لیست قابل تأیید نیست.');
     }
     return {...queued,needsReview:[400,401,403,404,409,413,415,422].includes(Number(error?.status))&&!Number(error?.retryAfterMs||0)};
+  }
+}
+export async function submitDurableReport(body){
+  const epoch=userCacheEpoch,path='/reports',owner=await readVerifiedUser();
+  if(!owner?.id||epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
+  const attachments=body?.attachments||[];
+  if(!Array.isArray(attachments)||attachments.length>5)throw new Error('حداکثر پنج پیوست گزارش مجاز است.');
+  const budget=Math.min(3*1024*1024,Math.floor(12*1024*1024/Math.max(1,attachments.length)));
+  const hashes=attachments.map(a=>{
+    const raw=typeof a?.data==='string'?/^data:image\/jpeg;base64,([a-z0-9+/=\r\n]+)$/i.exec(a.data):null;
+    if(!raw)throw new Error('پیوست گزارش باید JPG باشد.');
+    const n=Math.floor(raw[1].replace(/[=\r\n]/g,'').length*6/8);
+    if(n>budget)throw new Error('حجم پیوست گزارش بیش از سقف مجاز است؛ تصویر کوچک‌تری انتخاب کنید.');
+    return sha256Base64(raw[1]);
+  });
+  const payload=eventBody({...body,attachments,image_receipt_version:1,image_sha256:imageManifestDigest(hashes)});
+  await enqueue({path,body:payload,method:'POST',type:'report',client_uuid:payload.client_uuid,client_time:payload.client_time,expected_owner_user_id:owner.id});
+  if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
+  const queued={ok:true,queued:true,client_uuid:payload.client_uuid};
+  try{
+    const net=await Network.getNetworkStateAsync().catch(()=>null);
+    if(net?.isConnected===false)return queued;
+    return await retryQueuedRequest(payload.client_uuid);
+  }catch(error){
+    if(epoch!==userCacheEpoch)throw error;
+    const item=(await pendingOfflineItems()).find(x=>x.client_uuid===payload.client_uuid);
+    if(!item){
+      const receipt=await fetchDeliveryReceipt({path,body:payload,client_uuid:payload.client_uuid,owner_user_id:owner.id});
+      if(receipt)return receipt;
+      throw new Error('رسید گزارش قابل تأیید نیست.');
+    }
+    return {...queued,needsReview:['rejected','needs_reconciliation'].includes(item.delivery_status)};
   }
 }
 export async function postOrQueue(path,body,type=null,opts={}){const eventMs=Date.now(),sendBody=body&&typeof body==='object'&&!Array.isArray(body)?{...body,client_uuid:body.client_uuid||`q_${eventMs.toString(36)}_${Math.random().toString(36).slice(2,10)}`,client_time:body.client_time||eventMs,client_timestamp_ms:body.client_timestamp_ms||eventMs}:body;let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isInternetReachable:true}}if(net?.isConnected===false){await enqueue({path,body:sendBody,type:type||path,client_uuid:sendBody?.client_uuid,client_time:eventMs});return{queued:true,ok:true,id:sendBody?.client_uuid,client_time:eventMs,client_uuid:sendBody?.client_uuid}}return request(path,{method:'POST',body:sendBody,timeoutMs:opts.timeoutMs,queueIfOffline:true,forceNetwork:path==='/my/checkin'||path==='/my/checkout'})}
@@ -691,7 +731,22 @@ async function restoreEmbeddedQueueAssets(value) {
   }
   return value;
 }
+function validateImageOperationReceipt(item,receipt){
+  if(Number(item.body?.image_receipt_version)!==1)return receipt;
+  if(!receipt||receipt.ok!==true||!Number.isSafeInteger(Number(receipt.id))||Number(receipt.id)<=0||
+    String(receipt.operation_uuid)!==String(item.client_uuid)||String(receipt.owner_user_id)!==String(item.owner_user_id)||
+    receipt.endpoint!==item.path||receipt.image_sha256!==item.body.image_sha256||
+    !/^[a-f0-9]{64}$/.test(String(receipt.stored_sha256||'')))
+    throw Object.assign(new Error('رسید تصویری با حساب، عملیات یا هش پیوست تطبیق ندارد؛ فایل محفوظ است.'),{status:409});
+  return receipt;
+}
 async function fetchDeliveryReceipt(item){
+  if(Number(item.body?.image_receipt_version)===1){
+    const url='/my/image-operation-receipt?endpoint='+encodeURIComponent(item.path)+'&uuid='+encodeURIComponent(String(item.client_uuid));
+    const data=await request(url,{noStore:true,forceNetwork:true,queueIfOffline:false,timeoutMs:12000});
+    if(data?.ok!==true||typeof data.found!=='boolean')throw Object.assign(new Error('پاسخ رسید تصویری نامعتبر است.'),{status:502});
+    return data.found?validateImageOperationReceipt(item,data.receipt):null;
+  }
   const kind=({'/my/checkin':'checkin','/my/checkout':'checkout','/my/presence-check':'presence','/checklist/durable':'checklist'})[item.path];
   if(!kind)return null;
   const uuid=kind==='presence'?item.body?.request_id:item.body?.client_uuid||item.client_uuid;
@@ -731,14 +786,16 @@ async function sendPersistedQueueItem(item,forceNetwork=true,{reconcileOnly=fals
     const file=body.photo_file_uri;
     const info=await FileSystem.getInfoAsync(file);
     if(!info.exists)throw new Error('عکس این ثبت آفلاین در حافظه دستگاه یافت نشد. مورد در صف باقی ماند.');
-    body={...body,photo_data:{__khatyar_offline_asset:file,mime:body.photo_mime||'image/jpeg'}};
+    body={...body,photo_data:{__khatyar_offline_asset:file,mime:body.photo_mime||'image/jpeg',...body.photo_integrity}};
     delete body.photo_file_uri;
     delete body.photo_mime;
+    delete body.photo_integrity;
   }
   if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
   result=await request(item.path,{method:item.method||'POST',body,queueIfOffline:false,noStore:true,forceNetwork,...(item.path==='/checklist/durable'||item.path==='/my/presence-check'?{timeoutMs:60000}:{})});
   }
   if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
+  if(Number(item.body?.image_receipt_version)===1)validateImageOperationReceipt(item,result);
   if(item.path==='/checklist/durable'&&!(result?.ok===true&&Number.isSafeInteger(Number(result.id))&&Number(result.id)>0))
     throw Object.assign(new Error('رسید معتبر چک‌لیست دریافت نشد؛ تصویر در صف محفوظ است.'),{status:502});
   // A malformed or unrelated 2xx response must not discard telemetry either.
@@ -785,8 +842,8 @@ async function sendPersistedQueueItem(item,forceNetwork=true,{reconcileOnly=fals
   return result;
 }
 export async function flushQueuedRequests(options={}){
-  return flushOfflineQueue((item,mode)=>sendPersistedQueueItem(item,true,mode),{force:!!options.force,paths:Array.isArray(options.paths)?options.paths:null,reconcileConflicts:true});
+  return flushOfflineQueue((item,mode)=>sendPersistedQueueItem(item,true,mode),{force:!!options.force,paths:Array.isArray(options.paths)?options.paths:null,reconcileConflicts:true,config:transportPolicy||memCache['cache:/my/app-config']||{}});
 }
 export async function retryQueuedRequest(clientUuid){
-  return retryOfflineItem(clientUuid,item=>sendPersistedQueueItem(item,true));
+  return retryOfflineItem(clientUuid,item=>sendPersistedQueueItem(item,true),transportPolicy||memCache['cache:/my/app-config']||{});
 }

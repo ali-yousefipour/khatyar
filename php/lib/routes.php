@@ -2737,7 +2737,7 @@ route('GET', '/api/app/screenshot-policy', function($p,$b,$u){
 }, true);
 route('GET', '/api/my/app-config', function($p,$b,$u){
   // Fetch all known config keys in one query instead of a round-trip per field.
-  $configKeys=['notice_require_photo','notice_camera_only','notice_sms_enabled','bill_bot_enabled','notice_bot_enabled','checklist_bot_enabled','block_vpn','block_dev_options','block_mock_location','block_app_screenshots','bill_sms_enabled','checklist_require_photo','map_provider','neshan_api_key','neshan_service_key','balad_api_key','outage_reasons','covert_selfie_enabled','covert_selfie_on_login','covert_selfie_on_checkin','covert_selfie_hours','covert_selfie_interval_min','covert_screenshot_enabled','covert_screenshot_on_login','covert_screenshot_on_checkin','covert_screenshot_hours','covert_screenshot_interval_min','location_interval_sec','checkin_error_radius_m','station_exit_notify','station_enter_notify','vpn_on_notify','gps_off_notify','internet_off_notify','attendance_checkin_notify','attendance_checkout_notify','image_quality','image_max_width','image_max_height','image_max_bytes','forget_checkin_monthly_limit','logout_monthly_limit','allow_logout','sms_cost_fa','sms_cost_en','gsm_tracking_enabled','gsm_ping_minutes','gps_work_required','internet_work_required','gps_check_seconds','vpn_check_seconds','station_check_seconds','activity_mode'];
+  $configKeys=['notice_require_photo','notice_camera_only','notice_sms_enabled','bill_bot_enabled','notice_bot_enabled','checklist_bot_enabled','block_vpn','block_dev_options','block_mock_location','block_app_screenshots','bill_sms_enabled','checklist_require_photo','map_provider','neshan_api_key','neshan_service_key','balad_api_key','outage_reasons','covert_selfie_enabled','covert_selfie_on_login','covert_selfie_on_checkin','covert_selfie_hours','covert_selfie_interval_min','covert_screenshot_enabled','covert_screenshot_on_login','covert_screenshot_on_checkin','covert_screenshot_hours','covert_screenshot_interval_min','location_interval_sec','checkin_error_radius_m','station_exit_notify','station_enter_notify','vpn_on_notify','gps_off_notify','internet_off_notify','attendance_checkin_notify','attendance_checkout_notify','image_quality','image_max_width','image_max_height','image_max_bytes','image_timeout_min_ms','image_timeout_max_ms','image_uplink_estimate_bps','queue_retry_base_ms','queue_retry_max_ms','queue_batch_limit','queue_flush_interval_ms','forget_checkin_monthly_limit','logout_monthly_limit','allow_logout','sms_cost_fa','sms_cost_en','gsm_tracking_enabled','gsm_ping_minutes','gps_work_required','internet_work_required','gps_check_seconds','vpn_check_seconds','station_check_seconds','activity_mode'];
   $marks=implode(',',array_fill(0,count($configKeys),'?'));
   $settingValues=array_column(Db::all("SELECT `key`,value FROM app_settings WHERE `key` IN ($marks)",$configKeys),'value','key');
   $g = function($k,$d=null) use ($settingValues){ if(!array_key_exists($k,$settingValues))return $d; $v=json_decode($settingValues[$k],true); return ($v===null||$v==='')?$d:$v; };
@@ -2802,6 +2802,13 @@ route('GET', '/api/my/app-config', function($p,$b,$u){
     'image_max_height'     => max(240, min(4096, (int)($g('image_max_height', 1920) ?: 1920))),
     // 0 = no optional target. Keep the same stored app_setting as the website.
     'image_max_bytes'      => max(0, min(3 * 1024 * 1024, (int)($g('image_max_bytes', 0) ?: 0))),
+    'image_timeout_min_ms' => max(15000,min(300000,(int)$g('image_timeout_min_ms',60000))),
+    'image_timeout_max_ms' => max(60000,min(600000,(int)$g('image_timeout_max_ms',300000))),
+    'image_uplink_estimate_bps' => max(64000,min(50000000,(int)$g('image_uplink_estimate_bps',500000))),
+    'queue_retry_base_ms' => max(5000,min(120000,(int)$g('queue_retry_base_ms',30000))),
+    'queue_retry_max_ms' => max(30000,min(3600000,(int)$g('queue_retry_max_ms',900000))),
+    'queue_batch_limit' => max(1,min(10,(int)$g('queue_batch_limit',10))),
+    'queue_flush_interval_ms' => max(20000,min(300000,(int)$g('queue_flush_interval_ms',20000))),
     // محدودیت‌های ماهانه
     'forget_checkin_monthly_limit' => (int)($g('forget_checkin_monthly_limit', 0) ?: 0), // 0 = بدون محدودیت
     'logout_monthly_limit'  => (int)($g('logout_monthly_limit', 0) ?: 0), // 0 = بدون محدودیت
@@ -8988,6 +8995,28 @@ route('GET', '/api/checklist/template', function($p,$b,$u) {
   foreach ($items as &$it) $it['options'] = $it['options'] ? json_decode($it['options'], true) : null;
   $t['items'] = $items; return $t;
 });
+// Strong receipt for new image operations. Old clients retain the existing
+// checklist receipt contract; never synthesize an image hash for legacy rows.
+function _image_operation_receipt(int $uid,string $endpoint,string $uuid): ?array {
+  $row=Db::one("SELECT record_id,image_sha256,stored_sha256 FROM image_operation_receipts_v1 WHERE user_id=? AND endpoint=? AND operation_uuid=?",[$uid,$endpoint,$uuid]);
+  if(!$row)return null;
+  return ['ok'=>true,'id'=>(int)$row['record_id'],'duplicate'=>true,'operation_uuid'=>$uuid,'owner_user_id'=>$uid,'endpoint'=>$endpoint,'image_sha256'=>$row['image_sha256'],'stored_sha256'=>$row['stored_sha256']];
+}
+function _image_receipt_ready(): bool {
+  static $ready=null;
+  if($ready!==null)return $ready;
+  $r=Db::one("SELECT COUNT(*) n FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND ENGINE='InnoDB' AND TABLE_NAME='image_operation_receipts_v1'");
+  return $ready=((int)($r['n']??0)===1);
+}
+function _image_receipt_save(int $uid,string $endpoint,string $uuid,int $id,string $inputHash,string $storedHash): array {
+  // This helper must be called within the domain transaction.
+  if(!Db::pdo()->inTransaction())throw new LogicException('image receipt requires transaction');
+  Db::run("INSERT INTO image_operation_receipts_v1(user_id,endpoint,operation_uuid,record_id,image_sha256,stored_sha256) VALUES(?,?,?,?,?,?) ON DUPLICATE KEY UPDATE operation_uuid=operation_uuid",
+    [$uid,$endpoint,$uuid,$id,$inputHash,$storedHash]);
+  $receipt=_image_operation_receipt($uid,$endpoint,$uuid);
+  if(!$receipt||$receipt['id']!==$id||!hash_equals($receipt['image_sha256'],$inputHash)||!hash_equals($receipt['stored_sha256'],$storedHash))throw new RuntimeException('image receipt conflict');
+  $receipt['duplicate']=false;return $receipt;
+}
 function _checklist_receipts_ready(): bool {
   static $ready=null;
   if($ready!==null)return $ready;
@@ -8999,12 +9028,23 @@ function _checklist_saved_reply(int $uid,string $uuid): ?array {
   return $row&&(int)$row['submission_id']>0?['ok'=>true,'id'=>(int)$row['submission_id'],'duplicate'=>true]:null;
 }
 function _submit_checklist($p,$b,$u,bool $durable=false){
-  $uid=(int)$u['id'];$uuid='';
+  $uid=(int)$u['id'];$uuid='';$proof=$durable&&(int)($b['image_receipt_version']??0)===1;$inputHash='';$storedHash='';$proofReply=null;
   if($durable){
     $uuid=(string)($b['client_uuid']??'');
     if(!preg_match('/^[A-Za-z0-9_-]{12,120}$/D',$uuid))Http::error('شناسه یکتای چک‌لیست نامعتبر است.',422);
     if(!_checklist_receipts_ready())Http::error('ساختار ثبت امن چک‌لیست آماده نیست.',503);
-    if($replay=_checklist_saved_reply($uid,$uuid))return $replay;
+    if($proof){
+      if(!_image_receipt_ready())Http::error('ساختار رسید تصویری آماده نیست.',503);
+      $photo=$b['photo_data']??null;
+      $inputHash=(string)($b['image_sha256']??'');
+      if(!preg_match('/^[a-f0-9]{64}$/D',$inputHash)||!($photo instanceof KhatyarUploadedJpeg)||!hash_equals($inputHash,(string)hash_file('sha256',$photo->file()['tmp_name'])))Http::error('هش تصویر چک‌لیست معتبر نیست.',422);
+      if($replay=_image_operation_receipt($uid,'/checklist/durable',$uuid)){
+        if(!hash_equals($replay['image_sha256'],$inputHash))Http::error('شناسه چک‌لیست با تصویر متفاوت استفاده شده است.',409);
+        return $replay;
+      }
+      // A legacy row without a proof cannot certify the hash of a new request.
+      if(_checklist_saved_reply($uid,$uuid))Http::error('رسید قدیمی فاقد هش تصویر است؛ نیازمند بررسی است.',409);
+    }elseif($replay=_checklist_saved_reply($uid,$uuid))return $replay;
   }
   _driver_photo_guard($b['driver_id'] ?? 0);
   // الزام درج عکس (در صورت فعال‌بودن در تنظیمات؛ پیش‌فرض: الزامی)
@@ -9028,13 +9068,22 @@ function _submit_checklist($p,$b,$u,bool $durable=false){
   }
   $_chkPath = !empty($photo) ? Media::saveBase64($photo, 'checklists', 1280, 70) : null;
   if (!empty($photo) && !$_chkPath) Http::error('ذخیره تصویر چک‌لیست ناموفق بود؛ دوباره تلاش کنید.',503);
+  if($proof){
+    $storedHash=(string)@hash_file('sha256',Media::fullPath($_chkPath));
+    if(!preg_match('/^[a-f0-9]{64}$/D',$storedHash)){Media::delete($_chkPath);Http::error('صحت فایل ذخیره‌شده تأیید نشد.',503);}
+  }
   $pdo=null;$commitAttempted=false;
   try {
     if($durable){
       $pdo=Db::pdo();$pdo->beginTransaction();
       Db::one("SELECT id FROM users WHERE id=? FOR UPDATE",[$uid]);
       if($replay=_checklist_saved_reply($uid,$uuid)){
-        $pdo->rollBack();if($_chkPath)Media::delete($_chkPath);return $replay;
+        $pdo->rollBack();if($_chkPath)Media::delete($_chkPath);
+        if($proof){
+          $replay=_image_operation_receipt($uid,'/checklist/durable',$uuid);
+          if(!$replay||!hash_equals($replay['image_sha256'],$inputHash))Http::error('رسید تصویر با عملیات تطبیق ندارد.',409);
+        }
+        return $replay;
       }
     }
     $id = Db::insert("INSERT INTO checklist_submissions(template_id,driver_id,vehicle_id,user_id,answers,photo_path) VALUES(?,?,?,?,?,?)",
@@ -9042,6 +9091,7 @@ function _submit_checklist($p,$b,$u,bool $durable=false){
     if($durable){
       if((int)$id<=0)throw new RuntimeException('checklist insert not confirmed');
       Db::run("INSERT INTO checklist_action_receipts(user_id,client_uuid,submission_id) VALUES(?,?,?)",[$uid,$uuid,$id]);
+      if($proof)$proofReply=_image_receipt_save($uid,'/checklist/durable',$uuid,(int)$id,$inputHash,$storedHash);
       $commitAttempted=true;$pdo->commit();
     }
   } catch (\Throwable $e) {
@@ -9054,10 +9104,17 @@ function _submit_checklist($p,$b,$u,bool $durable=false){
   if(!empty($b['send_bot']) && !empty($b['driver_id'])){
     try { $d=Db::one("SELECT first_name,last_name,mobile FROM drivers WHERE id=?",[(int)$b['driver_id']]); if($d && !empty($d['mobile'])){ $summary=[]; foreach(($b['answers']??[]) as $k=>$v)$summary[]=$k.': '.(is_array($v)?implode('، ',$v):$v); $msg="چک‌لیست خودرو برای ".trim(($d['first_name']??'').' '.($d['last_name']??''))." ثبت شد.\n".implode("\n",$summary); $botResult=_messenger_send_mobiles_all([$d['mobile']],$msg,'checklist',$id); } } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
   }
-  return ['id'=>$id,'messenger'=>$botResult]+($durable?['ok'=>true]:[]);
+  return $proofReply?($proofReply+['messenger'=>$botResult]):(['id'=>$id,'messenger'=>$botResult]+($durable?['ok'=>true]:[]));
 }
 route('POST', '/api/checklist',fn($p,$b,$u)=>_submit_checklist($p,$b,$u,false));
 route('POST', '/api/checklist/durable',fn($p,$b,$u)=>_submit_checklist($p,$b,$u,true));
+route('GET','/api/my/image-operation-receipt',function($p,$b,$u){
+  $uuid=(string)($_GET['uuid']??'');$endpoint=(string)($_GET['endpoint']??'');
+  if(!in_array($endpoint,['/checklist/durable','/reports'],true)||!preg_match('/^[A-Za-z0-9_-]{12,120}$/D',$uuid))Http::error('شناسه رسید نامعتبر است.',422);
+  if(!_image_receipt_ready())Http::error('ساختار رسید تصویری آماده نیست.',503);
+  $receipt=_image_operation_receipt((int)$u['id'],$endpoint,$uuid);
+  return ['ok'=>true,'found'=>$receipt!==null,'receipt'=>$receipt];
+});
 
 // اهداف اعلان برای هشدارهای میدانی و حضور.
 // ساختار جدید تنظیمات:
@@ -10890,8 +10947,94 @@ function _save_report_attachments($reportId,$items){
   }
   return $n;
 }
+function _report_image_receipts_ready(): bool {
+  if(!_image_receipt_ready())return false;
+  $r=Db::one("SELECT COUNT(*) n FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND ENGINE='InnoDB' AND TABLE_NAME IN ('reports','report_attachments','report_routes','report_cc','report_audit','users')");
+  return (int)($r['n']??0)===6;
+}
+function _report_digest(array $hashes): string {
+  return hash('sha256',implode('',array_map('hex2bin',$hashes)));
+}
+function _submit_durable_report(array $b,array $u): array {
+  $uid=(int)$u['id'];$uuid=(string)($b['client_uuid']??'');$endpoint='/reports';
+  if(!preg_match('/^[A-Za-z0-9_-]{12,120}$/D',$uuid)||!preg_match('/^[a-f0-9]{64}$/D',(string)($b['image_sha256']??'')))Http::error('شناسه یا هش گزارش نامعتبر است.',422);
+  if(empty($b['subject'])||empty($b['body']))Http::error('موضوع و متن گزارش الزامی است.',422);
+  if(!_report_image_receipts_ready())Http::error('ساختار ثبت امن گزارش آماده نیست.',503);
+  $items=$b['attachments']??[];
+  if(!is_array($items)||!array_is_list($items)||count($items)>5||!empty($b['attachment_data']))Http::error('پیوست‌های گزارش نامعتبر است.',422);
+  $hashes=[];
+  foreach($items as $item){
+    $photo=$item['data']??null;
+    if(!($photo instanceof KhatyarUploadedJpeg))Http::error('پیوست گزارش باید JPG باینری باشد.',422);
+    enforce_attachment('reports',$item['name']??null,$photo);
+    $digest=hash_file('sha256',$photo->file()['tmp_name']);
+    if(!$digest)Http::error('هش پیوست گزارش قابل محاسبه نیست.',422);
+    $hashes[]=$digest;
+  }
+  $inputHash=_report_digest($hashes);
+  if(!hash_equals($inputHash,$b['image_sha256']))Http::error('هش پیوست‌های گزارش مطابقت ندارد.',422);
+  if($saved=_image_operation_receipt($uid,$endpoint,$uuid)){
+    if(!hash_equals($saved['image_sha256'],$inputHash))Http::error('شناسه گزارش با پیوست متفاوت استفاده شده است.',409);
+    return $saved;
+  }
+  $staged=[];$thumbnails=[];$stored=[];$pdo=null;$commitAttempted=false;$targets=[];$ccTargets=[];
+  $eventAt=_app_client_time($b);
+  $priority=in_array(($b['priority']??'normal'),['normal','important','urgent'],true)?$b['priority']:'normal';
+  $confidential=!empty($b['confidential_history'])?1:0;
+  try{
+    // Validate and store the image files before holding a database row lock.
+    foreach($items as $item){
+      $path=Media::saveBase64($item['data'],'reports',1600,75);
+      if(!$path)throw new RuntimeException('ذخیره پیوست گزارش ناموفق بود.',503);
+      $staged[]=$path;
+      $hash=hash_file('sha256',Media::fullPath($path));
+      if(!$hash)throw new RuntimeException('صحت فایل گزارش تأیید نشد.',503);
+      $stored[]=$hash;
+      $thumbnails[]=Media::makeThumbnail($path,'report_thumbs');
+    }
+    $pdo=Db::pdo();$pdo->beginTransaction();
+    Db::one("SELECT id FROM users WHERE id=? FOR UPDATE",[$uid]);
+    if($saved=_image_operation_receipt($uid,$endpoint,$uuid)){
+      $pdo->rollBack();foreach(array_filter(array_merge($staged,$thumbnails)) as $file)Media::delete($file);$staged=[];$thumbnails=[];
+      if(!hash_equals($saved['image_sha256'],$inputHash))throw new RuntimeException('شناسه گزارش با پیوست متفاوت استفاده شده است.',409);
+      return $saved;
+    }
+    $daily=(int)_req_setting('report_daily_limit',0);
+    if($daily>0&&(int)(Db::one("SELECT COUNT(*) n FROM reports WHERE sender_id=? AND DATE(created_at)=DATE(?)",[$uid,$eventAt])['n']??0)>=$daily)throw new RuntimeException('سقف تعداد گزارش روزانه تکمیل شده است.',429);
+    $gap=(int)_req_setting('report_send_interval_min',0);
+    if($gap>0&&($last=Db::one("SELECT created_at FROM reports WHERE sender_id=? ORDER BY id DESC LIMIT 1",[$uid]))&&(strtotime($eventAt)-strtotime($last['created_at']))/60<$gap)throw new RuntimeException('فاصله زمانی مجاز ارسال گزارش رعایت نشده است.',429);
+    $id=Db::insert("INSERT INTO reports(sender_id,subject,body,priority,confidential_history,attachment_name,attachment_path,created_at) VALUES(?,?,?,?,?,?,?,?)",[$uid,$b['subject'],$b['body'],$priority,$confidential,null,null,$eventAt]);
+    if($id<=0)throw new RuntimeException('report insert not confirmed');
+    foreach($items as $i=>$item)Db::run("INSERT INTO report_attachments(report_id,file_name,file_path,thumbnail_path,mime_type) VALUES(?,?,?,?,?)",[$id,substr((string)($item['name']??'attachment'),0,220),$staged[$i],$thumbnails[$i]??null,'image/jpeg']);
+    Db::run("INSERT INTO report_audit(report_id,actor_id,action,note,meta) VALUES(?,?,?,?,?)",[$id,$uid,'create',null,json_encode(['priority'=>$priority,'confidential_history'=>$confidential])]);
+    $targets=!empty($b['to_user_id'])?[(int)$b['to_user_id']]:_user_managers($uid);
+    $targets=array_values(array_filter(array_unique(array_map('intval',$targets)),fn($v)=>$v>0&&$v!==$uid));
+    foreach($targets as $target)Db::run("INSERT INTO report_routes(report_id,to_user_id,action,actor_id) VALUES(?,?,'forward',?)",[$id,$target,$uid]);
+    $ccIds=(array)($b['cc_user_id']??[]);
+    foreach(array_unique(array_map('intval',$ccIds)) as $ccId){
+      if($ccId<=0||$ccId===$uid||!Db::one("SELECT id FROM users WHERE id=? AND is_active=1",[$ccId]))continue;
+      Db::run("INSERT INTO report_cc(report_id,to_user_id,added_by) VALUES(?,?,?)",[$id,$ccId,$uid]);$ccTargets[]=$ccId;
+    }
+    $reply=_image_receipt_save($uid,$endpoint,$uuid,$id,$inputHash,_report_digest($stored));
+    $commitAttempted=true;$pdo->commit();
+  }catch(Throwable $e){
+    if($pdo&&$pdo->inTransaction())$pdo->rollBack();
+    if(!$commitAttempted)foreach(array_filter(array_merge($staged,$thumbnails)) as $file)Media::delete($file);
+    if(in_array($e->getCode(),[409,429,503],true))Http::error($e->getMessage(),$e->getCode());
+    throw $e;
+  }
+  // External notifications occur only after commit; delivery of those
+  // notifications is not a part of the authoritative report receipt.
+  try{
+    if($targets)Push::send($targets,'گزارش جدید برای بررسی',$b['subject'],['type'=>'report','report_id'=>$id]);
+    if($targets&&class_exists('MessengerHub'))MessengerHub::sendToUserIds($targets,'گزارش جدید برای بررسی',(string)$b['subject']."\n".mb_substr((string)$b['body'],0,300),'report_notify',['type'=>'report','report_id'=>$id]);
+    foreach($ccTargets as $ccId)Push::send([$ccId],'رونوشت گزارش',$b['subject'],['type'=>'report','report_id'=>$id]);
+  }catch(Throwable $ignored){}
+  return $reply;
+}
 route('POST', '/api/reports', function($p,$b,$u){
   _ensure_reports_index();
+  if((int)($b['image_receipt_version']??0)===1)return _submit_durable_report($b,$u);
   $eventAt = _app_client_time($b);
   if (empty($b['subject']) || empty($b['body'])) Http::error('ورودی نامعتبر', 400);
   // A lost HTTP acknowledgment must not create two reports, two routing
@@ -15701,8 +15844,14 @@ function _company_image_quality($bin,$documentType='',$clientMeta=[]){
   $out['status']=$out['score']>=$good?'ok':($out['score']>=$review?'warning':'poor');
   imagedestroy($thumb);imagedestroy($im);return $out;
 }
+function _company_read_upload_bytes($value){
+  if($value instanceof KhatyarUploadedJpeg)return file_get_contents($value->file()['tmp_name']);
+  if(!is_string($value))return false;
+  $data=str_contains($value,',')?explode(',',$value,2)[1]:$value;
+  return base64_decode($data,true); // old clients and PDF compatibility only
+}
 function _company_validate_image_payload($base64,$documentType='',$clientMeta=[]){
-  $data=(string)$base64;if(str_contains($data,','))$data=explode(',',$data,2)[1];$bin=base64_decode($data,true);
+  $bin=_company_read_upload_bytes($base64);
   if($bin===false||$bin==='') Http::error('تصویر معتبر ارسال نشده است',422);
   $fi=new finfo(FILEINFO_MIME_TYPE);$mime=$fi->buffer($bin)?:'application/octet-stream';
   if(!in_array($mime,['image/jpeg','image/png','image/webp'],true)) return ['quality'=>['score'=>100,'status'=>'ok','warnings'=>[]],'mime_type'=>$mime,'sha256'=>hash('sha256',$bin),'size'=>strlen($bin)];
@@ -15921,13 +16070,12 @@ route('POST','/api/company-request/upload',function($p,$b,$u){
   _company_files_schema_ensure();
   $id=(int)($b['request_id']??0); $req=_company_request_owned($id,$u,false);
   $doc=_company_doc_type_canonical($b['document_type']??''); if($doc==='') Http::error('نوع مدرک الزامی است',422);
-  $data=(string)($b['file_base64']??''); if(str_contains($data,',')) $data=explode(',',$data,2)[1]; $bin=base64_decode($data,true); if($bin===false||$bin==='') Http::error('فایل معتبر ارسال نشده است',422);
+  $bin=_company_read_upload_bytes($b['file_base64']??''); if($bin===false||$bin==='') Http::error('فایل معتبر ارسال نشده است',422);
   $max=max(1,(int)_company_setting_get('max_upload_mb',12))*1024*1024; if(strlen($bin)>$max) Http::error('حجم فایل بیش از حد مجاز است',413);
   $mime=_company_detect_mime($bin);
   $allowed=_company_setting_get('allowed_mime_types',['image/jpeg','image/png','image/webp','application/pdf']); if(!is_array($allowed))$allowed=['image/jpeg','image/png','image/webp','application/pdf'];
   if(!in_array($mime,$allowed,true)) Http::error('نوع فایل مجاز نیست',422);
   $clientMeta=$b['client_meta']??$b['crop_meta']??[];
-  $validation=in_array($mime,['image/jpeg','image/png','image/webp'],true)?_company_validate_image_payload(base64_encode($bin),$doc,$clientMeta):['quality'=>['score'=>100,'status'=>'ok','warnings'=>[]],'sha256'=>hash('sha256',$bin),'size'=>strlen($bin)];
   $validation=['ok'=>true,'quality'=>null,'checks_disabled'=>true];
   $hash=hash('sha256',$bin);
   $dup=Db::one("SELECT f.id,f.file_path,f.request_id FROM company_request_files f JOIN company_requests r ON r.id=f.request_id WHERE f.sha256=? AND r.user_id=? ORDER BY f.id DESC LIMIT 1",[$hash,(int)$u['id']]);

@@ -4,7 +4,7 @@ import { ImagePicker, launchCamera, launchLibrary } from '../cameraLock';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import { compressToDataUri } from '../img';
-import { postOrQueue, request, cachedValue } from '../api';
+import { submitDurableReport, request, cachedValue } from '../api';
 import { C, FONT } from '../theme';
 import { fj } from '../jdate';
 import { playSound } from '../soundFx';
@@ -249,7 +249,7 @@ export default function ReportsScreen({ navigation }) {
     if (targetMode === 'specific' && !toUserId) return Alert.alert('انتخاب شخص', 'پس از انتخاب سمت، شخص دریافت‌کننده را انتخاب کنید.');
     setSending(true);
     try {
-      const r = await postOrQueue('/reports', {
+      const r = await submitDurableReport({
         subject: subject.trim(), body: body.trim(), priority,
         attachments, to_user_id: toUserId || undefined,
         cc_user_id: ccEnabled && ccUserId ? ccUserId : undefined,

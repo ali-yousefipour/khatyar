@@ -15,9 +15,9 @@ assert.match(auth,/startHealthMonitor\(\{intervalSeconds:1800\}\)/);
 assert.match(vpn,/lastSentAt >= 20 \* 60 \* 1000/);
 assert.match(api,/BOOTSTRAP_TTL_MS=15\*60\*1000/);
 assert.match(api,/x\?\.schema_version===1&&Number\(x.user_id\)===uid/);
-const store=new Map(),sent=[];
+const store=new Map(),sent=[],assets=new Map();
 const source=read('src/offline.js').replace(/^import .*;\s*$/gm,'').replace(/^export /gm,'');
-const ctx={Date,Math,JSON,Array,Set,Map,Promise,String,Number,AsyncStorage:{getItem:async k=>store.get(k)||null,setItem:async(k,v)=>store.set(k,v),removeItem:async k=>store.delete(k)},Network:{getNetworkStateAsync:async()=>({isConnected:true,isInternetReachable:true})},FileSystem:{documentDirectory:'file:///docs/',EncodingType:{Base64:'base64'},writeAsStringAsync:async()=>{},deleteAsync:async()=>{}},readVerifiedUser:async()=>({id:7})};
+const ctx={Date,Math,JSON,Array,Set,Map,Promise,String,Number,AsyncStorage:{getItem:async k=>store.get(k)||null,setItem:async(k,v)=>store.set(k,v),removeItem:async k=>store.delete(k)},Network:{getNetworkStateAsync:async()=>({isConnected:true,isInternetReachable:true})},FileSystem:{documentDirectory:'file:///docs/',EncodingType:{Base64:'base64'},writeAsStringAsync:async(uri,data)=>assets.set(uri,data),readAsStringAsync:async uri=>assets.get(uri),getInfoAsync:async uri=>({exists:assets.has(uri),size:(assets.get(uri)||'').length,md5:require('node:crypto').createHash('md5').update(assets.get(uri)||'').digest('hex')}),moveAsync:async({from,to})=>{assets.set(to,assets.get(from));assets.delete(from);},readDirectoryAsync:async()=>[...assets.keys()].map(uri=>uri.slice('file:///docs/'.length)),deleteAsync:async uri=>assets.delete(uri)},readVerifiedUser:async()=>({id:7})};
 vm.createContext(ctx);vm.runInContext(source+'\nthis.q={enqueue,flush,pending};',ctx);
 (async()=>{
   for(let n=0;n<20;n++)await ctx.q.enqueue({path:'/activity/telemetry',client_uuid:'t'+n,body:{}});

@@ -14,7 +14,7 @@ const ctx=vm.createContext({AbortController,Promise,Date,Math,JSON,Object,Error,
   userCacheEpoch:1,accessToken:'test-token',apiBase:()=> 'https://example.invalid/api',
   Network:{getNetworkStateAsync:async()=>({isConnected:true,isInternetReachable:true})},
   prepareJpegUpload:async(uri)=>({uri,name:'test.jpg',mime:'image/jpeg'}),
-  FormData:class{append(){}},FileSystem:{deleteAsync:async()=>{}},
+  FormData:class{append(){}},FileSystem:{deleteAsync:async()=>{},getInfoAsync:async()=>({size:12000})},
   refreshAccess:async()=>false,
   fetch:async(url,opts)=>{
     state.sent++;
@@ -26,7 +26,7 @@ const ctx=vm.createContext({AbortController,Promise,Date,Math,JSON,Object,Error,
       text:async()=>state.mode==='body'?new Promise(()=>{}):state.mode==='empty'?'':state.mode==='null'?'null':state.mode==='object'?'{}':state.mode==='logical'?'{"ok":false,"error":"failed"}':JSON.stringify({ok:true,id:42})};
   }
 });
-vm.runInContext(src.slice(start,end)+src.slice(upStart,upEnd).replace('export async function','async function')+'\nthis.api={fetchTimeout,uploadFile,retryAfterMilliseconds,decodeApiResponse,resetCapacity:()=>{capacityPauseUntil=0}};',ctx);
+vm.runInContext(src.slice(start,end)+src.slice(src.indexOf('function imageTimeoutForBytes('),src.indexOf('function isQueuedImageAsset('))+src.slice(upStart,upEnd).replace('export async function','async function')+'\nthis.api={fetchTimeout,uploadFile,retryAfterMilliseconds,decodeApiResponse,resetCapacity:()=>{capacityPauseUntil=0}};',ctx);
 (async()=>{
   const response=await ctx.api.fetchTimeout('https://example.invalid',{},1000);
   assert.equal((await response.json()).id,42);

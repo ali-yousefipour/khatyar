@@ -3,6 +3,15 @@ class Db {
   private static $pdo = null;
   private static $capacityFailure = null;
   private static $allowConnectionRetry = true;
+  private static $requestAuditId = null;
+  public static function requestAuditId(): string {
+    if(self::$requestAuditId===null)self::$requestAuditId=bin2hex(random_bytes(12));
+    return self::$requestAuditId;
+  }
+  private static function logDriverFailure(PDOException $e,string $stage,int $retry=0): void {
+    if(PHP_SAPI==='cli'&&!isset($_SERVER['REQUEST_METHOD']))return;
+    error_log('kh_db_event request_id='.self::requestAuditId().' operation='.self::auditOperation((string)($_SERVER['REQUEST_URI']??'')).' stage='.$stage.' retry='.$retry.' driver_code='.(int)($e->errorInfo[1]??0));
+  }
 
   // Uniform sampling: no extra SQL, no request body, raw URL, token, or raw IP.
   // The hosting error log must remain private. Disable with KHATYAR_API_AUDIT_SAMPLE=0.
@@ -35,6 +44,9 @@ class Db {
       '/api/my/work-timer'=>'work_timer','/api/my/app-config'=>'app_config','/api/my/lines'=>'my_lines',
       '/api/my/app-items'=>'app_items','/api/me/full-profile'=>'full_profile','/api/locations'=>'location',
       '/api/activity/telemetry'=>'telemetry','/api/activity/device-health'=>'device_health'];
+    if(in_array($path,['/api/checklist','/api/checklist/durable'],true))return 'checklist';
+    if($path==='/api/reports')return 'reports';
+    if($path==='/api/my/delivery-receipt')return 'delivery_receipt';
     return $map[$path]??'other';
   }
   public static function auditSource(string $address, string $secret, string $day): string {
@@ -98,6 +110,7 @@ class Db {
   // Standalone API entry points do not share the main router's catch block.
   public static function installApiExceptionHandler(bool $retryConnections = true): void {
     self::startApiAudit();
+    if(!headers_sent())header('X-Request-ID: '.self::requestAuditId());
     self::$allowConnectionRetry = $retryConnections;
     set_exception_handler(static function(Throwable $e): void {
       $capacity = self::capacityResponse($e);
@@ -157,6 +170,7 @@ class Db {
         break;
       } catch (PDOException $e) {
         if (self::$audit) self::$audit['connect_ms']+=(microtime(true)-$connectionStarted)*1000;
+        self::logDriverFailure($e,'connect',$attempt);
         if (!self::isCapacityError($e)) throw $e;
         if (self::$audit) self::$audit['capacity_errors']++;
         if (!$retry || !self::$allowConnectionRetry || $attempt >= 1) {
@@ -199,16 +213,19 @@ class Db {
   public static function all($sql, $params = []) {
     $start=microtime(true);
     try { $st=self::pdo()->prepare($sql); $st->execute($params); return $st->fetchAll(); }
+    catch(PDOException $e){self::logDriverFailure($e,'query');throw $e;}
     finally { self::queryTiming($sql,$start); }
   }
   public static function one($sql, $params = []) {
     $start=microtime(true);
     try { $st=self::pdo()->prepare($sql); $st->execute($params); $r=$st->fetch(); return $r === false ? null : $r; }
+    catch(PDOException $e){self::logDriverFailure($e,'query');throw $e;}
     finally { self::queryTiming($sql,$start); }
   }
   public static function run($sql, $params = []) {
     $start=microtime(true);
     try { $st=self::pdo()->prepare($sql); $st->execute($params); return $st; }
+    catch(PDOException $e){self::logDriverFailure($e,'query');throw $e;}
     finally { self::queryTiming($sql,$start); }
   }
   public static function exec($sql, $params = []) { return self::run($sql, $params)->rowCount(); }

@@ -80,6 +80,8 @@ class Http {
       return function_exists('_attendance_receipts_ready')&&_attendance_receipts_ready();
     if($path==='/api/checklist/durable')
       return function_exists('_checklist_receipts_ready')&&_checklist_receipts_ready();
+    if($path==='/api/reports'&&is_array($body)&&(int)($body['image_receipt_version']??0)===1)
+      return function_exists('_report_image_receipts_ready')&&_report_image_receipts_ready();
     if($path==='/api/my/presence-check')
       return is_array($body)&&is_string($body['request_id']??null)&&$body['request_id']!=='';
     return false;
@@ -308,6 +310,35 @@ class Http {
 
   public static function reserveClientRequest($body, ?array $actor=null) { self::beginClientRequest($body,$actor); }
 
+  // Validate before reserving a database receipt. No filename or client MIME
+  // is trusted; bounded pixel count protects the full GD decode.
+  public static function jpegUploadError(array $file,int $minDimension=1): ?string {
+    $tmp=(string)($file['tmp_name']??'');
+    $size=(int)($file['size']??0);
+    if((int)($file['error']??UPLOAD_ERR_NO_FILE)!==UPLOAD_ERR_OK||!is_uploaded_file($tmp))return 'jpeg_missing';
+    if($size<4||$size>3*1024*1024||@filesize($tmp)!==$size)return 'jpeg_size';
+    if((new finfo(FILEINFO_MIME_TYPE))->file($tmp)!=='image/jpeg')return 'jpeg_mime';
+    $fp=@fopen($tmp,'rb');
+    if(!$fp)return 'jpeg_read';
+    try{
+      if(fread($fp,3)!=="\xFF\xD8\xFF"||fseek($fp,-2,SEEK_END)!==0||fread($fp,2)!=="\xFF\xD9")return 'jpeg_signature';
+    }finally{fclose($fp);}
+    $dim=@getimagesize($tmp);
+    if(!$dim||($dim[2]??0)!==IMAGETYPE_JPEG||$dim[0]<$minDimension||$dim[1]<$minDimension||
+      $dim[0]>4096||$dim[1]>4096||$dim[0]*$dim[1]>16777216)return 'jpeg_dimensions';
+    if(!function_exists('imagecreatefromjpeg'))return 'jpeg_decoder_unavailable';
+    $warning=false;
+    set_error_handler(static function()use(&$warning){$warning=true;return true;});
+    try{$im=imagecreatefromjpeg($tmp);}catch(Throwable $e){$im=false;}finally{restore_error_handler();}
+    if($im!==false)imagedestroy($im);
+    return $im===false||$warning?'jpeg_decode':null;
+  }
+  private static function rejectJpeg(string $code): void {
+    $requestId=class_exists('Db')&&method_exists('Db','requestAuditId')?Db::requestAuditId():'unavailable';
+    error_log('kh_jpeg_rejected request_id='.$requestId.' code='.$code);
+    self::json(['ok'=>false,'error'=>'تصویر JPG معتبر نیست یا قابل پردازش نیست.','error_code'=>$code,'request_id'=>$requestId],
+      $code==='jpeg_decoder_unavailable'||$code==='jpeg_read'?503:($code==='jpeg_size'?413:422));
+  }
   public static function body(bool $reserve = true) {
     $len = (int)($_SERVER['CONTENT_LENGTH'] ?? 0);
     $contentType = strtolower((string)($_SERVER['CONTENT_TYPE'] ?? ''));
@@ -336,7 +367,7 @@ class Http {
         $decoded=json_decode((string)$body['payload_json'],true);
         if (!is_array($decoded) || json_last_error() !== JSON_ERROR_NONE)
           self::error('ساختار اطلاعات همراه تصاویر نامعتبر است.',400);
-        $used=[];
+        $used=[];$imageBytes=0;
         // These exact top-level fields were audited: the handler consumes
         // the image via Media::saveBase64 and stores only its resulting path.
         // Other nested/form/legacy consumers keep their original contract.
@@ -348,10 +379,17 @@ class Http {
           '/api/me/photo'=>['photo'],
           '/api/admin/messages'=>['attachment_data'],
           '/api/notices'=>['attachment_data'],
+          '/api/line-visits'=>['photo_data'],
+          '/api/reports'=>['attachment_data'],
+          '/api/company-request/upload'=>['file_base64'],
+          '/api/company-document/analyze'=>['file_base64'],
+          '/api/company-document/validate'=>['file_base64'],
         ];
         $allowedFields=$verb==='POST'?($directFields[$path]??[]):[];
         if($verb==='POST'&&preg_match('~^/api/admin/users/[0-9]+/photo$~D',(string)$path))$allowedFields=['photo'];
-        $restore=function($value,array $keys=[]) use (&$restore,&$used,$allowedFields) {
+        $reportAttachments=($verb==='POST'&&$path==='/api/reports')||($verb==='PUT'&&preg_match('~^/api/reports/[0-9]+$~D',(string)$path));
+        if($reportAttachments)$allowedFields=['attachment_data'];
+        $restore=function($value,array $keys=[]) use (&$restore,&$used,&$imageBytes,$allowedFields,$reportAttachments) {
           if (is_array($value) && count($value)===1 && isset($value['__khatyar_upload_ref'])) {
             $field=(string)$value['__khatyar_upload_ref'];
             if (!preg_match('/^kh_jpeg_(?:[0-9]|1[01])$/D',$field))
@@ -362,14 +400,11 @@ class Http {
             if (!is_array($file) || is_array($file['error']??null)
                 || (int)($file['error']??UPLOAD_ERR_NO_FILE)!==UPLOAD_ERR_OK)
               self::error('فایل JPG ارسال نشده است.',422);
-            $tmp=(string)($file['tmp_name']??'');
-            $size=(int)($file['size']??0);
-            if (!$tmp || !is_uploaded_file($tmp) || $size<1 || $size>3*1024*1024
-                || (new finfo(FILEINFO_MIME_TYPE))->file($tmp)!=='image/jpeg')
-              self::error('تصویر ارسالی باید JPG معتبر و کم‌حجم باشد.',422);
-            $dim=@getimagesize($tmp);
-            if(!$dim||($dim[2]??0)!==IMAGETYPE_JPEG||$dim[0]<1||$dim[1]<1||$dim[0]>4096||$dim[1]>4096)self::error('ابعاد تصویر JPG معتبر نیست.',422);
-            if(count($keys)===1&&in_array($keys[0],$allowedFields,true))
+            $tmp=(string)$file['tmp_name'];
+            if($error=self::jpegUploadError($file))self::rejectJpeg($error);
+            $imageBytes+=(int)$file['size'];
+            if($imageBytes>12*1024*1024)self::rejectJpeg('jpeg_size');
+            if((count($keys)===1&&in_array($keys[0],$allowedFields,true))||($reportAttachments&&count($keys)===3&&$keys[0]==='attachments'&&ctype_digit((string)$keys[1])&&in_array($keys[2],['data','attachment_data'],true)))
               return KhatyarUploadedJpeg::fromValidatedUpload($file,$field);
             $raw=file_get_contents($tmp);
             if ($raw===false)self::error('خواندن فایل ارسالی ناموفق بود.',503);
@@ -388,15 +423,7 @@ class Http {
           if (!is_array($upload) || is_array($upload['error'] ?? null)
               || (int)($upload['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK)
             self::error('هر دو تصویر صحت‌سنجی باید به صورت JPG ارسال شوند.',422);
-          $tmp = (string)($upload['tmp_name'] ?? '');
-          $size = (int)($upload['size'] ?? 0);
-          if (!$tmp || !is_uploaded_file($tmp) || $size < 1 || $size > 3 * 1024 * 1024)
-            self::error('فایل تصویر صحت‌سنجی نامعتبر یا بیش از حد مجاز است.',413);
-          $type = (new finfo(FILEINFO_MIME_TYPE))->file($tmp);
-          if ($type !== 'image/jpeg') self::error('فقط تصویر JPG پذیرفته می‌شود.',422);
-          $dim=@getimagesize($tmp);
-          if(!$dim||($dim[2]??0)!==IMAGETYPE_JPEG||$dim[0]<32||$dim[1]<32||$dim[0]>4096||$dim[1]>4096)
-            self::error('ابعاد تصویر صحت‌سنجی نامعتبر است.',422);
+          if($error=self::jpegUploadError($upload,32))self::rejectJpeg($error);
           // Preserve the legacy field validation contract; the handler stores
           // the verified $_FILES binary directly without a base64 round trip.
           $body[$field] = 'data:image/jpeg;base64,';
@@ -453,6 +480,16 @@ class Http {
       $encoded = json_encode($data, JSON_UNESCAPED_UNICODE);
     }
     self::finishClientRequest($code>=200&&$code<300?$receiptData:$data,$code);
+    // Bounded numeric-only diagnostics for image-bearing HTTP requests.
+    // Request ID is random, not the operation UUID (legacy UUIDs may contain user IDs).
+    if(!empty($_FILES)&&class_exists('Db')&&method_exists('Db','requestAuditId')){
+      $count=0;$bytes=0;
+      foreach($_FILES as $file){if(is_array($file)&&is_numeric($file['size']??null)){$count++;$bytes+=(int)$file['size'];}}
+      $started=(float)($_SERVER['REQUEST_TIME_FLOAT']??microtime(true));
+      error_log(sprintf('kh_image_request request_id=%s operation=%s status=%d image_parts=%d uploaded_bytes=%d server_ms=%d receipt_id=%d',
+        Db::requestAuditId(),Db::auditOperation((string)($_SERVER['REQUEST_URI']??'')),(int)$code,$count,$bytes,
+        (int)round((microtime(true)-$started)*1000),$code>=200&&$code<300&&is_array($receiptData)?(int)($receiptData['id']??0):0));
+    }
     http_response_code($code);
     header('Content-Type: application/json; charset=utf-8');
     echo $encoded;

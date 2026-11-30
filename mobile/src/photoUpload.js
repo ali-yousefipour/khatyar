@@ -56,28 +56,37 @@ export async function prepareJpegUpload(uri,mime,name,options={}){
   const imageByName=/\.(?:jpe?g|png|webp|gif|heic|heif|bmp)$/i.test(String(name||'').split('?')[0]);
   if(!uri||!(originalMime.startsWith('image/')||(unspecifiedMime&&imageByName)))
     return {uri,mime,name};
+  const started=Date.now();
   const cfg=await latestImageSettings();
   const policy=normalizeImageSettings(cfg,options);
   const quality=policy.quality/100,maxWidth=policy.maxWidth,maxHeight=policy.maxHeight,maxBytes=policy.maxBytes;
+  // A proxy readability floor, not OCR certification. Never exceed site caps.
+  const minRatio=options.document===true ? 0.45 : 0.1;
+  if(quality<minRatio)throw new Error('کیفیت تنظیم‌شده برای خوانایی مدارک کافی نیست.');
   const base=String(name||'image').replace(/\.[^.]+$/,'').replace(/[^a-zA-Z0-9_-]/g,'_')||'image';
   const info=await dimensionsOf(uri);
   if(!(info.width>0&&info.height>0))throw new Error('ابعاد تصویر انتخاب‌شده معتبر نیست.');
   const initialScale=Math.min(1,maxWidth/info.width,maxHeight/info.height);
+  if(options.document===true&&Math.max(info.width,info.height)*initialScale<800)throw new Error('ابعاد تنظیم‌شده برای خوانایی مدارک کافی نیست.');
   const sizeOf=async path=>{
     const stat=await FileSystem.getInfoAsync(path).catch(()=>null);
     return Number(stat?.size||0);
   };
+  const originalBytes=await sizeOf(uri);
   // An already compressed JPEG from an existing camera flow can be reused
   // only if it meets all configured bounds, including the byte-size limit.
   if(options.alreadyCompressed&&originalMime==='image/jpeg'&&initialScale===1
-    &&(await sizeOf(uri))>0&&(await sizeOf(uri))<=maxBytes)
+    &&originalBytes>0&&originalBytes<=maxBytes){
+      console.info('[kh_image_prepare]',{original_bytes:originalBytes,compressed_bytes:originalBytes,compression_ms:Date.now()-started,reused:true});
       return {uri,mime:'image/jpeg',name:base+'.jpg'};
+    }
   let width=Math.max(1,Math.floor(info.width*initialScale));
   let height=Math.max(1,Math.floor(info.height*initialScale));
   let ratio=quality;
   let last=null,processingFailures=0;
   try{
   for(let attempt=0;attempt<5;attempt++){
+    if(options.document===true&&Math.max(width,height)<800)break;
     const resize=width<info.width||height<info.height?[{resize:{width,height}}]:[];
     let output;
     try{
@@ -90,7 +99,7 @@ export async function prepareJpegUpload(uri,mime,name,options={}){
       const safeScale=Math.min(1,800/info.width,maxHeight/info.height,initialScale);
       width=Math.min(width,Math.max(1,Math.floor(info.width*safeScale)));
       height=Math.min(height,Math.max(1,Math.floor(info.height*safeScale)));
-      ratio=Math.min(ratio,.5);
+      ratio=Math.max(minRatio,Math.min(ratio,.5));
       continue;
     }
     const bytes=maxBytes?await sizeOf(output.uri):0;
@@ -98,12 +107,13 @@ export async function prepareJpegUpload(uri,mime,name,options={}){
       if(last&&last!==uri&&last!==output.uri)
         await FileSystem.deleteAsync(last,{idempotent:true}).catch(()=>{});
       last=null;
+      console.info('[kh_image_prepare]',{original_bytes:originalBytes,compressed_bytes:bytes,compression_ms:Date.now()-started,reused:false});
       return {uri:output.uri,mime:'image/jpeg',name:base+'.jpg'};
     }
     if(last&&last!==uri&&last!==output.uri)
       await FileSystem.deleteAsync(last,{idempotent:true}).catch(()=>{});
     last=output.uri;
-    ratio=Math.max(.1,ratio*.75);
+    ratio=Math.max(minRatio,ratio*.75);
     width=Math.max(1,Math.floor(width*.85));
     height=Math.max(1,Math.floor(height*.85));
   }

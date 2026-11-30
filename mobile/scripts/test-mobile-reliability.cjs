@@ -164,36 +164,34 @@ async function testOfflineReplayConcurrency() {
 
 
 async function testMultipartQueueDuplicateSafety() {
-  const files=new Map([['file:///source-a','A'],['file:///source-b','B']]);
-  const records=[];
-  const deleted=[];
+  const files=new Map([['file:///source-a','YQ=='],['file:///source-b','Yg==']]);
+  const store=new Map();
   let failEnqueue=false;
   const fsMock={
-    documentDirectory:'file:///permanent/',
+    documentDirectory:'file:///permanent/',EncodingType:{Base64:'base64'},
     copyAsync:async ({from,to})=>{files.set(to,files.get(from));},
-    deleteAsync:async uri=>{deleted.push(uri);files.delete(uri);},
+    moveAsync:async ({from,to})=>{files.set(to,files.get(from));files.delete(from);},
+    getInfoAsync:async uri=>({exists:files.has(uri),size:Buffer.from(files.get(uri)||'','base64').length,md5:require('node:crypto').createHash('md5').update(Buffer.from(files.get(uri)||'','base64')).digest('hex')}),
+    readAsStringAsync:async uri=>files.get(uri),
+    readDirectoryAsync:async()=>[...files.keys()].filter(x=>x.startsWith('file:///permanent/')).map(x=>x.slice('file:///permanent/'.length)),
+    deleteAsync:async uri=>files.delete(uri),
   };
   const source=api.slice(api.indexOf('async function queueMultipart('),api.indexOf('\nasync function uploadMultipartXHR'));
-  const context={FileSystem:fsMock,
-    enqueue:async item=>{
-      if(failEnqueue)throw new Error('queue persistence failed');
-      if(!records.some(x=>x.client_uuid===item.client_uuid))records.push(item);
-    },
-    pendingOfflineItems:async()=>records,
-  };
+  const context={FileSystem:fsMock,readVerifiedUser:async()=>({id:23}),
+    AsyncStorage:{getItem:async k=>store.get(k)||null,setItem:async(k,v)=>{if(failEnqueue)throw new Error('queue persistence failed');store.set(k,v);}},
+    Network:{getNetworkStateAsync:async()=>({isConnected:true})}};
   vm.createContext(context);
-  vm.runInContext(source+'\nthis.queueMultipart=queueMultipart;',context);
+  vm.runInContext(offline.replace(/^import .*;\s*$/gm,'').replace(/export /g,'')+'\n'+source+'\nthis.queueMultipart=queueMultipart;this.pendingRows=pending;',context);
   await context.queueMultipart('/media',{client_uuid:'q_photo_duplicate_1'},'file','file:///source-a','photo.jpg','image/jpeg');
-  const original=records[0].fileUri;
-  assert.equal(files.get(original),'A');
+  const original=(await context.pendingRows())[0].fileUri;
+  assert.equal(files.get(original),'YQ==');
   await context.queueMultipart('/media',{client_uuid:'q_photo_duplicate_1'},'file','file:///source-b','photo.jpg','image/jpeg');
-  assert.equal(records.length,1,'duplicate UUID must not add an extra queued upload');
-  assert.equal(files.get(original),'A','duplicate upload must not overwrite the original attachment');
-  assert.equal(files.size,3,'the duplicate temporary attachment must be removed');
+  assert.equal((await context.pendingRows()).length,1,'duplicate UUID must not add an extra queued upload');
+  assert.equal(files.get(original),'YQ==','duplicate upload must not overwrite the original attachment');
+  assert.equal(files.size,3,'no duplicate temporary attachment');
   failEnqueue=true;
-  await assert.rejects(context.queueMultipart('/media',{client_uuid:'q_photo_failure_2'},'file','file:///source-b','photo.jpg','image/jpeg'),/queue persistence failed/);
+  await assert.rejects(context.queueMultipart('/media',{client_uuid:'q_photo_failure_2'},'file','file:///source-b','photo.jpg','image/jpeg'),/فضای ذخیره/);
   assert.equal(files.size,3,'failed enqueue must not leak a copied file');
-  assert.ok(deleted.length>=2,'duplicate and failed uploads must clean up copied files');
 }
 
 async function testCapacityBackpressure() {
