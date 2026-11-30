@@ -213,6 +213,11 @@ export async function enqueue(item={}) {
     const owner=await readVerifiedUser().catch(()=>null);
     if(!owner?.id)throw new Error('برای ثبت آفلاین، ابتدا با حساب کاربری تأییدشده وارد شوید.');
     if(item.expected_owner_user_id&&String(item.expected_owner_user_id)!==String(owner.id))throw new Error('نشست تغییر کرده است');
+    const portraitPath=/^\/driver-photos\/\d+$/.test(item.path);
+    if(portraitPath){
+      const outstanding=queue.find(x=>x.path===item.path&&String(x.owner_user_id)===String(owner.id));
+      if(outstanding)return outstanding.client_uuid;
+    }
     const existing=queue.find(x=>String(x.client_uuid||'')===String(clientUuid));
     if(existing){
       if(!existing.owner_user_id || String(existing.owner_user_id)!==String(owner.id) || existing.path!==item.path)
@@ -344,7 +349,10 @@ export async function flush(send,{force=false,paths=null,reconcileConflicts=fals
           String(other.client_uuid)===String(item.body.checkin_client_uuid)))
           continue;
       }
-      const attempts=Number(item.attempts||0),last=Number(item.last_attempt_at||0);const now=Date.now();const blocked=['rejected','needs_reconciliation'].includes(item.delivery_status);const next=Number(item.next_attempt_at||0)||(last?last+Math.min(15*60*1000,Math.max(30*1000,attempts*30*1000)):0);const canReconcile=reconcileConflicts&&item.delivery_status==='needs_reconciliation'&&
+      const attempts=Number(item.attempts||0),last=Number(item.last_attempt_at||0);
+      // Portraits have their own bounded retry policy; explicit manual retry remains available.
+      if(/^\/driver-photos\/\d+$/.test(item.path)&&attempts>=6)continue;
+      const now=Date.now();const blocked=['rejected','needs_reconciliation'].includes(item.delivery_status);const next=Number(item.next_attempt_at||0)||(last?last+Math.min(15*60*1000,Math.max(30*1000,attempts*30*1000)):0);const canReconcile=reconcileConflicts&&item.delivery_status==='needs_reconciliation'&&
         (['/my/checkin','/my/checkout','/my/presence-check','/checklist/durable'].includes(item.path)||item.path==='/my/requests'&&item.body?.type==='manual'||['/reports','/official-visits'].includes(item.path)&&Number(item.body?.image_receipt_version)===1)&&
         !serverRetryPending(item,now)&&(force||Number(item.reconcile_after||0)<=now);
       if(canReconcile){
@@ -372,7 +380,7 @@ export async function flush(send,{force=false,paths=null,reconcileConflicts=fals
         await removeSynced([item.client_uuid],{item,result:res});synced++;
       }catch(e){
         const tried=attempts+(e?.capacityPaused?0:1);
-        await updateItem(item,{delivery_status:deliveryStatus(e),attempts:tried,last_attempt_at:Date.now(),...deliveryRetryTimes(e,Math.max(1,tried),Date.now(),policy),last_error:String(e?.message||e).slice(0,500)});
+        await updateItem(item,{delivery_status:/^\/driver-photos\/\d+$/.test(item.path)&&tried>=6?'rejected':deliveryStatus(e),attempts:tried,last_attempt_at:Date.now(),...deliveryRetryTimes(e,Math.max(1,tried),Date.now(),policy),last_error:String(e?.message||e).slice(0,500)});
         // A disputed checkout/check-in boundary needs authoritative
         // reconciliation before sending later attendance from this device.
         // Continuing would generate misleading "already open" failures.
@@ -414,7 +422,7 @@ export async function retryOne(clientUuid,send,config={}){
       await removeSynced([item.client_uuid],{item,result:res});return res;
     }catch(e){
       const tried=Number(item.attempts||0)+(e?.capacityPaused?0:1);
-      await updateItem(item,{delivery_status:deliveryStatus(e),attempts:tried,last_attempt_at:Date.now(),...deliveryRetryTimes(e,Math.max(1,tried),Date.now(),policy),last_error:String(e?.message||e).slice(0,500)});
+      await updateItem(item,{delivery_status:/^\/driver-photos\/\d+$/.test(item.path)&&tried>=6?'rejected':deliveryStatus(e),attempts:tried,last_attempt_at:Date.now(),...deliveryRetryTimes(e,Math.max(1,tried),Date.now(),policy),last_error:String(e?.message||e).slice(0,500)});
       throw e;
     }
   })();
