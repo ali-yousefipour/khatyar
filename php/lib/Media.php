@@ -311,13 +311,19 @@ class Media {
       $etag='"'.$digest.'"';
       header('ETag: '.$etag);
       $match=(string)($_SERVER['HTTP_IF_NONE_MATCH']??'');
-      if(in_array($etag,array_map('trim',explode(',',$match)),true)||$match==='*'){
+      if(strlen($match)<=4096&&(in_array($etag,array_map('trim',explode(',',$match)),true)||$match==='*')){
         http_response_code(304);exit;
       }
     }
     if($modified!==false)header('Last-Modified: '.gmdate('D, d M Y H:i:s',$modified).' GMT');
+    if(!isset($_SERVER['HTTP_IF_NONE_MATCH'])&&$modified!==false&&
+       isset($_SERVER['HTTP_IF_MODIFIED_SINCE'])&&
+       strlen((string)$_SERVER['HTTP_IF_MODIFIED_SINCE'])<=128){
+      $since=strtotime((string)$_SERVER['HTTP_IF_MODIFIED_SINCE']);
+      if($since!==false&&$since>=$modified){http_response_code(304);exit;}
+    }
     header('Content-Length: ' . filesize($f));
-    readfile($f);
+    if(strtoupper((string)($_SERVER['REQUEST_METHOD']??'GET'))!=='HEAD')readfile($f);
     exit;
   }
 }
