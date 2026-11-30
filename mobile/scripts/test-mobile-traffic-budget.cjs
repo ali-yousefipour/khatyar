@@ -17,12 +17,12 @@ assert.match(api,/BOOTSTRAP_TTL_MS=15\*60\*1000/);
 assert.match(api,/x\?\.schema_version===1&&Number\(x.user_id\)===uid/);
 const store=new Map(),sent=[];
 const source=read('src/offline.js').replace(/^import .*;\s*$/gm,'').replace(/^export /gm,'');
-const ctx={Date,Math,JSON,Array,Set,Map,Promise,String,Number,AsyncStorage:{getItem:async k=>store.get(k)||null,setItem:async(k,v)=>store.set(k,v),removeItem:async k=>store.delete(k)},Network:{getNetworkStateAsync:async()=>({isConnected:true,isInternetReachable:true})},FileSystem:{documentDirectory:'file:///docs/',deleteAsync:async()=>{}},readVerifiedUser:async()=>({id:7})};
+const ctx={Date,Math,JSON,Array,Set,Map,Promise,String,Number,AsyncStorage:{getItem:async k=>store.get(k)||null,setItem:async(k,v)=>store.set(k,v),removeItem:async k=>store.delete(k)},Network:{getNetworkStateAsync:async()=>({isConnected:true,isInternetReachable:true})},FileSystem:{documentDirectory:'file:///docs/',EncodingType:{Base64:'base64'},writeAsStringAsync:async()=>{},deleteAsync:async()=>{}},readVerifiedUser:async()=>({id:7})};
 vm.createContext(ctx);vm.runInContext(source+'\nthis.q={enqueue,flush,pending};',ctx);
 (async()=>{
   for(let n=0;n<20;n++)await ctx.q.enqueue({path:'/activity/telemetry',client_uuid:'t'+n,body:{}});
   await ctx.q.enqueue({path:'/my/checkin',client_uuid:'in',body:{}});
-  await ctx.q.enqueue({path:'/my/presence-check',client_uuid:'proof',body:{}});
+  await ctx.q.enqueue({path:'/my/presence-check',client_uuid:'proof',body:{selfie:'data:image/jpeg;base64,YWJj',vehicles_photo:'data:image/jpeg;base64,ZGVm'}});
   await ctx.q.enqueue({path:'/reports',client_uuid:'report',body:{}});
   const count=await ctx.q.flush(async item=>{sent.push(item.client_uuid);return{ok:true};},{force:true});
   assert.equal(count,10);assert.deepEqual(sent.slice(0,3),['in','proof','report']);assert.equal((await ctx.q.pending()).length,13);
