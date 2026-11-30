@@ -86,8 +86,14 @@ export async function resolvePersistentImage(source,onLocal=()=>{}){
   if(old)onLocal({uri:old.uri});
   const now=Date.now();
   if(old&&old.version===source.uri&&now>=old.checkedAt&&now-old.checkedAt<FRESH_MS)return {uri:old.uri};
-  const flightKey=epoch+':'+uid+':'+key+':'+source.uri;
-  if(inflight.has(flightKey))return inflight.get(flightKey);
+  const flightKey=epoch+':'+uid+':'+key;
+  const previous=inflight.get(flightKey);
+  if(previous){
+    if(previous.version===source.uri)return previous.task;
+    await previous.task.catch(()=>null);
+    if(!await stillCurrent())return null;
+    return resolvePersistentImage(source,onLocal);
+  }
   const task=withDownload(async()=>{
     if(!await stillCurrent())return null;
     const dir=ROOT+uid+'/';
@@ -134,7 +140,7 @@ export async function resolvePersistentImage(source,onLocal=()=>{}){
       return result;
     }catch{return await stillCurrent()&&old?{uri:old.uri}:null;}
     finally{await drop(tmp);await drop(newFile);}
-  }).catch(()=>old&&epoch===generation?{uri:old.uri}:null).finally(()=>{if(inflight.get(flightKey)===task)inflight.delete(flightKey);});
-  inflight.set(flightKey,task);
+  }).catch(()=>old&&epoch===generation?{uri:old.uri}:null).finally(()=>{if(inflight.get(flightKey)?.task===task)inflight.delete(flightKey);});
+  inflight.set(flightKey,{version:source.uri,task});
   return task;
 }
