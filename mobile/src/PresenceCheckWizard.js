@@ -181,29 +181,22 @@ export default function PresenceCheckWizard(){
    return <View style={s.page}><Text style={[s.title,{marginTop:80}]}>حساب کاربری تغییر کرده است</Text>
      <Text style={s.body}>برای حفظ حریم خصوصی، درخواست صحت‌سنجی حساب قبلی قابل ارسال نیست.</Text>
      <TouchableOpacity style={s.btn} onPress={closeWizard}><Text style={s.btnTxt}>بازگشت</Text></TouchableOpacity></View>;
- if(step==='selfie')return <View style={s.stage}><PersonalPhotoCapture systemCameraFirst={false} active={isFocused} onCapture={d=>{setSelfie(d);setError('');setStep('vehicles')}}/><View pointerEvents="none" style={[s.cameraTimer,{top:Math.max(60,insets.top+48)}]}><Text style={s.cameraTimerText}>مهلت: {timeFa}</Text></View></View>;
- if(step==='vehicles')return <View style={s.stage}><VehiclesPhotoCapture systemCameraFirst={false} active={isFocused} onCapture={(url,coords)=>{coordsRef.current=coords;return submit(url,coords)}}/><View pointerEvents="none" style={[s.cameraTimer,{top:Math.max(60,insets.top+48)}]}><Text style={s.cameraTimerText}>مهلت: {timeFa}</Text></View></View>;
+ if(step==='selfie')return <View style={s.stage}><PersonalPhotoCapture systemCameraFirst={true} autoConfirm={true} active={isFocused} instruction="" uniformNotice={false} onCapture={d=>{setSelfie(d);setError('');setStep('vehicles')}}/><View pointerEvents="none" style={[s.cameraTimer,{top:Math.max(60,insets.top+48)}]}><Text style={s.cameraTimerText}>مهلت: {timeFa}</Text></View></View>;
+ if(step==='vehicles')return <View style={s.stage}><VehiclesPhotoCapture systemCameraFirst={true} autoConfirm={true} active={isFocused} onCapture={(url,coords)=>{coordsRef.current=coords;return submit(url,coords)}}/><View pointerEvents="none" style={[s.cameraTimer,{top:Math.max(60,insets.top+48)}]}><Text style={s.cameraTimerText}>مهلت: {timeFa}</Text></View></View>;
 
  return <View style={s.page} onLayout={acknowledgeVisible}>
    <View style={[s.header,{paddingTop:Math.max(16,insets.top+8)}]}>
      <MaterialCommunityIcons name="shield-check-outline" size={29} color="#f5d89d" />
      <Text style={s.headerTitle}>صحت‌سنجی حضور</Text>
-     <Text style={s.headerSub}>مرحله‌ای و تمام‌صفحه</Text>
    </View>
    <ScrollView style={s.scroll} contentContainerStyle={[s.content,{paddingBottom:Math.max(28,insets.bottom+20)}]} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
      {step==='intro'&&<>
        <MaterialCommunityIcons name="camera-account" size={54} color="#075f51" style={s.icon} />
        <Text style={s.title}>آماده انجام صحت‌سنجی هستید؟</Text>
        <Text style={s.timer} accessibilityRole="timer">{timeFa}</Text>
-       <Text style={s.body}>برای تأیید حضور در محل کار، باید ظرف این مدت یک «عکس سلفی» و سپس یک «عکس از خودروهای حاضر در خط» ارسال کنید.</Text>
-       <View style={s.stepsBox}>
-         <Text style={s.stepLine}>۱  سلفی با دوربین جلو (با لباس فرم)</Text>
-         <Text style={s.stepLine}>۲  عکس خودروها با دوربین پشت</Text>
-         <Text style={s.stepLine}>۳  ثبت خودکار تاریخ، ساعت و موقعیت</Text>
-       </View>
        {!!error&&<Text style={s.error}>{error}</Text>}
        <TouchableOpacity style={s.btn} activeOpacity={0.85} accessibilityRole="button" onPress={()=>setStep('selfie')}>
-         <Text style={s.btnTxt}>مرحله ۱ — گرفتن سلفی</Text>
+         <Text style={s.btnTxt}>شروع صحت‌سنجی</Text>
        </TouchableOpacity>
      </>}
      {step==='submitting'&&<>
