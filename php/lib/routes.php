@@ -8175,6 +8175,22 @@ function _driver_photo_save($driverId,$u,$b,$admin=false){
   $size=@getimagesizefromstring($raw);
   if (!$size || $size[2]!==IMAGETYPE_JPEG || $size[0]>640 || $size[1]>800 || $size[0]<160 || $size[1]<200)
     Http::error('ابعاد تصویر مجاز نیست؛ عکس را در گوشی فشرده کنید.',422);
+  // Serialize all portrait writes by national ID and recognize identical binary retries.
+  $lock='khatyar:portrait:'.hash('sha256',$nationalId);
+  $lock=substr($lock,0,64);
+  if((int)(Db::one('SELECT GET_LOCK(?,0) AS acquired',[$lock])['acquired']??0)!==1)
+    Http::error('تصویر در حال ثبت است؛ دوباره تلاش کنید.',503);
+  try {
+  $existing=_driver_photo_record($driverId);
+  $duplicate=Db::one('SELECT driver_id FROM driver_profile_photos WHERE photo_path=? AND driver_id<>?', ['uploads/driver-profiles/'.$nationalId.'.jpg',$driverId]);
+  if($duplicate)Http::error('این کد ملی قبلاً برای تصویر راننده دیگری استفاده شده است.',409);
+  $path='uploads/driver-profiles/'.$nationalId.'.jpg';
+  $destination=Media::fullPath($path);
+  $normalized=Media::stripJpegMetadata($raw);
+  if($uploaded instanceof KhatyarUploadedJpeg && $normalized!==null && $existing && $existing['photo_path']===$path && is_file($destination)
+     && hash_equals(hash('sha256',$normalized),(string)hash_file('sha256',$destination))){
+    return ['ok'=>true,'photo'=>'/api/media?path='.urlencode($path).'&v='.hash('sha256',$normalized),'locked'=>false,'duplicate'=>true];
+  }
   // New multipart clients retain validated binary JPEG; only legacy clients decode Base64.
   $temporary=$uploaded instanceof KhatyarUploadedJpeg
     ? Media::saveValidatedJpegUpload($file,'driver-profiles')
@@ -8209,13 +8225,14 @@ function _driver_photo_save($driverId,$u,$b,$admin=false){
   if (str_starts_with($oldPath,'uploads/driver-profiles/') && $oldPath!==$path)
     Media::delete($oldPath);
   _driver_photo_audit($driverId,$u['id'],$existing?'replace':'create');
-  return ['ok'=>true,'photo'=>'/api/media?path='.urlencode($path).'&v='.time(),'locked'=>false];
+  return ['ok'=>true,'photo'=>'/api/media?path='.urlencode($path).'&v='.(string)hash_file('sha256',$destination),'locked'=>false];
+  } finally { Db::one('SELECT RELEASE_LOCK(?) AS released',[$lock]); }
 }
 route('GET','/api/driver-photos/config',function($p,$b,$u){return ['required'=>_driver_photo_required()];});
 route('GET','/api/driver-photos/{id}',function($p,$b,$u){
   _driver_photo_access($p['id'],$u);
   $photo=_driver_photo_record($p['id']);
-  return ['required'=>_driver_photo_required(),'photo'=>$photo?'/api/media?path='.urlencode($photo['photo_path']).'&v='.(int)@filemtime(Media::fullPath($photo['photo_path'])):null,'locked'=>false];
+  return ['required'=>_driver_photo_required(),'photo'=>$photo?'/api/media?path='.urlencode($photo['photo_path']).'&v='.(string)@hash_file('sha256',Media::fullPath($photo['photo_path'])):null,'locked'=>false];
 });
 route('POST','/api/driver-photos/{id}',function($p,$b,$u){return _driver_photo_save($p['id'],$u,$b);});
 route('DELETE','/api/driver-photos/{id}',function($p,$b,$u){
