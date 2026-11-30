@@ -29,7 +29,7 @@ $source=file_get_contents(__DIR__.'/../lib/routes.php');
 $a=strpos($source,'function _req_leave_substitute_required(');$b=strpos($source,'function _req_policy_date(',$a);eval(substr($source,$a,$b-$a));
 $a=strpos($source,'function _req_substitute_eligible(');$b=strpos($source,'function _req_apply_approval_effects(',$a);eval(substr($source,$a,$b-$a));
 $a=strpos($source,'function _req_reject_attendance_overlap(');$b=strpos($source,'function _req_reject_overlap(',$a);eval(substr($source,$a,$b-$a));
-$a=strpos($source,"route('POST', '/api/my/requests'");$b=strpos($source,"route('GET', '/api/my/requests'",$a);eval(substr($source,$a,$b-$a));
+$a=strpos($source,"route('POST', '/api/my/requests'");$b=strpos($source,"route('GET','/api/my/manual-request-receipt'",$a);eval(substr($source,$a,$b-$a));
 foreach(range(1,6) as $level){
   $GLOBALS['roleLevel']=$level;
   $GLOBALS['regionRequired']=1;
