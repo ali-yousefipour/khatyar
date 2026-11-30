@@ -19,6 +19,8 @@ assert.doesNotMatch(upload,/imagejpeg\(\$thumb,/,'thumbnail cannot directly trun
 assert.doesNotMatch(upload,/\$originalFull=.*file_put_contents/,'no unbounded original-image write');
 assert.match(upload,/return \['ok'=>true,'file_id'=>(?:\(int\))?\$fid,'file_path'=>\$rel/,'receipt has verified ID/path');
 assert.match(upload,/stored_sha256/,'receipt includes SHA-256 of stored bytes');
+assert.match(upload,/\$dupFile=.*realpath\(/s,'duplicate success revalidates physical file');
+assert.match(upload,/\$dupHash=@hash_file\('sha256',\$dupFile\)/,'duplicate receipt requires stored hash');
 assert.match(upload,/\$pdo->beginTransaction\(\)/,'file metadata written inside explicit transaction');
 assert.match(upload,/\$pdo->rollBack\(\)/,'DB failure rolls back file metadata');
 assert.match(upload,/foreach\(\$createdFiles as \$created\)@unlink\(\$created\)/,'DB failure cleans candidate and thumbnail');
