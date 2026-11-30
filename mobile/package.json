@@ -17,7 +17,7 @@
     "build:android:release": "powershell -NoProfile -ExecutionPolicy Bypass -File .\\build-release.ps1 -NoPause",
     "validate:phase5": "node scripts/validate-phase5.js",
     "validate:babel": "node scripts/validate-babel.js",
-    "test:reliability": "node scripts/test-mobile-reliability.cjs && node scripts/test-local-presence-schedule.cjs && node scripts/test-photo-upload.cjs && node scripts/test-image-transport.cjs && node scripts/test-image-paths-contract.cjs && node scripts/test-attendance-checkout-dependencies.cjs && node scripts/test-attendance-receipts-and-session.cjs && node scripts/test-presence-notification-identity.cjs && node scripts/test-network-permission-recovery.cjs"
+    "test:reliability": "node scripts/test-mobile-reliability.cjs && node scripts/test-local-presence-schedule.cjs && node scripts/test-photo-upload.cjs && node scripts/test-image-transport.cjs && node scripts/test-image-paths-contract.cjs && node scripts/test-attendance-checkout-dependencies.cjs && node scripts/test-attendance-receipts-and-session.cjs && node scripts/test-presence-notification-identity.cjs && node scripts/test-network-permission-recovery.cjs && node scripts/test-background-queue.cjs"
   },
   "dependencies": {
     "@expo/vector-icons": "15.0.2",
@@ -30,6 +30,7 @@
     "expo": "~57.0.29",
     "expo-application": "~57.0.3",
     "expo-audio": "~57.0.5",
+    "expo-background-task": "~57.0.24",
     "expo-battery": "~57.0.3",
     "expo-build-properties": "~57.0.22",
     "expo-camera": "~57.0.6",
@@ -52,7 +53,7 @@
     "expo-splash-screen": "~57.0.10",
     "expo-status-bar": "~57.0.1",
     "expo-system-ui": "~57.0.4",
-    "expo-task-manager": "~57.0.21",
+    "expo-task-manager": "~57.0.24",
     "expo-updates": "~57.0.26",
     "react": "19.2.3",
     "react-native": "0.86.3",

@@ -54,6 +54,38 @@ export async function setTokens(access,refresh,expectedEpoch=userCacheEpoch){
   });tokenWrites=task;return task;
 }
 export async function loadTokens(){accessToken=await SecureStore.getItemAsync('access');return accessToken}
+ // Local ownership check only; the server still verifies the signed credential.
+ // Headless tasks must not send an old account's queue using a new login token.
+function queueTokenOwner(token){
+  try{
+    const part=String(token||'').split('.')[1];
+    if(!part)return null;
+    const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    let value=0,bits=0,decoded='';
+    for(const c of part.replace(/-/g,'+').replace(/_/g,'/').replace(/=+$/,'')){
+      const n=alphabet.indexOf(c);if(n<0)return null;
+      value=(value<<6)|n;bits+=6;
+      if(bits>=8){bits-=8;decoded+=String.fromCharCode((value>>bits)&255);}
+    }
+    const uid=Number(JSON.parse(decoded).sub);
+    return Number.isSafeInteger(uid)&&uid>0?uid:null;
+  }catch{return null;}
+}
+export async function prepareQueueSession(ownerId){
+  const epoch=userCacheEpoch,uid=Number(ownerId);
+  if(!Number.isSafeInteger(uid)||uid<1||revocationReported)return false;
+  await tokenWrites.catch(()=>{});
+  if(epoch!==userCacheEpoch||revocationReported)return false;
+  const stored=accessToken||await SecureStore.getItemAsync('access');
+  const owner=await readVerifiedUser();
+  if(epoch!==userCacheEpoch||revocationReported||Number(owner?.id)!==uid)return false;
+  // A concurrent token renewal may have completed during the storage read.
+  const current=accessToken||stored;
+  if(queueTokenOwner(current)!==uid)return false;
+  if(!accessToken)accessToken=current;
+  return true;
+}
+
 export async function clearTokens(){revocationReported=false;accessToken=null;const clearingCache=clearUserScopedApiCache();const task=tokenWrites.catch(()=>{}).then(async()=>{await SecureStore.deleteItemAsync('access');await SecureStore.deleteItemAsync('refresh');});tokenWrites=task;await Promise.all([task,clearingCache]);}
 // Server-wide capacity backpressure for this API origin. Do not let independent
 // monitors, queue workers and screen reads immediately retry an overloaded host.
@@ -923,7 +955,7 @@ async function sendPersistedQueueItem(item,forceNetwork=true,{reconcileOnly=fals
   return result;
 }
 export async function flushQueuedRequests(options={}){
-  return flushOfflineQueue((item,mode)=>sendPersistedQueueItem(item,true,mode),{force:!!options.force,paths:Array.isArray(options.paths)?options.paths:null,reconcileConflicts:true,config:transportPolicy||memCache['cache:/my/app-config']||{}});
+  return flushOfflineQueue((item,mode)=>sendPersistedQueueItem(item,true,mode),{force:!!options.force,paths:Array.isArray(options.paths)?options.paths:null,reconcileConflicts:true,config:transportPolicy||memCache['cache:/my/app-config']||{},maxStartWindowMs:options.maxStartWindowMs||0,expectedOwnerId:options.expectedOwnerId??null});
 }
 export async function retryQueuedRequest(clientUuid){
   return retryOfflineItem(clientUuid,item=>sendPersistedQueueItem(item,true),transportPolicy||memCache['cache:/my/app-config']||{});
