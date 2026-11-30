@@ -15,7 +15,7 @@ if(supported&&!TaskManager.isTaskDefined(BACKGROUND_QUEUE_TASK)){
   TaskManager.defineTask(BACKGROUND_QUEUE_TASK,async({error}={})=>{
     if(error)return BackgroundTask.BackgroundTaskResult.Failed;
     try{
-      await runOfflineQueueSync({allowBackground:true});
+      await runOfflineQueueSync({allowBackground:true,headless:true});
       return BackgroundTask.BackgroundTaskResult.Success;
     }catch{
       return BackgroundTask.BackgroundTaskResult.Failed;
