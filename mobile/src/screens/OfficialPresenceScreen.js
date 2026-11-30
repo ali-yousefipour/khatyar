@@ -4,7 +4,7 @@ import * as Location from 'expo-location';
 import { getFastPosition } from '../location';
 import { launchCamera, launchLibrary, requestCameraAccess } from '../cameraLock';
 import { compressToDataUri } from '../img';
-import { request, postOrQueue } from '../api';
+import { request, postOrQueue, submitDurableOfficialVisit } from '../api';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAuth } from '../auth';
 import { C, FONT } from '../theme';
@@ -41,6 +41,7 @@ export default function OfficialPresenceScreen() {
   const [requiredDataReady, setRequiredDataReady] = useState(false);
   const cacheKey = user?.id ? `@khatyar:official-presence:reference:v1:${user.id}` : null;
   const cameraBusyRef = useRef(false);
+  const submitBusyRef = useRef(false);
   const loadSequenceRef = useRef(0);
 
   const load = async () => {
@@ -148,6 +149,7 @@ export default function OfficialPresenceScreen() {
   };
 
   async function submit() {
+    if (submitBusyRef.current || busy) return;
     if (!requiredDataReady || loadError) return Alert.alert('اطلاعات ناقص', 'ابتدا اطلاعات ضروری مسئولان و خطوط را دریافت کنید.');
     if (!picked) return Alert.alert('توجه', 'یک مسئول را انتخاب کنید.');
     if (!officials.some(o => String(o.id)===String(picked.id)))
@@ -157,19 +159,20 @@ export default function OfficialPresenceScreen() {
       return Alert.alert('خط نامعتبر', 'برای ثبت بازدید خطی را از فهرست مجاز خود انتخاب کنید.');
     if (!note.trim()) return Alert.alert('توجه', 'درج توضیحات الزامی است.');
     if ((reqPhoto || usingOfflineSnapshot) && !photo) return Alert.alert('عکس الزامی است', 'برای ثبت آفلاین عکس الزامی است؛ ممکن است سیاست الزام عکس در سرور تغییر کرده باشد.');
-    setBusy(true);
+    submitBusyRef.current=true;setBusy(true);
     try {
       let lat, lng;
       try { const p = await getFastPosition({ maxAgeMs: 15000, timeoutMs: 8000 }); if (p) { lat = p.coords.latitude; lng = p.coords.longitude; } } catch {}
       // The server verifies the selected official, line and photo policy
       // again on replay. Capture position while online or from cached GPS.
-      const r = await postOrQueue('/official-visits', { official_id: picked.id, line_id: lineId, note, lat, lng, photo_data: photo });
+      const payload={official_id:picked.id,line_id:lineId,note,lat,lng,photo_data:photo};
+      const r = photo?await submitDurableOfficialVisit(payload):await postOrQueue('/official-visits', payload);
       if (!r.queued) playSound('officialPresenceRegistered').catch(() => {});
-      Alert.alert(r.queued ? 'آفلاین' : 'ثبت شد',
-        r.queued ? 'حضور مسئول ذخیره شد و بعداً ارسال می‌شود.' : 'حضور مسئول در خط ثبت شد.');
+      Alert.alert(r.queued ? (r.needsReview?'نیازمند بررسی':'در صف ارسال') : 'ثبت شد',
+        r.queued ? (r.needsReview?'درخواست و عکس محفوظ است؛ وضعیت را در صف ارسال بررسی کنید.':'حضور مسئول و تصویر ذخیره شد و بعداً ارسال می‌شود.') : 'حضور مسئول در خط ثبت شد.');
       setPicked(null); setNote(''); setLineId(null); setPhoto(null); setNameQ(''); setRoleSel(''); if (!r.queued) load();
     } catch (e) { Alert.alert('خطا', e.message || 'ثبت ناموفق'); }
-    finally { setBusy(false); }
+    finally { submitBusyRef.current=false;setBusy(false); }
   }
 
   if (loading) return <View style={s.center}><ActivityIndicator color={C.brand} /></View>;
