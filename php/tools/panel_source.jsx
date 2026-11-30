@@ -522,7 +522,11 @@ const db = {
   cleanupAttachments: ()=> SEND('POST','/admin/cleanup-attachments',{}),
   receipts: (id)=> GET('/admin/messages/'+id+'/receipts'),
   importExcel: async (kind,file)=>{ const fd=new FormData(); fd.append('file',file);
-    const r=await fetch(API_BASE+'/admin/import/'+kind,{method:'POST',headers:tok(),body:fd}); if(!r.ok) throw new Error('خطا در بارگذاری فایل'); return r.json(); },
+    return withExcelImportRequest(660000,async()=>{
+      const r=await _fetchWithAuth(API_BASE+'/admin/import/'+kind,{method:'POST',body:fd});
+      const v=await _readJsonResponse(r);if(!r.ok||v?.ok!==true)throw new Error(v?.error||v?.message||'خطا در بارگذاری فایل');
+      _invalidateCache();return v;
+    }); },
 };
 
 // تبدیل تاریخ میلادی ذخیره‌شده به نمایش شمسی
@@ -5973,9 +5977,17 @@ function BillReasonCodeEditor(){
   </div>);
 }
 
+// No heartbeat or fake input: only a successful server-confirmed import
+// renews the normal idle window. Failure releases the temporary local hold.
+async function withExcelImportRequest(maxMs,operation){
+  const finish=window.KhatyarWebIdle?.beginImport?.(maxMs);
+  let confirmed=false;
+  try{const result=await operation();confirmed=result?.ok===true&&result?.web_import_activity===true;return result;}
+  finally{finish?.(confirmed);}
+}
 function ExcelImport(){
   const kinds=[["vehicles","اطلاعات خودروها (سامانهٔ جامع)"],["drivers","اطلاعات جامع رانندگان"],["lines","لیست خطوط"],["bills","پرداخت فیش‌ها (آبونمان)"],["oplic","پروانه‌های بهره‌برداری"],["taxilic","پروانه‌های تاکسیرانی"]];
-  const [busy,setBusy]=useState(null); const [result,setResult]=useState(null); const [stage,setStage]=useState(""); const [progress,setProgress]=useState(null);
+  const [busy,setBusy]=useState(null); const [result,setResult]=useState(null); const [stage,setStage]=useState(""); const [progress,setProgress]=useState(null); const importing=useRef(false);
   // Smaller, bounded bill batches keep multi-table upserts below shared-host timeouts.
   const upChunked=async(kind,file)=>{
     setStage("در حال خواندن فایل اکسل…");
@@ -6001,7 +6013,7 @@ function ExcelImport(){
       setStage(`در حال ثبت ردیف‌های ${fa(pos+1)} تا ${fa(pos+length)} از ${fa(total)}…`);
       setProgress(Math.round(pos/total*100));
       let r;
-      try{r=await SEND("POST","/admin/import-chunk/"+kind,{rows:[header,...slice],offset:0});}
+      try{r=await withExcelImportRequest(180000,()=>SEND("POST","/admin/import-chunk/"+kind,{rows:[header,...slice],offset:0}));if(r?.ok!==true)throw new Error("رسید ثبت قطعه معتبر نیست");}
       catch(e){throw new Error(`بارگذاری در ردیف ${fa(pos+1)} متوقف شد (تعداد ثبت‌شده: ${fa(imported)}). ${e.message}. برای جلوگیری از تکرار فیش‌های فاقد شناسه، بسته ناموفق خودکار ارسال نمی‌شود.`);}
       imported+=r.imported||0;skipped+=r.skipped||0;
       if(r.errors&&r.errors.length&&errors.length<8)errors.push(...r.errors.slice(0,8-errors.length));
@@ -6010,7 +6022,7 @@ function ExcelImport(){
     setProgress(100);
     return {imported,skipped,errors};
   };
-  const up=async(kind,input)=>{ const file=input.files[0]; if(!file)return; setBusy(kind); setResult(null); setProgress(null);
+  const up=async(kind,input)=>{ const file=input.files[0]; if(!file||importing.current)return; importing.current=true; setBusy(kind); setResult(null); setProgress(null);
     const big=kind==="bills" || file.size>1.5*1024*1024; // فایل‌های بزرگ‌تر از ۱.۵ مگابایت → قطعه‌قطعه
     const msgs=["در حال آپلود فایل به سرور…","در حال خواندن ردیف‌های اکسل…","در حال ذخیره در دیتابیس…","در حال نهایی‌سازی…"];
     let mi=0; let iv=null;
@@ -6018,7 +6030,7 @@ function ExcelImport(){
     try{
       const r = big ? await upChunked(kind,file) : await db.importExcel(kind,file);
       setResult({kind, imported:r.imported||0, skipped:r.skipped||0, errors:r.errors||[]});
-    }catch(e){ setResult({kind, error:e.message}); } finally{ if(iv)clearInterval(iv); setStage(""); setBusy(null); setProgress(null); } };
+    }catch(e){ setResult({kind, error:e.message}); } finally{ importing.current=false; if(iv)clearInterval(iv); setStage(""); setBusy(null); setProgress(null); } };
   return(<div className="panel admin-workspace-page"><h3>بروزرسانی دیتابیس از فایل اکسل</h3>
     {busy&&<div style={{position:"fixed",inset:0,background:"rgba(15,27,45,.55)",display:"grid",placeItems:"center",zIndex:9999}}>
       <div style={{background:"#fff",borderRadius:16,padding:"28px 34px",textAlign:"center",minWidth:300}}>
@@ -6035,7 +6047,7 @@ function ExcelImport(){
     <p style={{fontSize:13,color:"var(--muted)",marginBottom:14}}>فایل خروجی سامانهٔ جامع تاکسیرانی را انتخاب کنید. فایل‌های بزرگ به‌صورت خودکار در مرورگر به قطعات کوچک تقسیم و تکه‌تکه ارسال می‌شوند تا خطای حجم/زمان رخ ندهد.</p>
     {kinds.map(([k,t])=><div key={k} className="row" style={{marginBottom:10,justifyContent:"space-between",border:"1px solid var(--line)",borderRadius:12,padding:"10px 14px"}}>
       <span style={{fontSize:13}}>{t}</span><div className="row"><input type="file" accept=".xlsx" id={"f_"+k} style={{fontSize:12}}/>
-      <button className="btn p" onClick={()=>up(k,document.getElementById("f_"+k))} disabled={busy===k}>{busy===k?"در حال بارگذاری…":"بارگذاری"}</button></div></div>)}
+      <button className="btn p" onClick={()=>up(k,document.getElementById("f_"+k))} disabled={!!busy}>{busy===k?"در حال بارگذاری…":"بارگذاری"}</button></div></div>)}
     {result&&<div className="card" style={{marginTop:14}}>
       {result.error?<p style={{color:"var(--danger)"}}>خطا: {result.error}</p>:<div>
         <p>✅ واردشده: <b>{fa(result.imported)}</b> · ردشده: <b>{fa(result.skipped)}</b></p>
