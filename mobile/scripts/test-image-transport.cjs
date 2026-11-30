@@ -97,6 +97,55 @@ vm.runInContext(code+'\nthis.multipart={containsEmbeddedImage,sendImagePayloadMu
   assert.equal(budgets.length,12,'oversize image count rejected before file work');
   await ctx.multipart.sendImagePayloadMultipart('/my/reports','POST',{images:['data:image/jpeg;base64,YW\r\nJj']},{},60000);
   assert.equal(budgets.at(-1),3*1024*1024);
+  // Exercise the native uploader with the actual checklist envelope and
+  // pinned original bytes. A transport failure must not issue a second POST.
+  const previousFetch=ctx.fetchTimeout;
+  const sha='a'.repeat(64);
+  const pinned={...body,image_receipt_version:1,image_sha256:sha,
+    photo_data:{...body.photo_data,asset_sha256:sha}};
+  let nativeCalls=0,cancels=0,mode='ok',nativeOptions;
+  FileSystem.FileSystemUploadType={MULTIPART:1};
+  FileSystem.createUploadTask=(url,uri,options)=>{
+    nativeCalls++;nativeOptions=options;
+    assert.equal(url,'https://khat-yar.ir/api/checklist/durable');
+    assert.equal(uri,checklistPhoto);
+    return {uploadAsync:async()=>{
+      if(mode==='error')throw Error('native transport failure');
+      if(mode==='cancel')return undefined;
+      return {status:503,headers:{'Retry-After':'8'},body:'{"ok":false}'};
+    },cancelAsync:async()=>{cancels++;}};
+  };
+  ctx.fetchTimeout=async(url,init,timeout,transport)=>{
+    assert.equal(typeof transport,'function');
+    const controller=new AbortController();
+    if(mode==='cancel'){
+      const pending=transport(controller.signal);controller.abort();return pending;
+    }
+    return transport(controller.signal);
+  };
+  const nativeResponse=await ctx.multipart.sendImagePayloadMultipart('/checklist/durable','POST',pinned,
+    {'content-type':'application/json',Authorization:'Bearer test'},60000);
+  assert.equal(nativeResponse.status,503);
+  assert.equal(nativeResponse.headers.get('retry-after'),'8');
+  assert.equal(await nativeResponse.text(),'{"ok":false}');
+  assert.equal(nativeOptions.fieldName,'kh_jpeg_0');
+  assert.equal(nativeOptions.uploadType,1);
+  assert.equal(nativeOptions.mimeType,'image/jpeg');
+  assert.equal(nativeOptions.headers.Authorization,'Bearer test');
+  assert.equal(nativeOptions.headers['content-type'],undefined);
+  assert.equal(JSON.parse(nativeOptions.parameters.payload_json).client_uuid,'stable');
+  assert.equal(JSON.parse(nativeOptions.parameters.payload_json).image_sha256,sha);
+  assert.equal(JSON.parse(nativeOptions.parameters.payload_json).photo_data.__khatyar_upload_ref,'kh_jpeg_0');
+  mode='error';
+  await assert.rejects(ctx.multipart.sendImagePayloadMultipart('/checklist/durable','POST',pinned,{},60000),/native transport failure/);
+  assert.equal(nativeCalls,2,'no automatic second POST');
+  mode='cancel';
+  await assert.rejects(ctx.multipart.sendImagePayloadMultipart('/checklist/durable','POST',pinned,{},60000),/upload cancelled/);
+  assert.equal(cancels,1);
+  assert.equal(nativeCalls,3);
+  assert.ok(!deleted.includes(checklistPhoto));
+  delete FileSystem.createUploadTask;
+  ctx.fetchTimeout=previousFetch;
   ctx.fetchTimeout=async()=>{throw Error('network failure');};
   await assert.rejects(ctx.multipart.sendImagePayloadMultipart('/checklist/durable','POST',body,{},60000),/network failure/);
   assert.ok(!deleted.includes(checklistPhoto)&&!deleted.includes(nestedPhoto),'original files survive both send and transport failure');
