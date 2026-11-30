@@ -4,7 +4,8 @@ import { FieldInput,ProfileDropdown,PrivateProfileAttachment,formatProfileFieldV
 import {profileFieldState,profileSchemaCustomFields,profileCanEdit} from '../userProfileRules';
 import { normalizeIranianDigits, validateNationalId, validateUserInput } from '../identityBankingValidation';
 import React, { useState, useEffect, useRef } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, Image, ScrollView, PanResponder, Modal } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, Alert, ScrollView, PanResponder, Modal } from 'react-native';
+import Image from '../components/CachedImage';
 import * as Application from 'expo-application';
 import { request, imageSource } from '../api';
 import { useAuth } from '../auth';
