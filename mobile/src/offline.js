@@ -8,7 +8,7 @@ export function subscribeOfflineQueueChanges(listener){queueListeners.add(listen
 function emitQueueChanges(items,receipt=null){for(const listener of queueListeners){try{listener(items,receipt);}catch(_){}}}
 function withStorageLock(fn){const run=storageLock.then(fn,fn);storageLock=run.catch(()=>{});return run;}
 function uuid(){return'q_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10)}
-async function preserveQueuedPhoto(item, clientUuid) {
+async function preserveQueuedPhoto(item, clientUuid, created) {
   const body=item?.body;
   const photo=body?.photo_data;
   if(typeof photo!=='string' || !photo.startsWith('data:image/')) return item;
@@ -17,6 +17,7 @@ async function preserveQueuedPhoto(item, clientUuid) {
   const dir=FileSystem.documentDirectory;
   if(!dir)throw new Error('فضای دائمی برای ذخیره تصویر آفلاین در دسترس نیست.');
   const uri=`${dir}official-visit-${String(clientUuid).replace(/[^a-zA-Z0-9_-]/g,'')}.jpg`;
+  created.push(uri);
   await FileSystem.writeAsStringAsync(uri,photo.slice(comma+1),{encoding:FileSystem.EncodingType.Base64});
   return {...item,body:{...body,photo_data:null,photo_file_uri:uri,photo_mime:photo.slice(5,comma).split(';')[0]}};
 }
@@ -25,7 +26,7 @@ async function preserveQueuedPhoto(item, clientUuid) {
 async function persistEmbeddedAssets(value,clientUuid,created,index={n:0}) {
   if(typeof value==='string') {
     const match=/^data:(image\/(?:jpeg|png|webp)|application\/pdf);base64,([A-Za-z0-9+/=\r\n]+)$/i.exec(value);
-    if(!match || (value.length<8192&&!index.forceImages))return value;
+    if(!match || (value.length<8192&&match[1].toLowerCase()==='application/pdf'))return value;
     const dir=FileSystem.documentDirectory;
     if(!dir)throw new Error('فضای دائمی برای ذخیره پیوست آفلاین در دسترس نیست.');
     const ext=match[1]==='application/pdf'?'pdf':match[1].split('/')[1];
@@ -96,8 +97,8 @@ export async function enqueue(item={}) {
     let stored;
     const created=[];
     try {
-      stored=await preserveQueuedPhoto(item,clientUuid);
-      stored={...stored,body:await persistEmbeddedAssets(stored.body,clientUuid,created,{n:0,forceImages:item.path==='/my/presence-check'})};
+      stored=await preserveQueuedPhoto(item,clientUuid,created);
+      stored={...stored,body:await persistEmbeddedAssets(stored.body,clientUuid,created,{n:0})};
       if(item.path==='/my/presence-check'&&(!stored.body?.selfie?.__khatyar_offline_asset||!stored.body?.vehicles_photo?.__khatyar_offline_asset))
         throw new Error('هر دو تصویر صحت‌سنجی باید در حافظه دائمی ذخیره شوند.');
     } catch(error) {
