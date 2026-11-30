@@ -17,10 +17,12 @@ class Db {
   static function all($sql,$params=[]){return self::run($sql,$params)->fetchAll();}
   static function insert($sql,$params=[]){self::run($sql,$params);return (int)self::$db->lastInsertId();}
 }
+class KhatyarUploadedJpeg { function __construct(private string $path){} function file(){return ['tmp_name'=>$this->path];} function __toString(){return 'data:image/jpeg;multipart';} }
 class Media {
   static int $saves=0;static array $deleted=[];
   static function saveBase64($v,$folder,$width,$quality){return 'checklist-fixture-'.(++self::$saves).'.jpg';}
   static function delete($p){self::$deleted[]=$p;}
+  static function fullPath($p){return $GLOBALS['proofFixture'];}
 }
 function must($v,$message){if(!$v)throw new RuntimeException($message);}
 function _driver_photo_guard($id){}
@@ -33,6 +35,7 @@ $db->exec("INSERT INTO users VALUES(7,'A','A'),(8,'B','B')");
 $db->exec("CREATE TABLE app_settings(`key` VARCHAR(191) PRIMARY KEY,value JSON NOT NULL) ENGINE=InnoDB");
 $db->exec("CREATE TABLE checklist_submissions(id INT AUTO_INCREMENT PRIMARY KEY,template_id INT,driver_id INT,vehicle_id INT,user_id INT,answers JSON,photo_path VARCHAR(255),created_at DATETIME DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB");
 $db->exec(file_get_contents(__DIR__.'/../migrations/20261130_checklist_action_receipts.sql'));
+$db->exec(file_get_contents(__DIR__.'/../migrations/20261130_image_operation_receipts_v1.sql'));
 $db->exec(file_get_contents(__DIR__.'/../migrations/20261121_attendance_action_receipts.sql'));
 $db->exec("CREATE TABLE staff_attendance(id INT PRIMARY KEY,user_id INT,check_in DATETIME,check_out DATETIME NULL,line_id INT,method VARCHAR(20),KEY(user_id,check_in)) ENGINE=InnoDB");
 $db->exec("INSERT INTO staff_attendance VALUES(91,7,NOW()-INTERVAL 3 HOUR,NOW()-INTERVAL 2 HOUR,1,'gps'),(92,8,NOW()-INTERVAL 3 HOUR,NULL,1,'gps'),(93,7,NOW()-INTERVAL 1 HOUR,NULL,1,'gps')");
@@ -81,6 +84,21 @@ try{_submit_checklist([],$body,['id'=>7],true);throw new LogicException('missing
 must((int)$db->query('SELECT COUNT(*) FROM checklist_submissions')->fetchColumn()===1,'receipt failure rolls back business row');
 must(count(Media::$deleted)===1&&!$db->inTransaction(),'rollback releases transaction and removes failed file');
 Db::$failReceipt=false;must(_submit_checklist([],$body,['id'=>7],true)['ok'],'retry after rollback safe');
+// New evidence protocol: strong owner/UUID/hash receipt in the same transaction.
+$GLOBALS['proofFixture']=tempnam(sys_get_temp_dir(),'kh-proof-');
+file_put_contents($GLOBALS['proofFixture'],'synthetic image bytes');
+register_shutdown_function(static fn()=>@unlink($GLOBALS['proofFixture']));
+$hash=hash_file('sha256',$GLOBALS['proofFixture']);
+$proofBody=['client_uuid'=>'proof_checklist_001','template_id'=>1,'driver_id'=>2,'answers'=>[],'photo_data'=>new KhatyarUploadedJpeg($GLOBALS['proofFixture']),'image_receipt_version'=>1,'image_sha256'=>$hash];
+$proof=_submit_checklist([],$proofBody,['id'=>7],true);
+must($proof['image_sha256']===$hash&&$proof['stored_sha256']===$hash&&$proof['owner_user_id']===7&&$proof['operation_uuid']===$proofBody['client_uuid'],'strong receipt');
+$repeat=_submit_checklist([],$proofBody,['id'=>7],true);
+must($repeat['id']===$proof['id']&&$repeat['duplicate'],'response-loss replay');
+must(_image_operation_receipt(8,'/checklist/durable',$proofBody['client_uuid'])===null,'proof owner isolated');
+must((int)$db->query('SELECT COUNT(*) FROM image_operation_receipts_v1')->fetchColumn()===1,'one strong receipt');
+must((int)$db->query('SELECT COUNT(*) FROM checklist_submissions')->fetchColumn()===3,'one new business record');
+try{_submit_checklist([],array_replace($proofBody,['image_sha256'=>str_repeat('0',64)]),['id'=>7],true);throw new LogicException('invalid hash accepted');}catch(RuntimeException $e){must($e->getCode()===422,'mismatched image hash rejected');}
+echo "PASS AUD-A-01 strong receipt, owner, hash and lost response replay\n";
 // Actual inbox SQL: prove that recipient-first filtering does not resurrect
 // historical owners, deleted, archived or individually hidden reports.
 $db->exec("CREATE TABLE reports(id INT PRIMARY KEY,sender_id INT,subject VARCHAR(100),body TEXT,status VARCHAR(20),priority VARCHAR(20),created_at DATETIME,attachment_name VARCHAR(100),deleted_at DATETIME NULL) ENGINE=InnoDB");

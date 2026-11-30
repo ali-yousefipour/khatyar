@@ -19,10 +19,15 @@ const AsyncStorage={
 };
 const context={AsyncStorage,FileSystem,Network:{getNetworkStateAsync:async()=>({isConnected:true,isInternetReachable:true})},readVerifiedUser:async()=>({id:7}),Date,Math,Promise};
 vm.createContext(context);
-vm.runInContext(source+'\nthis.queue={enqueue,pending,flush,retryOne};',context);
+vm.runInContext(source+'\nthis.queue={enqueue,pending,flush,retryOne,sha256Base64};',context);
 const PHOTO='data:image/jpeg;base64,'+'A'.repeat(10000);
 const PHOTO2='data:image/jpeg;base64,'+'B'.repeat(11000);
 async function main(){
+ for(const data of ['abc','hello world','a'.repeat(65),'b'.repeat(1024)]){
+   const bytes=Buffer.from(data);
+   assert.equal(context.queue.sha256Base64(bytes.toString('base64')),require('node:crypto').createHash('sha256').update(bytes).digest('hex'));
+ }
+
  const record={path:'/my/presence-check',method:'POST',client_uuid:'presence_7_local_test',body:{slot:'19:25',selfie:PHOTO,vehicles_photo:PHOTO2,request_id:'local_test',captured_at:'2026-11-21T15:55:00.000Z'}};
  await context.queue.enqueue(record);
  let pending=await context.queue.pending();assert.equal(pending.length,1);
@@ -72,6 +77,7 @@ async function main(){
  await context.queue.enqueue(item);
  const recordWithHash=(await context.queue.pending())[0];
  assert.ok(recordWithHash.body.photo_integrity.asset_md5);
+ assert.equal(recordWithHash.body.photo_integrity.asset_sha256,require('node:crypto').createHash('sha256').update(Buffer.from(PHOTO.split(',')[1],'base64')).digest('hex'));
  files.set(recordWithHash.body.photo_file_uri,'changed bytes');
  let sent=0;
  await assert.rejects(context.queue.retryOne(item.client_uuid,async()=>{sent++;return {ok:true,id:1};}),/یکپارچگی/);

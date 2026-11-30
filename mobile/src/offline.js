@@ -8,6 +8,32 @@ export function subscribeOfflineQueueChanges(listener){queueListeners.add(listen
 function emitQueueChanges(items,receipt=null){for(const listener of queueListeners){try{listener(items,receipt);}catch(_){}}}
 function withStorageLock(fn){const run=storageLock.then(fn,fn);storageLock=run.catch(()=>{});return run;}
 function uuid(){return'q_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10)}
+// SHA-256 over decoded bytes, not the base64 representation. No platform
+// crypto package or network request is needed to verify durable evidence.
+export function sha256Base64(encoded){
+  const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const value=encoded.replace(/[\r\n]/g,'');
+  if(!/^[A-Za-z0-9+/]+={0,2}$/.test(value)||value.length%4===1)throw new Error('فرمت پیوست نامعتبر است.');
+  const rawLength=Math.floor(value.replace(/=+$/,'').length*6/8);
+  const size=Math.ceil((rawLength+9)/64)*64, bytes=new Uint8Array(size);
+  let acc=0,bits=0,n=0;
+  for(const c of value){if(c==='=')break;acc=(acc<<6)|alphabet.indexOf(c);bits+=6;if(bits>=8){bits-=8;bytes[n++]=(acc>>>bits)&255;}}
+  bytes[rawLength]=128;
+  const view=new DataView(bytes.buffer);
+  view.setUint32(size-4,(rawLength*8)>>>0,false);
+  view.setUint32(size-8,Math.floor(rawLength*8/4294967296),false);
+  const k=[0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+  const h=[0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+  const w=new Uint32Array(64),ror=(x,n)=>(x>>>n)|(x<<(32-n));
+  for(let offset=0;offset<size;offset+=64){
+    for(let i=0;i<16;i++)w[i]=view.getUint32(offset+i*4,false);
+    for(let i=16;i<64;i++){const x=w[i-15],y=w[i-2];w[i]=(w[i-16]+(ror(x,7)^ror(x,18)^(x>>>3))+w[i-7]+(ror(y,17)^ror(y,19)^(y>>>10)))>>>0;}
+    let [a,b,c,d,e,f,g,j]=h;
+    for(let i=0;i<64;i++){const t1=(j+(ror(e,6)^ror(e,11)^ror(e,25))+((e&f)^(~e&g))+k[i]+w[i])>>>0,t2=((ror(a,2)^ror(a,13)^ror(a,22))+((a&b)^(a&c)^(b&c)))>>>0;j=g;g=f;f=e;e=(d+t1)>>>0;d=c;c=b;b=a;a=(t1+t2)>>>0;}
+    [a,b,c,d,e,f,g,j].forEach((v,i)=>{h[i]=(h[i]+v)>>>0;});
+  }
+  return h.map(v=>v.toString(16).padStart(8,'0')).join('');
+}
 // A queue record is acknowledged only after an atomic same-directory rename.
 async function writeQueueAsset(uri,base64,created){
   const temp=uri+'.partial';
@@ -21,7 +47,7 @@ async function writeQueueAsset(uri,base64,created){
   await FileSystem.moveAsync({from:temp,to:uri});
   const after=await FileSystem.getInfoAsync(uri,{md5:true});
   if(!after.exists||after.size!==before.size||after.md5!==before.md5)throw new Error('یکپارچگی فایل صف تأیید نشد.');
-  return {asset_size:after.size,asset_md5:after.md5};
+  return {asset_size:after.size,asset_md5:after.md5,asset_sha256:sha256Base64(normalized)};
 }
 async function preserveQueuedPhoto(item, clientUuid, created) {
   const body=item?.body;
@@ -97,6 +123,11 @@ async function verifyQueuedAssets(item){
   };
   await scan(item.body);
   if(item.body?.photo_file_uri)await verify(item.body.photo_file_uri,item.body.photo_integrity);
+  if(Number(item.body?.image_receipt_version)===1){
+    const uri=item.body.photo_file_uri;
+    const raw=uri?await FileSystem.readAsStringAsync(uri,{encoding:FileSystem.EncodingType.Base64}):null;
+    if(!raw||sha256Base64(raw)!==item.body.image_sha256)throw Object.assign(new Error('هش تصویر صف با عملیات مطابقت ندارد.'),{status:422});
+  }
 }
 async function deleteEmbeddedAssets(value) {
   if(!value || typeof value!=='object')return;
@@ -133,6 +164,7 @@ export async function enqueue(item={}) {
     const clientUuid=typeof item.client_uuid==='string'&&item.client_uuid.trim()?item.client_uuid:uuid();
     const owner=await readVerifiedUser().catch(()=>null);
     if(!owner?.id)throw new Error('برای ثبت آفلاین، ابتدا با حساب کاربری تأییدشده وارد شوید.');
+    if(item.expected_owner_user_id&&String(item.expected_owner_user_id)!==String(owner.id))throw new Error('نشست تغییر کرده است');
     const existing=queue.find(x=>String(x.client_uuid||'')===String(clientUuid));
     if(existing){
       if(!existing.owner_user_id || String(existing.owner_user_id)!==String(owner.id) || existing.path!==item.path)
@@ -156,7 +188,8 @@ export async function enqueue(item={}) {
       if(stored)await deleteQueuedPhoto(stored);
       throw error;
     }
-    const record={...stored,client_uuid:clientUuid,owner_user_id:owner?.id||null,
+    const {expected_owner_user_id:ignoredOwner,...durableStored}=stored;
+    const record={...durableStored,client_uuid:clientUuid,owner_user_id:owner?.id||null,
       type:item.type||item.path||'unknown',queued_at:Number(item.queued_at||Date.now()),attempts:Number(item.attempts||0),delivery_status:'pending'};
     try{await AsyncStorage.setItem(KEY,JSON.stringify([...queue,record]));}
     catch(error){await deleteQueuedPhoto(stored);throw new Error('فضای ذخیره‌سازی صف آفلاین کافی نیست. ثبت انجام نشد.');}

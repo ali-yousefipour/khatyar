@@ -4,7 +4,8 @@ import * as Network from 'expo-network';
 import * as FileSystem from 'expo-file-system/legacy';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { apiBase } from './config';
-import { enqueue, pending as pendingOfflineItems, flush as flushOfflineQueue, hasPendingPath, retryOne as retryOfflineItem } from './offline';
+import { enqueue, pending as pendingOfflineItems, flush as flushOfflineQueue, hasPendingPath, retryOne as retryOfflineItem, sha256Base64 } from './offline';
+import {readVerifiedUser} from './offlineSession';
 import {markManualRequestSynced} from './manualAttendance';
 import {prepareJpegUpload} from './photoUpload';
 import { setLastApi } from './crashReporter';
@@ -443,7 +444,11 @@ async function sendImagePayloadMultipart(path,method,body,headers,timeoutMs,ensu
       if(!info?.exists||!(Number(info.size)>0))throw new Error('تصویر ذخیره‌شده در صف یافت نشد یا خالی است؛ درخواست محفوظ ماند.');
       const field='kh_jpeg_'+attachments.length;
       const mime=String(value.mime).toLowerCase();
-      const jpg=await prepareJpegUpload(uri,mime,field+'.jpg',{alreadyCompressed:mime==='image/jpeg',maxBytes:imageBudget});
+      // Strong receipts pin the uploaded bytes to the persisted capture. A
+      // change in policy must not silently change the image under the same UUID.
+      const pinned=path==='/checklist/durable'&&Number(body.image_receipt_version)===1;
+      if(pinned&&(mime!=='image/jpeg'||value.asset_sha256!==body.image_sha256||info.size>imageBudget))throw Object.assign(new Error('تصویر ثابت چک‌لیست با هش یا سقف مجاز سازگار نیست.'),{status:422});
+      const jpg=pinned?{uri,mime,name:field+'.jpg'}:await prepareJpegUpload(uri,mime,field+'.jpg',{alreadyCompressed:mime==='image/jpeg',maxBytes:imageBudget});
       if(jpg.uri!==uri)temp.push(jpg.uri);
       attachments.push({field,uri:jpg.uri});
       return {__khatyar_upload_ref:field};
@@ -628,7 +633,7 @@ export async function submitDurablePresence(body,{queueIfOffline=true}={}){
       const remaining=await pendingOfflineItems();
       same();
       if(!remaining.some(x=>String(x.client_uuid)===payload.client_uuid)){
-        const receipt=await fetchDeliveryReceipt({path,body:payload,client_uuid:payload.client_uuid});
+        const receipt=await fetchDeliveryReceipt({path,body:payload,client_uuid:payload.client_uuid,owner_user_id:owner?.id});
         same();
         if(receipt?.ok===true&&Number.isSafeInteger(Number(receipt.id))&&Number(receipt.id)>0)return receipt;
         throw new Error('رسید صحت‌سنجی قابل تأیید نیست.');
@@ -639,8 +644,12 @@ export async function submitDurablePresence(body,{queueIfOffline=true}={}){
 }
 export async function submitDurableChecklist(body){
   const epoch=userCacheEpoch;
-  const payload=eventBody(body),path='/checklist/durable';
-  await enqueue({path,body:payload,method:'POST',type:'checklist',client_uuid:payload.client_uuid,client_time:payload.client_time});
+  const path='/checklist/durable';
+  const owner=await readVerifiedUser();
+  if(!owner?.id||epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
+  const raw=typeof body?.photo_data==='string'?/^data:image\/jpeg;base64,([a-z0-9+/=\r\n]+)$/i.exec(body.photo_data):null;
+  const payload=eventBody(raw?{...body,image_receipt_version:1,image_sha256:sha256Base64(raw[1])}:body);
+  await enqueue({path,body:payload,method:'POST',type:'checklist',client_uuid:payload.client_uuid,client_time:payload.client_time,expected_owner_user_id:owner.id});
   const same=()=>{if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');};
   same();
   const queued={ok:true,queued:true,client_uuid:payload.client_uuid};
@@ -707,7 +716,22 @@ async function restoreEmbeddedQueueAssets(value) {
   }
   return value;
 }
+function validateImageOperationReceipt(item,receipt){
+  if(Number(item.body?.image_receipt_version)!==1)return receipt;
+  if(!receipt||receipt.ok!==true||!Number.isSafeInteger(Number(receipt.id))||Number(receipt.id)<=0||
+    String(receipt.operation_uuid)!==String(item.client_uuid)||String(receipt.owner_user_id)!==String(item.owner_user_id)||
+    receipt.endpoint!==item.path||receipt.image_sha256!==item.body.image_sha256||
+    !/^[a-f0-9]{64}$/.test(String(receipt.stored_sha256||'')))
+    throw Object.assign(new Error('رسید تصویری با حساب، عملیات یا هش پیوست تطبیق ندارد؛ فایل محفوظ است.'),{status:409});
+  return receipt;
+}
 async function fetchDeliveryReceipt(item){
+  if(Number(item.body?.image_receipt_version)===1){
+    const url='/my/image-operation-receipt?endpoint='+encodeURIComponent(item.path)+'&uuid='+encodeURIComponent(String(item.client_uuid));
+    const data=await request(url,{noStore:true,forceNetwork:true,queueIfOffline:false,timeoutMs:12000});
+    if(data?.ok!==true||typeof data.found!=='boolean')throw Object.assign(new Error('پاسخ رسید تصویری نامعتبر است.'),{status:502});
+    return data.found?validateImageOperationReceipt(item,data.receipt):null;
+  }
   const kind=({'/my/checkin':'checkin','/my/checkout':'checkout','/my/presence-check':'presence','/checklist/durable':'checklist'})[item.path];
   if(!kind)return null;
   const uuid=kind==='presence'?item.body?.request_id:item.body?.client_uuid||item.client_uuid;
@@ -747,7 +771,7 @@ async function sendPersistedQueueItem(item,forceNetwork=true,{reconcileOnly=fals
     const file=body.photo_file_uri;
     const info=await FileSystem.getInfoAsync(file);
     if(!info.exists)throw new Error('عکس این ثبت آفلاین در حافظه دستگاه یافت نشد. مورد در صف باقی ماند.');
-    body={...body,photo_data:{__khatyar_offline_asset:file,mime:body.photo_mime||'image/jpeg'}};
+    body={...body,photo_data:{__khatyar_offline_asset:file,mime:body.photo_mime||'image/jpeg',...body.photo_integrity}};
     delete body.photo_file_uri;
     delete body.photo_mime;
     delete body.photo_integrity;
@@ -756,6 +780,7 @@ async function sendPersistedQueueItem(item,forceNetwork=true,{reconcileOnly=fals
   result=await request(item.path,{method:item.method||'POST',body,queueIfOffline:false,noStore:true,forceNetwork,...(item.path==='/checklist/durable'||item.path==='/my/presence-check'?{timeoutMs:60000}:{})});
   }
   if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
+  if(Number(item.body?.image_receipt_version)===1)validateImageOperationReceipt(item,result);
   if(item.path==='/checklist/durable'&&!(result?.ok===true&&Number.isSafeInteger(Number(result.id))&&Number(result.id)>0))
     throw Object.assign(new Error('رسید معتبر چک‌لیست دریافت نشد؛ تصویر در صف محفوظ است.'),{status:502});
   // A malformed or unrelated 2xx response must not discard telemetry either.

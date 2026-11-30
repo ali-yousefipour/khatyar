@@ -96,16 +96,21 @@ async function main(){
  const checklistStart=source.indexOf('export async function submitDurableChecklist(');
  const checklistEnd=source.indexOf('export async function postOrQueue(',checklistStart);
  const checklistState={items:[],connected:true,attempts:0,fail:null,receipt:null};
- const checklist=new Function('eventBody','enqueue','Network','pendingOfflineItems','retryQueuedRequest','fetchDeliveryReceipt','userCacheEpoch',
+ const checklist=new Function('eventBody','enqueue','Network','pendingOfflineItems','retryQueuedRequest','fetchDeliveryReceipt','userCacheEpoch','readVerifiedUser','sha256Base64',
    source.slice(checklistStart,checklistEnd).replace('export async function','async function')+';return submitDurableChecklist;')(
    body=>({...body,client_time:1}),
    async item=>{if(checklistState.fail==='disk')throw Error('disk full');checklistState.items=[item];},
    {getNetworkStateAsync:async()=>{if(checklistState.fail==='probe')throw Error('probe');return{isConnected:checklistState.connected,isInternetReachable:false};}},
    async()=>checklistState.items,
    async uuid=>{checklistState.attempts++;assert.equal(checklistState.items[0].client_uuid,uuid);if(checklistState.fail==='race'){checklistState.items=[];throw Error('already delivered');}if(typeof checklistState.fail==='number')throw Object.assign(Error('send failed'),{status:checklistState.fail});checklistState.items=[];return{ok:true,id:66};},
-   async()=>checklistState.receipt,0);
+   async()=>checklistState.receipt,0,async()=>({id:7}),raw=>require('node:crypto').createHash('sha256').update(Buffer.from(raw,'base64')).digest('hex'));
  const checkPayload={client_uuid:'checklist_stable_77',photo_data:'data:image/jpeg;base64,YWJj'};
  assert.equal((await checklist(checkPayload)).id,66,'false Internet reachability must not block checklist');
+ const receiptValidator=new Function(source.slice(source.indexOf('function validateImageOperationReceipt('),source.indexOf('async function fetchDeliveryReceipt('))+';return validateImageOperationReceipt;')();
+ const operation={path:'/checklist/durable',owner_user_id:7,client_uuid:'checklist_stable_77',body:{image_receipt_version:1,image_sha256:'a'.repeat(64)}};
+ const proof={ok:true,id:9,endpoint:operation.path,owner_user_id:7,operation_uuid:operation.client_uuid,image_sha256:'a'.repeat(64),stored_sha256:'b'.repeat(64)};
+ assert.equal(receiptValidator(operation,proof),proof);
+ for(const patch of [{owner_user_id:8},{operation_uuid:'wrong'},{image_sha256:'c'.repeat(64)},{stored_sha256:''},{endpoint:'/reports'},{id:0}])assert.throws(()=>receiptValidator(operation,{...proof,...patch}),/رسید تصویری/);
  checklistState.connected=false;assert.equal((await checklist(checkPayload)).queued,true);assert.equal(checklistState.attempts,1);
  checklistState.connected=true;checklistState.fail='probe';assert.equal((await checklist(checkPayload)).id,66);
  checklistState.fail=503;assert.equal((await checklist(checkPayload)).queued,true);

@@ -8988,6 +8988,28 @@ route('GET', '/api/checklist/template', function($p,$b,$u) {
   foreach ($items as &$it) $it['options'] = $it['options'] ? json_decode($it['options'], true) : null;
   $t['items'] = $items; return $t;
 });
+// Strong receipt for new image operations. Old clients retain the existing
+// checklist receipt contract; never synthesize an image hash for legacy rows.
+function _image_operation_receipt(int $uid,string $endpoint,string $uuid): ?array {
+  $row=Db::one("SELECT record_id,image_sha256,stored_sha256 FROM image_operation_receipts_v1 WHERE user_id=? AND endpoint=? AND operation_uuid=?",[$uid,$endpoint,$uuid]);
+  if(!$row)return null;
+  return ['ok'=>true,'id'=>(int)$row['record_id'],'duplicate'=>true,'operation_uuid'=>$uuid,'owner_user_id'=>$uid,'endpoint'=>$endpoint,'image_sha256'=>$row['image_sha256'],'stored_sha256'=>$row['stored_sha256']];
+}
+function _image_receipt_ready(): bool {
+  static $ready=null;
+  if($ready!==null)return $ready;
+  $r=Db::one("SELECT COUNT(*) n FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND ENGINE='InnoDB' AND TABLE_NAME='image_operation_receipts_v1'");
+  return $ready=((int)($r['n']??0)===1);
+}
+function _image_receipt_save(int $uid,string $endpoint,string $uuid,int $id,string $inputHash,string $storedHash): array {
+  // This helper must be called within the domain transaction.
+  if(!Db::pdo()->inTransaction())throw new LogicException('image receipt requires transaction');
+  Db::run("INSERT INTO image_operation_receipts_v1(user_id,endpoint,operation_uuid,record_id,image_sha256,stored_sha256) VALUES(?,?,?,?,?,?) ON DUPLICATE KEY UPDATE operation_uuid=operation_uuid",
+    [$uid,$endpoint,$uuid,$id,$inputHash,$storedHash]);
+  $receipt=_image_operation_receipt($uid,$endpoint,$uuid);
+  if(!$receipt||$receipt['id']!==$id||!hash_equals($receipt['image_sha256'],$inputHash)||!hash_equals($receipt['stored_sha256'],$storedHash))throw new RuntimeException('image receipt conflict');
+  $receipt['duplicate']=false;return $receipt;
+}
 function _checklist_receipts_ready(): bool {
   static $ready=null;
   if($ready!==null)return $ready;
@@ -8999,12 +9021,23 @@ function _checklist_saved_reply(int $uid,string $uuid): ?array {
   return $row&&(int)$row['submission_id']>0?['ok'=>true,'id'=>(int)$row['submission_id'],'duplicate'=>true]:null;
 }
 function _submit_checklist($p,$b,$u,bool $durable=false){
-  $uid=(int)$u['id'];$uuid='';
+  $uid=(int)$u['id'];$uuid='';$proof=$durable&&(int)($b['image_receipt_version']??0)===1;$inputHash='';$storedHash='';$proofReply=null;
   if($durable){
     $uuid=(string)($b['client_uuid']??'');
     if(!preg_match('/^[A-Za-z0-9_-]{12,120}$/D',$uuid))Http::error('شناسه یکتای چک‌لیست نامعتبر است.',422);
     if(!_checklist_receipts_ready())Http::error('ساختار ثبت امن چک‌لیست آماده نیست.',503);
-    if($replay=_checklist_saved_reply($uid,$uuid))return $replay;
+    if($proof){
+      if(!_image_receipt_ready())Http::error('ساختار رسید تصویری آماده نیست.',503);
+      $photo=$b['photo_data']??null;
+      $inputHash=(string)($b['image_sha256']??'');
+      if(!preg_match('/^[a-f0-9]{64}$/D',$inputHash)||!($photo instanceof KhatyarUploadedJpeg)||!hash_equals($inputHash,(string)hash_file('sha256',$photo->file()['tmp_name'])))Http::error('هش تصویر چک‌لیست معتبر نیست.',422);
+      if($replay=_image_operation_receipt($uid,'/checklist/durable',$uuid)){
+        if(!hash_equals($replay['image_sha256'],$inputHash))Http::error('شناسه چک‌لیست با تصویر متفاوت استفاده شده است.',409);
+        return $replay;
+      }
+      // A legacy row without a proof cannot certify the hash of a new request.
+      if(_checklist_saved_reply($uid,$uuid))Http::error('رسید قدیمی فاقد هش تصویر است؛ نیازمند بررسی است.',409);
+    }elseif($replay=_checklist_saved_reply($uid,$uuid))return $replay;
   }
   _driver_photo_guard($b['driver_id'] ?? 0);
   // الزام درج عکس (در صورت فعال‌بودن در تنظیمات؛ پیش‌فرض: الزامی)
@@ -9028,13 +9061,22 @@ function _submit_checklist($p,$b,$u,bool $durable=false){
   }
   $_chkPath = !empty($photo) ? Media::saveBase64($photo, 'checklists', 1280, 70) : null;
   if (!empty($photo) && !$_chkPath) Http::error('ذخیره تصویر چک‌لیست ناموفق بود؛ دوباره تلاش کنید.',503);
+  if($proof){
+    $storedHash=(string)@hash_file('sha256',Media::fullPath($_chkPath));
+    if(!preg_match('/^[a-f0-9]{64}$/D',$storedHash)){Media::delete($_chkPath);Http::error('صحت فایل ذخیره‌شده تأیید نشد.',503);}
+  }
   $pdo=null;$commitAttempted=false;
   try {
     if($durable){
       $pdo=Db::pdo();$pdo->beginTransaction();
       Db::one("SELECT id FROM users WHERE id=? FOR UPDATE",[$uid]);
       if($replay=_checklist_saved_reply($uid,$uuid)){
-        $pdo->rollBack();if($_chkPath)Media::delete($_chkPath);return $replay;
+        $pdo->rollBack();if($_chkPath)Media::delete($_chkPath);
+        if($proof){
+          $replay=_image_operation_receipt($uid,'/checklist/durable',$uuid);
+          if(!$replay||!hash_equals($replay['image_sha256'],$inputHash))Http::error('رسید تصویر با عملیات تطبیق ندارد.',409);
+        }
+        return $replay;
       }
     }
     $id = Db::insert("INSERT INTO checklist_submissions(template_id,driver_id,vehicle_id,user_id,answers,photo_path) VALUES(?,?,?,?,?,?)",
@@ -9042,6 +9084,7 @@ function _submit_checklist($p,$b,$u,bool $durable=false){
     if($durable){
       if((int)$id<=0)throw new RuntimeException('checklist insert not confirmed');
       Db::run("INSERT INTO checklist_action_receipts(user_id,client_uuid,submission_id) VALUES(?,?,?)",[$uid,$uuid,$id]);
+      if($proof)$proofReply=_image_receipt_save($uid,'/checklist/durable',$uuid,(int)$id,$inputHash,$storedHash);
       $commitAttempted=true;$pdo->commit();
     }
   } catch (\Throwable $e) {
@@ -9054,10 +9097,17 @@ function _submit_checklist($p,$b,$u,bool $durable=false){
   if(!empty($b['send_bot']) && !empty($b['driver_id'])){
     try { $d=Db::one("SELECT first_name,last_name,mobile FROM drivers WHERE id=?",[(int)$b['driver_id']]); if($d && !empty($d['mobile'])){ $summary=[]; foreach(($b['answers']??[]) as $k=>$v)$summary[]=$k.': '.(is_array($v)?implode('، ',$v):$v); $msg="چک‌لیست خودرو برای ".trim(($d['first_name']??'').' '.($d['last_name']??''))." ثبت شد.\n".implode("\n",$summary); $botResult=_messenger_send_mobiles_all([$d['mobile']],$msg,'checklist',$id); } } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
   }
-  return ['id'=>$id,'messenger'=>$botResult]+($durable?['ok'=>true]:[]);
+  return $proofReply?($proofReply+['messenger'=>$botResult]):(['id'=>$id,'messenger'=>$botResult]+($durable?['ok'=>true]:[]));
 }
 route('POST', '/api/checklist',fn($p,$b,$u)=>_submit_checklist($p,$b,$u,false));
 route('POST', '/api/checklist/durable',fn($p,$b,$u)=>_submit_checklist($p,$b,$u,true));
+route('GET','/api/my/image-operation-receipt',function($p,$b,$u){
+  $uuid=(string)($_GET['uuid']??'');$endpoint=(string)($_GET['endpoint']??'');
+  if($endpoint!=='/checklist/durable'||!preg_match('/^[A-Za-z0-9_-]{12,120}$/D',$uuid))Http::error('شناسه رسید نامعتبر است.',422);
+  if(!_image_receipt_ready())Http::error('ساختار رسید تصویری آماده نیست.',503);
+  $receipt=_image_operation_receipt((int)$u['id'],$endpoint,$uuid);
+  return ['ok'=>true,'found'=>$receipt!==null,'receipt'=>$receipt];
+});
 
 // اهداف اعلان برای هشدارهای میدانی و حضور.
 // ساختار جدید تنظیمات:
