@@ -1,11 +1,11 @@
 'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const source=fs.readFileSync(path.join(__dirname,'../src/offline.js'),'utf8').replace(/^import .*;\s*$/gm,'').replace(/\bexport\s+/g,'');
-const store=new Map(),files=new Map();let failSecond=false;
+const store=new Map(),files=new Map();let failSecond=false,failChecklist=false;
 const FileSystem={
  documentDirectory:'file:///document/',
  EncodingType:{Base64:'base64'},
- writeAsStringAsync:async(uri,data)=>{files.set(uri,data);if(failSecond&&uri.endsWith('-2.jpeg'))throw Error('disk full');},
+ writeAsStringAsync:async(uri,data)=>{files.set(uri,data);if((failSecond&&uri.endsWith('-2.jpeg'))||(failChecklist&&uri.includes('official-visit-')))throw Error('disk full');},
  deleteAsync:async(uri)=>files.delete(uri),
 };
 const AsyncStorage={
@@ -53,6 +53,15 @@ async function main(){
  failSecond=true;
  await assert.rejects(context.queue.enqueue({...small,client_uuid:'partial_photo'}),/disk full/);
  assert.equal(files.size,0,'partially written second photo and first photo cleaned');
+ assert.equal((await context.queue.pending()).length,0);
+ failSecond=false;
+ await context.queue.enqueue({path:'/reports',client_uuid:'small_report_image',body:{images:['data:image/jpeg;base64,YWJj']}});
+ assert.ok((await context.queue.pending())[0].body.images[0].__khatyar_offline_asset,'small nested report image must be durable');
+ await context.queue.flush(async()=>({ok:true,id:24}),{force:true});
+ assert.equal(files.size,0);
+ failChecklist=true;
+ await assert.rejects(context.queue.enqueue({path:'/checklist/durable',client_uuid:'checklist_partial_77',body:{photo_data:PHOTO}}),/disk full/);
+ assert.equal(files.size,0,'partial checklist file cleaned');
  assert.equal((await context.queue.pending()).length,0);
  console.log('PASS presence offline photos: durable two-image storage, retry on 503, deduplication and cleanup after server receipt');
 }

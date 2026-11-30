@@ -10,8 +10,10 @@ done
 php -r '$im=imagecreatetruecolor(64,64);imagejpeg($im,$argv[1],75);' "$tmp/test.jpg"
 for endpoint in checklist official-visits; do
   curl --fail --silent --show-error -F 'payload_json={"client_uuid":"test-1","photo_data":{"__khatyar_upload_ref":"kh_jpeg_0"}}' -F "kh_jpeg_0=@$tmp/test.jpg;type=image/jpeg" "http://127.0.0.1:18764/api/$endpoint" >"$tmp/$endpoint.json"
-  php -r '$x=json_decode(file_get_contents($argv[1]),true,512,JSON_THROW_ON_ERROR);if(!$x["binary"]||!$x["persisted"]||$x["size"]<1||$x["fingerprint"]===$x["legacy_fingerprint"])exit(1);' "$tmp/$endpoint.json"
+  php -r '$x=json_decode(file_get_contents($argv[1]),true,512,JSON_THROW_ON_ERROR);if(!$x["binary"]||!$x["persisted"]||!$x["same_bytes"]||$x["size"]<1||$x["fingerprint"]===$x["legacy_fingerprint"])exit(1);' "$tmp/$endpoint.json"
 done
+curl --fail --silent --show-error -F 'payload_json={"client_uuid":"checklist_test_1","photo_data":{"__khatyar_upload_ref":"kh_jpeg_0"}}' -F "kh_jpeg_0=@$tmp/test.jpg;type=image/jpeg" http://127.0.0.1:18764/api/checklist/durable >"$tmp/durable.json"
+php -r '$x=json_decode(file_get_contents($argv[1]),true,512,JSON_THROW_ON_ERROR);if(!$x["binary"]||!$x["persisted"]||!$x["same_bytes"])exit(1);' "$tmp/durable.json"
 # The non-audited route retains the prior representation; its exact legacy
 # fingerprint must equal the compatibility fingerprint of the audited route.
 curl --fail --silent --show-error -F 'payload_json={"client_uuid":"test-1","photo_data":{"__khatyar_upload_ref":"kh_jpeg_0"}}' -F "kh_jpeg_0=@$tmp/test.jpg;type=image/jpeg" http://127.0.0.1:18764/api/legacy-fixture >"$tmp/legacy.json"

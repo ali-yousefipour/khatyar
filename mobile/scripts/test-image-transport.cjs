@@ -82,6 +82,15 @@ vm.runInContext(code+'\nthis.multipart={containsEmbeddedImage,sendImagePayloadMu
   await ctx.multipart.sendImagePayloadMultipart('/my/reports','POST',{images:[{__khatyar_offline_asset:nestedPhoto,mime:'image/jpeg'}]}, {},60000);
   assert.equal(sent.init.body.entries.find(([k])=>k==='kh_jpeg_0')[1].uri,nestedPhoto);
   assert.equal(saved.length,originalCount,'nested replay must not write temporary base64 files');
+  const budgets=[];
+  ctx.prepareJpegUpload=async(uri,mime,name,options)=>{budgets.push(options.maxBytes);return {uri,mime:'image/jpeg',name};};
+  await ctx.multipart.sendImagePayloadMultipart('/my/reports','POST',{images:Array(12).fill({__khatyar_offline_asset:nestedPhoto,mime:'image/jpeg'})},{},60000);
+  assert.equal(budgets.length,12);
+  assert.ok(budgets.every(n=>n===1024*1024),'12 images must share the bounded multipart budget');
+  await assert.rejects(ctx.multipart.sendImagePayloadMultipart('/my/reports','POST',{images:Array(13).fill(jpg)},{},60000),e=>e.status===413);
+  assert.equal(budgets.length,12,'oversize image count rejected before file work');
+  await ctx.multipart.sendImagePayloadMultipart('/my/reports','POST',{images:['data:image/jpeg;base64,YW\r\nJj']},{},60000);
+  assert.equal(budgets.at(-1),3*1024*1024);
   ctx.fetchTimeout=async()=>{throw Error('network failure');};
   await assert.rejects(ctx.multipart.sendImagePayloadMultipart('/checklist/durable','POST',body,{},60000),/network failure/);
   assert.ok(!deleted.includes(checklistPhoto)&&!deleted.includes(nestedPhoto),'original files survive both send and transport failure');

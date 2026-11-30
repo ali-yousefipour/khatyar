@@ -57,9 +57,22 @@ class Media {
    * خروجی: مسیر نسبی مثل "uploads/reports/2026/06/abc123.jpg" یا null در صورت خطا
    */
   static function saveBase64($b64, $type, $maxW = 1280, $quality = 70) {
-    // Audited multipart consumers preserve the existing compression settings
-    // but bypass the base64 encode/decode round trip entirely.
-    if($b64 instanceof KhatyarUploadedJpeg)return self::saveUploadedFile($b64->file(),$type,$maxW,$quality);
+    // The binary envelope has already been validated by Http::body. If the
+    // uploaded JPG fits the configured dimensions, retain the mobile-encoded
+    // bytes instead of decoding and recompressing on the shared host. Legacy
+    // or oversized images still follow the existing defensive GD pipeline.
+    if($b64 instanceof KhatyarUploadedJpeg){
+      $file=$b64->file();
+      [$allowedW,$allowedQuality]=self::configured($maxW,$quality);
+      $allowedH=self::configuredHeight(1920);
+      $dim=@getimagesize((string)($file['tmp_name']??''));
+      if(is_array($dim)&&($dim[2]??0)===IMAGETYPE_JPEG&&$dim[0]>=32&&$dim[1]>=32
+          &&$dim[0]<=$allowedW&&$dim[1]<=$allowedH){
+        $stored=self::saveValidatedJpegUpload($file,$type);
+        if($stored)return $stored;
+      }
+      return self::saveUploadedFile($file,$type,$maxW,$quality);
+    }
     [$maxW, $quality] = self::configured($maxW, $quality);
     if (!$b64 || !is_string($b64)) return null;
     // جدا کردن هدر data URI

@@ -7,7 +7,7 @@ const end=source.indexOf('// Avoid sending duplicate concurrent presence GETs',s
 assert.ok(start>0&&end>start,'presence fallback and request implementation exist');
 const decoder=source.slice(source.indexOf('function retryAfterMilliseconds('),source.indexOf('// Multiple polling requests'));
 const code=decoder+source.slice(start,end);
-const state={connected:true,response:null,error:null,writeFails:false,requests:[],queue:new Map(),fetches:0};
+const state={connected:true,reachable:null,response:null,error:null,writeFails:false,requests:[],queue:new Map(),fetches:0};
 const context={
   Date,JSON,Math,Number,String,Object,Promise,
   attendanceMutationEpoch:{current:0},userCacheEpoch:0,accessToken:'fixture-access-token',latestApiObservation:null,
@@ -15,7 +15,7 @@ const context={
   CACHE_MAX_AGE_MS:600000,memCache:{},pendingCacheWrites:new Set(),
   isAttendanceRead:()=>false,refreshAccess:async()=>false,
   capacityError:()=>null, // transport is mocked; capacity behavior has its own runtime test
-  Network:{getNetworkStateAsync:async()=>({isConnected:state.connected,isInternetReachable:state.connected})},
+  Network:{getNetworkStateAsync:async()=>({isConnected:state.connected,isInternetReachable:state.reachable??state.connected})},
   enqueue:async item=>{if(state.writeFails)throw Error('ذخیره صف آفلاین ناموفق بود');state.queue.set(item.client_uuid,item);},
   AsyncStorage:{getItem:async()=>null,setItem:async()=>{}},
   fetchTimeout:async()=>{state.fetches++;if(state.error)throw state.error;return {status:state.response.status,ok:state.response.status<400,headers:{get:name=>name==='retry-after'?state.response.retryAfter??null:null},text:async()=>state.response.raw===undefined?JSON.stringify(state.response.body||{}):state.response.raw}},
@@ -30,7 +30,9 @@ const req=(path='/my/presence-check',extra={})=>context.testApi.requestImpl(path
 async function main(){
  state.connected=false;
  let r=await req();assert.equal(r.queued,true);assert.equal(state.fetches,0,'offline request must never start network upload');assert.equal(state.queue.size,1);
- state.queue.clear();state.connected=true;state.response={status:503,body:{error:'خطای داخلی سرور'},retryAfter:'12'};r=await req();assert.equal(r.queued,true,'HTTP 503 goes to queue');assert.equal(state.queue.size,1,'one durable queue entry');assert.ok(state.queue.get('presence_7_local_77').server_retry_at>Date.now()+10000,'initial queue retains server retry deadline');
+ state.queue.clear();state.connected=true;state.reachable=false;state.response={status:200,body:{ok:true,id:99}};
+ let reachable=await req();assert.equal(reachable.id,99,'Internet probe failure must not block the reachable API');assert.equal(state.queue.size,0);
+ state.reachable=null;state.queue.clear();state.connected=true;state.response={status:503,body:{error:'خطای داخلی سرور'},retryAfter:'12'};r=await req();assert.equal(r.queued,true,'HTTP 503 goes to queue');assert.equal(state.queue.size,1,'one durable queue entry');assert.ok(state.queue.get('presence_7_local_77').server_retry_at>Date.now()+10000,'initial queue retains server retry deadline');
  state.queue.clear();state.response={status:500,raw:'<html>gateway failure</html>'};r=await req();assert.equal(r.queued,true,'invalid 5xx body still queues');
  state.queue.clear();state.error=new Error('no route to host');r=await req();assert.equal(r.queued,true,'transport exception queues even when network checker says online');
  state.error=null;state.response={status:422,body:{error:'عکس معتبر نیست'}};state.queue.clear();await assert.rejects(req(),/عکس معتبر نیست/);assert.equal(state.queue.size,0,'validation failures never queue');
@@ -91,6 +93,26 @@ async function main(){
  durableState.items=[];durableState.fail='race';durableState.receipt={ok:true,id:45};assert.equal((await durable(payload)).id,45);
  durableState.items=[];durableState.fail='disk';await assert.rejects(durable(payload),/disk full/);
  await assert.rejects(durable({...payload,vehicles_photo:null}),/دو تصویر/);
+ const checklistStart=source.indexOf('export async function submitDurableChecklist(');
+ const checklistEnd=source.indexOf('export async function postOrQueue(',checklistStart);
+ const checklistState={items:[],connected:true,attempts:0,fail:null,receipt:null};
+ const checklist=new Function('eventBody','enqueue','Network','pendingOfflineItems','retryQueuedRequest','fetchDeliveryReceipt','userCacheEpoch',
+   source.slice(checklistStart,checklistEnd).replace('export async function','async function')+';return submitDurableChecklist;')(
+   body=>({...body,client_time:1}),
+   async item=>{if(checklistState.fail==='disk')throw Error('disk full');checklistState.items=[item];},
+   {getNetworkStateAsync:async()=>{if(checklistState.fail==='probe')throw Error('probe');return{isConnected:checklistState.connected,isInternetReachable:false};}},
+   async()=>checklistState.items,
+   async uuid=>{checklistState.attempts++;assert.equal(checklistState.items[0].client_uuid,uuid);if(checklistState.fail==='race'){checklistState.items=[];throw Error('already delivered');}if(typeof checklistState.fail==='number')throw Object.assign(Error('send failed'),{status:checklistState.fail});checklistState.items=[];return{ok:true,id:66};},
+   async()=>checklistState.receipt,0);
+ const checkPayload={client_uuid:'checklist_stable_77',photo_data:'data:image/jpeg;base64,YWJj'};
+ assert.equal((await checklist(checkPayload)).id,66,'false Internet reachability must not block checklist');
+ checklistState.connected=false;assert.equal((await checklist(checkPayload)).queued,true);assert.equal(checklistState.attempts,1);
+ checklistState.connected=true;checklistState.fail='probe';assert.equal((await checklist(checkPayload)).id,66);
+ checklistState.fail=503;assert.equal((await checklist(checkPayload)).queued,true);
+ checklistState.fail=422;assert.equal((await checklist(checkPayload)).needsReview,true);
+ checklistState.fail='race';checklistState.receipt={ok:true,id:67};assert.equal((await checklist(checkPayload)).id,67);
+ checklistState.receipt=null;await assert.rejects(checklist(checkPayload),/رسید چک‌لیست/);
+ checklistState.fail='disk';await assert.rejects(checklist(checkPayload),/disk full/);
  const wizard=fs.readFileSync(path.join(__dirname,'../src/PresenceCheckWizard.js'),'utf8');
  assert.match(wizard,/captureTimeRef\.current/,'original capture timestamp reused across retries');
  assert.match(wizard,/return true;\s*}\s*catch\(e\)/,'success acknowledges durable queue completion');
