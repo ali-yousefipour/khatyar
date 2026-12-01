@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
-import { View, StyleSheet, Alert, ScrollView, Keyboard, useWindowDimensions } from 'react-native';
+import { View, StyleSheet, Alert, ScrollView, Keyboard, KeyboardAvoidingView, Platform, useWindowDimensions } from 'react-native';
 import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import { request } from '../api';
 import { refreshSearchCache, offlineSearch } from '../linecache';
@@ -41,6 +41,19 @@ export default function SearchScreen({ navigation, route }) {
   const [nid, setNid] = useState('');
   const [p1, setP1] = useState(''); const [p3, setP3] = useState(''); const p3ref = useRef(null);
   const [busy, setBusy] = useState(false);
+  const scrollRef = useRef(null), formTop = useRef(0), keyboardVisible = useRef(false);
+  const revealSearchForm = () => {
+    if (keyboardVisible.current) scrollRef.current?.scrollTo({ y: formTop.current, animated: true });
+  };
+
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', () => {
+      keyboardVisible.current = true;
+      revealSearchForm();
+    });
+    const hide = Keyboard.addListener('keyboardDidHide', () => { keyboardVisible.current = false; });
+    return () => { show.remove(); hide.remove(); };
+  }, []);
 
   useEffect(() => { refreshSearchCache().catch(() => {}); }, []);
   useLayoutEffect(() => { navigation.setOptions({ headerShown: false }); }, [navigation]);
@@ -86,7 +99,8 @@ export default function SearchScreen({ navigation, route }) {
   }
 
   return (
-    <ScrollView style={s.wrap} contentContainerStyle={[s.content,{paddingHorizontal:width<360?12:18}]} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
+    <KeyboardAvoidingView style={s.wrap} behavior={Platform.OS==='android'?'height':undefined}>
+    <ScrollView ref={scrollRef} onLayout={revealSearchForm} style={s.wrap} contentContainerStyle={[s.content,{paddingHorizontal:width<360?12:18}]} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
       <View style={s.hero}>
         <View style={s.heroHighlight} />
         <View style={s.heroNav}>
@@ -102,13 +116,13 @@ export default function SearchScreen({ navigation, route }) {
         <TouchableOpacity accessibilityRole="tab" accessibilityState={{selected:mode==='nid'}} style={[s.tab,mode==='nid'&&s.tabOn]} onPress={()=>{Keyboard.dismiss();setMode('nid')}}><MaterialCommunityIcons name="account-search-outline" size={21} color={mode==='nid'?'#fff':C.brand}/><Text style={[s.tabTxt,mode==='nid'&&s.tabTxtOn]}>کد ملی راننده</Text></TouchableOpacity>
         <TouchableOpacity accessibilityRole="tab" accessibilityState={{selected:mode==='plate'}} style={[s.tab,mode==='plate'&&s.tabOn]} onPress={()=>{Keyboard.dismiss();setMode('plate')}}><MaterialCommunityIcons name="car-outline" size={21} color={mode==='plate'?'#fff':C.brand}/><Text style={[s.tabTxt,mode==='plate'&&s.tabTxtOn]}>پلاک تاکسی</Text></TouchableOpacity>
       </View>
-      {mode==='nid'?<View style={s.sectionCard}>
+      {mode==='nid'?<View style={s.sectionCard} onLayout={event=>{formTop.current=event.nativeEvent.layout.y;}}>
         <View style={s.sectionHeading}><View style={s.sectionIcon}><MaterialCommunityIcons name="account-search-outline" size={24} color={C.brand}/></View><Text style={s.sectionTitle}>استعلام مشخصات تاکسیران</Text></View>
         <Text style={s.label}>کد ملی ۱۰ رقمی تاکسیران را وارد کنید</Text>
         <TextInput style={s.nationalInput} accessibilityLabel="کد ملی تاکسیران" accessibilityHint="کد ملی ۱۰ رقمی را با حفظ صفر ابتدایی وارد کنید" value={nid} onChangeText={(v)=>setNid(v.replace(/[^0-9۰-۹٠-٩]/g,'').slice(0,10))} keyboardType="number-pad" maxLength={10} placeholder="۰۰۰۰۰۰۰۰۰۰" placeholderTextColor={C.muted} returnKeyType="search" onSubmitEditing={()=>doSearch('nid')} selectTextOnFocus={false} />
         <View style={s.helpRow}><MaterialCommunityIcons name="information-outline" size={17} color={C.muted}/><Text style={s.helpText}>کد ملی باید شامل ۱۰ رقم باشد.</Text></View>
         <TouchableOpacity style={[s.btn,busy&&s.btnDisabled]} onPress={()=>doSearch('nid')} disabled={busy}>{busy?<ActivityIndicator color="#fff"/>:<><MaterialCommunityIcons name="magnify" size={22} color="#fff"/><Text style={s.btnTxt}>جستجوی تاکسیران</Text></>}</TouchableOpacity>
-      </View>:<View style={s.sectionCard}>
+      </View>:<View style={s.sectionCard} onLayout={event=>{formTop.current=event.nativeEvent.layout.y;}}>
         <View style={s.sectionHeading}><View style={s.sectionIcon}><MaterialCommunityIcons name="car-search" size={24} color={C.brand}/></View><Text style={s.sectionTitle}>استعلام خودرو با پلاک</Text></View>
         <Text style={s.label}>دو بخش عددی پلاک تاکسی را وارد کنید</Text>
         <TaxiPlate editable first={p1} middle={p3} middleRef={p3ref} region="۱۲" onFirstChange={d=>{setP1(d);if(d.length===2)p3ref.current?.focus()}} onMiddleChange={setP3} onMiddleSubmit={()=>doSearch('plate')}/>
@@ -117,6 +131,7 @@ export default function SearchScreen({ navigation, route }) {
       </View>}
       <View style={s.bottomHint}><MaterialCommunityIcons name="database-sync-outline" size={24} color={C.brand}/><Text style={s.bottomText}>در صورت قطع اینترنت، جستجو در اطلاعات ذخیره‌شده دستگاه نیز انجام می‌شود.</Text></View>
     </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
