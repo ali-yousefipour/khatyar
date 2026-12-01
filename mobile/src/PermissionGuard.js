@@ -1,5 +1,5 @@
 import React,{useCallback,useEffect,useRef,useState}from'react';
-import { AppState, Linking, ScrollView, StyleSheet, View } from 'react-native';
+import { AppState, DeviceEventEmitter, Linking, ScrollView, StyleSheet, View } from 'react-native';
 import { Text, TouchableOpacity } from './components/AppText';
 import*as Notifications from'expo-notifications';
 import*as Location from'expo-location';
@@ -138,6 +138,8 @@ export default function PermissionGuard({children}){
     gps:{icon:'📍',title:'موقعیت‌یابی دستگاه خاموش است',text:'برای ادامه ورود، Location/GPS دستگاه را روشن کنید. پس از برگشت، برنامه به‌صورت خودکار دوباره بررسی می‌کند.',button:'روشن کردن موقعیت‌یابی'}
   };
   const blocking=runtimeIssue?issueContent[runtimeIssue.type]:null;
+  const overlayVisible=!!(blocking||cameraExplanation||micExplanation);
+  React.useLayoutEffect(()=>{DeviceEventEmitter.emit('khatyar.presentation.guardChanged',{guard:'permission',visible:overlayVisible});return()=>DeviceEventEmitter.emit('khatyar.presentation.guardChanged',{guard:'permission',visible:false});},[overlayVisible]);
 
   return <View style={{flex:1}}>{children}
     {cameraExplanation&&<View style={s.overlay}><ScrollView persistentScrollbar={true} contentContainerStyle={s.box}><Text style={s.icon}>📷</Text><Text style={s.title}>مجوز استفاده از دوربین</Text><Text style={s.sub}>دوربین فقط برای صحت‌سنجی حضور و فقط پس از شروع فرایند صحت‌سنجی استفاده می‌شود. خارج از آن فرایند، برنامه از دوربین استفاده نمی‌کند.</Text><TouchableOpacity style={s.btn} onPress={handleCameraExplanation}><Text style={s.btnTxt}>تأیید و درخواست دسترسی</Text></TouchableOpacity></ScrollView></View>}

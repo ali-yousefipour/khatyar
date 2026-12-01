@@ -1,8 +1,8 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const picker = fs.readFileSync(path.resolve(__dirname, '../src/components/TimePicker.js'), 'utf8');
-const requests = fs.readFileSync(path.resolve(__dirname, '../src/screens/RequestsScreen.js'), 'utf8');
+const picker = fs.readFileSync(path.resolve(__dirname, '../src/components/TimePicker.js'), 'utf8').replace(/\r\n/g, '\n');
+const requests = fs.readFileSync(path.resolve(__dirname, '../src/screens/RequestsScreen.js'), 'utf8').replace(/\r\n/g, '\n');
 
 assert.match(picker, /Array\.from\(\{ length: 24 \}/, 'all 24 hours must be directly selectable');
 assert.doesNotMatch(picker, /setPeriod\(|period === 'am'/, 'hour choice must not require switching AM/PM');
@@ -17,7 +17,7 @@ assert.match(picker, /accessibilityLabel=\{'افزایش ' \+ label\} onPress=\{
 assert.match(picker, /arrow: \{ minHeight: 44/, 'spinner arrows meet Android touch target');
 assert.match(picker, /neighbor: \{ minHeight: 44/, 'adjacent time entries meet Android touch target');
 assert.match(picker, /behavior=\{Platform.OS === 'ios' \? 'padding' : 'height'\}/, 'keyboard avoidance works on Android');
-const jalali = fs.readFileSync(path.resolve(__dirname, '../src/components/JDatePicker.js'), 'utf8');
+const jalali = fs.readFileSync(path.resolve(__dirname, '../src/components/JDatePicker.js'), 'utf8').replace(/\r\n/g, '\n');
 // Extract the actual calendar helpers so leap-year checks exercise production code.
 const j2gSource = jalali.match(/function j2g\([\s\S]*?\n}\nfunction jMonthLen/)?.[0]?.replace(/\nfunction jMonthLen$/, '');
 const monthLenSource = jalali.match(/function jMonthLen\([\s\S]*?\n}\nexport function jToStr/)?.[0]?.replace(/\nexport function jToStr$/, '');

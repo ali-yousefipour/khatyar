@@ -4,11 +4,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const parser = require('@babel/parser');
-const read = p => fs.readFileSync(path.resolve(__dirname, '../src/components', p), 'utf8');
+const read = p => fs.readFileSync(path.resolve(__dirname, '../src/components', p), 'utf8').replace(/\r\n/g, '\n');
 
 const vehicle = read('VehicleIdentityFields.js');
 const signature = read('SignaturePad.js');
-const school = fs.readFileSync(path.resolve(__dirname, '../src/screens/SchoolServiceScreen.js'), 'utf8');
+const school = fs.readFileSync(path.resolve(__dirname, '../src/screens/SchoolServiceScreen.js'), 'utf8').replace(/\r\n/g, '\n');
 assert.ok(parser.parse(school, {sourceType:'module',plugins:['jsx']}).program.body.length, 'school inspection JSX must parse');
 assert.match(school,/const submitInFlight=React\.useRef\(false\)/,'inspection submission needs a synchronous lock');
 assert.match(school,/const submit=async\(\)=>\{if\(submitInFlight\.current\|\|saving\)return;/,'rapid duplicate inspection taps must be rejected');

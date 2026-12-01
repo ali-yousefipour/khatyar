@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { View, StyleSheet, AppState, Platform } from 'react-native';
+import { View, StyleSheet, AppState, Platform, DeviceEventEmitter } from 'react-native';
 import { Text, TouchableOpacity } from './components/AppText';
 import * as IntentLauncher from 'expo-intent-launcher';
 import { runtimeSecurityCheck } from './device';
@@ -14,6 +14,7 @@ import { C, FONT } from './theme';
 export default function SecurityGuard({ children }) {
   const { user } = useAuth();
   const [blocked, setBlocked] = useState(false);
+  React.useLayoutEffect(()=>{DeviceEventEmitter.emit('khatyar.presentation.guardChanged',{guard:'security',visible:blocked});return()=>DeviceEventEmitter.emit('khatyar.presentation.guardChanged',{guard:'security',visible:false});},[blocked]);
   const [reasons, setReasons] = useState([]);
   const [sig, setSig] = useState(null);
   // پیش‌فرض: تا وقتی تنظیمات سرور لود نشده، هیچ‌چیز را بلاک نکن (جلوگیری از بلاک اشتباه)

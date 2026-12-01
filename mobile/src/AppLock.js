@@ -39,6 +39,8 @@ export default function AppLock({children}){
  const {user,loading}=useAuth();
  const[cfg,setCfg]=useState(null),[locked,setLocked]=useState(false),[manualLock,setManualLock]=useState(false),[secretReady,setSecretReady]=useState(false);
  const bg=useRef(null),lastInteraction=useRef(Date.now()),active=useRef(AppState.currentState!=='background'),cfgRef=useRef(null),lockedRef=useRef(false);
+ // Native presentation layers must yield to the existing lock without changing its policy.
+ React.useLayoutEffect(()=>{DeviceEventEmitter.emit('khatyar.appLock.visibilityChanged',locked);},[locked]);
  const recordActivity=useCallback(()=>{if(!lockedRef.current)lastInteraction.current=Date.now();},[]);
  const load=useCallback(async()=>{const c=await getLockConfig();const secret=await getLockSecret();cfgRef.current=c;setCfg(c);setSecretReady(!!secret);if(c.enabled&&secret){lockedRef.current=true;setLocked(true)}},[]);
  useEffect(()=>{load()},[load]);

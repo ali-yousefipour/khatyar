@@ -105,4 +105,46 @@ async function reportTests() {
   release([{line:77}]);await settle();state=render();assert.equal(state.data[0].line,99,'late response from previous account cannot overwrite new rows');
   assert.equal(state.error,'');assert.equal(state.stale,false);
 }
-Promise.all([cacheTests(),reportTests()]).then(()=>console.log('PASS UI/UX: display digits, inputs/passwords, touch targets, queue ownership, reference TTL/dedupe/scopes/invalidation, report error/stale/retry/session races')).catch(error=>{console.error(error);process.exitCode=1;});
+async function drawerTests() {
+  const source=read('App.js');
+  const code=source.slice(source.indexOf('function CustomDrawerOverlay(){'),source.indexOf('export default function App()'));
+  const compiled=babel.transformSync(code,{filename:'Drawer.js',babelrc:false,configFile:false,presets:[require.resolve('babel-preset-expo')],plugins:[require.resolve('@babel/plugin-transform-modules-commonjs')]}).code;
+  let index=0,controls,route='A';const slots=[],effects=[],listeners={},focus=[];
+  const hooks={
+    useState:initial=>{const key=index++;if(!(key in slots))slots[key]=initial;return [slots[key],value=>slots[key]=typeof value==='function'?value(slots[key]):value];},
+    useRef:initial=>{const key=index++;return slots[key]||(slots[key]={current:initial});},
+    useCallback:callback=>{index++;return callback;},
+    useEffect:(effect,deps)=>{const key=index++,signature=JSON.stringify(deps);if(slots[key]?.signature!==signature){slots[key]?.cleanup?.();effects.push(()=>slots[key]={signature,cleanup:effect()});}},
+  };
+  hooks.useLayoutEffect=hooks.useEffect;
+  let drawerUser={id:7,role_id:2};
+  const context={useAuth:()=>({user:drawerUser}),React:hooks,View:'View',Modal:'Modal',TouchableOpacity:'TouchableOpacity',DrawerMenuScreen:'Drawer',ScreenFlasher:'Flasher',TheftAlarmOverlay:'Alarm',C:{paper:'#fff'},DRAWER_WIDTH:320,
+    setDrawerControlRef:value=>controls=value,getTheftAlarmStatus:async()=>({armed:false,arming:false}),
+    setInterval:()=>1,clearInterval:()=>{},requestAnimationFrame:callback=>callback(),findNodeHandle:value=>value,
+    navigationRef:{getCurrentRoute:()=>({key:route})},AccessibilityInfo:{setAccessibilityFocus:value=>focus.push(value)},
+    DeviceEventEmitter:{addListener:(name,callback)=>{listeners[name]=callback;return {remove:()=>delete listeners[name]};}},
+    AppState:{currentState:'active',addEventListener:(name,callback)=>{const key=name==='change'?'appState':'appBlur';listeners[key]=callback;return {remove:()=>delete listeners[key]};}},
+    require:name=>{if(name==='react/jsx-runtime')return {jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props}),Fragment:'Fragment'};if(name.startsWith('@babel/runtime/'))return require(name);throw Error(name);},
+  };
+  vm.createContext(context);vm.runInContext(compiled+'\nthis.component=CustomDrawerOverlay;',context);
+  const render=()=>{index=0;const tree=context.component();effects.splice(0).forEach(effect=>effect());return tree;};
+  const nodes=tree=>Array.isArray(tree)?tree.flatMap(nodes):tree&&typeof tree==='object'?[tree,...nodes(tree.props?.children)]:[];
+  render();controls.open(17);let tree=render();const modal=nodes(tree).find(node=>node.type==='Modal');assert.ok(modal);
+  modal.props.onRequestClose();assert.equal(render(),null,'system Back closes only the drawer');assert.deepEqual(focus,[17]);
+  controls.open(17);render();listeners['khatyar.appLock.visibilityChanged'](true);
+  assert.equal(render(),null,'native drawer must yield to the existing lock screen');
+  controls.open(17);assert.equal(render(),null,'locked presentation cannot reopen the drawer');
+  modal.props.onDismiss();assert.equal(focus.length,1,'closing for a security lock must not focus background content');
+  listeners['khatyar.appLock.visibilityChanged'](false);controls.open(17);render();
+  context.AppState.currentState='background';listeners.appState('background');assert.equal(render(),null,'backgrounding dismisses the native drawer');
+  context.AppState.currentState='active';controls.open(17);tree=render();route='B';nodes(tree).find(node=>node.type==='Modal').props.onRequestClose();
+  assert.equal(focus.length,1,'navigation must not focus an unmounted opener from the old route');
+  controls.open(17);render();drawerUser={id:8,role_id:3};render();assert.equal(render(),null,'account and role changes dismiss the old drawer');
+  controls.open(18);render();listeners['khatyar.presentation.guardChanged']({guard:'permission',visible:true});assert.equal(render(),null,'permission overlay takes precedence');
+  listeners['khatyar.presentation.guardChanged']({guard:'security',visible:true});listeners['khatyar.presentation.guardChanged']({guard:'permission',visible:false});controls.open(18);assert.equal(render(),null,'one cleared guard cannot clear another active guard');
+  listeners['khatyar.presentation.guardChanged']({guard:'security',visible:false});controls.open(18);assert.ok(nodes(render()).some(node=>node.type==='Modal'),'drawer works again only after all guards clear');
+  tree=render();nodes(tree).find(node=>node.type==='Drawer').props.onStartTheftAlarm();tree=render();assert.ok(nodes(tree).some(node=>node.type==='Alarm'));assert.ok(!nodes(tree).some(node=>node.type==='Modal'),'alarm remains independent above a dismissed drawer');
+  nodes(tree).find(node=>node.type==='Alarm').props.onClose();render();controls.open(18);tree=render();nodes(tree).find(node=>node.type==='Drawer').props.onStartFlasher();tree=render();assert.ok(nodes(tree).some(node=>node.type==='Flasher'));assert.ok(!nodes(tree).some(node=>node.type==='Modal'),'flasher remains independent above a dismissed drawer');
+  assert.match(read('src/AppLock.js'),/useLayoutEffect\(\(\)=>\{DeviceEventEmitter.emit\('khatyar.appLock.visibilityChanged',locked\)/,'lock visibility is published before paint without changing lock policy');
+}
+Promise.all([cacheTests(),reportTests(),drawerTests()]).then(()=>console.log('PASS UI/UX: display/input/passwords, targets, queue/cache/report races, native drawer Back, focus, lock precedence and background dismissal')).catch(error=>{console.error(error);process.exitCode=1;});
