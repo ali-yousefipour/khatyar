@@ -6,7 +6,7 @@ import {useCameraSession} from '../cameraSession';
 import { useNavigation, useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { faNum } from '../num';
 import { tehranTimeToEpochMs } from '../jdate';
-import { View, StyleSheet, Alert, ScrollView, PanResponder, Animated, Modal, Platform, PermissionsAndroid, Linking } from 'react-native';
+import { View, StyleSheet, Alert, ScrollView, PanResponder, Animated, Modal, Platform, PermissionsAndroid, Linking, useWindowDimensions } from 'react-native';
 import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import { WebView } from 'react-native-webview';
 import * as Location from 'expo-location';
@@ -1261,12 +1261,14 @@ function CheckInCore({ viewportHeight }) {
           allowFileAccess allowUniversalAccessFromFileURLs allowFileAccessFromFileURLs
           onError={() => {}} />
         <View pointerEvents="box-none" style={s.mapOverlayTop}>
+          <View pointerEvents="box-none" style={s.mapInfoColumn}>
           <View style={s.mapLineGlass}><MaterialCommunityIcons name="bus-marker" size={18} color={C.brand}/><Text numberOfLines={1} style={s.mapLineGlassText}>{open ? `خط ورود: ${faNum(String(cfg?.lines?.find(l=>Number(l.id)===Number(open.line_id))?.code||open.line_id||'نامشخص'))}` : line ? `خط ${faNum(line.code||line.id)}` : 'در حال تشخیص خط...'}</Text>{open?<MaterialCommunityIcons name="check-circle" size={18} color={C.ok}/>:null}</View>
           <View style={s.mapGlassStatus}>
             <MaterialCommunityIcons name={method==='wifi'&&!open ? (wifiMatch?'wifi-check':'wifi-strength-alert-outline') : inArea?'check-circle-outline':'map-marker-radius-outline'} size={21} color={method==='wifi'&&!open ? (wifiMatch?C.ok:C.brand) : inArea?C.ok:C.danger}/>
             <Text style={s.mapStatusText}>
               {method==='wifi'&&!open ? (wifiMatch ? `وای‌فای مجاز · خط ${faNum(String(wifiMatch.line?.code || wifiMatch.line_id))}` : (wifiScanStatus || 'در انتظار شناسایی وای‌فای مجاز')) : distance == null ? 'موقعیت یا محدوده در دسترس نیست' : inArea ? 'شما داخل محدوده مجاز ایستگاه هستید' : `فاصله تا نزدیک‌ترین خط: ${faNum(Math.round(distance))} متر`}
             </Text>
+          </View>
           </View>
           {open && <View style={s.mapTimerGlass}>
             <View style={s.mapTimerHead}>
@@ -1744,7 +1746,7 @@ html,body,#app{width:100%;height:100%;overflow:hidden;background:#e8eef2;font-fa
 #me{position:absolute;width:22px;height:22px;background:#1e63d6;border:3px solid #fff;border-radius:50%;transform:translate(-50%,-50%);box-shadow:0 0 0 5px rgba(30,99,214,.28);pointer-events:none;z-index:20}
 #info{position:absolute;bottom:8px;right:8px;background:rgba(255,255,255,.9);border-radius:8px;padding:5px 10px;font-size:11px;color:#555;z-index:30;max-width:180px;text-align:right;direction:rtl}
 #zoom-btns{position:absolute;top:8px;left:8px;display:flex;flex-direction:column;gap:4px;z-index:30}
-.zb{width:32px;height:32px;background:#fff;border:none;border-radius:8px;font-size:20px;line-height:32px;text-align:center;box-shadow:0 2px 6px rgba(0,0,0,.18);cursor:pointer}
+.zb{width:48px;height:48px;background:#fff;border:none;border-radius:8px;font-size:24px;line-height:48px;text-align:center;box-shadow:0 2px 6px rgba(0,0,0,.18);cursor:pointer}
 #err{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#e8eef2;font-size:13px;color:#666;text-align:center;padding:20px;direction:rtl;z-index:5}
 </style></head><body>
 <div id="app">
@@ -1753,7 +1755,7 @@ html,body,#app{width:100%;height:100%;overflow:hidden;background:#e8eef2;font-fa
     <svg id="svg-overlay" xmlns="http://www.w3.org/2000/svg"></svg>
     <div id="me" style="display:none"></div>
     <div id="info"></div>
-    <div id="zoom-btns"><button class="zb" onclick="changeZoom(1)">+</button><button class="zb" onclick="changeZoom(-1)">−</button></div>
+    <div id="zoom-btns"><button class="zb" aria-label="بزرگ‌نمایی نقشه" onclick="changeZoom(1)">+</button><button class="zb" aria-label="کوچک‌نمایی نقشه" onclick="changeZoom(-1)">−</button></div>
   </div>
 </div>
 <script>
@@ -1962,7 +1964,7 @@ const s = StyleSheet.create({
   actionHeading:{flexDirection:'row-reverse',alignItems:'center',gap:8},
   actionTitle:{fontFamily:FONT.bold,color:C.ink,fontSize:14},
   actionHint:{fontFamily:FONT.regular,color:C.muted,fontSize:13,textAlign:'right',marginTop:7},
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: C.paper },  checkTabs: { flexDirection:'row-reverse', backgroundColor:'#e5f3eb', borderBottomWidth:1, borderBottomColor:'#cfe6d8', paddingHorizontal:12, paddingTop:12, paddingBottom:11, gap:8 },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: C.paper },  checkTabs: { flexDirection:'row-reverse',flexWrap:'wrap', backgroundColor:'#e5f3eb', borderBottomWidth:1, borderBottomColor:'#cfe6d8', paddingHorizontal:12, paddingTop:12, paddingBottom:11, gap:8 },
   checkTab: { flex:1, minHeight:48, borderRadius:16, alignItems:'center', justifyContent:'center', borderWidth:1, borderColor:'#d1e6da', backgroundColor:'#fff' },
   checkTabOn: { backgroundColor:'#075f51', borderColor:'#075f51',elevation:2 }, checkTabTxt:{fontFamily:FONT.bold,fontSize:12,color:C.ink}, checkTabTxtOn:{color:'#fff'},
   perfNav:{flexDirection:'row-reverse',alignItems:'center',justifyContent:'space-between',backgroundColor:'#fff',borderRadius:17,padding:11,borderWidth:1,borderColor:C.line},
@@ -1985,6 +1987,7 @@ const s = StyleSheet.create({
   mapBox: { height: 330, position:'relative', borderRadius: 20, overflow: 'hidden', borderWidth: 1, borderColor: C.line, marginBottom: 14, backgroundColor: '#eaf1ef', elevation: 2 },
   mapFullScreen:{borderRadius:0,borderWidth:0,marginBottom:0,elevation:0},
   mapOverlayTop: { position:'absolute',top:12,left:12,right:12,zIndex:2,alignItems:'center',gap:8 },
+  mapInfoColumn:{alignSelf:'stretch',marginLeft:60,alignItems:'center',gap:8},
   mapLineGlass:{maxWidth:'100%',minHeight:42,flexDirection:'row-reverse',alignItems:'center',gap:7,paddingHorizontal:14,backgroundColor:'rgba(255,255,255,.88)',borderWidth:1,borderColor:'rgba(255,255,255,.8)',borderRadius:15},
   mapLineGlassText:{fontFamily:FONT.bold,fontSize:13,color:C.ink,flexShrink:1},
   mapTimerGlass:{width:'100%',maxWidth:355,paddingHorizontal:15,paddingVertical:11,borderRadius:19,backgroundColor:'rgba(255,255,255,.84)',borderWidth:1,borderColor:'rgba(255,255,255,.94)',elevation:4,shadowColor:'#17352f',shadowOpacity:.13,shadowRadius:9},
@@ -2110,9 +2113,12 @@ function CheckInPresenceTab(){
 }
 
 function CheckInScreen(){
+  const {width,fontScale}=useWindowDimensions();
+  const tabColumns=width/Math.max(1,fontScale)<300?2:4;
+  const tabWidth=(width-24-8*(tabColumns-1))/tabColumns;
   const [tab,setTab]=useState('checkin');
   const [viewportHeight,setViewportHeight]=useState(0);
-  return <View style={{flex:1,backgroundColor:C.paper}}><View style={s.checkTabs}>{[['checkin','ثبت حضور'],['performance','کارکرد روزانه'],['shift','شیفت کاری'],['presence','صحت‌سنجی']].map(([k,l])=><TouchableOpacity key={k} accessibilityRole="tab" accessibilityLabel={l} accessibilityState={{ selected: tab===k }} style={[s.checkTab,tab===k&&s.checkTabOn]} onPress={()=>setTab(k)}><Text style={[s.checkTabTxt,{textAlign:'center'},tab===k&&s.checkTabTxtOn]}>{l}</Text></TouchableOpacity>)}</View><View style={{flex:1,minHeight:0}} onLayout={e=>{const height=Math.round(e.nativeEvent.layout.height);setViewportHeight(current=>current===height?current:height);}}>{tab==='checkin'?<CheckInCore viewportHeight={viewportHeight}/>:tab==='performance'?<CheckInPerformanceTab/>:tab==='shift'?<CheckInShiftTab/>:<CheckInPresenceTab/>}</View></View>;
+  return <View style={{flex:1,backgroundColor:C.paper}}><View style={s.checkTabs}>{[['checkin','ثبت حضور'],['performance','کارکرد روزانه'],['shift','شیفت کاری'],['presence','صحت‌سنجی']].map(([k,l])=><TouchableOpacity key={k} accessibilityRole="tab" accessibilityLabel={l} accessibilityState={{ selected: tab===k }} style={[s.checkTab,{flex:undefined,width:tabWidth},tab===k&&s.checkTabOn]} onPress={()=>setTab(k)}><Text style={[s.checkTabTxt,{textAlign:'center'},tab===k&&s.checkTabTxtOn]}>{l}</Text></TouchableOpacity>)}</View><View style={{flex:1,minHeight:0}} onLayout={e=>{const height=Math.round(e.nativeEvent.layout.height);setViewportHeight(current=>current===height?current:height);}}>{tab==='checkin'?<CheckInCore viewportHeight={viewportHeight}/>:tab==='performance'?<CheckInPerformanceTab/>:tab==='shift'?<CheckInShiftTab/>:<CheckInPresenceTab/>}</View></View>;
 }
 
 export default CheckInScreen;
