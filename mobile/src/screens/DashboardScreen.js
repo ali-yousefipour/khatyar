@@ -492,6 +492,7 @@ export default function DashboardScreen({ navigation }) {
     </View>
   </View>
 <View style={s.top}>
+  <View style={s.profileLayout}>
   <View style={s.profileRow}>
     {myPhoto ? <Image accessible={false} source={imageSource(myPhoto)} style={s.avatar} /> : <View style={s.avatarPh}><Text style={s.avatarTxt}>{(user?.name || '؟')[0]}</Text></View>}
     <View style={s.topIdentity}>
@@ -507,12 +508,12 @@ export default function DashboardScreen({ navigation }) {
       </View>
     </View>
   </View>
-  <View style={s.profileInfoDivider}/>
   <View style={s.profileInfoRow}>
     <View style={s.dateRow}><MaterialCommunityIcons name="calendar-month-outline" size={17} color="#c6f1df"/><Text style={s.todayTxt}>{todayFaLong()}</Text></View>
     <View style={s.weatherSummary}>{weather ? <><MaterialCommunityIcons name={weatherPresentation(weather.weather_code, Number(weather.is_day) !== 0).icon} size={18} color="#ffe5a1"/><Text style={s.weatherLabel}>مشهد · {faNum(Math.round(Number(weather.temperature)))}° · {weatherPresentation(weather.weather_code, Number(weather.is_day) !== 0).label}</Text></> : <Text style={s.weatherLabel}>آب‌وهوا در دسترس نیست</Text>}</View>
+    {!!weather && <TouchableOpacity accessibilityRole="link" style={s.weatherSourceButton} onPress={() => Linking.openURL('https://open-meteo.com/').catch(() => {})}><Text style={s.weatherSource}>Open-Meteo</Text></TouchableOpacity>}
   </View>
-  {!!weather && <TouchableOpacity accessibilityRole="link" style={s.weatherSourceButton} onPress={() => Linking.openURL('https://open-meteo.com/').catch(() => {})}><Text style={s.weatherSource}>Open-Meteo</Text></TouchableOpacity>}
+  </View>
 </View>
 <View style={s.statsSection}>
   <TouchableOpacity accessibilityRole="button" accessibilityState={{expanded:statsExpanded}} style={s.statsToggle} onPress={()=>setStatsExpanded(value=>!value)}>
@@ -528,12 +529,12 @@ export default function DashboardScreen({ navigation }) {
 }
 
 const s = StyleSheet.create({
-  profileRow:{flexDirection:'row-reverse',alignItems:'flex-start',gap:11},
+  profileLayout:{direction:'ltr',flexDirection:'row-reverse',alignItems:'flex-start',flexWrap:'wrap',columnGap:10,rowGap:8},
+  profileRow:{flexDirection:'row-reverse',alignItems:'flex-start',gap:11,flexGrow:1,flexBasis:176,minWidth:0,maxWidth:'100%'},
   profileWelcomeRow:{flexDirection:'row-reverse',alignItems:'center',gap:10,marginBottom:3,flexWrap:'wrap'},
   profileAttributes:{flexDirection:'row-reverse',alignItems:'center',flexWrap:'wrap',columnGap:10,rowGap:2,marginTop:3},
-  profileInfoDivider:{height:1,backgroundColor:'rgba(215,255,238,0.24)',marginTop:11,marginBottom:6},
-  profileInfoRow:{flexDirection:'row-reverse',alignItems:'center',flexWrap:'wrap',justifyContent:'space-between',columnGap:10,rowGap:1},
-  weatherSourceButton:{alignSelf:'flex-end',paddingHorizontal:4,paddingVertical:2},
+  profileInfoRow:{flexDirection:'column',alignItems:'flex-start',flexBasis:118,flexShrink:1,minWidth:0,maxWidth:'100%',marginRight:'auto',rowGap:3},
+  weatherSourceButton:{alignSelf:'flex-start',paddingHorizontal:4,paddingVertical:2},
   statsSection:{marginHorizontal:14,marginTop:11,backgroundColor:'#fff',borderColor:'#d5eade',borderWidth:1,borderRadius:18,overflow:'hidden'},
   statsToggle:{flexDirection:'row-reverse',flexWrap:'wrap',alignItems:'center',justifyContent:'space-between',columnGap:12,rowGap:6,paddingHorizontal:14,paddingVertical:8,minHeight:48},
   statsHeading:{flexDirection:'row-reverse',alignItems:'center',gap:7,maxWidth:'100%'},
@@ -563,8 +564,8 @@ const s = StyleSheet.create({
   activeDot: { width:7, height:7, borderRadius:4, backgroundColor:'#45eb96' },
   activeTxt: { fontFamily:FONT.bold, fontSize:11, color:'#d8ffeb' },
   weatherStrip: { marginHorizontal: 16, paddingHorizontal: 14, paddingTop: 6, paddingBottom: 2, borderRadius: 14, backgroundColor: C.soft, flexDirection: 'row-reverse', alignItems: 'center', flexWrap: 'wrap', columnGap: 16, rowGap:3 },
-  dateRow: { flexDirection: 'row-reverse', flexWrap:'wrap', alignItems: 'center', gap: 6, paddingVertical: 8, flexShrink:1 },
-  weatherSummary: { flexDirection: 'row-reverse', flexWrap:'wrap', alignItems: 'center', gap: 6, flexShrink: 1, paddingVertical: 6 },
+  dateRow: { flexDirection: 'row-reverse', flexWrap:'wrap', alignItems: 'center', gap: 4, maxWidth:'100%' },
+  weatherSummary: { flexDirection: 'row-reverse', flexWrap:'wrap', alignItems: 'center', gap: 4, maxWidth:'100%' },
   weatherLink: { minHeight: 44, justifyContent: 'center' },
   page: { flex: 1, backgroundColor: '#edf8f5'},
   pageContent: { paddingBottom: 36},
