@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useAudioPlayer } from 'expo-audio';
-import { View, Pressable, StyleSheet, ScrollView, Modal, useWindowDimensions } from 'react-native';
+import { View, Pressable, StyleSheet, ScrollView, Modal, ActivityIndicator, useWindowDimensions } from 'react-native';
 import { Text, TouchableOpacity } from '../components/AppText';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useRadio } from '../radio/RadioContext';
@@ -54,19 +54,19 @@ const recentOnly = rows => {
   return [...map.values()].sort((a, b) => Number(b.id || 0) - Number(a.id || 0)).slice(0, 3);
 };
 
-function SettingToggle({ label, checked, onPress, icon, shortLabel }) {
+function SettingToggle({ label, checked, onPress, icon, disabled = false }) {
   return (
     <TouchableOpacity
       activeOpacity={0.8}
       accessibilityRole="checkbox"
       accessibilityLabel={label}
-      accessibilityState={{ checked: !!checked }}
+      accessibilityState={{ checked: !!checked, disabled }}
+      disabled={disabled}
       onPress={onPress}
-      style={[s.setting, checked && s.settingOn]}
+      style={[s.setting, checked && s.settingOn, disabled && s.faded]}
     >
       <MaterialCommunityIcons name={icon} size={24} color={checked ? '#fff' : C.brand} />
-      <Text style={[s.settingText,checked && s.settingTextOn]} numberOfLines={1}>{shortLabel}</Text>
-      <View style={[s.settingDot,checked && s.settingDotOn]}/>
+      <View style={[s.settingDot, checked && s.settingDotOn]} />
     </TouchableOpacity>
   );
 }
@@ -93,6 +93,8 @@ export default function RadioScreen() {
   const announcementSerial = useRef(0);
   const { width, height } = useWindowDimensions();
   const selected = channels.find(c => Number(c.id) === Number(channelId));
+  const actionCount = 3 + Number(!!shiftLimitToggleAllowed) + Number(!!listenAllAllowed);
+  const actionWidth = actionCount * 48 + (actionCount - 1) * 6;
   const busy = recording ? false : !!ctxBusy;
   const playbackBusy = !!playingMessageId || playbackLockUntil > Date.now();
   const uploading = /تکمیل ضبط|در حال .*ارسال/.test(String(status||''));
@@ -162,51 +164,38 @@ export default function RadioScreen() {
         </TouchableOpacity>
       </View>
 
-      <TouchableOpacity
-        accessibilityRole="button"
-        accessibilityLabel="راهنمای کدهای بی‌سیم"
-        accessibilityHint="نمایش کدهای پرکاربرد مکالمات بی‌سیم"
-        onPress={() => setCodesOpen(true)}
-        activeOpacity={0.8}
-        style={s.codesTrigger}
-      >
-        <MaterialCommunityIcons name="help-circle-outline" size={22} color={C.brand} />
-        <Text style={s.codesTriggerText}>راهنمای کدهای بی‌سیم</Text>
-        <MaterialCommunityIcons name="chevron-left" size={20} color={C.brand} />
-      </TouchableOpacity>
-
       <View style={s.card}>
-        <View style={s.row}>
-          <Text style={s.sectionTitle}>کانال ارتباطی</Text>
-          <TouchableOpacity accessibilityRole="button" accessibilityLabel="بروزرسانی کانال‌ها" disabled={loading} onPress={reloadChannels} style={s.refreshButton}>
-            <MaterialCommunityIcons name="refresh" size={18} color={C.brand} />
-            <Text style={s.refreshText}>{loading ? 'دریافت…' : 'بروزرسانی'}</Text>
+        <Text style={s.sectionTitle}>کانال ارتباطی</Text>
+        <View style={s.channelToolbar}>
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={`انتخاب کانال؛ کانال فعلی ${selected?.name || 'انتخاب نشده'}`}
+            accessibilityState={{ disabled: changingDisabled, expanded: pickerOpen }}
+            disabled={changingDisabled}
+            activeOpacity={0.75}
+            onPress={() => setPickerOpen(true)}
+            style={[s.selector, changingDisabled && s.faded]}
+          >
+            <MaterialCommunityIcons name="access-point" size={22} color={C.brand} />
+            <View style={s.selectorText}>
+              <Text style={s.caption}>کانال فعال</Text>
+              <Text style={s.selected}>{selected?.name || (channelId ? `کانال ${faNum(channelId)}` : 'یک کانال انتخاب کنید')}</Text>
+            </View>
+            <MaterialCommunityIcons name="chevron-down" size={20} color={C.brand} />
           </TouchableOpacity>
-        </View>
-        <TouchableOpacity
-          accessibilityRole="button"
-          accessibilityLabel={`انتخاب کانال؛ کانال فعلی ${selected?.name || 'انتخاب نشده'}`}
-          accessibilityState={{ disabled: changingDisabled, expanded: pickerOpen }}
-          disabled={changingDisabled}
-          activeOpacity={0.75}
-          onPress={() => setPickerOpen(true)}
-          style={[s.selector, changingDisabled && s.faded]}
-        >
-          <MaterialCommunityIcons name="access-point" size={27} color={C.brand} />
-          <View style={s.selectorText}>
-            <Text style={s.caption}>کانال فعال</Text>
-            <Text style={s.selected} numberOfLines={2}>{selected?.name || (channelId ? `کانال ${faNum(channelId)}` : 'یک کانال انتخاب کنید')}</Text>
+          <View style={[s.channelActions, { flexBasis: actionWidth }]}>
+            {shiftLimitToggleAllowed && <SettingToggle label="محدودیت سراسری حضور بی‌سیم" icon="shield-lock-outline" checked={globalShiftLimit} disabled={loading || recording} onPress={() => { if (!loading && !recording) setGlobalShiftLimit(!globalShiftLimit); }} />}
+            <SettingToggle label="استفاده از ولوم بالا به‌عنوان PTT" icon="volume-plus" checked={volumePttEnabled} onPress={() => setVolumePttEnabled(!volumePttEnabled)} />
+            {listenAllAllowed && <SettingToggle label="شنود همه کانال‌ها" icon="headphones" checked={listenAll} onPress={() => setListenAll(!listenAll)} />}
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="بروزرسانی کانال‌ها" accessibilityState={{ disabled: loading, busy: loading }} disabled={loading} onPress={reloadChannels} style={[s.setting, loading && s.faded]}>
+              {loading ? <ActivityIndicator size="small" color={C.brand} /> : <MaterialCommunityIcons name="refresh" size={24} color={C.brand} />}
+            </TouchableOpacity>
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel="راهنمای کدهای بی‌سیم" accessibilityHint="نمایش کدهای پرکاربرد مکالمات بی‌سیم" onPress={() => setCodesOpen(true)} activeOpacity={0.8} style={s.setting}>
+              <MaterialCommunityIcons name="help-circle-outline" size={24} color={C.brand} />
+            </TouchableOpacity>
           </View>
-          <MaterialCommunityIcons name="chevron-down" size={25} color={C.brand} />
-        </TouchableOpacity>
+        </View>
         {!!loadError && <Text style={s.error} accessibilityRole="alert">{loadError}</Text>}
-      </View>
-
-      <View style={s.settingRow}>
-        <Text style={s.quickActionsLabel}>کنترل‌های سریع</Text>
-        {shiftLimitToggleAllowed && <SettingToggle label="محدودیت سراسری حضور بی‌سیم" shortLabel="محدودیت" icon="shield-lock-outline" checked={globalShiftLimit} onPress={() => { if (!loading && !recording) setGlobalShiftLimit(!globalShiftLimit); }} />}
-        <SettingToggle label="استفاده از ولوم بالا به‌عنوان PTT" shortLabel="ولوم + / PTT" icon="volume-plus" checked={volumePttEnabled} onPress={() => setVolumePttEnabled(!volumePttEnabled)} />
-        {listenAllAllowed && <SettingToggle label="شنود همه کانال‌ها" shortLabel="شنود همه" icon="headphones" checked={listenAll} onPress={() => setListenAll(!listenAll)} />}
       </View>
 
       {playbackBusy && !!lastMessage?.id && (
@@ -350,28 +339,21 @@ const s = StyleSheet.create({
   powerOn: { backgroundColor: '#fff' },
   powerText: { color: '#fff', fontFamily: FONT.bold, fontSize: 12 },
   powerTextOn: { color: C.brand },
-  codesTrigger: { minHeight: 48, marginTop: 10, backgroundColor: '#e8f6f0', borderColor: '#b8dccc', borderWidth: 1, borderRadius: 14, flexDirection: 'row-reverse', alignItems: 'center', paddingHorizontal: 14, gap: 8 },
-  codesTriggerText: { flex: 1, fontFamily: FONT.bold, fontSize: 13, color: C.brand, textAlign: 'right', writingDirection: 'rtl' },
   card: { backgroundColor: '#fff', borderRadius: 19, padding: 14, marginTop: 10, borderWidth: 1, borderColor: '#dce9e2',elevation:1 },
   row: { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   sectionTitle: { fontFamily: FONT.bold, fontSize: 14, color: C.ink, textAlign: 'right', writingDirection: 'rtl', flexShrink: 1 },
-  refreshButton: { minHeight: 44, flexDirection: 'row-reverse', alignItems: 'center', gap: 4, paddingHorizontal: 6 },
-  refreshText: { color: C.brand, fontFamily: FONT.bold, fontSize: 12 },
-  selector: { minHeight: 58, borderWidth: 1.5, borderColor: '#bfdbd0', backgroundColor: '#f3faf7', borderRadius: 14, paddingHorizontal: 12, paddingVertical: 6, flexDirection: 'row-reverse', alignItems: 'center', gap: 10 },
+  channelToolbar: { direction: 'ltr', flexDirection: 'row-reverse', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginTop: 9 },
+  channelActions: { direction: 'ltr', flexDirection: 'row-reverse', flexWrap: 'wrap', flexGrow: 1, flexShrink: 1, minWidth: 0, maxWidth: '100%', justifyContent: 'space-between', alignItems: 'center', gap: 6 },
+  selector: { flexGrow: 1, flexBasis: 160, flexShrink: 1, minWidth: 0, maxWidth: '100%', minHeight: 58, borderWidth: 1.5, borderColor: '#bfdbd0', backgroundColor: '#f3faf7', borderRadius: 14, paddingHorizontal: 8, paddingVertical: 6, flexDirection: 'row-reverse', alignItems: 'center', gap: 5 },
   selectorText: { flex: 1, minWidth: 0 },
   caption: { fontFamily: FONT.regular, fontSize: 13, color: '#64748b', textAlign: 'right', writingDirection: 'rtl' },
   selected: { fontFamily: FONT.bold, fontSize: 14, color: C.ink, textAlign: 'right', writingDirection: 'rtl', marginTop: 2 },
   error: { fontFamily: FONT.regular, color: '#b42318', textAlign: 'right', writingDirection: 'rtl', marginTop: 10, lineHeight: 21 },
   battery: { marginTop: 12, minHeight: 48, borderTopWidth: 1, borderTopColor: C.line, paddingTop: 12, flexDirection: 'row-reverse', alignItems: 'center', gap: 8 },
   batteryText: { color: C.brand, fontFamily: FONT.regular, fontSize: 12, flex: 1, textAlign: 'right', writingDirection: 'rtl' },
-  settingRow: { flexDirection: 'row-reverse', flexWrap:'wrap', gap: 8, marginTop: 8, alignItems:'center' },
-  quickActionsLabel: { width:'100%', fontFamily:FONT.bold,color:C.muted,fontSize:13,writingDirection:'rtl',flexShrink:1 },
-  settingColumn: { flexDirection: 'column' },
-  setting: { flex:1, minWidth:132, minHeight: 52, flexDirection: 'row-reverse', justifyContent:'center', alignItems: 'center', gap: 5, paddingHorizontal: 7, backgroundColor: '#fff', borderRadius: 13, borderWidth: 1, borderColor: C.line },
+  setting: { width: 48, height: 48, flexShrink: 0, justifyContent: 'center', alignItems: 'center', backgroundColor: '#f3faf7', borderRadius: 13, borderWidth: 1, borderColor: '#bfdbd0', position: 'relative' },
   settingOn: { borderColor: C.brand, backgroundColor: C.brand },
-  settingText: { fontFamily: FONT.bold, color: C.brand, fontSize: 11, textAlign: 'center', writingDirection: 'rtl' },
-  settingTextOn: {color:'#fff'},
-  settingDot: { width:7,height:7,borderRadius:4,backgroundColor:'#cbd5e1' },
+  settingDot: { position: 'absolute', right: 5, top: 5, width: 7, height: 7, borderRadius: 4, backgroundColor: '#94a3b8' },
   settingDotOn: {backgroundColor:'#a7f3d0'},
   playingCard: { marginTop: 8, borderRadius: 14, padding: 10, borderWidth: 1, borderColor: '#b4dccc', backgroundColor: '#e8f6f0' },
   playingTitle: { color: C.brand, fontFamily: FONT.bold, fontSize: 15, textAlign: 'right', writingDirection: 'rtl', flex: 1 },

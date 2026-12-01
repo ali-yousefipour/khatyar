@@ -5,11 +5,26 @@ const source = fs.readFileSync(path.join(__dirname,'../src/screens/RadioScreen.j
 assert.match(source,/icon="volume-plus" checked=\{volumePttEnabled\}/);
 assert.match(source,/icon="headphones" checked=\{listenAll\}/);
 assert.match(source,/accessibilityRole="checkbox"/);
-assert.match(source,/accessibilityState=\{\{ checked: !!checked \}\}/);
+assert.match(source,/accessibilityState=\{\{ checked: !!checked, disabled \}\}/);
 assert.match(source,/onPressIn=\{startTalk\}/);
 assert.match(source,/onPressOut=\{stopTalk\}/);
 assert.match(source,/setChannel\(id\)/);
 assert.match(source,/playRecentMessage\(message\)/);
 assert.doesNotMatch(source,/تنظیم دریافت پیام هنگام خاموش بودن صفحه/);
 assert.doesNotMatch(source,/openBatteryOptimizationSettings/);
+
+const toolbar = source.slice(source.indexOf('<View style={s.channelToolbar}>'), source.indexOf('{playbackBusy && !!lastMessage?.id'));
+for (const icon of ['shield-lock-outline', 'volume-plus', 'headphones', 'refresh', 'help-circle-outline']) assert.ok(toolbar.includes(icon), 'Missing radio toolbar icon: '+icon);
+assert.match(toolbar, /shiftLimitToggleAllowed && <SettingToggle/);
+assert.match(toolbar, /listenAllAllowed && <SettingToggle/);
+assert.match(toolbar, /disabled=\{loading \|\| recording\}/);
+assert.match(toolbar, /onPress=\{reloadChannels\}/);
+assert.match(toolbar, /onPress=\{\(\) => setCodesOpen\(true\)\}/);
+assert.match(toolbar, /onPress=\{\(\) => setVolumePttEnabled\(!volumePttEnabled\)\}/);
+assert.match(toolbar, /onPress=\{\(\) => setListenAll\(!listenAll\)\}/);
+assert.match(source, /setting: \{ width: 48, height: 48/);
+assert.match(source, /channelToolbar: \{[^\n]*flexWrap: 'wrap'/);
+assert.match(source, /channelActions: \{[^\n]*flexWrap: 'wrap'/);
+assert.doesNotMatch(source, /shortLabel=|codesTriggerText|refreshText|quickActionsLabel/);
+assert.match(source, /loading \? <ActivityIndicator/);
 console.log('PASS compact radio UI keeps PTT/channel/history behavior and removes battery setup row');
