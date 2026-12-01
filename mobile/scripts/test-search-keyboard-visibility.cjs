@@ -27,9 +27,8 @@ for (const mode of ['nid', 'plate']) {
     return {};
   }});
   const tree = exports.default({navigation:{},route:{}});
-  const scroll = tree.props.children;
-  assert.equal(tree.type,'KeyboardAvoidingView');
-  assert.equal(tree.props.behavior,'height');
+  const scroll = tree;
+  assert.equal(scroll.type,'ScrollView');
   scroll.props.ref.current={scrollTo:options=>calls.push(options.y)};
   const form = scroll.props.children.find(child=>child?.props?.onLayout);
   form.props.onLayout({nativeEvent:{layout:{y:320}}});

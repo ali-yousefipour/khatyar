@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
-import { View, StyleSheet, Alert, ScrollView, Keyboard, KeyboardAvoidingView, Platform, useWindowDimensions } from 'react-native';
+import { View, StyleSheet, Alert, ScrollView, Keyboard, useWindowDimensions } from 'react-native';
 import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import { request } from '../api';
 import { refreshSearchCache, offlineSearch } from '../linecache';
@@ -99,7 +99,6 @@ export default function SearchScreen({ navigation, route }) {
   }
 
   return (
-    <KeyboardAvoidingView style={s.wrap} behavior={Platform.OS==='android'?'height':undefined}>
     <ScrollView ref={scrollRef} onLayout={revealSearchForm} style={s.wrap} contentContainerStyle={[s.content,{paddingHorizontal:width<360?12:18}]} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag">
       <View style={s.hero}>
         <View style={s.heroHighlight} />
@@ -131,7 +130,6 @@ export default function SearchScreen({ navigation, route }) {
       </View>}
       <View style={s.bottomHint}><MaterialCommunityIcons name="database-sync-outline" size={24} color={C.brand}/><Text style={s.bottomText}>در صورت قطع اینترنت، جستجو در اطلاعات ذخیره‌شده دستگاه نیز انجام می‌شود.</Text></View>
     </ScrollView>
-    </KeyboardAvoidingView>
   );
 }
 

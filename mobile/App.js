@@ -161,10 +161,10 @@ function RootShell({children}){
   const android=Platform.OS==='android';
   // Android 15/16 draw app content behind system bars. Keep the entire navigator
   // below the real status-bar inset so the dashboard menu remains tappable.
-  return <View style={{flex:1,backgroundColor:android?'#073d35':C.paper}}>
+  return <KeyboardAvoidingView behavior={android?'height':undefined} style={{flex:1,backgroundColor:android?'#073d35':C.paper}}>
     <View style={{flex:1,backgroundColor:C.paper,paddingTop:android?insets.top:0}}><OfflineBanner/>{children}</View>
     {android?<View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{height:Math.max(insets.bottom,18),backgroundColor:'#073d35'}}/>:null}
-  </View>;
+  </KeyboardAvoidingView>;
 }
 function SchoolServicePreloader(){
   const{user}=useAuth();
