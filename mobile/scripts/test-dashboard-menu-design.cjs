@@ -22,7 +22,8 @@ assert.match(tiles, /compactTool:/, 'Narrow dashboard cards must use a compact l
 assert.match(dashboard, /rankCountFor/, 'Rank insignia must be derived from user role');
 assert.match(dashboard, /label=\{m\.t\}/, 'Every tool must receive its actual label');
 assert.match(tiles, /accessibilityLabel=\{label\}/, 'Every tool must expose its label');
-assert.match(dashboard, /menuTab: \{ minHeight: 48/, 'Category chips should have >=48dp touch targets');
+assert.match(dashboard, /menuTab: \{ minHeight: 48,width:48/, 'Favorites icon needs a 48dp touch target');
+assert.match(dashboard, /orderBtn: \{ width:48,[^\n]*minHeight:48/, 'Sort icon needs a 48dp touch target');
 assert.match(dashboard, /allowed\.includes\(m\.r\)/, 'New visual components must still respect role access');
 
 const itemRoutes = [...(drawer.match(/const ITEMS = \[([\s\S]*?)\];/)?.[1] || '').matchAll(/\['([^']+)'/g)].map(m => m[1]);
@@ -45,14 +46,19 @@ for (const snippet of [
   "accessibilityState={{expanded:statsExpanded}}",
   "style={s.toolbarControls}",
   "setOrderModal(true)",
-  "setMenuTab(key)",
+  "setMenuTab(value=>value==='favorites'?'all':'favorites')",
 ]) assert.ok(dashboard.includes(snippet), `Dashboard: missing ${snippet}`);
 assert.match(dashboard, /quickActionIcon: \{ height:37/, 'Shortcut icons must be compact');
 assert.match(dashboard, /shortcutWidth=Math\.min\(112,Math\.max\(72,Math\.ceil\(72\*fontScale\)\)\)/, 'Shortcut width adapts to native text scale instead of splitting cache label');
 assert.doesNotMatch(dashboard,/maxFontSizeMultiplier=/,'Dashboard must respect the selected system text size');
 assert.match(dashboard, /quickActions: \{ flexDirection:'row', flexWrap:'wrap', justifyContent:'flex-start'/, 'Shortcuts must be left packed without space-between');
 assert.match(dashboard, /setProfileRank\(/, 'Dashboard must load rank from full server profile');
-assert.match(dashboard, /searchBox: \{ marginHorizontal: 16, marginBottom: 9, minHeight: 43/, 'Tool search must be short');
+assert.match(dashboard, /searchBox: \{ flex: 1, minWidth: 0, minHeight: 48/, 'Search flexes beside compact icon buttons');
+const toolsToolbar = dashboard.slice(dashboard.indexOf('<View style={s.toolbarControls}>'), dashboard.indexOf('</View>{visibleMenu.length ?'));
+assert.ok(toolsToolbar.indexOf('style={s.searchBox}') < toolsToolbar.indexOf('style={[s.menuTab,') && toolsToolbar.indexOf('style={[s.menuTab,') < toolsToolbar.indexOf('style={s.orderBtn}'), 'Search, favorites and sort must share one toolbar');
+assert.ok(toolsToolbar.includes("name={menuTab==='favorites'?'star':'star-outline'}"), 'Favorites must use a star icon');
+assert.ok(toolsToolbar.includes('name="sort"'), 'Sort must use an icon');
+assert.ok(!toolsToolbar.includes('<Text '), 'Toolbar buttons must not have visible text labels');
 
 const app = fs.readFileSync(path.resolve(__dirname, '../App.js'), 'utf8');
 const config = fs.readFileSync(path.resolve(__dirname, '../app.config.js'), 'utf8');
