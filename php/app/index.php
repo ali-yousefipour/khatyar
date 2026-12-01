@@ -66,11 +66,12 @@ if ($path === '/health' || $path === '/api/health') {
     if (method_exists('Db', 'capacityResponse')) Db::capacityResponse($e);
     error_log('health db unavailable type='.get_class($e).' driver_code='.(int)($e instanceof PDOException ? ($e->errorInfo[1] ?? 0) : 0));
   } finally { Db::releaseIdle(); }
-  $siteV = '2.0.37'; $appV = '2.0.37';
+  $siteV = '2.0.38'; $appV = '2.0.38';
   $releaseNotes = [
-    'version' => '2.0.37',
-    'title' => 'تغییرات نسخه ۲.۰.۳۷',
+    'version' => '2.0.38',
+    'title' => 'تغییرات نسخه ۲.۰.۳۸',
     'items' => [
+      'رفع هم‌پوشانی متن نوار آمار داشبورد در فونت بزرگ و صفحهٔ باریک',
       'بهبود خوانایی، کنتراست، اندازهٔ هدف لمس و بازگشت از منوی کشویی',
       'گروه‌بندی ابزارها با حفظ مجوزها، علاقه‌مندی‌ها و ترتیب شخصی',
       'راهنمای جست‌وجوپذیر و نمایش فارسی ارقام بدون تغییر دادهٔ اصلی',
@@ -159,7 +160,7 @@ if ($path === '/health' || $path === '/api/health') {
     'db' => $db_ok,
     'site_version' => $siteV,
     'app_version' => $appV,
-    'api_build' => '2026-12-01-v2.0.37-uiux',
+    'api_build' => '2026-12-01-v2.0.38-uiux',
     'release_notes' => $releaseNotes,
   ], $db_ok ? 200 : 503);
 }
