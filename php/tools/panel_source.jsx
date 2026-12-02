@@ -4841,7 +4841,7 @@ function MaintenanceModeSettings(){
 }
 
 const SETTINGS_SECTION_INDEX=[
-  {id:'settings-attendance-correction',tab:'attendance-correction',title:'اصلاح تردد'},
+  {"id":"settings-attendance-correction","tab":"attendance-correction","title":"اصلاح تردد"},
   {"id":"settings-staff-attendance-timing","tab":"general","title":"زمان‌بندی ورود و خروج پرسنل؛ خروج خودکار و حداقل فاصله ورود مجدد"},
   {
     "id": "settings-section-1",
@@ -9044,7 +9044,7 @@ function AttendanceDailyReport({initialUserId=null,initialName='',initialFrom=''
           {canViewDayAudit&&<div style={{marginTop:16,paddingTop:14,borderTop:"1px solid var(--line)"}}>
             <div className="attendance-audit-heading"><div><h4>تاریخچه اصلاحات و بی‌اثرکردن کسرکار</h4><p>نام ثبت‌کننده، زمان و مقدار قبل و بعد از هر تغییر</p></div><span className="badge b-w">{faPlain(String(dayAudit.length))} رویداد</span></div>
             {dayAuditBusy?<p className="muted" role="status">در حال دریافت سوابق تغییرات…</p>:dayAuditError?<div role="alert" className="attendance-audit-error">{dayAuditError}<button className="btn g" onClick={()=>setDayAuditReload(v=>v+1)}>تلاش دوباره</button></div>:dayAudit.length?<div className="attendance-audit-list">{dayAudit.map((a,i)=>{
-              const names={punch_edit:'ویرایش تردد',punch_add:'افزودن تردد دستی',punch_delete:'حذف تردد',gps_waiver:'بی‌اثر کردن کسری GPS',internet_waiver:'بی‌اثر کردن خاموشی اینترنت',surplus_convert:'تبدیل مازاد به اضافه‌کار',surplus_reset:'بازنشانی اضافه‌کار',request_edit:'اصلاح درخواست ثبت‌شده'};
+              const names={punch_edit:'ویرایش تردد',punch_add:'افزودن تردد دستی',punch_bulk_add:'اصلاح گروهی تردد',punch_delete:'حذف تردد',gps_waiver:'بی‌اثر کردن کسری GPS',internet_waiver:'بی‌اثر کردن خاموشی اینترنت',surplus_convert:'تبدیل مازاد به اضافه‌کار',surplus_reset:'بازنشانی اضافه‌کار',request_edit:'اصلاح درخواست ثبت‌شده'};
               const b=a.before||{},n=a.after||{};
               const vals=a.action==='gps_waiver'||a.action==='internet_waiver'?[['بازه',`${b.start_at||'—'} تا ${b.end_at||'—'}`,'بی‌اثر شد'],['مدت',b.minutes!=null?`${b.minutes} دقیقه`:'—','بدون کسر']]:
                 a.action==='request_edit'?[['ورود در درخواست',b.in_time||b.from_time||'—',n.in_time||n.from_time||'—'],['خروج در درخواست',b.out_time||b.to_time||'—',n.out_time||n.to_time||'—'],['مدت (دقیقه)',b.minutes??'—',n.minutes??'—'],['وضعیت',b.status||'—',n.status||'—']]:
@@ -9202,7 +9202,7 @@ function ManualPunchSource({punch,side}){
     return null;
   }
   return <div style={{marginTop:5,padding:"5px 7px",border:"1px solid var(--line)",borderRadius:6,fontSize:11,lineHeight:1.8,textAlign:"right",whiteSpace:"normal",overflowWrap:"anywhere"}}>
-    <b>{meta.source==="request"?"درخواست تردد دستی":meta.action==="punch_edit"?"اصلاح توسط مسئول":"ثبت دستی توسط مسئول"}</b>
+    <b>{meta.source==="request"?"درخواست تردد دستی":meta.action==="punch_edit"?"اصلاح توسط مسئول":meta.action==="punch_bulk_add"?"اصلاح گروهی توسط مدیر":"ثبت دستی توسط مسئول"}</b>
     <div>ثبت‌کننده: {meta.actor||"نامشخص"}</div>
     <div>زمان ثبت: {faPlain(String(meta.registered_at||"نامشخص"))}</div>
     {meta.source==="request"&&<><div>{meta.status==="approved"?"تأیید شده":"در انتظار تأیید"}</div>{meta.status==="approved"&&<><div>تأییدکننده: {meta.approver||"نامشخص"}</div><div>زمان تأیید: {faPlain(String(meta.approved_at||"نامشخص"))}</div></>}</>}
