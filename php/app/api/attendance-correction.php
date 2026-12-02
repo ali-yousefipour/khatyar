@@ -126,7 +126,7 @@ final class KhAttendanceCorrection {
   public static function preview(array $b,array $u): array {
     self::admin($u);$uid=(int)($b['user_id']??0);$lines=self::lineIds($b['line_ids']??[$b['line_id']??0]);$from=(string)($b['from']??'');$to=(string)($b['to']??'');
     $dates=self::dates($from,$to);self::identity($uid,$lines);$method=(string)($b['method']??'manual');
-    if(!in_array($method,['manual','gps','station'],true))self::fail('نوع تردد نامعتبر است');
+    if(!in_array($method,['manual','gps','station','station_test'],true))self::fail('نوع تردد نامعتبر است');
     $existing=self::existing($uid,$from,$to);
     if($method==='gps'){
       $rows=[];foreach($existing as $r){
@@ -136,7 +136,7 @@ final class KhAttendanceCorrection {
         $rows[]=['id'=>(int)$r['id'],'line_id'=>(int)$r['line_id'],'date'=>$d,'jdate'=>self::jdate($d),'in_time'=>substr($r['check_in'],11,5),'out_time'=>substr($r['check_out'],11,5),'out_next_day'=>substr($r['check_out'],0,10)!==$d];
       }return ['method'=>'gps','rows'=>$rows];
     }
-    $stations=$method==='station'?self::stations(self::lineIds($b['station_ids']??[]),$lines):[];
+    $stations=in_array($method,['station','station_test'],true)?self::stations(self::lineIds($b['station_ids']??[]),$lines):[];
     $policy=(string)($b['existing_policy']??'keep');
     if(!in_array($policy,['keep','replace'],true))self::fail('روش برخورد با تردد قبلی نامعتبر است');
     $outward=$b['outward']??false;$random=$b['random']??true;
@@ -145,6 +145,7 @@ final class KhAttendanceCorrection {
     $v=filter_var($b['variance']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>120]]);
     if($v===false||$in===$out)self::fail('ساعت یا دامنه تغییر نامعتبر است');
     if($method==='station'&&$v!==0)self::fail('اصلاح ایستگاهی فقط بر مبنای زمان مستند انجام می‌شود؛ تغییر تصادفی مجاز نیست');
+    if($method==='station_test')return self::testPreview($b,$u,$uid,$lines,$dates,$stations,$existing,$in,$out,$v,$outward,$random,$policy);
     $frozen=[];foreach(self::months($dates) as $k=>[$y,$m])$frozen[$k]=(bool)_final_work_month($y,$m);
     $rows=[];
     foreach($dates as $d){
@@ -157,6 +158,80 @@ final class KhAttendanceCorrection {
       $rows[]=array_merge(['date'=>$d,'station_id'=>count($stations)===1?(int)array_key_first($stations):null,'line_id'=>$method==='station'?(count($stations)===1?(int)reset($stations)['line_id']:null):self::suggestedLine($lines),'jdate'=>self::jdate($d),'available'=>$reason==='','reason'=>$reason,'existing_count'=>count($old),'previous'=>array_map(static fn($r)=>['id'=>(int)$r['id'],'line_id'=>(int)$r['line_id'],'method'=>$r['method'],'check_in'=>$r['check_in'],'check_out'=>$r['check_out']],$old),'replacing'=>$canReplace&&$reason===''], $s);
     }
     return ['method'=>$method,'stations'=>array_values($stations),'rows'=>$rows,'existing_count'=>array_sum(array_column($rows,'existing_count')),'existing_policy'=>$policy,'token'=>self::sign(['actor'=>(int)$u['id'],'uid'=>$uid,'lines'=>$lines,'from'=>$from,'to'=>$to,'method'=>$method,'station_ids'=>array_keys($stations),'station_snapshot'=>self::fingerprint($stations),'variance'=>$v,'outward'=>$outward,'random'=>$random,'existing_policy'=>$policy,'snapshot'=>self::fingerprint($existing),'batch'=>bin2hex(random_bytes(16)),'exp'=>time()+1800])];
+  }
+  // Test tokens have a separate purpose and are never accepted by production apply().
+  private static function testPreview(array $b,array $u,int $uid,array $lines,array $dates,array $stations,array $existing,string $in,string $out,int $v,bool $outward,bool $random,string $policy): array {
+    $rows=[];$from=$dates[0];$to=$dates[count($dates)-1];$ids=array_keys($stations);
+    foreach($dates as $date){
+      $station=$stations[self::suggestedLine($ids)];
+      $s=self::suggestion($date,$in,$out,$v,$outward,$random);
+      [$ci,$co]=self::pair($date,$s['in_time'],$s['out_time'],$s['out_next_day']);
+      $old=self::dayRows($existing,$date);
+      $other=$policy==='replace'?array_values(array_filter($existing,static fn($r)=>substr($r['check_in'],0,10)!==$date)):$existing;
+      $reason=self::future($co)?'زمان خروج در آینده':(self::conflict($other,$ci,$co)?'تردد موجود یا همپوشان':'');
+      $rows[]=array_merge(['date'=>$date,'jdate'=>self::jdate($date),'line_id'=>$station['line_id'],'station_id'=>$station['id'],'available'=>$reason==='','reason'=>$reason,'existing_count'=>count($old),'replacing'=>$policy==='replace'&&count($old)>0&&$reason==='','previous'=>array_map(static fn($r)=>['id'=>(int)$r['id'],'line_id'=>(int)$r['line_id'],'method'=>$r['method'],'check_in'=>$r['check_in'],'check_out'=>$r['check_out']],$old)],$s);
+    }
+    return ['method'=>'station_test','stations'=>array_values($stations),'rows'=>$rows,'existing_count'=>array_sum(array_column($rows,'existing_count')),'existing_policy'=>$policy,
+      'token'=>self::sign(['actor'=>(int)$u['id'],'uid'=>$uid,'lines'=>$lines,'from'=>$from,'to'=>$to,'method'=>'station_test','station_ids'=>$ids,'station_snapshot'=>self::fingerprint($stations),'snapshot'=>self::fingerprint($existing),'variance'=>$v,'outward'=>$outward,'random'=>$random,'existing_policy'=>$policy,'batch'=>bin2hex(random_bytes(16)),'exp'=>time()+1800])];
+  }
+  private static function readTestToken(string $token,int $actor): array {
+    $p=explode('.',$token);
+    if(strlen($token)>8192||count($p)!==2||!hash_equals(hash_hmac('sha256','attendance-correction-v1:'.$p[0],self::secret()),$p[1]))self::fail('پیش‌نمایش آزمایش نامعتبر است',409);
+    $d=json_decode((string)base64_decode(strtr($p[0],'-_','+/'),true),true);
+    if(!is_array($d)||($d['actor']??0)!==$actor||($d['exp']??0)<time()||($d['method']??'')!=='station_test')self::fail('پیش‌نمایش آزمایش منقضی یا نامعتبر است',409);
+    return $d;
+  }
+  public static function testWork(array $b,array $u): array {
+    self::admin($u);$p=self::readTestToken((string)($b['token']??''),(int)$u['id']);
+    $uid=(int)$p['uid'];$lines=self::lineIds($p['lines']);$stationIds=self::lineIds($p['station_ids']);$dates=self::dates($p['from'],$p['to']);
+    $reason=trim((string)($b['reason']??''));$input=$b['rows']??null;
+    if(mb_strlen($reason)<5||mb_strlen($reason)>1000||!is_array($input)||!count($input)||count($input)>count($dates))self::fail('علت آزمایش و حداقل یک روز لازم است');
+    if(($b['confirm_test']??false)!==true)self::fail('تأیید اجرای آزمایش لازم است');
+    $rows=[];foreach($input as $r){
+      if(!is_array($r)||($r['verified']??false)!==true)self::fail('تأیید سناریوی آزمایشی لازم است');
+      $date=(string)($r['date']??'');
+      if(!in_array($date,$dates,true)||isset($rows[$date])||!is_bool($r['out_next_day']??null))self::fail('تاریخ آزمایش نامعتبر است');
+      [$ci,$co]=self::pair($date,(string)($r['in_time']??''),(string)($r['out_time']??''),$r['out_next_day']);
+      if(self::future($co))self::fail('زمان آینده مجاز نیست');
+      $sid=self::lineIds([$r['station_id']??0])[0];$line=self::lineIds([$r['line_id']??0])[0];
+      if(!in_array($sid,$stationIds,true)||!in_array($line,$lines,true))self::fail('خط یا ایستگاه آزمایش نامعتبر است');
+      $rows[$date]=['date'=>$date,'jdate'=>self::jdate($date),'line_id'=>$line,'station_id'=>$sid,'check_in'=>$ci,'check_out'=>$co];
+    }
+    ksort($rows);$signature=self::fingerprint([$rows,$reason]);$pdo=Db::pdo();$name='khatyar-attendance-correction-'.$uid;
+    if((int)(Db::one('SELECT GET_LOCK(?,0) AS locked',[$name])['locked']??0)!==1)self::fail('آزمایش یا اصلاح این کاربر در حال اجرا است',409);
+    try{
+      try{Db::one('SELECT id FROM attendance_change_audit LIMIT 1');}catch(PDOException $e){_attendance_change_audit_schema();}
+      $pdo->beginTransaction();self::identity($uid,$lines,true);
+      $prior=Db::all("SELECT after_json FROM attendance_change_audit WHERE user_id=? AND jdate BETWEEN ? AND ? AND action='attendance_work_test' AND JSON_UNQUOTE(JSON_EXTRACT(after_json,'$.batch_id'))=? ORDER BY jdate",[$uid,self::jdate($p['from']),self::jdate($p['to']),$p['batch']]);
+      if($prior){
+        $result=[];foreach($prior as $a){$r=json_decode($a['after_json'],true);if(($r['test_signature']??'')!==$signature)self::fail('آزمایش قبلاً با اطلاعات دیگری اجرا شده است',409);$result[]=$r;}
+        if(count($result)!==count($rows))self::fail('آزمایش قبلاً اجرا شده است',409);
+        $pdo->commit();return ['ok'=>true,'test_only'=>true,'count'=>count($result),'results'=>$result,'replayed'=>true];
+      }
+      $stations=self::stations($stationIds,$lines,true);$existing=self::existing($uid,$p['from'],$p['to'],true);
+      if(!hash_equals($p['station_snapshot'],self::fingerprint($stations))||!hash_equals($p['snapshot'],self::fingerprint($existing)))self::fail('سوابق یا ایستگاه تغییر کرده؛ پیش‌نمایش جدید بگیرید',409);
+      $result=[];$scenario=$existing;
+      foreach($rows as $r){
+        $station=$stations[$r['station_id']]??null;
+        if(!$station||(int)$station['line_id']!==$r['line_id'])self::fail('خط و ایستگاه آزمایش مطابقت ندارند');
+        $old=self::dayRows($existing,$r['date']);
+        if($p['existing_policy']==='replace')$scenario=array_values(array_filter($scenario,static fn($x)=>substr($x['check_in'],0,10)!==$r['date']));
+        if(self::conflict($scenario,$r['check_in'],$r['check_out']))self::fail('همپوشانی در سناریوی آزمایش '.$r['jdate'],409);
+        $scenario[]=$r;
+        $shift=_active_user_shift_assignment($uid,$r['jdate']);
+        $dr=($shift&&($shift['type']??'')==='advanced')?_shift_day_row($shift['shift_id']??$shift['id'],$r['jdate']):null;
+        $holiday=ShiftCalc::effectiveHoliday($r['jdate']);
+        $sessions=static fn($list)=>array_map(static fn($x)=>['in'=>strtotime($x['check_in']),'out'=>$x['check_out']?strtotime($x['check_out']):null],$list);
+        $baseline=$shift?ShiftCalc::dayWork($shift,$r['jdate'],$dr,$sessions($old),$holiday):null;
+        $computed=$shift?ShiftCalc::dayWork($shift,$r['jdate'],$dr,$sessions(self::dayRows($scenario,$r['date'])),$holiday):null;
+        $record=array_merge($r,['test_only'=>true,'source'=>'admin_work_test','location_source'=>'configured_station_not_device','station_reference'=>$station,'reason'=>$reason,'batch_id'=>$p['batch'],'test_signature'=>$signature,'shift_title'=>$shift['title']??null,'baseline'=>$baseline,'computed'=>$computed,'variance'=>$p['variance'],'random'=>$p['random'],'outward'=>$p['outward'],'existing_policy'=>$p['existing_policy']]);
+        // Only the audit log is written; no staff_attendance, telemetry or payroll mutation.
+        Db::run("INSERT INTO attendance_change_audit(user_id,jdate,punch_id,action,actor_id,before_json,after_json) VALUES(?,?,NULL,'attendance_work_test',?,NULL,?)",[$uid,$r['jdate'],(int)$u['id'],json_encode($record,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]);
+        $result[]=$record;
+      }
+      $pdo->commit();return ['ok'=>true,'test_only'=>true,'count'=>count($result),'results'=>$result];
+    }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
+    finally{try{Db::one('SELECT RELEASE_LOCK(?) AS released',[$name]);}catch(Throwable $ignored){}}
   }
   public static function apply(array $b,array $u): array {
     self::admin($u);$p=self::readToken((string)($b['token']??''),(int)$u['id']);$uid=(int)$p['uid'];$lines=self::lineIds($p['lines']??[$p['line']??0]);
@@ -246,7 +321,7 @@ final class KhAttendanceCorrection {
   }
 }
 if(function_exists('route')){
-  foreach(['preview','apply'] as $action){
+  foreach(['preview','apply','testWork'] as $action){
     route('POST','/api/admin/attendance-correction/'.$action,static function($p,$b,$u)use($action){
       try{return KhAttendanceCorrection::$action(is_array($b)?$b:[],$u);}
       catch(KhAttendanceCorrectionError $e){Http::error($e->getMessage(),$e->getCode());}
