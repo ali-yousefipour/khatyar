@@ -9482,7 +9482,8 @@ function AttendanceCorrectionSettings() {
     const [error, setError] = useState(''), [notice, setNotice] = useState(''), [plan, setPlan] = useState(null), [applied, setApplied] = useState(false), [reason, setReason] = useState('');
     const [pq, setPq] = useState(''), [lq, setLq] = useState('');
     const lock = useRef(false);
-    const [f, setF] = useState({ user_id: '', from: '', to: '', line_ids: [], method: 'manual', in_time: '09:00', out_time: '14:00', variance: '0' });
+    const [policyConfirmed, setPolicyConfirmed] = useState(false), [replaceConfirmed, setReplaceConfirmed] = useState(false);
+    const [f, setF] = useState({ user_id: '', from: '', to: '', line_ids: [], method: 'manual', in_time: '09:00', out_time: '14:00', variance: '0', outward: false, random: true, existing_policy: 'keep' });
     useEffect(() => {
         let live = true;
         setLoading(true);
@@ -9514,7 +9515,7 @@ function AttendanceCorrectionSettings() {
         return () => { live = false; };
     }, [attempt]);
     const change = (k, v) => { if (lock.current)
-        return; setF(old => ({ ...old, [k]: v })); setPlan(null); setApplied(false); setNotice(''); setError(''); };
+        return; setF(old => ({ ...old, [k]: v })); setPlan(null); setApplied(false); setNotice(''); setError(''); setPolicyConfirmed(false); setReplaceConfirmed(false); };
     const personName = u => ((u.first_name || '') + ' ' + (u.last_name || '')).trim() || u.full_name || u.name || String(u.id);
     const lineName = l => [l.code, l.origin, l.destination].filter(Boolean).join(' — ');
     const people = users.filter(u => String(u.id) === f.user_id || normalizePanelMenuText(personName(u)).includes(normalizePanelMenuText(pq)));
@@ -9528,7 +9529,7 @@ function AttendanceCorrectionSettings() {
     const rowChange = (i, k, v) => { if (lock.current || applied)
         return; setPlan(old => old ? ({ ...old, rows: old.rows.map((r, j) => j === i ? ({ ...r, [k]: v, ...(['in_time', 'out_time', 'out_next_day', 'line_id'].includes(k) ? { verified: false } : {}) }) : r) }) : old); };
     const selected = ((plan === null || plan === void 0 ? void 0 : plan.rows) || []).filter(r => r.selected && r.available);
-    const preview = async () => {
+    const preview = async (policy = f.existing_policy, confirmed = false) => {
         if (lock.current)
             return;
         lock.current = true;
@@ -9537,8 +9538,11 @@ function AttendanceCorrectionSettings() {
         setNotice('');
         setApplied(false);
         setPlan(null);
+        setPolicyConfirmed(confirmed);
+        setReplaceConfirmed(false);
+        setF(old => ({ ...old, existing_policy: policy }));
         try {
-            const d = await SEND('POST', '/admin/attendance-correction/preview', { ...f, user_id: Number(f.user_id), line_ids: f.line_ids.map(Number), ...(f.line_ids.length === 1 ? { line_id: Number(f.line_ids[0]) } : {}), variance: Number(f.variance) });
+            const d = await SEND('POST', '/admin/attendance-correction/preview', { ...f, existing_policy: policy, user_id: Number(f.user_id), line_ids: f.line_ids.map(Number), ...(f.line_ids.length === 1 ? { line_id: Number(f.line_ids[0]) } : {}), variance: Number(f.variance) });
             if (!d || !Array.isArray(d.rows))
                 throw new Error('پاسخ پیش‌نمایش معتبر نیست');
             setPlan({ ...d, rows: d.rows.map(r => { var _a; return ({ ...r, line_id: (_a = r.line_id) !== null && _a !== void 0 ? _a : (f.line_ids.length === 1 ? Number(f.line_ids[0]) : null), selected: !!r.available, verified: false }); }) });
@@ -9553,18 +9557,18 @@ function AttendanceCorrectionSettings() {
     };
     const apply = async () => {
         var _a;
-        if (lock.current || applied || !(plan === null || plan === void 0 ? void 0 : plan.token) || !selected.length || selected.some(r => !r.verified) || reason.trim().length < 5)
+        if (lock.current || applied || !(plan === null || plan === void 0 ? void 0 : plan.token) || (plan.existing_count > 0 && !policyConfirmed) || (plan.existing_policy === 'replace' && !replaceConfirmed) || !selected.length || selected.some(r => !r.verified) || reason.trim().length < 5)
             return;
         lock.current = true;
         setBusy(true);
         setError('');
         setNotice('');
         try {
-            const d = await SEND('POST', '/admin/attendance-correction/apply', { token: plan.token, reason: reason.trim(), rows: selected.map(({ date, line_id, in_time, out_time, out_next_day, verified }) => ({ date, line_id: Number(line_id), in_time, out_time, out_next_day, verified })) });
+            const d = await SEND('POST', '/admin/attendance-correction/apply', { token: plan.token, confirm_replace: replaceConfirmed, reason: reason.trim(), rows: selected.map(({ date, line_id, in_time, out_time, out_next_day, verified }) => ({ date, line_id: Number(line_id), in_time, out_time, out_next_day, verified })) });
             if (!(d === null || d === void 0 ? void 0 : d.ok))
                 throw new Error('ثبت نهایی تأیید نشد');
             setApplied(true);
-            setNotice(faPlain(String(d.count)) + ' تردد اصلاحی ثبت شد؛ در گزارش کارکرد دوره باز قابل مشاهده است.');
+            setNotice(faPlain(String(d.count)) + ' تردد اصلاحی ثبت شد' + (d.replaced ? '؛ ' + faPlain(String(d.replaced)) + ' تردد قبلی جایگزین شد' : '') + '؛ در گزارش کارکرد دوره باز قابل مشاهده است.');
             (_a = window.KhatyarToast) === null || _a === void 0 ? void 0 : _a.success('اصلاح تردد ثبت شد.');
         }
         catch (e) {
@@ -9582,7 +9586,7 @@ function AttendanceCorrectionSettings() {
             React.createElement("p", null, error || 'این بخش فقط برای مدیر کل سامانه مجاز است.'),
             error && React.createElement("button", { className: "btn g", onClick: () => setAttempt(n => n + 1) }, "\u062A\u0644\u0627\u0634 \u0645\u062C\u062F\u062F"));
     return React.createElement("div", { dir: "rtl" },
-        React.createElement("p", { className: "muted" }, "\u0627\u0635\u0644\u0627\u062D \u062A\u0631\u062F\u062F\u0647\u0627\u06CC \u062C\u0627\u0627\u0641\u062A\u0627\u062F\u0647 \u0628\u0631 \u0627\u0633\u0627\u0633 \u0645\u0633\u062A\u0646\u062F \u0648\u0627\u0642\u0639\u06CC. \u062A\u0631\u062F\u062F \u0645\u0648\u062C\u0648\u062F \u0648 \u0645\u0627\u0647 \u0646\u0647\u0627\u06CC\u06CC\u200C\u0634\u062F\u0647 \u062A\u063A\u06CC\u06CC\u0631 \u0646\u0645\u06CC\u200C\u06A9\u0646\u062F."),
+        React.createElement("p", { className: "muted" }, "\u0627\u0635\u0644\u0627\u062D \u062A\u0631\u062F\u062F\u0647\u0627\u06CC \u062C\u0627\u0627\u0641\u062A\u0627\u062F\u0647 \u0628\u0631 \u0627\u0633\u0627\u0633 \u0645\u0633\u062A\u0646\u062F \u0648\u0627\u0642\u0639\u06CC. \u062C\u0627\u06CC\u06AF\u0632\u06CC\u0646\u06CC \u062A\u0631\u062F\u062F \u062F\u0633\u062A\u06CC\u0650 \u0642\u0627\u0628\u0644 \u0627\u0635\u0644\u0627\u062D \u0628\u0627 \u062D\u0641\u0638 \u0633\u0627\u0628\u0642\u0647 \u0645\u0645\u06CC\u0632\u06CC \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A. \u0645\u0627\u0647 \u0646\u0647\u0627\u06CC\u06CC\u200C\u0634\u062F\u0647 \u0648 \u0634\u0648\u0627\u0647\u062F \u0648\u0627\u0642\u0639\u06CC \u062F\u0633\u062A\u06AF\u0627\u0647 \u0645\u062D\u0641\u0648\u0638 \u0645\u06CC\u200C\u0645\u0627\u0646\u0646\u062F."),
         error && React.createElement("div", { role: "alert", style: { color: 'var(--danger)', margin: '10px 0' } },
             error,
             !users.length && React.createElement("button", { className: "btn g", onClick: () => setAttempt(n => n + 1) }, "\u062A\u0644\u0627\u0634 \u0645\u062C\u062F\u062F")),
@@ -9629,22 +9633,41 @@ function AttendanceCorrectionSettings() {
                         React.createElement("select", { className: "input", value: f.method, onChange: e => change('method', e.target.value) },
                             React.createElement("option", { value: "manual" }, "\u062A\u0631\u062F\u062F \u062F\u0633\u062A\u06CC (\u0627\u0635\u0644\u0627\u062D \u0645\u062F\u06CC\u0631\u06CC\u062A\u06CC)"),
                             React.createElement("option", { value: "gps" }, "GPS \u0648\u0627\u0642\u0639\u06CC (\u0633\u0648\u0627\u0628\u0642 \u062B\u0628\u062A\u200C\u0634\u062F\u0647)"))),
-                    f.method === 'gps' && React.createElement("p", { className: "muted" }, "\u0641\u0642\u0637 \u0631\u06A9\u0648\u0631\u062F \u0648\u0627\u0642\u0639\u06CC GPS \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u0631\u06A9\u0648\u0631\u062F \u0645\u0635\u0646\u0648\u0639\u06CC \u062A\u0648\u0644\u06CC\u062F \u0646\u0645\u06CC\u200C\u0634\u0648\u062F.")),
-                f.method === 'manual' && React.createElement(React.Fragment, null,
-                    React.createElement("label", { className: "settings-field" },
-                        "\u0633\u0627\u0639\u062A \u0648\u0631\u0648\u062F \u067E\u0627\u06CC\u0647",
-                        React.createElement("input", { className: "input", type: "time", dir: "ltr", value: f.in_time, onChange: e => change('in_time', e.target.value) })),
-                    React.createElement("label", { className: "settings-field" },
-                        "\u0633\u0627\u0639\u062A \u062E\u0631\u0648\u062C \u067E\u0627\u06CC\u0647",
-                        React.createElement("input", { className: "input", type: "time", dir: "ltr", value: f.out_time, onChange: e => change('out_time', e.target.value) }),
-                        React.createElement("small", { className: "muted" }, "\u062E\u0631\u0648\u062C \u0642\u0628\u0644 \u0627\u0632 \u0648\u0631\u0648\u062F: \u0631\u0648\u0632 \u0628\u0639\u062F.")),
-                    React.createElement("label", { className: "settings-field" },
-                        "\u062A\u063A\u06CC\u06CC\u0631 \u0632\u0645\u0627\u0646 (\u062F\u0642\u06CC\u0642\u0647\u061B \u067E\u06CC\u0634\u0646\u0647\u0627\u062F \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634)",
-                        React.createElement("input", { className: "input", type: "number", min: "0", max: "120", step: "1", value: f.variance, onChange: e => change('variance', e.target.value) }),
-                        React.createElement("small", { className: "muted" }, "\u062A\u063A\u06CC\u06CC\u0631 \u0645\u062B\u0628\u062A \u06CC\u0627 \u0645\u0646\u0641\u06CC\u061B \u062B\u0628\u062A \u0641\u0642\u0637 \u067E\u0633 \u0627\u0632 \u062A\u0637\u0628\u06CC\u0642 \u0628\u0627 \u0645\u0633\u062A\u0646\u062F \u0648\u0627\u0642\u0639\u06CC.")))),
-            React.createElement("button", { type: "button", className: "btn p", style: { marginTop: 16 }, disabled: busy || !f.user_id || !f.from || !f.to || f.from > f.to || !f.line_ids.length || (f.method === 'manual' && (!f.in_time || !f.out_time || f.in_time === f.out_time || f.variance === '' || !Number.isInteger(Number(f.variance)) || Number(f.variance) < 0 || Number(f.variance) > 120)), onClick: preview }, busy ? 'در حال پردازش…' : 'نمایش پیش‌نمایش ترددها')),
+                    f.method === 'gps' && React.createElement("p", { className: "muted" }, "\u0641\u0642\u0637 \u0631\u06A9\u0648\u0631\u062F \u0648\u0627\u0642\u0639\u06CC GPS \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u0631\u06A9\u0648\u0631\u062F \u0645\u0635\u0646\u0648\u0639\u06CC \u062A\u0648\u0644\u06CC\u062F \u0646\u0645\u06CC\u200C\u0634\u0648\u062F."))),
+            React.createElement("div", { style: { border: '1px solid var(--line)', borderRadius: 10, padding: 14, marginTop: 16 } },
+                React.createElement("h4", null, "\u0632\u0645\u0627\u0646\u200C\u0628\u0646\u062F\u06CC \u0648\u0631\u0648\u062F \u0648 \u062E\u0631\u0648\u062C"),
+                f.method === 'gps' && React.createElement("p", { className: "muted" }, "\u062F\u0631 \u062D\u0627\u0644\u062A \u0645\u0634\u0627\u0647\u062F\u0647 GPS \u0648\u0627\u0642\u0639\u06CC\u060C \u0632\u0645\u0627\u0646\u200C\u0628\u0646\u062F\u06CC \u0627\u0635\u0644\u0627\u062D\u06CC \u063A\u06CC\u0631\u0641\u0639\u0627\u0644 \u0627\u0633\u062A."),
+                React.createElement("div", { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(145px,1fr))', gap: 12 } },
+                    React.createElement("div", null,
+                        React.createElement("label", { htmlFor: "bulk-att-in", className: "label" }, "\u0633\u0627\u0639\u062A \u0648\u0631\u0648\u062F"),
+                        React.createElement("input", { id: "bulk-att-in", className: "input", style: { display: 'block', width: '100%', minHeight: 44 }, type: "time", dir: "ltr", disabled: f.method !== 'manual', value: f.in_time, onChange: e => change('in_time', e.target.value) })),
+                    React.createElement("div", null,
+                        React.createElement("label", { htmlFor: "bulk-att-out", className: "label" }, "\u0633\u0627\u0639\u062A \u062E\u0631\u0648\u062C"),
+                        React.createElement("input", { id: "bulk-att-out", className: "input", style: { display: 'block', width: '100%', minHeight: 44 }, type: "time", dir: "ltr", disabled: f.method !== 'manual', value: f.out_time, onChange: e => change('out_time', e.target.value) })),
+                    React.createElement("div", null,
+                        React.createElement("label", { htmlFor: "bulk-att-variance", className: "label" }, "\u0632\u0645\u0627\u0646 \u062A\u063A\u06CC\u06CC\u0631 (\u062F\u0642\u06CC\u0642\u0647)"),
+                        React.createElement("input", { id: "bulk-att-variance", className: "input", style: { display: 'block', width: '100%', minHeight: 44 }, type: "number", min: "0", max: "120", step: "1", disabled: f.method !== 'manual', value: f.variance, onChange: e => change('variance', e.target.value) }))),
+                React.createElement("label", { className: "row", style: { marginTop: 12 } },
+                    React.createElement("input", { type: "checkbox", checked: f.outward, disabled: f.method !== 'manual', onChange: e => change('outward', e.target.checked) }),
+                    " \u0639\u062F\u062F \u062A\u063A\u06CC\u06CC\u0631 \u0628\u0647 \u0642\u0628\u0644 \u0627\u0632 \u0633\u0627\u0639\u062A \u0648\u0631\u0648\u062F \u0648 \u0628\u0639\u062F \u0627\u0632 \u0633\u0627\u0639\u062A \u062E\u0631\u0648\u062C \u0627\u0636\u0627\u0641\u0647 \u0634\u0648\u062F"),
+                React.createElement("label", { className: "row" },
+                    React.createElement("input", { type: "checkbox", checked: f.random, disabled: f.method !== 'manual', onChange: e => change('random', e.target.checked) }),
+                    " \u062A\u0635\u0627\u062F\u0641\u06CC"),
+                React.createElement("small", { className: "muted" }, "\u0627\u06CC\u0646 \u06AF\u0632\u06CC\u0646\u0647\u200C\u0647\u0627 \u0641\u0642\u0637 \u0632\u0645\u0627\u0646 \u067E\u06CC\u0634\u0646\u0647\u0627\u062F\u06CC \u0631\u0627 \u062A\u063A\u06CC\u06CC\u0631 \u0645\u06CC\u200C\u062F\u0647\u0646\u062F\u061B \u062B\u0628\u062A \u0633\u0627\u0639\u0627\u062A \u0648\u0627\u0642\u0639\u06CC \u0645\u0633\u062A\u0646\u062F \u0627\u0644\u0632\u0627\u0645\u06CC \u0627\u0633\u062A. \u062E\u0631\u0648\u062C \u0642\u0628\u0644 \u0627\u0632 \u0648\u0631\u0648\u062F\u060C \u0631\u0648\u0632 \u0628\u0639\u062F \u0645\u062D\u0633\u0648\u0628 \u0645\u06CC\u200C\u0634\u0648\u062F.")),
+            React.createElement("button", { type: "button", className: "btn p", style: { marginTop: 16 }, disabled: busy || !f.user_id || !f.from || !f.to || f.from > f.to || !f.line_ids.length || (f.method === 'manual' && (!f.in_time || !f.out_time || f.in_time === f.out_time || f.variance === '' || !Number.isInteger(Number(f.variance)) || Number(f.variance) < 0 || Number(f.variance) > 120)), onClick: () => preview() }, busy ? 'در حال پردازش…' : 'نمایش پیش‌نمایش ترددها')),
         plan && React.createElement("section", { style: { marginTop: 20, borderTop: '1px solid var(--line)', paddingTop: 14 } },
             React.createElement("h4", null, plan.method === 'gps' ? 'سوابق واقعی GPS' : 'پیش‌نمایش اصلاح تردد'),
+            plan.method === 'manual' && plan.existing_count > 0 && React.createElement("div", { role: "alert", style: { border: '1px solid var(--line)', borderRadius: 8, padding: 12, margin: '12px 0' } },
+                React.createElement("strong", null,
+                    faPlain(String(plan.existing_count)),
+                    " \u062A\u0631\u062F\u062F \u0642\u0628\u0644\u06CC \u062F\u0631 \u0628\u0627\u0632\u0647 \u0648\u062C\u0648\u062F \u062F\u0627\u0631\u062F. \u0646\u062D\u0648\u0647 \u0628\u0631\u062E\u0648\u0631\u062F \u0631\u0627 \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646\u06CC\u062F."),
+                React.createElement("div", { className: "row", style: { flexWrap: 'wrap', marginTop: 8 } },
+                    React.createElement("button", { type: "button", className: 'btn ' + (policyConfirmed && plan.existing_policy === 'keep' ? 'p' : 'g'), disabled: busy || applied, onClick: () => preview('keep', true) }, "\u0646\u06AF\u0647 \u062F\u0627\u0634\u062A\u0646 \u062A\u0631\u062F\u062F\u0647\u0627\u06CC \u0642\u0628\u0644\u06CC"),
+                    React.createElement("button", { type: "button", className: 'btn ' + (policyConfirmed && plan.existing_policy === 'replace' ? 'p' : 'g'), disabled: busy || applied, onClick: () => preview('replace', true) }, "\u062C\u0627\u06CC\u06AF\u0632\u06CC\u0646\u06CC \u062A\u0631\u062F\u062F\u0647\u0627\u06CC \u062F\u0633\u062A\u06CC \u0642\u0628\u0644\u06CC")),
+                React.createElement("p", { className: "muted" }, !policyConfirmed ? 'برای ادامه یکی از گزینه‌ها را انتخاب کنید.' : plan.existing_policy === 'keep' ? 'فقط روزهای بدون تردد ثبت می‌شوند.' : 'فقط ترددهای دستی قابل اصلاح در روزهای تأییدشده جایگزین می‌شوند؛ سوابق قبلی در ممیزی باقی می‌مانند.'),
+                policyConfirmed && plan.existing_policy === 'replace' && React.createElement("label", { className: "row" },
+                    React.createElement("input", { type: "checkbox", checked: replaceConfirmed, disabled: busy || applied, onChange: e => setReplaceConfirmed(e.target.checked) }),
+                    " \u062C\u0627\u06CC\u06AF\u0632\u06CC\u0646\u06CC \u062A\u0631\u062F\u062F\u0647\u0627\u06CC \u062F\u0633\u062A\u06CC \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647 \u0631\u0627 \u062A\u0623\u06CC\u06CC\u062F \u0645\u06CC\u200C\u06A9\u0646\u0645.")),
             React.createElement("p", { className: "muted" }, plan.method === 'gps' ? 'ترددهای واقعی GPS قبلاً ثبت شده‌اند.' : faPlain(String(plan.rows.length)) + ' روز در بازه · ' + faPlain(String(selected.length)) + ' روز انتخاب‌شده'),
             !plan.rows.length ? React.createElement("p", null, "\u062A\u0631\u062F\u062F\u06CC \u06CC\u0627\u0641\u062A \u0646\u0634\u062F.") : React.createElement("div", { style: { overflowX: 'auto' } },
                 React.createElement("table", { className: "table", style: { width: '100%', minWidth: plan.method === 'manual' ? 820 : 550 } },
@@ -9658,12 +9681,26 @@ function AttendanceCorrectionSettings() {
                             React.createElement("th", null, "\u0648\u0636\u0639\u06CC\u062A"),
                             plan.method === 'manual' && React.createElement("th", null, "\u062A\u0637\u0628\u06CC\u0642 \u0628\u0627 \u0645\u0633\u062A\u0646\u062F"))),
                     React.createElement("tbody", null, plan.rows.map((r, i) => {
-                        var _a;
+                        var _a, _b;
                         return React.createElement("tr", { key: r.id || r.date },
                             plan.method === 'manual' && React.createElement("td", null,
                                 React.createElement("input", { type: "checkbox", "aria-label": 'انتخاب ' + r.jdate, disabled: !r.available || busy || applied, checked: r.selected, onChange: e => rowChange(i, 'selected', e.target.checked) })),
-                            React.createElement("td", null, faPlain(r.jdate.replace(/-/g, '/'))),
-                            React.createElement("td", null, plan.method === 'manual' ? React.createElement("select", { className: "input", "aria-label": 'خط ورود و خروج ' + r.jdate, value: (_a = r.line_id) !== null && _a !== void 0 ? _a : '', disabled: !r.available || busy || applied, onChange: e => rowChange(i, 'line_id', Number(e.target.value)) },
+                            React.createElement("td", null,
+                                faPlain(r.jdate.replace(/-/g, '/')),
+                                ((_a = r.previous) === null || _a === void 0 ? void 0 : _a.length) > 0 && React.createElement("details", { style: { marginTop: 6 } },
+                                    React.createElement("summary", null,
+                                        "\u062A\u0631\u062F\u062F \u0642\u0628\u0644\u06CC (",
+                                        faPlain(String(r.previous.length)),
+                                        ")"),
+                                    r.previous.map(old => React.createElement("div", { key: old.id, style: { fontSize: 11, lineHeight: 1.8 } },
+                                        lineLabel(old.line_id),
+                                        " \u2014 ",
+                                        old.method === 'manual' ? 'دستی' : old.method === 'gps' ? 'GPS' : old.method,
+                                        React.createElement("div", { dir: "ltr" },
+                                            faPlain(String(old.check_in)),
+                                            " \u2192 ",
+                                            faPlain(String(old.check_out || 'باز'))))))),
+                            React.createElement("td", null, plan.method === 'manual' ? React.createElement("select", { className: "input", "aria-label": 'خط ورود و خروج ' + r.jdate, value: (_b = r.line_id) !== null && _b !== void 0 ? _b : '', disabled: !r.available || busy || applied, onChange: e => rowChange(i, 'line_id', Number(e.target.value)) },
                                 React.createElement("option", { value: "", disabled: true }, "\u0627\u0646\u062A\u062E\u0627\u0628 \u062E\u0637"),
                                 selectedLines.map(l => React.createElement("option", { key: l.id, value: l.id }, lineName(l)))) : lineLabel(r.line_id)),
                             React.createElement("td", null, plan.method === 'manual' ? React.createElement("input", { className: "input", type: "time", dir: "ltr", "aria-label": 'ورود ' + r.jdate, disabled: !r.available || busy || applied, value: r.in_time, onChange: e => rowChange(i, 'in_time', e.target.value) }) : faPlain(r.in_time)),
@@ -9674,7 +9711,7 @@ function AttendanceCorrectionSettings() {
                                     " \u0631\u0648\u0632 \u0628\u0639\u062F")) : React.createElement(React.Fragment, null,
                                 faPlain(r.out_time),
                                 r.out_next_day ? ' (روز بعد)' : '')),
-                            React.createElement("td", null, plan.method === 'gps' ? 'GPS ثبت‌شده' : r.available ? (applied && r.selected ? 'ثبت شد' : r.verified ? 'بررسی‌شده' : 'پیشنهادی') : React.createElement("span", { style: { color: 'var(--danger)' } }, r.reason)),
+                            React.createElement("td", null, plan.method === 'gps' ? 'GPS ثبت‌شده' : r.available ? (applied && r.selected ? 'ثبت شد' : r.verified ? 'بررسی‌شده' : r.replacing ? 'جایگزینی ' + faPlain(String(r.existing_count)) + ' تردد' : 'پیشنهادی') : React.createElement("span", { style: { color: 'var(--danger)' } }, r.reason)),
                             plan.method === 'manual' && React.createElement("td", null,
                                 React.createElement("label", null,
                                     React.createElement("input", { type: "checkbox", disabled: !r.available || !r.selected || busy || applied, checked: r.verified, onChange: e => rowChange(i, 'verified', e.target.checked) }),
@@ -9685,7 +9722,7 @@ function AttendanceCorrectionSettings() {
                     "\u0639\u0644\u062A \u0627\u0635\u0644\u0627\u062D \u0648 \u0645\u0631\u062C\u0639 \u0645\u0633\u062A\u0646\u062F",
                     React.createElement("textarea", { className: "input", rows: "3", maxLength: "1000", disabled: busy || applied, value: reason, onChange: e => setReason(e.target.value), placeholder: "\u0634\u0645\u0627\u0631\u0647 \u06AF\u0632\u0627\u0631\u0634\u060C \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u062A\u0623\u06CC\u06CC\u062F\u0634\u062F\u0647 \u06CC\u0627 \u062A\u0648\u0636\u06CC\u062D \u0645\u0633\u062A\u0646\u062F" })),
                 React.createElement("p", { className: "muted" }, "\u0647\u0645\u0647 \u0631\u062F\u06CC\u0641\u200C\u0647\u0627\u06CC \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647 \u0628\u0627\u06CC\u062F \u0628\u0631\u0631\u0633\u06CC \u0634\u0648\u0646\u062F. \u0634\u0646\u0627\u0633\u0647 \u0645\u062F\u06CC\u0631\u060C \u062F\u0644\u06CC\u0644 \u0648 \u062A\u0627\u0631\u06CC\u062E \u062B\u0628\u062A \u062F\u0631 \u0633\u0648\u0627\u0628\u0642 \u0645\u0645\u06CC\u0632\u06CC \u0630\u062E\u06CC\u0631\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F."),
-                React.createElement("button", { type: "button", className: "btn p", disabled: busy || applied || !selected.length || selected.some(r => !r.verified || !r.line_id || !r.in_time || !r.out_time) || reason.trim().length < 5, onClick: apply }, applied ? 'ثبت نهایی انجام شد' : busy ? 'در حال ثبت…' : 'تأیید نهایی و ثبت در کارکرد'))));
+                React.createElement("button", { type: "button", className: "btn p", disabled: busy || applied || (plan.existing_count > 0 && !policyConfirmed) || (plan.existing_policy === 'replace' && !replaceConfirmed) || !selected.length || selected.some(r => !r.verified || !r.line_id || !r.in_time || !r.out_time) || reason.trim().length < 5, onClick: apply }, applied ? 'ثبت نهایی انجام شد' : busy ? 'در حال ثبت…' : 'تأیید نهایی و ثبت در کارکرد'))));
 }
 function Settings() {
     var _a, _b, _c, _e, _f, _g, _h, _j, _k, _l, _m, _p, _q, _r, _u, _v, _w, _x, _y, _z, _0;
@@ -15756,7 +15793,7 @@ function AttendanceDailyReport({ initialUserId = null, initialName = '', initial
                                 dayAuditError,
                                 React.createElement("button", { className: "btn g", onClick: () => setDayAuditReload(v => v + 1) }, "\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647")) : dayAudit.length ? React.createElement("div", { className: "attendance-audit-list" }, dayAudit.map((a, i) => {
                                 var _a, _b, _c, _e, _f, _g, _h;
-                                const names = { punch_edit: 'ویرایش تردد', punch_add: 'افزودن تردد دستی', punch_bulk_add: 'اصلاح گروهی تردد', punch_delete: 'حذف تردد', gps_waiver: 'بی‌اثر کردن کسری GPS', internet_waiver: 'بی‌اثر کردن خاموشی اینترنت', surplus_convert: 'تبدیل مازاد به اضافه‌کار', surplus_reset: 'بازنشانی اضافه‌کار', request_edit: 'اصلاح درخواست ثبت‌شده' };
+                                const names = { punch_edit: 'ویرایش تردد', punch_add: 'افزودن تردد دستی', punch_bulk_add: 'اصلاح گروهی تردد', punch_bulk_replace: 'جایگزینی تردد قبلی', punch_delete: 'حذف تردد', gps_waiver: 'بی‌اثر کردن کسری GPS', internet_waiver: 'بی‌اثر کردن خاموشی اینترنت', surplus_convert: 'تبدیل مازاد به اضافه‌کار', surplus_reset: 'بازنشانی اضافه‌کار', request_edit: 'اصلاح درخواست ثبت‌شده' };
                                 const b = a.before || {}, n = a.after || {};
                                 const vals = a.action === 'gps_waiver' || a.action === 'internet_waiver' ? [['بازه', `${b.start_at || '—'} تا ${b.end_at || '—'}`, 'بی‌اثر شد'], ['مدت', b.minutes != null ? `${b.minutes} دقیقه` : '—', 'بدون کسر']] :
                                     a.action === 'request_edit' ? [['ورود در درخواست', b.in_time || b.from_time || '—', n.in_time || n.from_time || '—'], ['خروج در درخواست', b.out_time || b.to_time || '—', n.out_time || n.to_time || '—'], ['مدت (دقیقه)', (_a = b.minutes) !== null && _a !== void 0 ? _a : '—', (_b = n.minutes) !== null && _b !== void 0 ? _b : '—'], ['وضعیت', b.status || '—', n.status || '—']] :
