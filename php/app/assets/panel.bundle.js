@@ -9480,6 +9480,7 @@ function AttendanceCorrectionSettings() {
     const [access, setAccess] = useState(null), [users, setUsers] = useState([]), [lines, setLines] = useState([]);
     const [loading, setLoading] = useState(true), [attempt, setAttempt] = useState(0), [busy, setBusy] = useState(false);
     const [error, setError] = useState(''), [notice, setNotice] = useState(''), [plan, setPlan] = useState(null), [applied, setApplied] = useState(false), [reason, setReason] = useState('');
+    const [testResults, setTestResults] = useState([]);
     const [stations, setStations] = useState([]), [stationQuery, setStationQuery] = useState(''), [stationError, setStationError] = useState('');
     const [pq, setPq] = useState(''), [lq, setLq] = useState('');
     const lock = useRef(false);
@@ -9515,7 +9516,7 @@ function AttendanceCorrectionSettings() {
         })();
         return () => { live = false; };
     }, [attempt]);
-    useEffect(() => { if (access !== true || f.method !== 'station')
+    useEffect(() => { if (access !== true || !['station', 'station_test'].includes(f.method))
         return; let live = true; setStationError(''); GET('/geofences').then(ls => { if (live) {
         if (!Array.isArray(ls))
             throw new Error('پاسخ ایستگاه‌ها نامعتبر است');
@@ -9523,7 +9524,7 @@ function AttendanceCorrectionSettings() {
     } }).catch(e => { if (live)
         setStationError(e.message || 'دریافت ایستگاه‌ها ناموفق بود'); }); return () => { live = false; }; }, [access, f.method, attempt]);
     const change = (k, v) => { if (lock.current)
-        return; setF(old => ({ ...old, [k]: v, ...(k === 'line_ids' ? { station_ids: [] } : {}), ...(k === 'method' && v === 'station' ? { variance: '0', random: false, outward: false } : {}) })); setPlan(null); setApplied(false); setNotice(''); setError(''); setPolicyConfirmed(false); setReplaceConfirmed(false); };
+        return; setF(old => ({ ...old, [k]: v, ...(k === 'line_ids' ? { station_ids: [] } : {}), ...(k === 'method' && v === 'station' ? { variance: '0', random: false, outward: false } : {}) })); setPlan(null); setTestResults([]); setApplied(false); setNotice(''); setError(''); setPolicyConfirmed(false); setReplaceConfirmed(false); };
     const personName = u => ((u.first_name || '') + ' ' + (u.last_name || '')).trim() || u.full_name || u.name || String(u.id);
     const lineName = l => [l.code, l.origin, l.destination].filter(Boolean).join(' — ');
     const people = users.filter(u => String(u.id) === f.user_id || normalizePanelMenuText(personName(u)).includes(normalizePanelMenuText(pq)));
@@ -9554,6 +9555,7 @@ function AttendanceCorrectionSettings() {
         setNotice('');
         setApplied(false);
         setPlan(null);
+        setTestResults([]);
         setPolicyConfirmed(confirmed);
         setReplaceConfirmed(false);
         setF(old => ({ ...old, existing_policy: policy }));
@@ -9561,7 +9563,7 @@ function AttendanceCorrectionSettings() {
             const d = await SEND('POST', '/admin/attendance-correction/preview', { ...f, existing_policy: policy, user_id: Number(f.user_id), line_ids: f.line_ids.map(Number), station_ids: f.station_ids.map(Number), ...(f.line_ids.length === 1 ? { line_id: Number(f.line_ids[0]) } : {}), variance: Number(f.variance) });
             if (!d || !Array.isArray(d.rows))
                 throw new Error('پاسخ پیش‌نمایش معتبر نیست');
-            setPlan({ ...d, rows: d.rows.map(r => { var _a; return ({ ...r, line_id: (_a = r.line_id) !== null && _a !== void 0 ? _a : (f.method !== 'station' && f.line_ids.length === 1 ? Number(f.line_ids[0]) : null), selected: !!r.available, verified: false }); }) });
+            setPlan({ ...d, rows: d.rows.map(r => { var _a; return ({ ...r, line_id: (_a = r.line_id) !== null && _a !== void 0 ? _a : (!['station', 'station_test'].includes(f.method) && f.line_ids.length === 1 ? Number(f.line_ids[0]) : null), selected: !!r.available, verified: false }); }) });
         }
         catch (e) {
             setError(e.message || 'خطا در پیش‌نمایش');
@@ -9573,16 +9575,24 @@ function AttendanceCorrectionSettings() {
     };
     const apply = async () => {
         var _a;
-        if (lock.current || applied || !(plan === null || plan === void 0 ? void 0 : plan.token) || (plan.existing_count > 0 && !policyConfirmed) || (plan.existing_policy === 'replace' && !replaceConfirmed) || !selected.length || selected.some(r => !r.verified || (plan.method === 'station' && !r.station_id)) || reason.trim().length < 5)
+        if (lock.current || applied || !(plan === null || plan === void 0 ? void 0 : plan.token) || (plan.existing_count > 0 && !policyConfirmed) || (plan.existing_policy === 'replace' && !replaceConfirmed) || !selected.length || selected.some(r => !r.verified || (['station', 'station_test'].includes(plan.method) && !r.station_id)) || reason.trim().length < 5)
             return;
         lock.current = true;
         setBusy(true);
         setError('');
         setNotice('');
         try {
-            const d = await SEND('POST', '/admin/attendance-correction/apply', { token: plan.token, confirm_replace: replaceConfirmed, reason: reason.trim(), rows: selected.map(({ date, line_id, station_id, in_time, out_time, out_next_day, verified }) => ({ date, line_id: Number(line_id), station_id, in_time, out_time, out_next_day, verified })) });
+            const d = await SEND('POST', plan.method === 'station_test' ? '/admin/attendance-correction/testWork' : '/admin/attendance-correction/apply', { token: plan.token, confirm_test: plan.method === 'station_test', confirm_replace: replaceConfirmed, reason: reason.trim(), rows: selected.map(({ date, line_id, station_id, in_time, out_time, out_next_day, verified }) => ({ date, line_id: Number(line_id), station_id, in_time, out_time, out_next_day, verified })) });
             if (!(d === null || d === void 0 ? void 0 : d.ok))
                 throw new Error('ثبت نهایی تأیید نشد');
+            if (plan.method === 'station_test') {
+                if (!d.test_only || !Array.isArray(d.results))
+                    throw new Error('نتیجه آزمایش معتبر نیست');
+                setTestResults(d.results);
+                setApplied(true);
+                setNotice('آزمایش کارکرد اجرا و در لاگ شخص ثبت شد؛ تردد و کارکرد رسمی تغییر نکرد.');
+                return;
+            }
             setApplied(true);
             setNotice(faPlain(String(d.count)) + ' تردد اصلاحی ثبت شد' + (d.replaced ? '؛ ' + faPlain(String(d.replaced)) + ' تردد قبلی جایگزین شد' : '') + '؛ در گزارش کارکرد دوره باز قابل مشاهده است.');
             (_a = window.KhatyarToast) === null || _a === void 0 ? void 0 : _a.success('اصلاح تردد ثبت شد.');
@@ -9649,11 +9659,12 @@ function AttendanceCorrectionSettings() {
                         React.createElement("select", { className: "input", value: f.method, onChange: e => change('method', e.target.value) },
                             React.createElement("option", { value: "manual" }, "\u062A\u0631\u062F\u062F \u062F\u0633\u062A\u06CC (\u0627\u0635\u0644\u0627\u062D \u0645\u062F\u06CC\u0631\u06CC\u062A\u06CC)"),
                             React.createElement("option", { value: "gps" }, "GPS \u0648\u0627\u0642\u0639\u06CC (\u0633\u0648\u0627\u0628\u0642 \u062B\u0628\u062A\u200C\u0634\u062F\u0647)"),
-                            React.createElement("option", { value: "station" }, "\u0627\u0635\u0644\u0627\u062D \u0645\u062F\u06CC\u0631\u06CC\u062A\u06CC \u0628\u0627 \u0627\u06CC\u0633\u062A\u06AF\u0627\u0647"))),
+                            React.createElement("option", { value: "station" }, "\u0627\u0635\u0644\u0627\u062D \u0645\u062F\u06CC\u0631\u06CC\u062A\u06CC \u0628\u0627 \u0627\u06CC\u0633\u062A\u06AF\u0627\u0647"),
+                            React.createElement("option", { value: "station_test" }, "\u0622\u0632\u0645\u0627\u06CC\u0634 \u06A9\u0627\u0631\u06A9\u0631\u062F \u0628\u0627 \u0627\u06CC\u0633\u062A\u06AF\u0627\u0647 (\u063A\u06CC\u0631\u0639\u0645\u0644\u06CC\u0627\u062A\u06CC)"))),
                     f.method === 'gps' && React.createElement("p", { className: "muted" }, "\u0641\u0642\u0637 \u0631\u06A9\u0648\u0631\u062F \u0648\u0627\u0642\u0639\u06CC GPS \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u0631\u06A9\u0648\u0631\u062F \u0645\u0635\u0646\u0648\u0639\u06CC \u062A\u0648\u0644\u06CC\u062F \u0646\u0645\u06CC\u200C\u0634\u0648\u062F."))),
-            f.method === 'station' && React.createElement("div", { style: { border: '1px solid var(--line)', borderRadius: 10, padding: 14, marginTop: 16 } },
+            ['station', 'station_test'].includes(f.method) && React.createElement("div", { style: { border: '1px solid var(--line)', borderRadius: 10, padding: 14, marginTop: 16 } },
                 React.createElement("h4", null, "\u0627\u06CC\u0633\u062A\u06AF\u0627\u0647\u200C\u0647\u0627\u06CC \u0645\u062D\u0644 \u062E\u062F\u0645\u062A"),
-                React.createElement("p", { className: "muted" }, "\u0627\u06CC\u0633\u062A\u06AF\u0627\u0647 \u0648\u0627\u0642\u0639\u06CC \u0645\u062D\u0644 \u062E\u062F\u0645\u062A \u0631\u0627 \u0628\u0631\u0627\u06CC \u0647\u0631 \u0631\u0648\u0632 \u0628\u0631 \u0627\u0633\u0627\u0633 \u0645\u0633\u062A\u0646\u062F \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646\u06CC\u062F. \u0645\u062E\u062A\u0635\u0627\u062A \u062A\u0639\u0631\u06CC\u0641\u200C\u0634\u062F\u0647 \u0627\u06CC\u0633\u062A\u06AF\u0627\u0647 \u0641\u0642\u0637 \u0628\u0647 \u0639\u0646\u0648\u0627\u0646 \u0645\u0631\u062C\u0639 \u062F\u0631 \u0644\u0627\u06AF \u062B\u0628\u062A \u0645\u06CC\u200C\u0634\u0648\u062F\u060C \u0646\u0647 GPS \u06AF\u0648\u0634\u06CC."),
+                React.createElement("p", { className: "muted" }, f.method === 'station_test' ? 'ایستگاه‌های سناریوی آزمایشی را انتخاب کنید؛ ساعات و محل فرضی فقط برای محاسبه آزمایشی و لاگ استفاده می‌شوند.' : 'ایستگاه واقعی محل خدمت را برای هر روز بر اساس مستند انتخاب کنید. مختصات تعریف‌شده ایستگاه فقط به عنوان مرجع در لاگ ثبت می‌شود، نه GPS گوشی.'),
                 stationError && React.createElement("p", { role: "alert" },
                     stationError,
                     " ",
@@ -9684,28 +9695,29 @@ function AttendanceCorrectionSettings() {
                         React.createElement("input", { id: "bulk-att-out", className: "input", style: { display: 'block', width: '100%', minHeight: 44 }, type: "time", dir: "ltr", disabled: f.method === 'gps', value: f.out_time, onChange: e => change('out_time', e.target.value) })),
                     React.createElement("div", null,
                         React.createElement("label", { htmlFor: "bulk-att-variance", className: "label" }, "\u0632\u0645\u0627\u0646 \u062A\u063A\u06CC\u06CC\u0631 (\u062F\u0642\u06CC\u0642\u0647)"),
-                        React.createElement("input", { id: "bulk-att-variance", className: "input", style: { display: 'block', width: '100%', minHeight: 44 }, type: "number", min: "0", max: "120", step: "1", disabled: f.method !== 'manual', value: f.variance, onChange: e => change('variance', e.target.value) }))),
+                        React.createElement("input", { id: "bulk-att-variance", className: "input", style: { display: 'block', width: '100%', minHeight: 44 }, type: "number", min: "0", max: "120", step: "1", disabled: !['manual', 'station_test'].includes(f.method), value: f.variance, onChange: e => change('variance', e.target.value) }))),
                 React.createElement("label", { className: "row", style: { marginTop: 12 } },
-                    React.createElement("input", { type: "checkbox", checked: f.outward, disabled: f.method !== 'manual', onChange: e => change('outward', e.target.checked) }),
+                    React.createElement("input", { type: "checkbox", checked: f.outward, disabled: !['manual', 'station_test'].includes(f.method), onChange: e => change('outward', e.target.checked) }),
                     " \u0639\u062F\u062F \u062A\u063A\u06CC\u06CC\u0631 \u0628\u0647 \u0642\u0628\u0644 \u0627\u0632 \u0633\u0627\u0639\u062A \u0648\u0631\u0648\u062F \u0648 \u0628\u0639\u062F \u0627\u0632 \u0633\u0627\u0639\u062A \u062E\u0631\u0648\u062C \u0627\u0636\u0627\u0641\u0647 \u0634\u0648\u062F"),
                 React.createElement("label", { className: "row" },
-                    React.createElement("input", { type: "checkbox", checked: f.random, disabled: f.method !== 'manual', onChange: e => change('random', e.target.checked) }),
+                    React.createElement("input", { type: "checkbox", checked: f.random, disabled: !['manual', 'station_test'].includes(f.method), onChange: e => change('random', e.target.checked) }),
                     " \u062A\u0635\u0627\u062F\u0641\u06CC"),
                 React.createElement("small", { className: "muted" }, "\u0627\u06CC\u0646 \u06AF\u0632\u06CC\u0646\u0647\u200C\u0647\u0627 \u0641\u0642\u0637 \u0632\u0645\u0627\u0646 \u067E\u06CC\u0634\u0646\u0647\u0627\u062F\u06CC \u0631\u0627 \u062A\u063A\u06CC\u06CC\u0631 \u0645\u06CC\u200C\u062F\u0647\u0646\u062F\u061B \u062B\u0628\u062A \u0633\u0627\u0639\u0627\u062A \u0648\u0627\u0642\u0639\u06CC \u0645\u0633\u062A\u0646\u062F \u0627\u0644\u0632\u0627\u0645\u06CC \u0627\u0633\u062A. \u062E\u0631\u0648\u062C \u0642\u0628\u0644 \u0627\u0632 \u0648\u0631\u0648\u062F\u060C \u0631\u0648\u0632 \u0628\u0639\u062F \u0645\u062D\u0633\u0648\u0628 \u0645\u06CC\u200C\u0634\u0648\u062F.")),
-            React.createElement("button", { type: "button", className: "btn p", style: { marginTop: 16 }, disabled: busy || !f.user_id || !f.from || !f.to || f.from > f.to || !f.line_ids.length || (f.method === 'station' && !f.station_ids.length) || (f.method !== 'gps' && (!f.in_time || !f.out_time || f.in_time === f.out_time || f.variance === '' || !Number.isInteger(Number(f.variance)) || Number(f.variance) < 0 || Number(f.variance) > 120)), onClick: () => preview() }, busy ? 'در حال پردازش…' : 'نمایش پیش‌نمایش ترددها')),
+            React.createElement("button", { type: "button", className: "btn p", style: { marginTop: 16 }, disabled: busy || !f.user_id || !f.from || !f.to || f.from > f.to || !f.line_ids.length || (['station', 'station_test'].includes(f.method) && !f.station_ids.length) || (f.method !== 'gps' && (!f.in_time || !f.out_time || f.in_time === f.out_time || f.variance === '' || !Number.isInteger(Number(f.variance)) || Number(f.variance) < 0 || Number(f.variance) > 120)), onClick: () => preview() }, busy ? 'در حال پردازش…' : 'نمایش پیش‌نمایش ترددها')),
         plan && React.createElement("section", { style: { marginTop: 20, borderTop: '1px solid var(--line)', paddingTop: 14 } },
-            React.createElement("h4", null, plan.method === 'gps' ? 'سوابق واقعی GPS' : 'پیش‌نمایش اصلاح تردد'),
+            React.createElement("h4", null, plan.method === 'gps' ? 'سوابق واقعی GPS' : plan.method === 'station_test' ? 'پیش‌نمایش آزمایش کارکرد (غیرعملیاتی)' : 'پیش‌نمایش اصلاح تردد'),
             plan.method !== 'gps' && plan.existing_count > 0 && React.createElement("div", { role: "alert", style: { border: '1px solid var(--line)', borderRadius: 8, padding: 12, margin: '12px 0' } },
                 React.createElement("strong", null,
                     faPlain(String(plan.existing_count)),
                     " \u062A\u0631\u062F\u062F \u0642\u0628\u0644\u06CC \u062F\u0631 \u0628\u0627\u0632\u0647 \u0648\u062C\u0648\u062F \u062F\u0627\u0631\u062F. \u0646\u062D\u0648\u0647 \u0628\u0631\u062E\u0648\u0631\u062F \u0631\u0627 \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646\u06CC\u062F."),
                 React.createElement("div", { className: "row", style: { flexWrap: 'wrap', marginTop: 8 } },
                     React.createElement("button", { type: "button", className: 'btn ' + (policyConfirmed && plan.existing_policy === 'keep' ? 'p' : 'g'), disabled: busy || applied, onClick: () => preview('keep', true) }, "\u0646\u06AF\u0647 \u062F\u0627\u0634\u062A\u0646 \u062A\u0631\u062F\u062F\u0647\u0627\u06CC \u0642\u0628\u0644\u06CC"),
-                    React.createElement("button", { type: "button", className: 'btn ' + (policyConfirmed && plan.existing_policy === 'replace' ? 'p' : 'g'), disabled: busy || applied, onClick: () => preview('replace', true) }, "\u062C\u0627\u06CC\u06AF\u0632\u06CC\u0646\u06CC \u062A\u0631\u062F\u062F\u0647\u0627\u06CC \u062F\u0633\u062A\u06CC \u0642\u0628\u0644\u06CC")),
-                React.createElement("p", { className: "muted" }, !policyConfirmed ? 'برای ادامه یکی از گزینه‌ها را انتخاب کنید.' : plan.existing_policy === 'keep' ? 'فقط روزهای بدون تردد ثبت می‌شوند.' : 'فقط ترددهای دستی قابل اصلاح در روزهای تأییدشده جایگزین می‌شوند؛ سوابق قبلی در ممیزی باقی می‌مانند.'),
+                    React.createElement("button", { type: "button", className: 'btn ' + (policyConfirmed && plan.existing_policy === 'replace' ? 'p' : 'g'), disabled: busy || applied, onClick: () => preview('replace', true) }, plan.method === 'station_test' ? 'جایگزینی فقط در سناریوی آزمایش' : 'جایگزینی ترددهای دستی قبلی')),
+                React.createElement("p", { className: "muted" }, !policyConfirmed ? 'برای ادامه یکی از گزینه‌ها را انتخاب کنید.' : plan.existing_policy === 'keep' ? 'فقط روزهای بدون تردد ثبت می‌شوند.' : plan.method === 'station_test' ? 'ترددهای واقعی فقط در حافظه سناریو جایگزین می‌شوند؛ هیچ رکورد واقعی تغییر نمی‌کند.' : 'فقط ترددهای دستی قابل اصلاح در روزهای تأییدشده جایگزین می‌شوند؛ سوابق قبلی در ممیزی باقی می‌مانند.'),
                 policyConfirmed && plan.existing_policy === 'replace' && React.createElement("label", { className: "row" },
                     React.createElement("input", { type: "checkbox", checked: replaceConfirmed, disabled: busy || applied, onChange: e => setReplaceConfirmed(e.target.checked) }),
-                    " \u062C\u0627\u06CC\u06AF\u0632\u06CC\u0646\u06CC \u062A\u0631\u062F\u062F\u0647\u0627\u06CC \u062F\u0633\u062A\u06CC \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647 \u0631\u0627 \u062A\u0623\u06CC\u06CC\u062F \u0645\u06CC\u200C\u06A9\u0646\u0645.")),
+                    " ",
+                    plan.method === 'station_test' ? 'جایگزینی صرفاً در سناریوی آزمایش را تأیید می‌کنم.' : 'جایگزینی ترددهای دستی انتخاب‌شده را تأیید می‌کنم.')),
             React.createElement("p", { className: "muted" }, plan.method === 'gps' ? 'ترددهای واقعی GPS قبلاً ثبت شده‌اند.' : faPlain(String(plan.rows.length)) + ' روز در بازه · ' + faPlain(String(selected.length)) + ' روز انتخاب‌شده'),
             !plan.rows.length ? React.createElement("p", null, "\u062A\u0631\u062F\u062F\u06CC \u06CC\u0627\u0641\u062A \u0646\u0634\u062F.") : React.createElement("div", { style: { overflowX: 'auto' } },
                 React.createElement("table", { className: "table", style: { width: '100%', minWidth: plan.method !== 'gps' ? 820 : 550 } },
@@ -9714,11 +9726,11 @@ function AttendanceCorrectionSettings() {
                             plan.method !== 'gps' && React.createElement("th", null, "\u0627\u0646\u062A\u062E\u0627\u0628"),
                             React.createElement("th", null, "\u062A\u0627\u0631\u06CC\u062E \u0634\u0645\u0633\u06CC"),
                             React.createElement("th", null, "\u062E\u0637 \u0648\u0631\u0648\u062F \u0648 \u062E\u0631\u0648\u062C"),
-                            plan.method === 'station' && React.createElement("th", null, "\u0627\u06CC\u0633\u062A\u06AF\u0627\u0647 \u0648\u0631\u0648\u062F \u0648 \u062E\u0631\u0648\u062C"),
+                            ['station', 'station_test'].includes(plan.method) && React.createElement("th", null, "\u0627\u06CC\u0633\u062A\u06AF\u0627\u0647 \u0648\u0631\u0648\u062F \u0648 \u062E\u0631\u0648\u062C"),
                             React.createElement("th", null, "\u0648\u0631\u0648\u062F"),
                             React.createElement("th", null, "\u062E\u0631\u0648\u062C"),
                             React.createElement("th", null, "\u0648\u0636\u0639\u06CC\u062A"),
-                            plan.method !== 'gps' && React.createElement("th", null, "\u062A\u0637\u0628\u06CC\u0642 \u0628\u0627 \u0645\u0633\u062A\u0646\u062F"))),
+                            plan.method !== 'gps' && React.createElement("th", null, plan.method === 'station_test' ? 'تأیید سناریو' : 'تطبیق با مستند'))),
                     React.createElement("tbody", null, plan.rows.map((r, i) => {
                         var _a, _b, _c;
                         return React.createElement("tr", { key: r.id || r.date },
@@ -9742,7 +9754,7 @@ function AttendanceCorrectionSettings() {
                             React.createElement("td", null, plan.method === 'manual' ? React.createElement("select", { className: "input", "aria-label": 'خط ورود و خروج ' + r.jdate, value: (_b = r.line_id) !== null && _b !== void 0 ? _b : '', disabled: !r.available || busy || applied, onChange: e => rowChange(i, 'line_id', Number(e.target.value)) },
                                 React.createElement("option", { value: "", disabled: true }, "\u0627\u0646\u062A\u062E\u0627\u0628 \u062E\u0637"),
                                 selectedLines.map(l => React.createElement("option", { key: l.id, value: l.id }, lineName(l)))) : r.line_id ? lineLabel(r.line_id) : '—'),
-                            plan.method === 'station' && React.createElement("td", null,
+                            ['station', 'station_test'].includes(plan.method) && React.createElement("td", null,
                                 React.createElement("select", { className: "input", "aria-label": 'ایستگاه ' + r.jdate, value: (_c = r.station_id) !== null && _c !== void 0 ? _c : '', disabled: !r.available || busy || applied, onChange: e => stationRowChange(i, e.target.value) },
                                     React.createElement("option", { value: "" }, "\u0627\u0646\u062A\u062E\u0627\u0628 \u0627\u06CC\u0633\u062A\u06AF\u0627\u0647 \u0648\u0627\u0642\u0639\u06CC"),
                                     (plan.stations || []).map(g => React.createElement("option", { key: g.id, value: g.id },
@@ -9761,16 +9773,33 @@ function AttendanceCorrectionSettings() {
                             plan.method !== 'gps' && React.createElement("td", null,
                                 React.createElement("label", null,
                                     React.createElement("input", { type: "checkbox", disabled: !r.available || !r.selected || busy || applied, checked: r.verified, onChange: e => rowChange(i, 'verified', e.target.checked) }),
-                                    " \u0633\u0627\u0639\u062A \u0648 ",
-                                    plan.method === 'station' ? 'ایستگاه' : 'خط',
-                                    " \u0648\u0627\u0642\u0639\u06CC \u0628\u0631\u0631\u0633\u06CC \u0634\u062F")));
+                                    " ",
+                                    plan.method === 'station_test' ? 'سناریوی آزمایشی بررسی شد' : ('ساعت و ' + (plan.method === 'station' ? 'ایستگاه' : 'خط') + ' واقعی بررسی شد'))));
                     })))),
             plan.method !== 'gps' && React.createElement("div", { style: { marginTop: 14 } },
                 React.createElement("label", { className: "settings-field" },
-                    "\u0639\u0644\u062A \u0627\u0635\u0644\u0627\u062D \u0648 \u0645\u0631\u062C\u0639 \u0645\u0633\u062A\u0646\u062F",
+                    plan.method === 'station_test' ? 'هدف آزمون' : 'علت اصلاح و مرجع مستند',
                     React.createElement("textarea", { className: "input", rows: "3", maxLength: "1000", disabled: busy || applied, value: reason, onChange: e => setReason(e.target.value), placeholder: "\u0634\u0645\u0627\u0631\u0647 \u06AF\u0632\u0627\u0631\u0634\u060C \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u062A\u0623\u06CC\u06CC\u062F\u0634\u062F\u0647 \u06CC\u0627 \u062A\u0648\u0636\u06CC\u062D \u0645\u0633\u062A\u0646\u062F" })),
-                React.createElement("p", { className: "muted" }, "\u0647\u0645\u0647 \u0631\u062F\u06CC\u0641\u200C\u0647\u0627\u06CC \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647 \u0628\u0627\u06CC\u062F \u0628\u0631\u0631\u0633\u06CC \u0634\u0648\u0646\u062F. \u0634\u0646\u0627\u0633\u0647 \u0645\u062F\u06CC\u0631\u060C \u062F\u0644\u06CC\u0644 \u0648 \u062A\u0627\u0631\u06CC\u062E \u062B\u0628\u062A \u062F\u0631 \u0633\u0648\u0627\u0628\u0642 \u0645\u0645\u06CC\u0632\u06CC \u0630\u062E\u06CC\u0631\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F."),
-                React.createElement("button", { type: "button", className: "btn p", disabled: busy || applied || (plan.existing_count > 0 && !policyConfirmed) || (plan.existing_policy === 'replace' && !replaceConfirmed) || !selected.length || selected.some(r => !r.verified || !r.line_id || (plan.method === 'station' && !r.station_id) || !r.in_time || !r.out_time) || reason.trim().length < 5, onClick: apply }, applied ? 'ثبت نهایی انجام شد' : busy ? 'در حال ثبت…' : 'تأیید نهایی و ثبت در کارکرد'))));
+                React.createElement("p", { className: "muted" }, plan.method === 'station_test' ? 'نتایج موتور اصلی محاسبه شیفت فقط در لاگ آزمایش ذخیره می‌شوند. گزارش رسمی، حقوق و تردد واقعی تغییر نمی‌کند.' : 'همه ردیف‌های انتخاب‌شده باید بررسی شوند. شناسه مدیر، دلیل و تاریخ ثبت در سوابق ممیزی ذخیره می‌شود.'),
+                React.createElement("button", { type: "button", className: "btn p", disabled: busy || applied || (plan.existing_count > 0 && !policyConfirmed) || (plan.existing_policy === 'replace' && !replaceConfirmed) || !selected.length || selected.some(r => !r.verified || !r.line_id || (['station', 'station_test'].includes(plan.method) && !r.station_id) || !r.in_time || !r.out_time) || reason.trim().length < 5, onClick: apply }, applied ? 'ثبت نهایی انجام شد' : busy ? 'در حال ثبت…' : plan.method === 'station_test' ? 'اجرای آزمایش و ثبت در لاگ' : 'تأیید نهایی و ثبت در کارکرد')),
+            testResults.length > 0 && React.createElement("div", { style: { marginTop: 14, overflowX: 'auto' } },
+                React.createElement("h4", null, "\u0646\u062A\u06CC\u062C\u0647 \u0622\u0632\u0645\u0627\u06CC\u0634\u06CC \u0645\u0648\u062A\u0648\u0631 \u0634\u06CC\u0641\u062A (\u062F\u0642\u06CC\u0642\u0647)"),
+                React.createElement("p", { className: "muted" }, "\u0645\u062D\u0627\u0633\u0628\u0647 \u067E\u0627\u06CC\u0647 \u0634\u06CC\u0641\u062A\u060C \u0628\u062F\u0648\u0646 \u062A\u0639\u062F\u06CC\u0644\u0627\u062A \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u060C \u06A9\u0633\u0631\u06CC \u0627\u06CC\u0646\u062A\u0631\u0646\u062A \u0648 GPS \u0648 \u0646\u0647\u0627\u06CC\u06CC\u200C\u0633\u0627\u0632\u06CC \u0645\u0627\u0647\u0627\u0646\u0647."),
+                React.createElement("table", { className: "table" },
+                    React.createElement("thead", null,
+                        React.createElement("tr", null,
+                            React.createElement("th", null, "\u062A\u0627\u0631\u06CC\u062E"),
+                            React.createElement("th", null, "\u0634\u06CC\u0641\u062A"),
+                            React.createElement("th", null, "\u06A9\u0627\u0631\u06A9\u0631\u062F \u0642\u0628\u0644\u06CC"),
+                            React.createElement("th", null, "\u06A9\u0627\u0631\u06A9\u0631\u062F \u0622\u0632\u0645\u0648\u0646"),
+                            React.createElement("th", null, "\u0645\u0648\u0638\u0641\u06CC"),
+                            React.createElement("th", null, "\u06A9\u0633\u0631\u06A9\u0627\u0631"),
+                            React.createElement("th", null, "\u0627\u0636\u0627\u0641\u0647\u200C\u06A9\u0627\u0631"),
+                            React.createElement("th", null, "\u0634\u0628\u200C\u06A9\u0627\u0631\u06CC"))),
+                    React.createElement("tbody", null, testResults.map(r => { var _a, _b, _c, _e, _f, _g; return React.createElement("tr", { key: r.date },
+                        React.createElement("td", null, faPlain(r.jdate)),
+                        React.createElement("td", null, r.shift_title || 'شیفت تعریف نشده'),
+                        [(_a = r.baseline) === null || _a === void 0 ? void 0 : _a.worked, (_b = r.computed) === null || _b === void 0 ? void 0 : _b.worked, (_c = r.computed) === null || _c === void 0 ? void 0 : _c.expected, (_e = r.computed) === null || _e === void 0 ? void 0 : _e.shortage, (_f = r.computed) === null || _f === void 0 ? void 0 : _f.overtime, (_g = r.computed) === null || _g === void 0 ? void 0 : _g.night].map((v, i) => React.createElement("td", { key: i }, v == null ? '—' : faPlain(String(v))))); }))))));
 }
 function Settings() {
     var _a, _b, _c, _e, _f, _g, _h, _j, _k, _l, _m, _p, _q, _r, _u, _v, _w, _x, _y, _z, _0;
@@ -15840,8 +15869,8 @@ function AttendanceDailyReport({ initialUserId = null, initialName = '', initial
                             dayAuditBusy ? React.createElement("p", { className: "muted", role: "status" }, "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0633\u0648\u0627\u0628\u0642 \u062A\u063A\u06CC\u06CC\u0631\u0627\u062A\u2026") : dayAuditError ? React.createElement("div", { role: "alert", className: "attendance-audit-error" },
                                 dayAuditError,
                                 React.createElement("button", { className: "btn g", onClick: () => setDayAuditReload(v => v + 1) }, "\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647")) : dayAudit.length ? React.createElement("div", { className: "attendance-audit-list" }, dayAudit.map((a, i) => {
-                                var _a, _b, _c, _e, _f, _g, _h;
-                                const names = { punch_edit: 'ویرایش تردد', punch_add: 'افزودن تردد دستی', punch_bulk_add: 'اصلاح گروهی تردد', punch_bulk_replace: 'جایگزینی تردد قبلی', punch_delete: 'حذف تردد', gps_waiver: 'بی‌اثر کردن کسری GPS', internet_waiver: 'بی‌اثر کردن خاموشی اینترنت', surplus_convert: 'تبدیل مازاد به اضافه‌کار', surplus_reset: 'بازنشانی اضافه‌کار', request_edit: 'اصلاح درخواست ثبت‌شده' };
+                                var _a, _b, _c, _e, _f, _g, _h, _j, _k;
+                                const names = { attendance_work_test: 'آزمایش کارکرد توسط مدیر (غیرعملیاتی)', punch_edit: 'ویرایش تردد', punch_add: 'افزودن تردد دستی', punch_bulk_add: 'اصلاح گروهی تردد', punch_bulk_replace: 'جایگزینی تردد قبلی', punch_delete: 'حذف تردد', gps_waiver: 'بی‌اثر کردن کسری GPS', internet_waiver: 'بی‌اثر کردن خاموشی اینترنت', surplus_convert: 'تبدیل مازاد به اضافه‌کار', surplus_reset: 'بازنشانی اضافه‌کار', request_edit: 'اصلاح درخواست ثبت‌شده' };
                                 const b = a.before || {}, n = a.after || {};
                                 const vals = a.action === 'gps_waiver' || a.action === 'internet_waiver' ? [['بازه', `${b.start_at || '—'} تا ${b.end_at || '—'}`, 'بی‌اثر شد'], ['مدت', b.minutes != null ? `${b.minutes} دقیقه` : '—', 'بدون کسر']] :
                                     a.action === 'request_edit' ? [['ورود در درخواست', b.in_time || b.from_time || '—', n.in_time || n.from_time || '—'], ['خروج در درخواست', b.out_time || b.to_time || '—', n.out_time || n.to_time || '—'], ['مدت (دقیقه)', (_a = b.minutes) !== null && _a !== void 0 ? _a : '—', (_b = n.minutes) !== null && _b !== void 0 ? _b : '—'], ['وضعیت', b.status || '—', n.status || '—']] :
@@ -15862,6 +15891,11 @@ function AttendanceDailyReport({ initialUserId = null, initialName = '', initial
                                             React.createElement("span", null, field),
                                             React.createElement("span", null, /\\d{4}-\\d{2}-\\d{2}/.test(String(prior)) ? faDate(prior) : faPlain(String(prior))),
                                             React.createElement("span", null, /\\d{4}-\\d{2}-\\d{2}/.test(String(next)) ? faDate(next) : faPlain(String(next)))))),
+                                    n.test_only && React.createElement("p", { className: "attendance-audit-reason" },
+                                        "\u0635\u0631\u0641\u0627\u064B \u0622\u0632\u0645\u0627\u06CC\u0634\u061B \u0628\u062F\u0648\u0646 \u062A\u063A\u06CC\u06CC\u0631 \u062A\u0631\u062F\u062F \u0648\u0627\u0642\u0639\u06CC \u06CC\u0627 \u062D\u0642\u0648\u0642. \u06A9\u0627\u0631\u06A9\u0631\u062F \u0622\u0632\u0645\u0648\u0646: ",
+                                        ((_j = n.computed) === null || _j === void 0 ? void 0 : _j.worked) == null ? 'نامشخص' : faPlain(String(n.computed.worked)) + ' دقیقه',
+                                        "\u061B \u06A9\u0633\u0631\u06A9\u0627\u0631: ",
+                                        ((_k = n.computed) === null || _k === void 0 ? void 0 : _k.shortage) == null ? 'نامشخص' : faPlain(String(n.computed.shortage)) + ' دقیقه'),
                                     n.station_reference && React.createElement("p", { className: "attendance-audit-reason" },
                                         "\u0627\u06CC\u0633\u062A\u06AF\u0627\u0647: ",
                                         n.station_reference.name,
