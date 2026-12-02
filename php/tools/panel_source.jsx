@@ -4841,6 +4841,7 @@ function MaintenanceModeSettings(){
 }
 
 const SETTINGS_SECTION_INDEX=[
+  {id:'settings-attendance-correction',tab:'attendance-correction',title:'اصلاح تردد'},
   {"id":"settings-staff-attendance-timing","tab":"general","title":"زمان‌بندی ورود و خروج پرسنل؛ خروج خودکار و حداقل فاصله ورود مجدد"},
   {
     "id": "settings-section-1",
@@ -5445,6 +5446,85 @@ function UserProfileFormDesigner(){
   </div>;
 }
 
+
+function AttendanceCorrectionSettings(){
+  const [access,setAccess]=useState(null),[users,setUsers]=useState([]),[lines,setLines]=useState([]);
+  const [loading,setLoading]=useState(true),[attempt,setAttempt]=useState(0),[busy,setBusy]=useState(false);
+  const [error,setError]=useState(''),[notice,setNotice]=useState(''),[plan,setPlan]=useState(null),[applied,setApplied]=useState(false),[reason,setReason]=useState('');
+  const [pq,setPq]=useState(''),[lq,setLq]=useState('');
+  const lock=useRef(false);
+  const [f,setF]=useState({user_id:'',from:'',to:'',line_id:'',method:'manual',in_time:'09:00',out_time:'14:00',variance:'0'});
+  useEffect(()=>{let live=true;setLoading(true);setError('');
+    (async()=>{try{
+      const me=await GET('/auth/me'),u=me?.user||me;if(!live)return;
+      const ok=Number(u?.level)===1&&Boolean(u?.is_admin);setAccess(ok);if(!ok)return;
+      const [us,ls]=await Promise.all([db.usersLite(true),db.lines()]);
+      if(live){setUsers(Array.isArray(us)?us:[]);setLines(Array.isArray(ls)?ls:[]);}
+    }catch(e){if(live)setError(e.message||'دریافت کاربران و خطوط ناموفق بود');}
+    finally{if(live)setLoading(false);}})();return()=>{live=false;};
+  },[attempt]);
+  const change=(k,v)=>{if(lock.current)return;setF(old=>({...old,[k]:v}));setPlan(null);setApplied(false);setNotice('');setError('');};
+  const personName=u=>((u.first_name||'')+' '+(u.last_name||'')).trim()||u.full_name||u.name||String(u.id);
+  const lineName=l=>[l.code,l.origin,l.destination].filter(Boolean).join(' — ');
+  const people=users.filter(u=>String(u.id)===f.user_id||normalizePanelMenuText(personName(u)).includes(normalizePanelMenuText(pq)));
+  const lineOptions=lines.filter(l=>String(l.id)===f.line_id||normalizePanelMenuText(lineName(l)).includes(normalizePanelMenuText(lq)));
+  const rowChange=(i,k,v)=>{if(lock.current||applied)return;setPlan(old=>old?({...old,rows:old.rows.map((r,j)=>j===i?({...r,[k]:v,...(['in_time','out_time','out_next_day'].includes(k)?{verified:false}:{})}):r)}):old);};
+  const selected=(plan?.rows||[]).filter(r=>r.selected&&r.available);
+  const preview=async()=>{if(lock.current)return;lock.current=true;setBusy(true);setError('');setNotice('');setApplied(false);setPlan(null);
+    try{const d=await SEND('POST','/admin/attendance-correction/preview',{...f,user_id:Number(f.user_id),line_id:Number(f.line_id),variance:Number(f.variance)});
+      if(!d||!Array.isArray(d.rows))throw new Error('پاسخ پیش‌نمایش معتبر نیست');
+      setPlan({...d,rows:d.rows.map(r=>({...r,selected:!!r.available,verified:false}))});
+    }catch(e){setError(e.message||'خطا در پیش‌نمایش');}finally{lock.current=false;setBusy(false);}
+  };
+  const apply=async()=>{if(lock.current||applied||!plan?.token||!selected.length||selected.some(r=>!r.verified)||reason.trim().length<5)return;
+    lock.current=true;setBusy(true);setError('');setNotice('');
+    try{const d=await SEND('POST','/admin/attendance-correction/apply',{token:plan.token,reason:reason.trim(),rows:selected.map(({date,in_time,out_time,out_next_day,verified})=>({date,in_time,out_time,out_next_day,verified}))});
+      if(!d?.ok)throw new Error('ثبت نهایی تأیید نشد');
+      setApplied(true);setNotice(faPlain(String(d.count))+' تردد اصلاحی ثبت شد؛ در گزارش کارکرد دوره باز قابل مشاهده است.');window.KhatyarToast?.success('اصلاح تردد ثبت شد.');
+    }catch(e){setError(e.message||'ثبت نهایی ناموفق بود');}finally{lock.current=false;setBusy(false);}
+  };
+  if(loading)return <p role="status">در حال دریافت اطلاعات…</p>;
+  if(access!==true)return <div role="alert"><p>{error||'این بخش فقط برای مدیر کل سامانه مجاز است.'}</p>{error&&<button className="btn g" onClick={()=>setAttempt(n=>n+1)}>تلاش مجدد</button>}</div>;
+  return <div dir="rtl">
+    <p className="muted">اصلاح ترددهای جاافتاده بر اساس مستند واقعی. تردد موجود و ماه نهایی‌شده تغییر نمی‌کند.</p>
+    {error&&<div role="alert" style={{color:'var(--danger)',margin:'10px 0'}}>{error}{!users.length&&<button className="btn g" onClick={()=>setAttempt(n=>n+1)}>تلاش مجدد</button>}</div>}
+    {notice&&<p role="status" style={{color:'var(--ok)',fontWeight:700}}>{notice}</p>}
+    <fieldset disabled={busy} style={{border:0,padding:0,margin:0,minWidth:0}}>
+      <div className="grid2" style={{gap:12}}>
+        <div><label className="settings-field">جستجوی پرسنل<input className="input" value={pq} onChange={e=>setPq(e.target.value)} placeholder="نام یا نام خانوادگی"/></label><label className="settings-field">کاربر<select className="input" value={f.user_id} onChange={e=>change('user_id',e.target.value)}><option value="">انتخاب کاربر</option>{people.map(u=><option key={u.id} value={u.id}>{personName(u)}</option>)}</select></label></div>
+        <div><label className="label">از تاریخ</label><JDate value={f.from} onChange={v=>change('from',v)} portal/><label className="label">تا تاریخ</label><JDate value={f.to} onChange={v=>change('to',v)} portal/></div>
+        <div><label className="settings-field">جستجوی خط<input className="input" value={lq} onChange={e=>setLq(e.target.value)} placeholder="شماره یا نام خط"/></label><label className="settings-field">خط محل خدمت<select className="input" value={f.line_id} onChange={e=>change('line_id',e.target.value)} disabled={!f.from||!f.to}><option value="">انتخاب خط</option>{lineOptions.map(l=><option key={l.id} value={l.id}>{lineName(l)}</option>)}</select></label></div>
+        <div><label className="settings-field">نوع تردد<select className="input" value={f.method} onChange={e=>change('method',e.target.value)}><option value="manual">تردد دستی (اصلاح مدیریتی)</option><option value="gps">GPS واقعی (سوابق ثبت‌شده)</option></select></label>{f.method==='gps'&&<p className="muted">فقط رکورد واقعی GPS نمایش داده می‌شود؛ رکورد مصنوعی تولید نمی‌شود.</p>}</div>
+        {f.method==='manual'&&<>
+          <label className="settings-field">ساعت ورود پایه<input className="input" type="time" dir="ltr" value={f.in_time} onChange={e=>change('in_time',e.target.value)}/></label>
+          <label className="settings-field">ساعت خروج پایه<input className="input" type="time" dir="ltr" value={f.out_time} onChange={e=>change('out_time',e.target.value)}/><small className="muted">خروج قبل از ورود: روز بعد.</small></label>
+          <label className="settings-field">تغییر زمان (دقیقه؛ پیشنهاد پیش‌نمایش)<input className="input" type="number" min="0" max="120" step="1" value={f.variance} onChange={e=>change('variance',e.target.value)}/><small className="muted">تغییر مثبت یا منفی؛ ثبت فقط پس از تطبیق با مستند واقعی.</small></label>
+        </>}
+      </div>
+      <button type="button" className="btn p" style={{marginTop:16}} disabled={busy||!f.user_id||!f.from||!f.to||f.from>f.to||!f.line_id||(f.method==='manual'&&(!f.in_time||!f.out_time||f.in_time===f.out_time||f.variance===''||!Number.isInteger(Number(f.variance))||Number(f.variance)<0||Number(f.variance)>120))} onClick={preview}>{busy?'در حال پردازش…':'نمایش پیش‌نمایش ترددها'}</button>
+    </fieldset>
+    {plan&&<section style={{marginTop:20,borderTop:'1px solid var(--line)',paddingTop:14}}>
+      <h4>{plan.method==='gps'?'سوابق واقعی GPS':'پیش‌نمایش اصلاح تردد'}</h4>
+      <p className="muted">{plan.method==='gps'?'ترددهای واقعی GPS قبلاً ثبت شده‌اند.':faPlain(String(plan.rows.length))+' روز در بازه · '+faPlain(String(selected.length))+' روز انتخاب‌شده'}</p>
+      {!plan.rows.length?<p>ترددی یافت نشد.</p>:<div style={{overflowX:'auto'}}><table className="table" style={{width:'100%',minWidth:plan.method==='manual'?680:420}}><thead><tr>{plan.method==='manual'&&<th>انتخاب</th>}<th>تاریخ شمسی</th><th>ورود</th><th>خروج</th><th>وضعیت</th>{plan.method==='manual'&&<th>تطبیق با مستند</th>}</tr></thead><tbody>
+        {plan.rows.map((r,i)=><tr key={r.id||r.date}>
+          {plan.method==='manual'&&<td><input type="checkbox" aria-label={'انتخاب '+r.jdate} disabled={!r.available||busy||applied} checked={r.selected} onChange={e=>rowChange(i,'selected',e.target.checked)}/></td>}
+          <td>{faPlain(r.jdate.replace(/-/g,'/'))}</td>
+          <td>{plan.method==='manual'?<input className="input" type="time" dir="ltr" aria-label={'ورود '+r.jdate} disabled={!r.available||busy||applied} value={r.in_time} onChange={e=>rowChange(i,'in_time',e.target.value)}/>:faPlain(r.in_time)}</td>
+          <td>{plan.method==='manual'?<><input className="input" type="time" dir="ltr" aria-label={'خروج '+r.jdate} disabled={!r.available||busy||applied} value={r.out_time} onChange={e=>rowChange(i,'out_time',e.target.value)}/><label style={{display:'block',fontSize:12}}><input type="checkbox" checked={r.out_next_day} disabled={!r.available||busy||applied} onChange={e=>rowChange(i,'out_next_day',e.target.checked)}/> روز بعد</label></>:<>{faPlain(r.out_time)}{r.out_next_day?' (روز بعد)':''}</>}</td>
+          <td>{plan.method==='gps'?'GPS ثبت‌شده':r.available?(applied&&r.selected?'ثبت شد':r.verified?'بررسی‌شده':'پیشنهادی'):<span style={{color:'var(--danger)'}}>{r.reason}</span>}</td>
+          {plan.method==='manual'&&<td><label><input type="checkbox" disabled={!r.available||!r.selected||busy||applied} checked={r.verified} onChange={e=>rowChange(i,'verified',e.target.checked)}/> ساعت واقعی بررسی شد</label></td>}
+        </tr>)}
+      </tbody></table></div>}
+      {plan.method==='manual'&&<div style={{marginTop:14}}>
+        <label className="settings-field">علت اصلاح و مرجع مستند<textarea className="input" rows="3" maxLength="1000" disabled={busy||applied} value={reason} onChange={e=>setReason(e.target.value)} placeholder="شماره گزارش، درخواست تأییدشده یا توضیح مستند"/></label>
+        <p className="muted">همه ردیف‌های انتخاب‌شده باید بررسی شوند. شناسه مدیر، دلیل و تاریخ ثبت در سوابق ممیزی ذخیره می‌شود.</p>
+        <button type="button" className="btn p" disabled={busy||applied||!selected.length||selected.some(r=>!r.verified||!r.in_time||!r.out_time)||reason.trim().length<5} onClick={apply}>{applied?'ثبت نهایی انجام شد':busy?'در حال ثبت…':'تأیید نهایی و ثبت در کارکرد'}</button>
+      </div>}
+    </section>}
+  </div>;
+}
+
 function Settings(){
   const [v,setV]=useState(null);
   const [tab,setTab]=useState("general");
@@ -5457,7 +5537,7 @@ function Settings(){
   if(!v)return <div className="card-p" style={{padding:22,textAlign:'center',maxWidth:560,margin:'20px auto'}} role={settingsError?'alert':'status'}><h3>{settingsError?'دریافت تنظیمات انجام نشد':'در حال دریافت تنظیمات'}</h3><p>{settingsError||'در حال ارتباط با سرور…'}</p>{settingsError&&<button type="button" className="btn p" onClick={()=>setSettingsAttempt(n=>n+1)}>تلاش مجدد</button>}</div>;
   const set=(k,val)=>{setSettingsNotice('');setV(previous=>({...previous,[k]:val}));};
   const save=async()=>{if(settingsLock.current)return;settingsLock.current=true;setSettingsSaving(true);setSettingsError('');setSettingsNotice('');try{await db.saveSettings(v);(setSettingsNotice('تنظیمات با موفقیت ذخیره شد.'),window.KhatyarToast?.success('تنظیمات با موفقیت ذخیره شد.'));}catch(error){setSettingsError(error.message||'ذخیره تنظیمات ناموفق بود؛ تغییرات شما حفظ شده‌اند.');}finally{settingsLock.current=false;setSettingsSaving(false);}};
-  const TABS=[["general","⚙️","سازمان و هویت"],["subscription","💳","اشتراک"],["monitoring","⏱️","موقعیت، نظارت و هشدارها"],["dashboard","📊","داشبورد و محاسبهٔ عملکرد"],["hr","👥","منابع انسانی"],["fields","🧩","فیلدهای پرسنل"],["appitems","📱","آیتم‌های اپ هر سمت"],["sms","💬","پیامک"],["bale","🤖","ربات‌ها"],["security","🔐","امنیت و نسخه اپ"],["radio","📻","تنظیمات بی‌سیم"],["files","📎","تصاویر و پیوست‌ها"],["drivers","🚕","خطوط و رانندگان"],["print","🖨️","قالب چاپ"],["access","🛡️","دسترسی‌ها"],["backup","💾","پشتیبان‌گیری و پاکسازی"]];
+  const TABS=[["general","⚙️","سازمان و هویت"],["subscription","💳","اشتراک"],["monitoring","⏱️","موقعیت، نظارت و هشدارها"],["dashboard","📊","داشبورد و محاسبهٔ عملکرد"],["hr","👥","منابع انسانی"],["fields","🧩","فیلدهای پرسنل"],["appitems","📱","آیتم‌های اپ هر سمت"],["sms","💬","پیامک"],["bale","🤖","ربات‌ها"],["security","🔐","امنیت و نسخه اپ"],["radio","📻","تنظیمات بی‌سیم"],["files","📎","تصاویر و پیوست‌ها"],["drivers","🚕","خطوط و رانندگان"],["print","🖨️","قالب چاپ"],["access","🛡️","دسترسی‌ها"],["attendance-correction","🕒","اصلاح تردد"],["backup","💾","پشتیبان‌گیری و پاکسازی"]];
   const Field=(k,l)=><label className="settings-field"> <span>{l}</span>
     <input className="input" value={v[k]??""} onChange={e=>set(k,e.target.value)}/></label>;
   const Toggle=(k,l)=><label className="row" style={{justifyContent:"space-between",padding:"8px 0",cursor:"pointer"}}>
@@ -5469,6 +5549,7 @@ function Settings(){
     <label className="settings-mobile-picker">بخش تنظیمات<select className="input" value={tab} onChange={e=>selectSettingsTab(e.target.value)}>{TABS.map(([k,,label])=><option key={k} value={k}>{label}</option>)}</select></label>
     <div className="tabbar">{TABS.map(([k,ic,l])=><button key={k} aria-pressed={tab===k} className={"tabbtn"+(tab===k?" on":"")} onClick={()=>selectSettingsTab(k)}><span aria-hidden="true" style={{fontSize:16,lineHeight:1,marginLeft:6}}>{ic}</span><span>{l}</span><small className="settings-section-count">{fa(SETTINGS_SECTION_INDEX.filter(section=>section.tab===k).length)}</small></button>)}</div>
     <div className={"grid2 settings-tabs tab-"+tab}>
+    {visitedTabs.includes("attendance-correction")&&<div id="settings-attendance-correction" className="panel t-attendance-correction"><h3>اصلاح تردد</h3><AttendanceCorrectionSettings/></div>}
     {visitedTabs.includes("general")&&<div id="settings-section-1" className="panel t-general"><h3>تنظیمات عمومی</h3>{Field("org_name","نام سازمان")}{Field("deputy_name","معاونت نظارت و بازرسی")}
       {Field("inspection_head","رییس اداره بازرسی")}{Field("payment_base_url","آدرس پایهٔ درگاه پرداخت")}
       {Field("attendance_cooldown_min","فاصلهٔ مجاز ثبت حضور (دقیقه)")}

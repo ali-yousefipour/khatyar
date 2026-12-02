@@ -350,7 +350,12 @@ route('POST', '/api/admin/attendance-internet-waiver', function($p,$b,$u) {
   Db::run('INSERT INTO internet_work_waivers(user_id,start_at,end_at,reason,actor_id) VALUES(?,?,?,?,?)',[$uid,$start,$end,$reason,(int)$u['id']]);
   return ['ok'=>true,'removed_minutes'=>(int)ceil((strtotime($end)-strtotime($start))/60)];
 }, false, 3);
-require __DIR__ . '/api/daily-performance-gps-separate.php'; require "$ROOT/lib/routes.php"; // Optional module must not break login, public settings or the whole API if
+require __DIR__ . '/api/daily-performance-gps-separate.php'; require "$ROOT/lib/routes.php";
+if (strpos($path,'/api/admin/attendance-correction/')===0) {
+  if (!is_file(__DIR__.'/api/attendance-correction.php')) Http::error('ماژول اصلاح تردد هنوز آماده نیست',503);
+  require_once __DIR__.'/api/attendance-correction.php';
+}
+ // Optional module must not break login, public settings or the whole API if
 // FTP deployment uploads index.php before WorkContracts.php.
 if (strpos($path,'/api/admin/work-contracts')===0) {
   if (is_file("$ROOT/lib/WorkContracts.php")) {
