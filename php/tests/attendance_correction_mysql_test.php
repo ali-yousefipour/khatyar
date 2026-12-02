@@ -23,6 +23,9 @@ $pdo->exec('CREATE TEMPORARY TABLE geofences(id INT PRIMARY KEY,line_id INT,name
 $pdo->exec('CREATE TEMPORARY TABLE finalized_work_months(jy SMALLINT NOT NULL,jm TINYINT NOT NULL,PRIMARY KEY(jy,jm)) ENGINE=InnoDB');
 function _final_work_month($y,$m){return Db::one('SELECT jy,jm FROM finalized_work_months WHERE jy=? AND jm=?',[$y,$m]);}
 function _attendance_change_audit_schema(){throw new RuntimeException('Test audit table must already exist');}
+require __DIR__.'/../lib/ShiftCalc.php';
+function _active_user_shift_assignment($uid,$day){return ['id'=>1,'title'=>'CI fixed shift','type'=>'simple','weekly'=>array_fill(0,7,[['s'=>'09:00','e'=>'14:00']])];}
+function _shift_day_row($id,$day){return null;}
 require __DIR__.'/../app/api/attendance-correction.php';
 function same($expected,$actual,$label){if($expected!==$actual)throw new RuntimeException($label.': '.json_encode($actual));echo "PASS $label\n";}
 function rejects(int $status,callable $fn,string $label){try{$fn();throw new RuntimeException('Expected rejection: '.$label);}catch(KhAttendanceCorrectionError $e){same($status,$e->getCode(),$label);}}
@@ -161,3 +164,27 @@ $sp=KhAttendanceCorrection::preview($sb,$admin);$sr=verified($sp['rows'][1]);$sr
 Db::run("UPDATE geofences SET name='CI Station A changed' WHERE id=11");
 rejects(409,fn()=>KhAttendanceCorrection::apply(['token'=>$sp['token'],'reason'=>'CI stale station','rows'=>[$sr]],$admin),'station definition change rejected');
 echo "PASS admin station correction provenance\n";
+
+$tb=array_replace($sb,['method'=>'station_test','existing_policy'=>'replace','outward'=>true,'random'=>false,'variance'=>10]);
+$tp=KhAttendanceCorrection::preview($tb,$admin);
+same('station_test',$tp['method'],'isolated station test mode');
+same('08:50',$tp['rows'][0]['in_time'],'test earlier entry');
+same('14:10',$tp['rows'][0]['out_time'],'test later exit');
+$tr=verified($tp['rows'][0]);$tr['station_id']=$tp['rows'][0]['station_id'];
+$testPayload=['token'=>$tp['token'],'reason'=>'CI work test only','confirm_test'=>true,'rows'=>[$tr]];
+$before=Db::all('SELECT * FROM staff_attendance WHERE user_id=7 ORDER BY id');
+rejects(409,fn()=>KhAttendanceCorrection::apply($testPayload,$admin),'test token never accepted for real attendance');
+$run=KhAttendanceCorrection::testWork($testPayload,$admin);
+same(true,$run['test_only'],'test marked non-operational');
+same(320,$run['results'][0]['computed']['worked'],'same engine calculates test duration');
+same($before,Db::all('SELECT * FROM staff_attendance WHERE user_id=7 ORDER BY id'),'official records untouched');
+$a=Db::one("SELECT actor_id,punch_id,after_json FROM attendance_change_audit WHERE user_id=7 AND action='attendance_work_test'");
+same(null,$a['punch_id'],'test has no real punch id');
+same(1,(int)$a['actor_id'],'test actor logged');
+same(true,json_decode($a['after_json'],true)['test_only'],'test audit marked');
+same(true,KhAttendanceCorrection::testWork($testPayload,$admin)['replayed'],'test replay safe');
+$bad=$testPayload;$bad['reason']='different test';
+rejects(409,fn()=>KhAttendanceCorrection::testWork($bad,$admin),'test replay cannot change input');
+$rand=KhAttendanceCorrection::preview(array_replace($tb,['random'=>true]),$admin);
+foreach($rand['rows'] as $r)same(true,$r['in_time']>='08:50'&&$r['in_time']<='09:00'&&$r['out_time']>='14:00'&&$r['out_time']<='14:10','test random bounds');
+echo "PASS isolated work test engine and audit\n";
