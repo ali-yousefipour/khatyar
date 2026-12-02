@@ -11,14 +11,15 @@ class Db {
   static $randomEnabled = false;
   static $presenceRequired = 1;
   static $immediateNotice = null;
+  static $presenceConfig = [];
   static $locks = 0;
   static function one($query, $params=[]) {
     if(str_contains($query,'information_schema.COLUMNS'))return ['COLUMN_NAME'=>$params[0]??'selfie_path'];
     if(str_contains($query,'SELECT presence_required FROM users'))return ['presence_required'=>self::$presenceRequired];
     if(str_contains($query,'GET_LOCK(')){self::$locks++;return ['acquired'=>1];}
     if(str_contains($query,'RELEASE_LOCK(')){self::$locks=max(0,self::$locks-1);return ['released'=>1];}
-    if(str_contains($query,'FROM app_settings'))return ['value'=>json_encode(['enabled'=>true,'random_enabled'=>self::$randomEnabled,'slots'=>[$GLOBALS['testSlot']],'window_minutes'=>3])];
-    if(str_contains($query,'LEFT(request_id,6)'))return ['n'=>self::$randomDailyCount];
+    if(str_contains($query,'FROM app_settings'))return ['value'=>json_encode([...['enabled'=>true,'random_enabled'=>self::$randomEnabled,'slots'=>[$GLOBALS['testSlot']],'window_minutes'=>3],...self::$presenceConfig])];
+    if(str_contains($query,'SELECT COUNT(*) AS n FROM presence_checks'))return ['n'=>self::$randomDailyCount];
     if(str_contains($query,'FROM staff_attendance'))return self::$sessionActive
       ?['id'=>31,'check_in'=>isset($GLOBALS['randomSessionStart'])?(new DateTimeImmutable('@'.$GLOBALS['randomSessionStart']))->setTimezone(new DateTimeZone('Asia/Tehran'))->format('Y-m-d H:i:s'):null,'check_out'=>null]:null;
     if(str_contains($query,'FROM presence_checks')&&isset(self::$existing['request_id'])&&self::$existing['request_id']!==($params[1]??''))return null;
@@ -168,6 +169,30 @@ Db::$sessionActive=true;Db::$randomEnabled=true;Db::$writes=[];Media::$results=[
 $result=$handler([],[...$randomBody,'random'=>'true','immediate'=>'false'],['id'=>1]);
 if(empty($result['ok'])||count(Db::$writes)!==1)throw new LogicException('Random multipart request must not be interpreted as immediate');
 echo "PASS multipart presence flags: immediate, fixed, random and invalid inputs\n";
+Db::$presenceConfig=['default_count'=>6,'role_counts'=>['9'=>2]];
+Db::$randomDailyCount=2;Db::$writes=[];
+try{$handler([],$randomBody,['id'=>1,'role_id'=>9]);throw new LogicException('Role shift quota exceeded');}
+catch(RuntimeException $e){if($e->getCode()!==422||Db::$writes!==[])throw $e;}
+Db::$randomDailyCount=1;Media::$results=['quota-selfie.jpg','quota-vehicles.jpg'];
+$result=$handler([],$randomBody,['id'=>1,'role_id'=>9]);
+if(empty($result['ok']))throw new LogicException('Remaining role shift quota rejected');
+Db::$presenceConfig['role_counts']['9']=0;Db::$randomDailyCount=0;Db::$writes=[];
+try{$handler([],$randomBody,['id'=>1,'role_id'=>9]);throw new LogicException('Zero role quota ignored');}
+catch(RuntimeException $e){if($e->getCode()!==422||Db::$writes!==[])throw $e;}
+if(_presence_checks_per_shift(['default_count'=>4,'role_counts'=>['9'=>0]],9)!==0||_presence_checks_per_shift(['default_count'=>4],10)!==4||_presence_checks_per_shift([],10)!==6)
+  throw new LogicException('Role quota fallback or zero is invalid');
+echo "PASS role shift quotas: override, default, zero and server enforcement\n";
+$settingsStart=strpos($source,"route('PUT', '/api/admin/settings', function(")+strlen("route('PUT', '/api/admin/settings', ");
+$settingsEnd=strpos($source,'}, false, ADMIN);',$settingsStart);
+$saveSettings=eval('return '.substr($source,$settingsStart,$settingsEnd-$settingsStart).'};');
+foreach ([['default_count'=>-1],['default_count'=>25],['default_count'=>'3'],['role_counts'=>['9'=>1.5]],['role_counts'=>['x'=>2]],['role_counts'=>true]] as $invalidCounts) {
+  Db::$writes=[];
+  try{$saveSettings([],['presence_check'=>$invalidCounts],['id'=>1]);throw new LogicException('Invalid role count settings saved');}
+  catch(RuntimeException $e){if($e->getCode()!==422||Db::$writes!==[])throw $e;}
+}
+Db::$writes=[];$saveSettings([],['presence_check'=>['default_count'=>6,'role_counts'=>['9'=>0,'10'=>24]]],['id'=>1]);
+if(count(Db::$writes)!==1)throw new LogicException('Valid role count settings not persisted');
+echo "PASS presence settings validate integer role counts from zero through 24\n";
 if(Db::$locks!==0)throw new LogicException('MySQL presence lock leaked during validation or failed image storage');
 echo "PASS random presence six-per-day cap enforced before storing images\\n";
 echo "PASS presence insert/update: both photos required, failed saves rejected, partial files cleaned up\n";

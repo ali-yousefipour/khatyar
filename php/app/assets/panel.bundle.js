@@ -12434,27 +12434,56 @@ function RolesManager() {
 }
 // تنظیمات صحت‌سنجی حضور
 function PresenceSettings() {
-    const [cfg, setCfg] = useState({ enabled: false, slots: [], window_minutes: 1, grace_minutes: 15, alarm: true, audience: 'all_required', server_push: true, random_enabled: false });
+    const [cfg, setCfg] = useState({ enabled: false, slots: [], window_minutes: 1, grace_minutes: 15, alarm: true, audience: 'all_required', server_push: true, random_enabled: false, default_count: 6, role_counts: {} });
     const [nt, setNt] = useState("");
     const [saved, setSaved] = useState(false);
-    useEffect(() => { db.settings().then(s => { if (s.presence_check)
-        setCfg({ enabled: !!s.presence_check.enabled, slots: s.presence_check.slots || [], window_minutes: s.presence_check.window_minutes || 1, grace_minutes: s.presence_check.grace_minutes || 15, alarm: s.presence_check.alarm !== false, audience: s.presence_check.audience || 'all_required', server_push: s.presence_check.server_push !== false, random_enabled: !!s.presence_check.random_enabled }); }).catch(() => { }); }, []);
+    const [roles, setRoles] = useState([]), [error, setError] = useState(""), [saving, setSaving] = useState(false);
+    useEffect(() => { db.roles().then(rs => setRoles(rs || [])).catch(() => setError("دریافت سمت‌ها ناموفق بود؛ صفحه را دوباره بارگذاری کنید.")); }, []);
+    useEffect(() => { db.settings().then(s => { var _a; if (s.presence_check)
+        setCfg({ enabled: !!s.presence_check.enabled, slots: s.presence_check.slots || [], window_minutes: s.presence_check.window_minutes || 1, grace_minutes: s.presence_check.grace_minutes || 15, alarm: s.presence_check.alarm !== false, audience: s.presence_check.audience || 'all_required', server_push: s.presence_check.server_push !== false, random_enabled: !!s.presence_check.random_enabled, default_count: (_a = s.presence_check.default_count) !== null && _a !== void 0 ? _a : 6, role_counts: s.presence_check.role_counts || {} }); }).catch(() => { }); }, []);
     const addSlot = () => { if (!/^\d{2}:\d{2}$/.test(nt)) {
         alert("ساعت را به شکل HH:MM وارد کنید، مثل 08:30");
         return;
     } if (cfg.slots.includes(nt))
         return; setCfg({ ...cfg, slots: [...cfg.slots, nt].sort() }); setNt(""); setSaved(false); };
     const delSlot = (s) => { setCfg({ ...cfg, slots: cfg.slots.filter(x => x !== s) }); setSaved(false); };
-    const save = async () => { await db.saveSettings({ presence_check: cfg }); setSaved(true); };
+    const save = async () => { if (saving)
+        return; setSaving(true); setError(""); try {
+        await db.saveSettings({ presence_check: cfg });
+        setSaved(true);
+    }
+    catch (e) {
+        setError(e.message || "ذخیره تنظیمات ناموفق بود.");
+    }
+    finally {
+        setSaving(false);
+    } };
     return (React.createElement("div", null,
         React.createElement("label", { className: "row", style: { gap: 8, marginBottom: 12 } },
             React.createElement("input", { type: "checkbox", checked: cfg.enabled, onChange: e => { setCfg({ ...cfg, enabled: e.target.checked }); setSaved(false); } }),
             React.createElement("b", null, "\u0641\u0639\u0627\u0644\u200C\u0633\u0627\u0632\u06CC \u0635\u062D\u062A\u200C\u0633\u0646\u062C\u06CC \u062D\u0636\u0648\u0631")),
-        React.createElement("p", { style: { fontSize: 13, color: "var(--muted)", marginBottom: 10 } }, cfg.random_enabled ? 'در دو بازهٔ ۴ ساعته پس از ورود، هر بار ۳ نوبت تصادفی و در مجموع حداکثر ۶ صحت‌سنجی طی ۲۴ ساعت ارسال می‌شود.' : 'در هر بازهٔ ساعتی تعریف‌شده، برای کاربرانِ «مشمول صحت‌سنجی» پنجره‌ای در اپ باز می‌شود تا سلفی و عکس خودروهای خط ارسال کنند.'),
+        React.createElement("p", { style: { fontSize: 13, color: "var(--muted)", marginBottom: 10 } }, cfg.random_enabled ? 'نوبت‌های صحت‌سنجی با تعداد تعیین‌شده برای سمت فرد، در زمان‌های تصادفی داخل شیفت کاری او پخش می‌شوند.' : 'در هر بازهٔ ساعتی تعریف‌شده، برای کاربرانِ «مشمول صحت‌سنجی» پنجره‌ای در اپ باز می‌شود تا سلفی و عکس خودروهای خط ارسال کنند.'),
         React.createElement("label", { className: "row", style: { gap: 8, marginBottom: 12 } },
             React.createElement("input", { type: "checkbox", checked: !!cfg.random_enabled, onChange: e => { setCfg({ ...cfg, random_enabled: e.target.checked }); setSaved(false); } }),
             React.createElement("b", null, "\uD83C\uDFB2 \u0632\u0645\u0627\u0646\u200C\u0628\u0646\u062F\u06CC \u062A\u0635\u0627\u062F\u0641\u06CC \u0635\u062D\u062A\u200C\u0633\u0646\u062C\u06CC")),
-        React.createElement("p", { style: { fontSize: 12.5, color: "var(--muted)", marginBottom: 12 } }, "\u062F\u0631 \u0627\u06CC\u0646 \u062D\u0627\u0644\u062A \u0633\u0627\u0639\u062A\u200C\u0647\u0627\u06CC \u062F\u0633\u062A\u06CC \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u0646\u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u062D\u062F\u0627\u06A9\u062B\u0631 \u06F3 \u0646\u0648\u0628\u062A \u062F\u0631 \u0647\u0631 \u06CC\u06A9 \u0627\u0632 \u062F\u0648 \u0628\u0627\u0632\u0647\u0654 \u06F4 \u0633\u0627\u0639\u062A\u0647 \u067E\u0633 \u0627\u0632 \u0648\u0631\u0648\u062F \u0627\u06CC\u062C\u0627\u062F \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u0633\u0642\u0641 \u0627\u0631\u0633\u0627\u0644 \u062F\u0631 \u0647\u0631 \u06F2\u06F4 \u0633\u0627\u0639\u062A \u0628\u0631\u0627\u06CC \u0647\u0631 \u0646\u0641\u0631 \u06F6 \u0646\u0648\u0628\u062A \u0627\u0633\u062A."),
+        React.createElement("p", { style: { fontSize: 12.5, color: "var(--muted)", marginBottom: 12 } }, "\u062F\u0631 \u062D\u0627\u0644\u062A \u062A\u0635\u0627\u062F\u0641\u06CC\u060C \u0633\u0627\u0639\u062A\u200C\u0647\u0627\u06CC \u062F\u0633\u062A\u06CC \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u0646\u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u062A\u063A\u06CC\u06CC\u0631 \u062A\u0639\u062F\u0627\u062F\u060C \u0646\u0648\u0628\u062A\u200C\u0647\u0627\u06CC \u0622\u06CC\u0646\u062F\u0647\u0654 \u0634\u06CC\u0641\u062A \u062C\u0627\u0631\u06CC \u0631\u0627 \u0628\u0627\u0632\u062A\u0646\u0638\u06CC\u0645 \u0645\u06CC\u200C\u06A9\u0646\u062F\u061B \u0646\u0648\u0628\u062A\u200C\u0647\u0627\u06CC \u06AF\u0630\u0634\u062A\u0647 \u062D\u0641\u0638 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u0627\u06AF\u0631 \u0632\u0645\u0627\u0646 \u06A9\u0627\u0641\u06CC \u062A\u0627 \u067E\u0627\u06CC\u0627\u0646 \u0634\u06CC\u0641\u062A \u0646\u0645\u0627\u0646\u062F\u0647 \u0628\u0627\u0634\u062F\u060C \u0641\u0642\u0637 \u0646\u0648\u0628\u062A\u200C\u0647\u0627\u06CC \u0642\u0627\u0628\u0644 \u0627\u062C\u0631\u0627 \u0633\u0627\u062E\u062A\u0647 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F."),
+        React.createElement("fieldset", { style: { minWidth: 0, marginBottom: 16, padding: 12, border: "1px solid var(--border)", borderRadius: 12 } },
+            React.createElement("legend", null, "\u062A\u0639\u062F\u0627\u062F \u0635\u062D\u062A\u200C\u0633\u0646\u062C\u06CC \u062A\u0635\u0627\u062F\u0641\u06CC \u062F\u0631 \u0647\u0631 \u0634\u06CC\u0641\u062A\u060C \u0628\u0647 \u062A\u0641\u06A9\u06CC\u06A9 \u0633\u0645\u062A"),
+            React.createElement("label", { className: "label", htmlFor: "presence-default-count" }, "\u062A\u0639\u062F\u0627\u062F \u067E\u06CC\u0634\u200C\u0641\u0631\u0636 \u0628\u0631\u0627\u06CC \u0633\u0645\u062A\u200C\u0647\u0627\u06CC \u0628\u062F\u0648\u0646 \u062A\u0646\u0638\u06CC\u0645 \u0627\u062E\u062A\u0635\u0627\u0635\u06CC"),
+            React.createElement("input", { id: "presence-default-count", className: "input", type: "number", min: "0", max: "24", step: "1", style: { maxWidth: 100 }, value: cfg.default_count, onChange: e => { setCfg({ ...cfg, default_count: Math.max(0, Math.min(24, Math.trunc(Number(e.target.value) || 0))) }); setSaved(false); } }),
+            React.createElement("p", { className: "muted", style: { fontSize: 12 } }, "\u0627\u0632 \u0635\u0641\u0631 \u062A\u0627 \u06F2\u06F4 \u0646\u0648\u0628\u062A\u061B \u0635\u0641\u0631 \u06CC\u0639\u0646\u06CC \u0628\u062F\u0648\u0646 \u0635\u062D\u062A\u200C\u0633\u0646\u062C\u06CC \u062E\u0648\u062F\u06A9\u0627\u0631. \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0641\u0648\u0631\u06CC \u0645\u062F\u06CC\u0631 \u062C\u062F\u0627 \u0627\u0632 \u0627\u06CC\u0646 \u062A\u0639\u062F\u0627\u062F \u0627\u0633\u062A. \u0627\u06CC\u0646 \u062A\u0639\u062F\u0627\u062F \u062F\u0631 \u062D\u0627\u0644\u062A \u062A\u0635\u0627\u062F\u0641\u06CC \u0648 \u0628\u0631\u0627\u06CC \u06A9\u0627\u0631\u0628\u0631\u0627\u0646 \u0645\u0634\u0645\u0648\u0644 \u0627\u0639\u0645\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F."),
+            React.createElement("div", { style: { overflowX: "auto" } },
+                React.createElement("table", null,
+                    React.createElement("thead", null,
+                        React.createElement("tr", null,
+                            React.createElement("th", { scope: "col" }, "\u0633\u0645\u062A"),
+                            React.createElement("th", { scope: "col" }, "\u062A\u0639\u062F\u0627\u062F \u062F\u0631 \u0634\u06CC\u0641\u062A"),
+                            React.createElement("th", { scope: "col" }, "\u062A\u0646\u0638\u06CC\u0645"))),
+                    React.createElement("tbody", null, roles.map(role => { var _a; return React.createElement("tr", { key: role.id },
+                        React.createElement("th", { scope: "row" }, role.title),
+                        React.createElement("td", null,
+                            React.createElement("input", { className: "input", type: "number", min: "0", max: "24", step: "1", "aria-label": "تعداد صحت‌سنجی در شیفت برای " + role.title, style: { maxWidth: 100 }, value: (_a = cfg.role_counts[role.id]) !== null && _a !== void 0 ? _a : cfg.default_count, onChange: e => { setCfg({ ...cfg, role_counts: { ...cfg.role_counts, [role.id]: Math.max(0, Math.min(24, Math.trunc(Number(e.target.value) || 0))) } }); setSaved(false); } })),
+                        React.createElement("td", null, cfg.role_counts[role.id] === undefined ? React.createElement("span", { className: "muted" }, "\u067E\u06CC\u0634\u200C\u0641\u0631\u0636") : React.createElement("button", { className: "btn g", onClick: () => { const counts = { ...cfg.role_counts }; delete counts[role.id]; setCfg({ ...cfg, role_counts: counts }); setSaved(false); } }, "\u0628\u0627\u0632\u06AF\u0634\u062A \u0628\u0647 \u067E\u06CC\u0634\u200C\u0641\u0631\u0636"))); }))))),
         !cfg.random_enabled && React.createElement(React.Fragment, null,
             React.createElement("div", { className: "label" }, "\u0628\u0627\u0632\u0647\u200C\u0647\u0627\u06CC \u0633\u0627\u0639\u062A\u06CC \u0631\u0648\u0632\u0627\u0646\u0647:"),
             React.createElement("div", { className: "chiprow", style: { margin: "8px 0" } }, cfg.slots.length ? cfg.slots.map(s => React.createElement("span", { key: s, className: "chip" },
@@ -12488,8 +12517,9 @@ function PresenceSettings() {
             React.createElement("input", { type: "checkbox", checked: cfg.alarm !== false, onChange: e => { setCfg({ ...cfg, alarm: e.target.checked }); setSaved(false); } }),
             React.createElement("b", null, "\uD83D\uDD0A \u067E\u062E\u0634 \u0635\u062F\u0627\u06CC \u0622\u0644\u0627\u0631\u0645 \u0647\u0646\u06AF\u0627\u0645 \u0635\u062D\u062A\u200C\u0633\u0646\u062C\u06CC (\u062D\u062A\u06CC \u0628\u0627 \u0635\u0641\u062D\u0647\u0654 \u062E\u0627\u0645\u0648\u0634)")),
         React.createElement("p", { style: { fontSize: 12, color: "var(--muted)", marginBottom: 6 } }, "\u0647\u0646\u06AF\u0627\u0645 \u0628\u0627\u0632 \u0634\u062F\u0646 \u067E\u0646\u062C\u0631\u0647\u0654 \u0635\u062D\u062A\u200C\u0633\u0646\u062C\u06CC\u060C \u0635\u062F\u0627\u06CC \u0622\u0644\u0627\u0631\u0645 \u0648 \u0644\u0631\u0632\u0634 \u0628\u0631\u0627\u06CC \u062C\u0644\u0628 \u062A\u0648\u062C\u0647 \u06A9\u0627\u0631\u0628\u0631 \u067E\u062E\u0634 \u0645\u06CC\u200C\u0634\u0648\u062F."),
+        error && React.createElement("p", { role: "alert", style: { color: "var(--danger)" } }, error),
         React.createElement("div", { className: "row", style: { gap: 10, marginTop: 14 } },
-            React.createElement("button", { className: "btn p", onClick: save }, "\u0630\u062E\u06CC\u0631\u0647\u0654 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0635\u062D\u062A\u200C\u0633\u0646\u062C\u06CC"),
+            React.createElement("button", { className: "btn p", disabled: saving, onClick: save }, saving ? "در حال ذخیره…" : "ذخیرهٔ تنظیمات صحت‌سنجی"),
             saved && React.createElement("span", { style: { color: "var(--ok)", fontSize: 13 } }, "\u2713 \u0630\u062E\u06CC\u0631\u0647 \u0634\u062F"))));
 }
 // تنظیم چیدمان داشبورد به تفکیک نقشِ بیننده

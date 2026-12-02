@@ -7158,20 +7158,31 @@ function RolesManager(){
 
 // تنظیمات صحت‌سنجی حضور
 function PresenceSettings(){
-  const [cfg,setCfg]=useState({enabled:false,slots:[],window_minutes:1,grace_minutes:15,alarm:true,audience:'all_required',server_push:true,random_enabled:false});
+  const [cfg,setCfg]=useState({enabled:false,slots:[],window_minutes:1,grace_minutes:15,alarm:true,audience:'all_required',server_push:true,random_enabled:false,default_count:6,role_counts:{}});
   const [nt,setNt]=useState(""); const [saved,setSaved]=useState(false);
-  useEffect(()=>{ db.settings().then(s=>{ if(s.presence_check) setCfg({enabled:!!s.presence_check.enabled,slots:s.presence_check.slots||[],window_minutes:s.presence_check.window_minutes||1,grace_minutes:s.presence_check.grace_minutes||15,alarm:s.presence_check.alarm!==false,audience:s.presence_check.audience||'all_required',server_push:s.presence_check.server_push!==false,random_enabled:!!s.presence_check.random_enabled}); }).catch(()=>{}); },[]);
+  const [roles,setRoles]=useState([]),[error,setError]=useState(""),[saving,setSaving]=useState(false);
+  useEffect(()=>{db.roles().then(rs=>setRoles(rs||[])).catch(()=>setError("دریافت سمت‌ها ناموفق بود؛ صفحه را دوباره بارگذاری کنید."));},[]);
+  useEffect(()=>{ db.settings().then(s=>{ if(s.presence_check) setCfg({enabled:!!s.presence_check.enabled,slots:s.presence_check.slots||[],window_minutes:s.presence_check.window_minutes||1,grace_minutes:s.presence_check.grace_minutes||15,alarm:s.presence_check.alarm!==false,audience:s.presence_check.audience||'all_required',server_push:s.presence_check.server_push!==false,random_enabled:!!s.presence_check.random_enabled,default_count:s.presence_check.default_count??6,role_counts:s.presence_check.role_counts||{}}); }).catch(()=>{}); },[]);
   const addSlot=()=>{ if(!/^\d{2}:\d{2}$/.test(nt)){alert("ساعت را به شکل HH:MM وارد کنید، مثل 08:30");return;} if(cfg.slots.includes(nt))return; setCfg({...cfg,slots:[...cfg.slots,nt].sort()}); setNt(""); setSaved(false); };
   const delSlot=(s)=>{ setCfg({...cfg,slots:cfg.slots.filter(x=>x!==s)}); setSaved(false); };
-  const save=async()=>{ await db.saveSettings({presence_check:cfg}); setSaved(true); };
+  const save=async()=>{if(saving)return;setSaving(true);setError("");try{await db.saveSettings({presence_check:cfg});setSaved(true);}catch(e){setError(e.message||"ذخیره تنظیمات ناموفق بود.");}finally{setSaving(false);}};
   return(<div>
     <label className="row" style={{gap:8,marginBottom:12}}><input type="checkbox" checked={cfg.enabled} onChange={e=>{setCfg({...cfg,enabled:e.target.checked});setSaved(false);}}/><b>فعال‌سازی صحت‌سنجی حضور</b></label>
-    <p style={{fontSize:13,color:"var(--muted)",marginBottom:10}}>{cfg.random_enabled?'در دو بازهٔ ۴ ساعته پس از ورود، هر بار ۳ نوبت تصادفی و در مجموع حداکثر ۶ صحت‌سنجی طی ۲۴ ساعت ارسال می‌شود.':'در هر بازهٔ ساعتی تعریف‌شده، برای کاربرانِ «مشمول صحت‌سنجی» پنجره‌ای در اپ باز می‌شود تا سلفی و عکس خودروهای خط ارسال کنند.'}</p>
+    <p style={{fontSize:13,color:"var(--muted)",marginBottom:10}}>{cfg.random_enabled?'نوبت‌های صحت‌سنجی با تعداد تعیین‌شده برای سمت فرد، در زمان‌های تصادفی داخل شیفت کاری او پخش می‌شوند.':'در هر بازهٔ ساعتی تعریف‌شده، برای کاربرانِ «مشمول صحت‌سنجی» پنجره‌ای در اپ باز می‌شود تا سلفی و عکس خودروهای خط ارسال کنند.'}</p>
     <label className="row" style={{gap:8,marginBottom:12}}>
       <input type="checkbox" checked={!!cfg.random_enabled} onChange={e=>{setCfg({...cfg,random_enabled:e.target.checked});setSaved(false);}}/>
       <b>🎲 زمان‌بندی تصادفی صحت‌سنجی</b>
     </label>
-    <p style={{fontSize:12.5,color:"var(--muted)",marginBottom:12}}>در این حالت ساعت‌های دستی استفاده نمی‌شوند. حداکثر ۳ نوبت در هر یک از دو بازهٔ ۴ ساعته پس از ورود ایجاد می‌شود؛ سقف ارسال در هر ۲۴ ساعت برای هر نفر ۶ نوبت است.</p>
+    <p style={{fontSize:12.5,color:"var(--muted)",marginBottom:12}}>در حالت تصادفی، ساعت‌های دستی استفاده نمی‌شوند. تغییر تعداد، نوبت‌های آیندهٔ شیفت جاری را بازتنظیم می‌کند؛ نوبت‌های گذشته حفظ می‌شوند. اگر زمان کافی تا پایان شیفت نمانده باشد، فقط نوبت‌های قابل اجرا ساخته می‌شوند.</p>
+    <fieldset style={{minWidth:0,marginBottom:16,padding:12,border:"1px solid var(--border)",borderRadius:12}}>
+      <legend>تعداد صحت‌سنجی تصادفی در هر شیفت، به تفکیک سمت</legend>
+      <label className="label" htmlFor="presence-default-count">تعداد پیش‌فرض برای سمت‌های بدون تنظیم اختصاصی</label>
+      <input id="presence-default-count" className="input" type="number" min="0" max="24" step="1" style={{maxWidth:100}} value={cfg.default_count} onChange={e=>{setCfg({...cfg,default_count:Math.max(0,Math.min(24,Math.trunc(Number(e.target.value)||0)))});setSaved(false);}}/>
+      <p className="muted" style={{fontSize:12}}>از صفر تا ۲۴ نوبت؛ صفر یعنی بدون صحت‌سنجی خودکار. درخواست فوری مدیر جدا از این تعداد است. این تعداد در حالت تصادفی و برای کاربران مشمول اعمال می‌شود.</p>
+      <div style={{overflowX:"auto"}}><table><thead><tr><th scope="col">سمت</th><th scope="col">تعداد در شیفت</th><th scope="col">تنظیم</th></tr></thead><tbody>
+        {roles.map(role=><tr key={role.id}><th scope="row">{role.title}</th><td><input className="input" type="number" min="0" max="24" step="1" aria-label={"تعداد صحت‌سنجی در شیفت برای "+role.title} style={{maxWidth:100}} value={cfg.role_counts[role.id]??cfg.default_count} onChange={e=>{setCfg({...cfg,role_counts:{...cfg.role_counts,[role.id]:Math.max(0,Math.min(24,Math.trunc(Number(e.target.value)||0)))}});setSaved(false);}}/></td><td>{cfg.role_counts[role.id]===undefined?<span className="muted">پیش‌فرض</span>:<button className="btn g" onClick={()=>{const counts={...cfg.role_counts};delete counts[role.id];setCfg({...cfg,role_counts:counts});setSaved(false);}}>بازگشت به پیش‌فرض</button>}</td></tr>)}
+      </tbody></table></div>
+    </fieldset>
     {!cfg.random_enabled&&<>
       <div className="label">بازه‌های ساعتی روزانه:</div>
       <div className="chiprow" style={{margin:"8px 0"}}>{cfg.slots.length?cfg.slots.map(s=><span key={s} className="chip">{s} <b onClick={()=>delSlot(s)}>×</b></span>):<span className="muted" style={{fontSize:12}}>هنوز بازه‌ای تعریف نشده.</span>}</div>
@@ -7196,7 +7207,8 @@ function PresenceSettings(){
     <p style={{fontSize:12,color:"var(--muted)",marginBottom:6}}>برای دریافت هشدار وقتی اپ باز نیست یا صفحه خاموش است، کرون هر دقیقهٔ <code>/api/cron/presence-alert</code> باید روی هاست فعال باشد.</p>
     <label className="row" style={{gap:8,marginTop:14,marginBottom:4}}><input type="checkbox" checked={cfg.alarm!==false} onChange={e=>{setCfg({...cfg,alarm:e.target.checked});setSaved(false);}}/><b>🔊 پخش صدای آلارم هنگام صحت‌سنجی (حتی با صفحهٔ خاموش)</b></label>
     <p style={{fontSize:12,color:"var(--muted)",marginBottom:6}}>هنگام باز شدن پنجرهٔ صحت‌سنجی، صدای آلارم و لرزش برای جلب توجه کاربر پخش می‌شود.</p>
-    <div className="row" style={{gap:10,marginTop:14}}><button className="btn p" onClick={save}>ذخیرهٔ تنظیمات صحت‌سنجی</button>{saved&&<span style={{color:"var(--ok)",fontSize:13}}>✓ ذخیره شد</span>}</div>
+    {error&&<p role="alert" style={{color:"var(--danger)"}}>{error}</p>}
+    <div className="row" style={{gap:10,marginTop:14}}><button className="btn p" disabled={saving} onClick={save}>{saving?"در حال ذخیره…":"ذخیرهٔ تنظیمات صحت‌سنجی"}</button>{saved&&<span style={{color:"var(--ok)",fontSize:13}}>✓ ذخیره شد</span>}</div>
   </div>);
 }
 

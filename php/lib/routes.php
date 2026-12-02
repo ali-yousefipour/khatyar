@@ -879,6 +879,7 @@ route('GET', '/api/my/presence-config', function($p,$b,$u){
     'audience' => $cfg['audience'] ?? 'all_required', // all_required | shift_only
     'server_push' => !isset($cfg['server_push']) ? true : !empty($cfg['server_push']),
     'random_enabled' => !empty($cfg['random_enabled']),
+    'checks_per_shift' => _presence_checks_per_shift($cfg,(int)($u['role_id']??0)),
     'immediate_requests' => $immediate,
   ];
 });
@@ -1014,6 +1015,10 @@ function _presence_photo_columns_ready(): bool {
   }
 }
 
+function _presence_checks_per_shift(array $cfg,int $roleId): int {
+  $raw=$cfg['role_counts'][(string)$roleId]??$cfg['default_count']??6;
+  return max(0,min(24,(int)$raw));
+}
 // Challenge windows are checked by the backend even for offline replay.
 // Load the feature dependency only for its own endpoint: a partial FTP release
 // must not prevent unrelated API routes, including login, from bootstrapping.
@@ -1051,6 +1056,8 @@ route('POST', '/api/my/presence-check', function($p,$b,$u){
   $policyRow=Db::one("SELECT value FROM app_settings WHERE `key`='presence_check'");
   $policy=$policyRow?json_decode((string)$policyRow['value'],true):[];
   if(!is_array($policy))$policy=[];
+  $shiftQuota=array_key_exists('default_count',$policy)||array_key_exists('role_counts',$policy);
+  $checkCount=_presence_checks_per_shift($policy,(int)($u['role_id']??0));
   if(!empty($b['random'])){
     $flag=Db::one('SELECT presence_required FROM users WHERE id=?',[(int)$u['id']]);
     if(empty($flag['presence_required']))Http::error('صحت‌سنجی برای این کاربر فعال نیست.',403);
@@ -1102,9 +1109,10 @@ route('POST', '/api/my/presence-check', function($p,$b,$u){
   // MySQL advisory lock is per account/date/slot: concurrent client retries
   // cannot race between the existence check and the insert.
   $requestId=(string)$b['request_id'];
-  // Serialize all random captures for the same user/day as one scope so
-  // the six-per-day cap cannot be bypassed by parallel distinct request IDs.
-  $lockScope=!empty($b['random'])?'random:'.$date:$requestId;
+  // Serialize the configured session quota; retain the legacy daily scope
+  // until management saves the new role-count settings.
+  $sessionStart=!empty($b['random'])&&preg_match('/^local_(?:\d+_)?(\d{10})_\d{10}$/D',$requestId,$sessionMatch)?(int)$sessionMatch[1]:0;
+  $lockScope=!empty($b['random'])?'random:'.($shiftQuota?$sessionStart:$date):$requestId;
   $lockName='pc:'.substr(hash('sha256',(int)$u['id'].'|'.$lockScope),0,60);
   $locked=Db::one("SELECT GET_LOCK(?,0) AS acquired",[$lockName]);
   if((int)($locked['acquired']??0)!==1){
@@ -1117,8 +1125,15 @@ route('POST', '/api/my/presence-check', function($p,$b,$u){
     if($ex&&!empty($ex['selfie_path'])&&!empty($ex['vehicles_photo_path']))
       return ['ok'=>true,'id'=>(int)$ex['id'],'duplicate'=>true];
     if(!$ex&&!empty($b['random'])){
+      if($shiftQuota){
+        $prefix='local_'.(int)$u['id'].'_'.$sessionStart.'_';
+        $legacyPrefix='local_'.$sessionStart.'_';
+        $counts=Db::one('SELECT COUNT(*) AS n FROM presence_checks WHERE user_id=? AND (LEFT(request_id,?)=? OR LEFT(request_id,?)=?)',[(int)$u['id'],strlen($prefix),$prefix,strlen($legacyPrefix),$legacyPrefix]);
+        if((int)($counts['n']??0)>=$checkCount)throw new DomainException('تعداد صحت‌سنجی این شیفت بر اساس تنظیمات سمت تکمیل شده است.');
+      }else{
       $counts=Db::one("SELECT COUNT(*) AS n FROM presence_checks WHERE user_id=? AND slot_date=? AND LEFT(request_id,6)='local_'",[(int)$u['id'],$date]);
       if((int)($counts['n']??0)>=6)throw new DomainException('سقف شش صحت‌سنجی تصادفی روزانه تکمیل شده است.');
+      }
     }
     // New mobile clients send two already-compressed JPG files. Preserve
     // legacy JSON/base64 support without re-encoding native multipart images.
@@ -12792,6 +12807,18 @@ route('GET', '/api/admin/settings', function($p,$b,$u){
   return $out;
 },false,ADMIN);
 route('PUT', '/api/admin/settings', function($p,$b,$u){
+  if(array_key_exists('presence_check',$b)){
+    if(!is_array($b['presence_check']))Http::error('تنظیمات صحت‌سنجی معتبر نیست.',422);
+    $presence=$b['presence_check'];
+    $counts=$presence['role_counts']??[];
+    if(!is_array($counts))Http::error('تعداد صحت‌سنجی سمت‌ها معتبر نیست.',422);
+    foreach($counts as $role=>$count){
+      if(!ctype_digit((string)$role)||(int)$role<1||!is_int($count)||$count<0||$count>24)
+        Http::error('تعداد صحت‌سنجی هر سمت باید عدد صحیح از صفر تا ۲۴ باشد.',422);
+    }
+    if(array_key_exists('default_count',$presence)&&(!is_int($presence['default_count'])||$presence['default_count']<0||$presence['default_count']>24))
+      Http::error('تعداد پیش‌فرض صحت‌سنجی باید عدد صحیح از صفر تا ۲۴ باشد.',422);
+  }
   if(array_key_exists('allow_android_profile_edit',$b) && !is_bool($b['allow_android_profile_edit'])) Http::error('مجوز ویرایش اندروید باید مقدار درست یا نادرست داشته باشد',422);
   foreach(['staff_auto_close_minutes'=>1,'staff_reentry_gap_minutes'=>0] as $key=>$min){
     if(!array_key_exists($key,$b))continue;

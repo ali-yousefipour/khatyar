@@ -120,8 +120,8 @@ export default function PresenceGate({navigationRef}){
     if(cfg.random_enabled){
       const open=await localAttendanceSession(userId);
       if(!open)return;
-      const schedule=await ensureLocalRandomSchedule(userId,open,cfg.window_minutes);
-      if(!schedule?.items?.length||!schedule.attendance_id)return;
+      const schedule=await ensureLocalRandomSchedule(userId,open,cfg.window_minutes,cfg.checks_per_shift);
+      if(cfg.checks_per_shift===0||!schedule?.items?.length||!schedule.attendance_id)return;
       for(const item of schedule.items){
         const at=Number(item.ts||0)*1000;
         if(!at)continue;

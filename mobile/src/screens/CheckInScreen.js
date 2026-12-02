@@ -961,7 +961,7 @@ function CheckInCore({ viewportHeight }) {
         const shiftKey='/my/shift-schedule?scope=current-month';
         if(!(await cachedValue(shiftKey)))await request(shiftKey,{timeoutMs:8000}).catch(()=>null);
         const local=await localAttendanceSession(uid);
-        if(local)await ensureLocalRandomSchedule(uid,local,policy.window_minutes);
+        if(local)await ensureLocalRandomSchedule(uid,local,policy.window_minutes,policy.checks_per_shift);
       }).catch(error=>console.warn('presence local schedule:',error?.message||error));
       if (appCfg?.gps_work_required && !isSecurityExempt()) {
         Alert.alert(

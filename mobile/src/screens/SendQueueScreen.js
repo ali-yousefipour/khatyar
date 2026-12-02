@@ -50,6 +50,7 @@ function deliveryLabel(item){
 }
 function friendlyError(error){
   const value=String(error?.message||error||'');
+  if(value.length<=500&&/^(?:زمان|شناسه|نوع درخواست|بازه|درخواست فوری|صحت‌سنجی|تصاویر|تصویر JPG|عکس|هر دو تصویر|در زمان صحت|تعداد صحت|سقف شش)/.test(value))return value;
   const status=Number(error?.status||error?.statusCode||value.match(/(?:HTTP|status|کد)\s*[:=]?\s*(\d{3})/i)?.[1]||0);
   if(status===401||/unauthorized|token.*expired|نشست.*منقضی/i.test(value))return 'نشست کاربری منقضی شده است؛ دوباره وارد شوید.';
   if(status===403||/forbidden|permission|دسترسی.*مجاز نیست/i.test(value))return 'مجوز ارسال این مورد وجود ندارد.';

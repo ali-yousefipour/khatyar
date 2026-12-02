@@ -104,6 +104,27 @@ const localModule=new Function('AsyncStorage','Notifications','ensurePresenceCha
   assert.deepEqual(restored.items.map(item=>item.request_id),schedule.items.map(item=>item.request_id),
     'Resuming verification preserves original randomized schedule');
   assert.equal(restored.suspended,false,'Pending future notifications resume without new challenge IDs');
+  const fewer=await localModule.ensureLocalRandomSchedule(42,open,3,2);
+  assert.equal(fewer.items.length,2,'Role count reduces pending checks in the current shift');
+  assert.equal(fewer.target_count,2);
+  const stableFewer=await localModule.ensureLocalRandomSchedule(42,open,3,2);
+  assert.deepEqual(stableFewer.items,fewer.items,'Repeated policy reads cannot duplicate reminders');
+  const more=await localModule.ensureLocalRandomSchedule(42,open,3,8);
+  assert.equal(more.items.length,8,'Role count can exceed legacy six-check limit');
+  const realNow=Date.now;
+  Date.now=()=>more.items[1].ts*1000+1000;
+  try{
+    const elapsed=more.items.filter(item=>item.ts*1000<=Date.now());
+    const updated=await localModule.ensureLocalRandomSchedule(42,open,3,5);
+    assert.equal(updated.items.length,5);
+    assert.deepEqual(updated.items.slice(0,elapsed.length).map(x=>x.request_id),elapsed.map(x=>x.request_id),
+      'Changing count preserves elapsed challenge identities');
+    const zero=await localModule.ensureLocalRandomSchedule(42,open,3,0);
+    assert.equal(zero.items.length,elapsed.length,'Zero cancels future alerts without deleting past challenges');
+    assert.equal(zero.target_count,0);
+  }finally{Date.now=realNow;}
+  const zeroPolicy=await localModule.storePresencePolicy(42,{enabled:true,assigned:true,random_enabled:true,checks_per_shift:0});
+  assert.equal(zeroPolicy.checks_per_shift,0,'Zero survives the policy cache');
   await localModule.clearLocalRandomSchedule();
   assert.equal(await AsyncStorage.getItem('presence_local_schedule_v2'),null);
   console.log('PASS local random presence: daily config, offline clock-in, six shift-scoped checks, dedupe, completion and cleanup');
