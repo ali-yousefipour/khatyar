@@ -30,3 +30,11 @@ for($i=0;$i<200;$i++){
  check(KhAttendanceCorrection::suggestedLine([4])===4,'single line unchanged');
 }
 echo "PASS: attendance correction date, duration, variance, overlap, authorization and line selection contracts\n";
+
+check(KhAttendanceCorrection::suggestion('2024-01-01','09:00','14:00',10,true,false)===['in_time'=>'08:50','out_time'=>'14:10','out_next_day'=>false],'fixed outward');
+check(KhAttendanceCorrection::suggestion('2024-01-01','09:00','14:00',10,false,false)===['in_time'=>'09:00','out_time'=>'14:00','out_next_day'=>false],'no change when both unchecked');
+for($i=0;$i<100;$i++){
+ $r=KhAttendanceCorrection::suggestion('2024-01-01','09:00','14:00',10,true,true);
+ check($r['in_time']>='08:50'&&$r['in_time']<='09:00'&&$r['out_time']>='14:00'&&$r['out_time']<='14:10','outward random bounds');
+}
+echo "PASS correction time option combinations\n";

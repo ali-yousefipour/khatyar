@@ -17,6 +17,8 @@ $pdo->exec('CREATE TEMPORARY TABLE users(id INT PRIMARY KEY) ENGINE=InnoDB');
 $pdo->exec('CREATE TEMPORARY TABLE `lines`(id INT PRIMARY KEY) ENGINE=InnoDB');
 $pdo->exec("CREATE TEMPORARY TABLE staff_attendance(id BIGINT AUTO_INCREMENT PRIMARY KEY,user_id INT NOT NULL,line_id INT NULL,method VARCHAR(32) NOT NULL,check_in DATETIME NOT NULL,check_out DATETIME NULL,in_lat DECIMAL(10,7) NULL,in_lng DECIMAL(10,7) NULL,out_lat DECIMAL(10,7) NULL,out_lng DECIMAL(10,7) NULL,KEY idx_user_in(user_id,check_in)) ENGINE=InnoDB");
 $pdo->exec('CREATE TEMPORARY TABLE attendance_change_audit(id BIGINT AUTO_INCREMENT PRIMARY KEY,user_id INT NOT NULL,jdate VARCHAR(10) NOT NULL,punch_id BIGINT NULL,action VARCHAR(40) NOT NULL,actor_id INT NOT NULL,before_json JSON NULL,after_json JSON NULL,created_at DATETIME DEFAULT CURRENT_TIMESTAMP,KEY idx_person_day(user_id,jdate,created_at)) ENGINE=InnoDB');
+$pdo->exec('CREATE TEMPORARY TABLE manual_attendance_provisional(attendance_id BIGINT NOT NULL) ENGINE=InnoDB');
+$pdo->exec('CREATE TEMPORARY TABLE attendance_action_receipts(attendance_id BIGINT NOT NULL) ENGINE=InnoDB');
 $pdo->exec('CREATE TEMPORARY TABLE finalized_work_months(jy SMALLINT NOT NULL,jm TINYINT NOT NULL,PRIMARY KEY(jy,jm)) ENGINE=InnoDB');
 function _final_work_month($y,$m){return Db::one('SELECT jy,jm FROM finalized_work_months WHERE jy=? AND jm=?',[$y,$m]);}
 function _attendance_change_audit_schema(){throw new RuntimeException('Test audit table must already exist');}
@@ -101,3 +103,28 @@ rejects(409,fn()=>KhAttendanceCorrection::apply($bad,$admin),'changed line on re
 $gpsMulti=KhAttendanceCorrection::preview(array_replace($base,['user_id'=>4,'line_ids'=>[1,2],'method'=>'gps']),$admin);
 same(1,$gpsMulti['rows'][0]['line_id'],'actual GPS line retained');
 echo "PASS isolated real MySQL attendance correction transactions, audit, replay, GPS and month guards\n";
+
+$rp=KhAttendanceCorrection::preview(array_replace($base,['user_id'=>6,'existing_policy'=>'replace','outward'=>true,'random'=>false,'variance'=>5]),$admin);
+same(3,$rp['existing_count'],'existing count');
+same(true,$rp['rows'][0]['replacing'],'manual replaceable');
+same('08:55',$rp['rows'][0]['in_time'],'fixed earlier entry');
+same('14:05',$rp['rows'][0]['out_time'],'fixed later exit');
+$payload=['token'=>$rp['token'],'reason'=>'CI verified replacement','rows'=>[verified($rp['rows'][0])]];
+rejects(422,fn()=>KhAttendanceCorrection::apply($payload,$admin),'explicit replacement confirmation required');
+$payload['confirm_replace']=true;
+same(1,KhAttendanceCorrection::apply($payload,$admin)['replaced'],'one previous row replaced');
+same(3,countFor(6),'replacement keeps row count');
+same(1,(int)Db::one("SELECT COUNT(*) n FROM attendance_change_audit WHERE user_id=6 AND action='punch_bulk_replace' AND before_json IS NOT NULL")['n'],'full previous row audited');
+$rr=KhAttendanceCorrection::apply($payload,$admin);
+same(true,$rr['replayed'],'replacement replay safe');
+same(1,$rr['replaced'],'replacement replay count stable');
+$protected=KhAttendanceCorrection::preview(array_replace($base,['user_id'=>4,'existing_policy'=>'replace']),$admin);
+same(false,$protected['rows'][0]['available'],'GPS cannot be replaced');
+$stale=KhAttendanceCorrection::preview(array_replace($base,['user_id'=>6,'existing_policy'=>'replace']),$admin);
+Db::run("UPDATE staff_attendance SET check_out='2024-01-02 14:01:00' WHERE user_id=6 AND check_in LIKE '2024-01-02%'");
+rejects(409,fn()=>KhAttendanceCorrection::apply(['token'=>$stale['token'],'reason'=>'CI stale replacement','confirm_replace'=>true,'rows'=>[verified($stale['rows'][1])]],$admin),'changed original rejects stale preview');
+$linked=Db::one("SELECT id FROM staff_attendance WHERE user_id=6 AND check_in LIKE '2024-01-03%'");
+Db::run('INSERT INTO manual_attendance_provisional(attendance_id) VALUES(?)',[$linked['id']]);
+$lp=KhAttendanceCorrection::preview(array_replace($base,['user_id'=>6,'existing_policy'=>'replace']),$admin);
+same(false,$lp['rows'][2]['available'],'request-linked records protected');
+echo "PASS replacement and time option integration\n";
