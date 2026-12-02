@@ -54,9 +54,25 @@ final class KhAttendanceCorrection {
     foreach($rows as $r){$in=(string)$r['check_in'];$out=$r['check_out'];if(substr($in,0,10)===substr($ci,0,10)||($in<$co&&($out===null||$out===''||$out>$ci)))return true;}
     return false;
   }
-  private static function identity(int $uid,int $line): void {
+  public static function lineIds($raw): array {
+    if(!is_array($raw)||!count($raw)||count($raw)>100)self::fail('یک تا ۱۰۰ خط انتخاب کنید');
+    $ids=[];
+    foreach($raw as $id){
+      if(!is_int($id)&&!is_string($id))self::fail('شناسه خط نامعتبر است');
+      $n=filter_var($id,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+      if($n===false)self::fail('شناسه خط نامعتبر است');
+      $ids[$n]=$n;
+    }
+    return array_values($ids);
+  }
+  public static function suggestedLine(array $ids): int {
+    $ids=self::lineIds($ids);
+    return $ids[random_int(0,count($ids)-1)];
+  }
+  private static function identity(int $uid,array $lines,bool $lock=false): void {
     if($uid<=0||!Db::one('SELECT id FROM users WHERE id=?',[$uid]))self::fail('کاربر یافت نشد',404);
-    if($line<=0||!Db::one('SELECT id FROM `lines` WHERE id=?',[$line]))self::fail('خط یافت نشد',404);
+    $marks=implode(',',array_fill(0,count($lines),'?'));
+    if(count(Db::all('SELECT id FROM `lines` WHERE id IN ('.$marks.')'.($lock?' FOR UPDATE':''),$lines))!==count($lines))self::fail('یک یا چند خط انتخابی یافت نشد',404);
   }
   private static function secret(): string {
     $s=(string)($GLOBALS['CONFIG']['jwt_secret']??'');if(strlen($s)<16)self::fail('پیکربندی پیش‌نمایش در دسترس نیست',503);return $s;
@@ -67,23 +83,23 @@ final class KhAttendanceCorrection {
   }
   private static function readToken(string $token,int $actor): array {
     $p=explode('.',$token);
-    if(strlen($token)>2048||count($p)!==2||!hash_equals(hash_hmac('sha256','attendance-correction-v1:'.$p[0],self::secret()),$p[1]))self::fail('پیش‌نمایش نامعتبر است؛ دوباره پیش‌نمایش بگیرید',409);
+    if(strlen($token)>8192||count($p)!==2||!hash_equals(hash_hmac('sha256','attendance-correction-v1:'.$p[0],self::secret()),$p[1]))self::fail('پیش‌نمایش نامعتبر است؛ دوباره پیش‌نمایش بگیرید',409);
     $d=json_decode((string)base64_decode(strtr($p[0],'-_','+/'),true),true);
     if(!is_array($d)||($d['actor']??0)!==$actor||($d['exp']??0)<time()||($d['method']??'')!=='manual')self::fail('پیش‌نمایش معتبر نیست یا منقضی شده است',409);
     return $d;
   }
   private static function future(string $co): bool {return $co>(new DateTimeImmutable('now',new DateTimeZone('Asia/Tehran')))->format('Y-m-d H:i:s');}
   public static function preview(array $b,array $u): array {
-    self::admin($u);$uid=(int)($b['user_id']??0);$line=(int)($b['line_id']??0);$from=(string)($b['from']??'');$to=(string)($b['to']??'');
-    $dates=self::dates($from,$to);self::identity($uid,$line);$method=(string)($b['method']??'manual');
+    self::admin($u);$uid=(int)($b['user_id']??0);$lines=self::lineIds($b['line_ids']??[$b['line_id']??0]);$from=(string)($b['from']??'');$to=(string)($b['to']??'');
+    $dates=self::dates($from,$to);self::identity($uid,$lines);$method=(string)($b['method']??'manual');
     if(!in_array($method,['manual','gps'],true))self::fail('نوع تردد نامعتبر است');
     $existing=self::existing($uid,$from,$to);
     if($method==='gps'){
       $rows=[];foreach($existing as $r){
         $d=substr((string)$r['check_in'],0,10);
-        if($d<$from||$d>$to||(int)$r['line_id']!==$line||$r['method']!=='gps'||!$r['check_out'])continue;
+        if($d<$from||$d>$to||!in_array((int)$r['line_id'],$lines,true)||$r['method']!=='gps'||!$r['check_out'])continue;
         if($r['in_lat']===null||$r['in_lng']===null||$r['out_lat']===null||$r['out_lng']===null)continue;
-        $rows[]=['id'=>(int)$r['id'],'date'=>$d,'jdate'=>self::jdate($d),'in_time'=>substr($r['check_in'],11,5),'out_time'=>substr($r['check_out'],11,5),'out_next_day'=>substr($r['check_out'],0,10)!==$d];
+        $rows[]=['id'=>(int)$r['id'],'line_id'=>(int)$r['line_id'],'date'=>$d,'jdate'=>self::jdate($d),'in_time'=>substr($r['check_in'],11,5),'out_time'=>substr($r['check_out'],11,5),'out_next_day'=>substr($r['check_out'],0,10)!==$d];
       }return ['method'=>'gps','rows'=>$rows];
     }
     $in=self::clock((string)($b['in_time']??''));$out=self::clock((string)($b['out_time']??''));
@@ -95,13 +111,13 @@ final class KhAttendanceCorrection {
       $s=self::suggestion($d,$in,$out,$v);[$ci,$co]=self::pair($d,$s['in_time'],$s['out_time'],$s['out_next_day']);
       [$y,$m]=self::month($d);[$ey,$em]=self::month(substr($co,0,10));
       $reason=($frozen[$y.'-'.$m]||$frozen[$ey.'-'.$em])?'ماه نهایی‌شده':(self::future($co)?'زمان خروج در آینده':(self::conflict($existing,$ci,$co)?'تردد موجود یا همپوشان':''));
-      $rows[]=array_merge(['date'=>$d,'jdate'=>self::jdate($d),'available'=>$reason==='','reason'=>$reason],$s);
+      $rows[]=array_merge(['date'=>$d,'line_id'=>self::suggestedLine($lines),'jdate'=>self::jdate($d),'available'=>$reason==='','reason'=>$reason],$s);
     }
-    return ['method'=>'manual','rows'=>$rows,'token'=>self::sign(['actor'=>(int)$u['id'],'uid'=>$uid,'line'=>$line,'from'=>$from,'to'=>$to,'method'=>'manual','variance'=>$v,'batch'=>bin2hex(random_bytes(16)),'exp'=>time()+1800])];
+    return ['method'=>'manual','rows'=>$rows,'token'=>self::sign(['actor'=>(int)$u['id'],'uid'=>$uid,'lines'=>$lines,'from'=>$from,'to'=>$to,'method'=>'manual','variance'=>$v,'batch'=>bin2hex(random_bytes(16)),'exp'=>time()+1800])];
   }
   public static function apply(array $b,array $u): array {
-    self::admin($u);$p=self::readToken((string)($b['token']??''),(int)$u['id']);$uid=(int)$p['uid'];$line=(int)$p['line'];
-    $dates=self::dates($p['from'],$p['to']);self::identity($uid,$line);
+    self::admin($u);$p=self::readToken((string)($b['token']??''),(int)$u['id']);$uid=(int)$p['uid'];$lines=self::lineIds($p['lines']??[$p['line']??0]);
+    $dates=self::dates($p['from'],$p['to']);self::identity($uid,$lines);
     $reason=trim((string)($b['reason']??''));
     if(mb_strlen($reason)<5||mb_strlen($reason)>1000)self::fail('علت اصلاح و مرجع مستند بین ۵ تا ۱۰۰۰ نویسه لازم است');
     $input=$b['rows']??null;
@@ -113,7 +129,11 @@ final class KhAttendanceCorrection {
       if(!isset($allowed[$d])||isset($rows[$d])||!is_bool($r['out_next_day']??null))self::fail('تاریخ تکراری یا خارج از بازه است');
       [$ci,$co]=self::pair($d,(string)($r['in_time']??''),(string)($r['out_time']??''),$r['out_next_day']);
       if(self::future($co))self::fail('ثبت زمان آینده مجاز نیست');
-      $rows[$d]=['date'=>$d,'jdate'=>self::jdate($d),'check_in'=>$ci,'check_out'=>$co];
+      // A single, explicitly reviewed line belongs to the entire attendance pair.
+      // Old single-line previews/clients remain compatible; multi-line rows must specify it.
+      $line=self::lineIds([$r['line_id']??(count($lines)===1?$lines[0]:0)])[0];
+      if(!in_array($line,$lines,true))self::fail('خط روز انتخابی خارج از فهرست پیش‌نمایش است');
+      $rows[$d]=['date'=>$d,'line_id'=>$line,'jdate'=>self::jdate($d),'check_in'=>$ci,'check_out'=>$co];
     }
     ksort($rows);$days=array_keys($rows);foreach($rows as $r)$days[]=substr($r['check_out'],0,10);
     $months=self::months(array_unique($days),false);$locks=[];$pdo=Db::pdo();
@@ -130,11 +150,12 @@ final class KhAttendanceCorrection {
       foreach($months as [$y,$m])if(_final_work_month($y,$m))self::fail('اصلاح ماه نهایی‌شده مجاز نیست',409);
       $pdo->beginTransaction();
       if(!Db::one('SELECT id FROM users WHERE id=? FOR UPDATE',[$uid]))self::fail('کاربر یافت نشد',404);
+      self::identity($uid,$lines,true);
       $prior=Db::all("SELECT punch_id,after_json FROM attendance_change_audit WHERE user_id=? AND jdate BETWEEN ? AND ? AND action='punch_bulk_add' AND JSON_UNQUOTE(JSON_EXTRACT(after_json,'$.batch_id'))=?",[$uid,self::jdate($p['from']),self::jdate($p['to']),$p['batch']]);
       if($prior){
         $seen=[];$ids=[];foreach($prior as $a){
           $v=json_decode($a['after_json'],true);$d=substr((string)($v['check_in']??''),0,10);$r=$rows[$d]??null;
-          if(!$r||isset($seen[$d])||$v['check_in']!==$r['check_in']||$v['check_out']!==$r['check_out']||(int)$v['line_id']!==$line||$v['reason']!==$reason)self::fail('پیش‌نمایش قبلاً با اطلاعات دیگری ثبت شده است',409);
+          if(!$r||isset($seen[$d])||$v['check_in']!==$r['check_in']||$v['check_out']!==$r['check_out']||(int)$v['line_id']!==$r['line_id']||$v['reason']!==$reason)self::fail('پیش‌نمایش قبلاً با اطلاعات دیگری ثبت شده است',409);
           $seen[$d]=true;$ids[]=(int)$a['punch_id'];
         }
         if(count($seen)!==count($rows))self::fail('پیش‌نمایش قبلاً ثبت شده است',409);
@@ -143,8 +164,8 @@ final class KhAttendanceCorrection {
       $existing=self::existing($uid,$p['from'],$p['to'],true);$ids=[];
       foreach($rows as $r){
         if(self::conflict($existing,$r['check_in'],$r['check_out']))self::fail('تردد موجود یا همپوشان در '.$r['jdate'].'؛ هیچ ردیفی ثبت نشد',409);
-        $id=(int)Db::insert("INSERT INTO staff_attendance(user_id,line_id,method,check_in,check_out) VALUES(?,?,'manual',?,?)",[$uid,$line,$r['check_in'],$r['check_out']]);
-        $audit=['id'=>$id,'user_id'=>$uid,'line_id'=>$line,'method'=>'manual','check_in'=>$r['check_in'],'check_out'=>$r['check_out'],'source'=>'admin_bulk_correction','verification'=>'administrator_attested','reason'=>$reason,'batch_id'=>$p['batch'],'preview_variance_minutes'=>$p['variance']];
+        $id=(int)Db::insert("INSERT INTO staff_attendance(user_id,line_id,method,check_in,check_out) VALUES(?,?,'manual',?,?)",[$uid,$r['line_id'],$r['check_in'],$r['check_out']]);
+        $audit=['id'=>$id,'user_id'=>$uid,'line_id'=>$r['line_id'],'method'=>'manual','check_in'=>$r['check_in'],'check_out'=>$r['check_out'],'source'=>'admin_bulk_correction','verification'=>'administrator_attested','reason'=>$reason,'batch_id'=>$p['batch'],'preview_variance_minutes'=>$p['variance']];
         Db::run("INSERT INTO attendance_change_audit(user_id,jdate,punch_id,action,actor_id,before_json,after_json) VALUES(?,?,?,'punch_bulk_add',?,NULL,?)",[$uid,$r['jdate'],$id,(int)$u['id'],json_encode($audit,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]);
         $existing[]=['check_in'=>$r['check_in'],'check_out'=>$r['check_out']];$ids[]=$id;
       }

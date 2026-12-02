@@ -23,9 +23,9 @@ function _attendance_change_audit_schema(){throw new RuntimeException('Test audi
 require __DIR__.'/../app/api/attendance-correction.php';
 function same($expected,$actual,$label){if($expected!==$actual)throw new RuntimeException($label.': '.json_encode($actual));echo "PASS $label\n";}
 function rejects(int $status,callable $fn,string $label){try{$fn();throw new RuntimeException('Expected rejection: '.$label);}catch(KhAttendanceCorrectionError $e){same($status,$e->getCode(),$label);}}
-function verified(array $r): array {return ['date'=>$r['date'],'in_time'=>$r['in_time'],'out_time'=>$r['out_time'],'out_next_day'=>$r['out_next_day'],'verified'=>true];}
+function verified(array $r): array {return ['date'=>$r['date'],'line_id'=>$r['line_id'],'in_time'=>$r['in_time'],'out_time'=>$r['out_time'],'out_next_day'=>$r['out_next_day'],'verified'=>true];}
 function countFor(int $uid): int {return (int)Db::one('SELECT COUNT(*) n FROM staff_attendance WHERE user_id=?',[$uid])['n'];}
-Db::run('INSERT INTO users(id) VALUES (1),(2),(3),(4),(5)');
+Db::run('INSERT INTO users(id) VALUES (1),(2),(3),(4),(5),(6)');
 Db::run('INSERT INTO `lines`(id) VALUES (1),(2)');
 $admin=['id'=>1,'is_admin'=>1,'level'=>1];
 $base=['user_id'=>2,'line_id'=>1,'from'=>'2024-01-01','to'=>'2024-01-03','method'=>'manual','in_time'=>'09:00','out_time'=>'14:00','variance'=>0];
@@ -81,4 +81,23 @@ same(0,countFor(5),'frozen period unchanged');
 Db::run('DELETE FROM finalized_work_months WHERE jy=? AND jm=?',[$jy,$jm]);
 KhAttendanceCorrection::apply($op,$admin);
 same('2024-01-02 06:00:00',Db::one('SELECT check_out FROM staff_attendance WHERE user_id=5')['check_out'],'night shift stored next day');
+$multi=KhAttendanceCorrection::preview(array_replace($base,['user_id'=>6,'line_ids'=>[1,2,2]]),$admin);
+same(3,count($multi['rows']),'multi-line preview');
+foreach($multi['rows'] as $r)same(true,in_array($r['line_id'],[1,2],true),'suggested line within selection');
+$mr=array_map('verified',$multi['rows']);$mr[0]['line_id']=1;$mr[1]['line_id']=2;$mr[2]['line_id']=1;
+$mp=['token'=>$multi['token'],'reason'=>'CI verified daily service lines','rows'=>$mr];
+$bad=$mp;$bad['rows'][1]['line_id']=99;
+rejects(422,fn()=>KhAttendanceCorrection::apply($bad,$admin),'line outside selected set rejected');
+$bad=$mp;unset($bad['rows'][1]['line_id']);
+rejects(422,fn()=>KhAttendanceCorrection::apply($bad,$admin),'multi-line row requires explicit line');
+same(0,countFor(6),'invalid line no writes');
+same(3,KhAttendanceCorrection::apply($mp,$admin)['count'],'multi-line approved batch');
+$stored=Db::all('SELECT line_id,check_in,check_out FROM staff_attendance WHERE user_id=6 ORDER BY check_in');
+same([1,2,1],array_map('intval',array_column($stored,'line_id')),'one stored line per attendance pair');
+same([1,2,1],array_map(static fn($r)=>(int)json_decode($r['after_json'],true)['line_id'],Db::all('SELECT after_json FROM attendance_change_audit WHERE user_id=6 ORDER BY jdate')),'daily lines in audit');
+same(true,KhAttendanceCorrection::apply($mp,$admin)['replayed'],'multi-line replay unchanged');
+$bad=$mp;$bad['rows'][1]['line_id']=1;
+rejects(409,fn()=>KhAttendanceCorrection::apply($bad,$admin),'changed line on replay rejected');
+$gpsMulti=KhAttendanceCorrection::preview(array_replace($base,['user_id'=>4,'line_ids'=>[1,2],'method'=>'gps']),$admin);
+same(1,$gpsMulti['rows'][0]['line_id'],'actual GPS line retained');
 echo "PASS isolated real MySQL attendance correction transactions, audit, replay, GPS and month guards\n";
