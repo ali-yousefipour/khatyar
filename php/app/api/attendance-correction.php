@@ -307,7 +307,7 @@ final class KhAttendanceCorrection {
         // The station is an admin-attested reference, not device telemetry.
         // Never populate GPS fields or device timestamps from a geofence.
         if($station){
-          $stationLabel=mb_substr('اصلاح مدیر: '.$station['name'],0,120);
+          $stationLabel=mb_substr(trim((string)$station['name']),0,120);
           $id=(int)Db::insert("INSERT INTO staff_attendance(user_id,line_id,method,check_in,check_out,in_station,out_station) VALUES(?,?,'manual',?,?,?,?)",[$uid,$r['line_id'],$r['check_in'],$r['check_out'],$stationLabel,$stationLabel]);
         }else $id=(int)Db::insert("INSERT INTO staff_attendance(user_id,line_id,method,check_in,check_out) VALUES(?,?,'manual',?,?)",[$uid,$r['line_id'],$r['check_in'],$r['check_out']]);
         $audit=['id'=>$id,'user_id'=>$uid,'line_id'=>$r['line_id'],'method'=>'manual','check_in'=>$r['check_in'],'check_out'=>$r['check_out'],'source'=>'admin_bulk_correction','verification'=>'administrator_attested','reason'=>$reason,'batch_id'=>$p['batch'],'preview_variance_minutes'=>$p['variance'],'existing_policy'=>$policy,'preview_outward'=>$p['outward']??false,'preview_random'=>$p['random']??true];
