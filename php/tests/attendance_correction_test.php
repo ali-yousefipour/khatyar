@@ -21,4 +21,12 @@ check(KhAttendanceCorrection::conflict([['check_in'=>'2023-12-31 22:00:00','chec
 check(!KhAttendanceCorrection::conflict([['check_in'=>'2023-12-31 22:00:00','check_out'=>'2024-01-01 06:00:00']],'2024-01-01 09:00:00','2024-01-01 14:00:00'),'nonoverlap');
 check(rejects(fn()=>KhAttendanceCorrection::admin(['is_admin'=>1,'level'=>2])),'root only');
 KhAttendanceCorrection::admin(['is_admin'=>1,'level'=>1]);
-echo "PASS: attendance correction date, duration, variance, overlap, authorization contracts\n";
+check(KhAttendanceCorrection::lineIds([1,'2',2])===[1,2],'unique line ids');
+check(rejects(fn()=>KhAttendanceCorrection::lineIds([])),'empty lines');
+check(rejects(fn()=>KhAttendanceCorrection::lineIds([1,0])),'invalid line');
+check(rejects(fn()=>KhAttendanceCorrection::lineIds(range(1,101))),'line count limit');
+for($i=0;$i<200;$i++){
+ check(in_array(KhAttendanceCorrection::suggestedLine([2,4,6]),[2,4,6],true),'suggested line membership');
+ check(KhAttendanceCorrection::suggestedLine([4])===4,'single line unchanged');
+}
+echo "PASS: attendance correction date, duration, variance, overlap, authorization and line selection contracts\n";

@@ -5453,7 +5453,7 @@ function AttendanceCorrectionSettings(){
   const [error,setError]=useState(''),[notice,setNotice]=useState(''),[plan,setPlan]=useState(null),[applied,setApplied]=useState(false),[reason,setReason]=useState('');
   const [pq,setPq]=useState(''),[lq,setLq]=useState('');
   const lock=useRef(false);
-  const [f,setF]=useState({user_id:'',from:'',to:'',line_id:'',method:'manual',in_time:'09:00',out_time:'14:00',variance:'0'});
+  const [f,setF]=useState({user_id:'',from:'',to:'',line_ids:[],method:'manual',in_time:'09:00',out_time:'14:00',variance:'0'});
   useEffect(()=>{let live=true;setLoading(true);setError('');
     (async()=>{try{
       const me=await GET('/auth/me'),u=me?.user||me;if(!live)return;
@@ -5467,18 +5467,21 @@ function AttendanceCorrectionSettings(){
   const personName=u=>((u.first_name||'')+' '+(u.last_name||'')).trim()||u.full_name||u.name||String(u.id);
   const lineName=l=>[l.code,l.origin,l.destination].filter(Boolean).join(' — ');
   const people=users.filter(u=>String(u.id)===f.user_id||normalizePanelMenuText(personName(u)).includes(normalizePanelMenuText(pq)));
-  const lineOptions=lines.filter(l=>String(l.id)===f.line_id||normalizePanelMenuText(lineName(l)).includes(normalizePanelMenuText(lq)));
-  const rowChange=(i,k,v)=>{if(lock.current||applied)return;setPlan(old=>old?({...old,rows:old.rows.map((r,j)=>j===i?({...r,[k]:v,...(['in_time','out_time','out_next_day'].includes(k)?{verified:false}:{})}):r)}):old);};
+  const lineOptions=lines.filter(l=>normalizePanelMenuText(lineName(l)).includes(normalizePanelMenuText(lq)));
+  const selectedLines=lines.filter(l=>f.line_ids.includes(String(l.id)));
+  const toggleLine=id=>{const key=String(id);if(f.line_ids.includes(key))change('line_ids',f.line_ids.filter(v=>v!==key));else if(f.line_ids.length<100)change('line_ids',[...f.line_ids,key]);};
+  const lineLabel=id=>{const l=lines.find(x=>Number(x.id)===Number(id));return l?lineName(l):faPlain(String(id));};
+  const rowChange=(i,k,v)=>{if(lock.current||applied)return;setPlan(old=>old?({...old,rows:old.rows.map((r,j)=>j===i?({...r,[k]:v,...(['in_time','out_time','out_next_day','line_id'].includes(k)?{verified:false}:{})}):r)}):old);};
   const selected=(plan?.rows||[]).filter(r=>r.selected&&r.available);
   const preview=async()=>{if(lock.current)return;lock.current=true;setBusy(true);setError('');setNotice('');setApplied(false);setPlan(null);
-    try{const d=await SEND('POST','/admin/attendance-correction/preview',{...f,user_id:Number(f.user_id),line_id:Number(f.line_id),variance:Number(f.variance)});
+    try{const d=await SEND('POST','/admin/attendance-correction/preview',{...f,user_id:Number(f.user_id),line_ids:f.line_ids.map(Number),...(f.line_ids.length===1?{line_id:Number(f.line_ids[0])}:{}),variance:Number(f.variance)});
       if(!d||!Array.isArray(d.rows))throw new Error('پاسخ پیش‌نمایش معتبر نیست');
-      setPlan({...d,rows:d.rows.map(r=>({...r,selected:!!r.available,verified:false}))});
+      setPlan({...d,rows:d.rows.map(r=>({...r,line_id:r.line_id??(f.line_ids.length===1?Number(f.line_ids[0]):null),selected:!!r.available,verified:false}))});
     }catch(e){setError(e.message||'خطا در پیش‌نمایش');}finally{lock.current=false;setBusy(false);}
   };
   const apply=async()=>{if(lock.current||applied||!plan?.token||!selected.length||selected.some(r=>!r.verified)||reason.trim().length<5)return;
     lock.current=true;setBusy(true);setError('');setNotice('');
-    try{const d=await SEND('POST','/admin/attendance-correction/apply',{token:plan.token,reason:reason.trim(),rows:selected.map(({date,in_time,out_time,out_next_day,verified})=>({date,in_time,out_time,out_next_day,verified}))});
+    try{const d=await SEND('POST','/admin/attendance-correction/apply',{token:plan.token,reason:reason.trim(),rows:selected.map(({date,line_id,in_time,out_time,out_next_day,verified})=>({date,line_id:Number(line_id),in_time,out_time,out_next_day,verified}))});
       if(!d?.ok)throw new Error('ثبت نهایی تأیید نشد');
       setApplied(true);setNotice(faPlain(String(d.count))+' تردد اصلاحی ثبت شد؛ در گزارش کارکرد دوره باز قابل مشاهده است.');window.KhatyarToast?.success('اصلاح تردد ثبت شد.');
     }catch(e){setError(e.message||'ثبت نهایی ناموفق بود');}finally{lock.current=false;setBusy(false);}
@@ -5493,7 +5496,13 @@ function AttendanceCorrectionSettings(){
       <div className="grid2" style={{gap:12}}>
         <div><label className="settings-field">جستجوی پرسنل<input className="input" value={pq} onChange={e=>setPq(e.target.value)} placeholder="نام یا نام خانوادگی"/></label><label className="settings-field">کاربر<select className="input" value={f.user_id} onChange={e=>change('user_id',e.target.value)}><option value="">انتخاب کاربر</option>{people.map(u=><option key={u.id} value={u.id}>{personName(u)}</option>)}</select></label></div>
         <div><label className="label">از تاریخ</label><JDate value={f.from} onChange={v=>change('from',v)} portal/><label className="label">تا تاریخ</label><JDate value={f.to} onChange={v=>change('to',v)} portal/></div>
-        <div><label className="settings-field">جستجوی خط<input className="input" value={lq} onChange={e=>setLq(e.target.value)} placeholder="شماره یا نام خط"/></label><label className="settings-field">خط محل خدمت<select className="input" value={f.line_id} onChange={e=>change('line_id',e.target.value)} disabled={!f.from||!f.to}><option value="">انتخاب خط</option>{lineOptions.map(l=><option key={l.id} value={l.id}>{lineName(l)}</option>)}</select></label></div>
+        <div><label className="settings-field">جستجوی خطوط<input className="input" value={lq} onChange={e=>setLq(e.target.value)} placeholder="شماره یا نام خط" disabled={!f.from||!f.to}/></label>
+          <div role="group" aria-label="انتخاب خطوط محل خدمت" style={{border:'1px solid var(--line)',borderRadius:8,padding:10}}>
+            <div className="row" style={{justifyContent:'space-between',flexWrap:'wrap'}}><strong>خطوط محل خدمت ({faPlain(String(f.line_ids.length))})</strong><button type="button" className="btn g" disabled={!f.line_ids.length} onClick={()=>change('line_ids',[])}>پاک کردن انتخاب</button></div>
+            <div style={{display:'flex',flexWrap:'wrap',gap:6,margin:'8px 0'}}>{selectedLines.map(l=><button type="button" className="btn g" key={l.id} onClick={()=>toggleLine(l.id)} aria-label={'حذف خط '+lineName(l)}>{lineName(l)} ×</button>)}</div>
+            <div style={{maxHeight:210,overflowY:'auto',display:'grid',gap:6}}>{lineOptions.map(l=><label key={l.id} className="row"><input type="checkbox" checked={f.line_ids.includes(String(l.id))} disabled={!f.from||!f.to||(!f.line_ids.includes(String(l.id))&&f.line_ids.length>=100)} onChange={()=>toggleLine(l.id)}/>{lineName(l)}</label>)}{!lineOptions.length&&<small className="muted">خطی یافت نشد.</small>}</div>
+            <small className="muted">یک یا چند خط (حداکثر ۱۰۰)؛ خط پیشنهادی هر روز در پیش‌نمایش قابل اصلاح است و ورود و خروج همان روز یک خط مشترک دارند. تأیید محل خدمت واقعی ضروری است.</small>
+          </div></div>
         <div><label className="settings-field">نوع تردد<select className="input" value={f.method} onChange={e=>change('method',e.target.value)}><option value="manual">تردد دستی (اصلاح مدیریتی)</option><option value="gps">GPS واقعی (سوابق ثبت‌شده)</option></select></label>{f.method==='gps'&&<p className="muted">فقط رکورد واقعی GPS نمایش داده می‌شود؛ رکورد مصنوعی تولید نمی‌شود.</p>}</div>
         {f.method==='manual'&&<>
           <label className="settings-field">ساعت ورود پایه<input className="input" type="time" dir="ltr" value={f.in_time} onChange={e=>change('in_time',e.target.value)}/></label>
@@ -5501,25 +5510,26 @@ function AttendanceCorrectionSettings(){
           <label className="settings-field">تغییر زمان (دقیقه؛ پیشنهاد پیش‌نمایش)<input className="input" type="number" min="0" max="120" step="1" value={f.variance} onChange={e=>change('variance',e.target.value)}/><small className="muted">تغییر مثبت یا منفی؛ ثبت فقط پس از تطبیق با مستند واقعی.</small></label>
         </>}
       </div>
-      <button type="button" className="btn p" style={{marginTop:16}} disabled={busy||!f.user_id||!f.from||!f.to||f.from>f.to||!f.line_id||(f.method==='manual'&&(!f.in_time||!f.out_time||f.in_time===f.out_time||f.variance===''||!Number.isInteger(Number(f.variance))||Number(f.variance)<0||Number(f.variance)>120))} onClick={preview}>{busy?'در حال پردازش…':'نمایش پیش‌نمایش ترددها'}</button>
+      <button type="button" className="btn p" style={{marginTop:16}} disabled={busy||!f.user_id||!f.from||!f.to||f.from>f.to||!f.line_ids.length||(f.method==='manual'&&(!f.in_time||!f.out_time||f.in_time===f.out_time||f.variance===''||!Number.isInteger(Number(f.variance))||Number(f.variance)<0||Number(f.variance)>120))} onClick={preview}>{busy?'در حال پردازش…':'نمایش پیش‌نمایش ترددها'}</button>
     </fieldset>
     {plan&&<section style={{marginTop:20,borderTop:'1px solid var(--line)',paddingTop:14}}>
       <h4>{plan.method==='gps'?'سوابق واقعی GPS':'پیش‌نمایش اصلاح تردد'}</h4>
       <p className="muted">{plan.method==='gps'?'ترددهای واقعی GPS قبلاً ثبت شده‌اند.':faPlain(String(plan.rows.length))+' روز در بازه · '+faPlain(String(selected.length))+' روز انتخاب‌شده'}</p>
-      {!plan.rows.length?<p>ترددی یافت نشد.</p>:<div style={{overflowX:'auto'}}><table className="table" style={{width:'100%',minWidth:plan.method==='manual'?680:420}}><thead><tr>{plan.method==='manual'&&<th>انتخاب</th>}<th>تاریخ شمسی</th><th>ورود</th><th>خروج</th><th>وضعیت</th>{plan.method==='manual'&&<th>تطبیق با مستند</th>}</tr></thead><tbody>
+      {!plan.rows.length?<p>ترددی یافت نشد.</p>:<div style={{overflowX:'auto'}}><table className="table" style={{width:'100%',minWidth:plan.method==='manual'?820:550}}><thead><tr>{plan.method==='manual'&&<th>انتخاب</th>}<th>تاریخ شمسی</th><th>خط ورود و خروج</th><th>ورود</th><th>خروج</th><th>وضعیت</th>{plan.method==='manual'&&<th>تطبیق با مستند</th>}</tr></thead><tbody>
         {plan.rows.map((r,i)=><tr key={r.id||r.date}>
           {plan.method==='manual'&&<td><input type="checkbox" aria-label={'انتخاب '+r.jdate} disabled={!r.available||busy||applied} checked={r.selected} onChange={e=>rowChange(i,'selected',e.target.checked)}/></td>}
           <td>{faPlain(r.jdate.replace(/-/g,'/'))}</td>
+          <td>{plan.method==='manual'?<select className="input" aria-label={'خط ورود و خروج '+r.jdate} value={r.line_id??''} disabled={!r.available||busy||applied} onChange={e=>rowChange(i,'line_id',Number(e.target.value))}><option value="" disabled>انتخاب خط</option>{selectedLines.map(l=><option key={l.id} value={l.id}>{lineName(l)}</option>)}</select>:lineLabel(r.line_id)}</td>
           <td>{plan.method==='manual'?<input className="input" type="time" dir="ltr" aria-label={'ورود '+r.jdate} disabled={!r.available||busy||applied} value={r.in_time} onChange={e=>rowChange(i,'in_time',e.target.value)}/>:faPlain(r.in_time)}</td>
           <td>{plan.method==='manual'?<><input className="input" type="time" dir="ltr" aria-label={'خروج '+r.jdate} disabled={!r.available||busy||applied} value={r.out_time} onChange={e=>rowChange(i,'out_time',e.target.value)}/><label style={{display:'block',fontSize:12}}><input type="checkbox" checked={r.out_next_day} disabled={!r.available||busy||applied} onChange={e=>rowChange(i,'out_next_day',e.target.checked)}/> روز بعد</label></>:<>{faPlain(r.out_time)}{r.out_next_day?' (روز بعد)':''}</>}</td>
           <td>{plan.method==='gps'?'GPS ثبت‌شده':r.available?(applied&&r.selected?'ثبت شد':r.verified?'بررسی‌شده':'پیشنهادی'):<span style={{color:'var(--danger)'}}>{r.reason}</span>}</td>
-          {plan.method==='manual'&&<td><label><input type="checkbox" disabled={!r.available||!r.selected||busy||applied} checked={r.verified} onChange={e=>rowChange(i,'verified',e.target.checked)}/> ساعت واقعی بررسی شد</label></td>}
+          {plan.method==='manual'&&<td><label><input type="checkbox" disabled={!r.available||!r.selected||busy||applied} checked={r.verified} onChange={e=>rowChange(i,'verified',e.target.checked)}/> ساعت و خط واقعی بررسی شد</label></td>}
         </tr>)}
       </tbody></table></div>}
       {plan.method==='manual'&&<div style={{marginTop:14}}>
         <label className="settings-field">علت اصلاح و مرجع مستند<textarea className="input" rows="3" maxLength="1000" disabled={busy||applied} value={reason} onChange={e=>setReason(e.target.value)} placeholder="شماره گزارش، درخواست تأییدشده یا توضیح مستند"/></label>
         <p className="muted">همه ردیف‌های انتخاب‌شده باید بررسی شوند. شناسه مدیر، دلیل و تاریخ ثبت در سوابق ممیزی ذخیره می‌شود.</p>
-        <button type="button" className="btn p" disabled={busy||applied||!selected.length||selected.some(r=>!r.verified||!r.in_time||!r.out_time)||reason.trim().length<5} onClick={apply}>{applied?'ثبت نهایی انجام شد':busy?'در حال ثبت…':'تأیید نهایی و ثبت در کارکرد'}</button>
+        <button type="button" className="btn p" disabled={busy||applied||!selected.length||selected.some(r=>!r.verified||!r.line_id||!r.in_time||!r.out_time)||reason.trim().length<5} onClick={apply}>{applied?'ثبت نهایی انجام شد':busy?'در حال ثبت…':'تأیید نهایی و ثبت در کارکرد'}</button>
       </div>}
     </section>}
   </div>;
