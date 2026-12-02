@@ -1026,6 +1026,14 @@ route('POST', '/api/my/presence-check', function($p,$b,$u){
     error_log('presence challenge guard unavailable: '.get_class($error));
     Http::error('ماژول صحت‌سنجی حضور موقتاً آماده نیست؛ با مدیر سامانه تماس بگیرید.',503);
   }
+  // Multipart encodes false as "false", which PHP empty() treats as true.
+  // Normalize only after the router fingerprints the original queued payload.
+  foreach (['random','immediate'] as $flag) {
+    $value=$b[$flag]??false;
+    if(!in_array($value,[true,false,1,0,'true','false','1','0'],true))
+      Http::error('نوع درخواست صحت‌سنجی معتبر نیست.',422);
+    $b[$flag]=in_array($value,[true,1,'true','1'],true);
+  }
   $slot = $b['slot'] ?? '';
   if (!is_string($slot) || !preg_match('/^([01][0-9]|2[0-3]):[0-5][0-9]$/', $slot)) Http::error('بازهٔ ساعتی نامعتبر است.', 422);
   $selfie = $b['selfie'] ?? '';

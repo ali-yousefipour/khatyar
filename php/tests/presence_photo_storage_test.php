@@ -9,10 +9,12 @@ class Db {
   static $sessionActive = true;
   static $randomDailyCount = 0;
   static $randomEnabled = false;
+  static $presenceRequired = 1;
+  static $immediateNotice = null;
   static $locks = 0;
   static function one($query, $params=[]) {
     if(str_contains($query,'information_schema.COLUMNS'))return ['COLUMN_NAME'=>$params[0]??'selfie_path'];
-    if(str_contains($query,'SELECT presence_required FROM users'))return ['presence_required'=>1];
+    if(str_contains($query,'SELECT presence_required FROM users'))return ['presence_required'=>self::$presenceRequired];
     if(str_contains($query,'GET_LOCK(')){self::$locks++;return ['acquired'=>1];}
     if(str_contains($query,'RELEASE_LOCK(')){self::$locks=max(0,self::$locks-1);return ['released'=>1];}
     if(str_contains($query,'FROM app_settings'))return ['value'=>json_encode(['enabled'=>true,'random_enabled'=>self::$randomEnabled,'slots'=>[$GLOBALS['testSlot']],'window_minutes'=>3])];
@@ -23,6 +25,7 @@ class Db {
     return self::$existing;
   }
   static function all($query, $params=[]) {
+    if(str_contains($query,'FROM notifications'))return self::$immediateNotice ? [['data'=>json_encode(self::$immediateNotice),'created_at'=>date('Y-m-d H:i:s')]] : [];
     if(str_contains($query,'information_schema.COLUMNS'))return [
       ['COLUMN_NAME'=>'id'],['COLUMN_NAME'=>'selfie_path'],['COLUMN_NAME'=>'vehicles_photo_path'],['COLUMN_NAME'=>'request_id']
     ];
@@ -138,6 +141,33 @@ try{
     throw $error;
 }
 Db::$randomDailyCount=0;
+// Replay the exact Android multipart flags, including already-queued requests.
+Db::$presenceRequired=0;Db::$randomEnabled=false;Db::$sessionActive=false;
+$urgent=[...$body,'request_id'=>'imm_multipart_test','random'=>'false','immediate'=>'true'];
+Db::$immediateNotice=['type'=>'presence_check','immediate'=>true,'request_id'=>$urgent['request_id'],'ts'=>$capturedTs-10,'slot'=>$urgent['slot'],'window_minutes'=>3];
+foreach ([['false','true'],['0','1'],[false,true]] as [$randomFlag,$immediateFlag]) {
+  Db::$writes=[];Media::$results=['urgent-selfie.jpg','urgent-vehicles.jpg'];
+  $result=$handler([],[...$urgent,'random'=>$randomFlag,'immediate'=>$immediateFlag],['id'=>1]);
+  if(empty($result['ok'])||count(Db::$writes)!==1)throw new LogicException('Immediate multipart flags must not require random enrollment or an attendance session');
+}
+Db::$sessionActive=true;Db::$writes=[];Media::$results=['fixed-selfie.jpg','fixed-vehicles.jpg'];
+$result=$handler([],[...$body,'random'=>'false','immediate'=>'false'],['id'=>1]);
+if(empty($result['ok'])||count(Db::$writes)!==1)throw new LogicException('Fixed multipart flags must remain fixed');
+Db::$sessionActive=false;Db::$writes=[];
+try{$handler([],[...$body,'random'=>'false','immediate'=>'false'],['id'=>1]);throw new LogicException('Fixed multipart request bypassed attendance');}
+catch(RuntimeException $error){if($error->getCode()!==422||Db::$writes!==[])throw $error;}
+try{$handler([],[...$randomBody,'random'=>'true','immediate'=>'false'],['id'=>1]);throw new LogicException('Random enrollment requirement bypassed');}
+catch(RuntimeException $error){if($error->getCode()!==403||Db::$writes!==[])throw $error;}
+Db::$presenceRequired=1;
+foreach ([['random'=>'invalid'],['immediate'=>['true']],['random'=>'true','immediate'=>'true']] as $flags) {
+  Db::$writes=[];Media::$results=['unused-selfie.jpg','unused-vehicles.jpg'];
+  try{$handler([],[...$body,...$flags],['id'=>1]);throw new LogicException('Invalid multipart flags accepted');}
+  catch(RuntimeException $error){if($error->getCode()!==422||Db::$writes!==[])throw $error;}
+}
+Db::$sessionActive=true;Db::$randomEnabled=true;Db::$writes=[];Media::$results=['random-selfie.jpg','random-vehicles.jpg'];
+$result=$handler([],[...$randomBody,'random'=>'true','immediate'=>'false'],['id'=>1]);
+if(empty($result['ok'])||count(Db::$writes)!==1)throw new LogicException('Random multipart request must not be interpreted as immediate');
+echo "PASS multipart presence flags: immediate, fixed, random and invalid inputs\n";
 if(Db::$locks!==0)throw new LogicException('MySQL presence lock leaked during validation or failed image storage');
 echo "PASS random presence six-per-day cap enforced before storing images\\n";
 echo "PASS presence insert/update: both photos required, failed saves rejected, partial files cleaned up\n";
