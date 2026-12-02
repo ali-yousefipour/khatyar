@@ -144,7 +144,7 @@ Db::$randomDailyCount=0;
 // Replay the exact Android multipart flags, including already-queued requests.
 Db::$presenceRequired=0;Db::$randomEnabled=false;Db::$sessionActive=false;
 $urgent=[...$body,'request_id'=>'imm_multipart_test','random'=>'false','immediate'=>'true'];
-Db::$immediateNotice=['type'=>'presence_check','immediate'=>true,'request_id'=>$urgent['request_id'],'ts'=>$capturedTs-10,'slot'=>$urgent['slot'],'window_minutes'=>3];
+Db::$immediateNotice=['type'=>'presence_check','immediate'=>true,'request_id'=>$urgent['request_id'],'ts'=>$capturedTs,'slot'=>$urgent['slot'],'window_minutes'=>3];
 foreach ([['false','true'],['0','1'],[false,true]] as [$randomFlag,$immediateFlag]) {
   Db::$writes=[];Media::$results=['urgent-selfie.jpg','urgent-vehicles.jpg'];
   $result=$handler([],[...$urgent,'random'=>$randomFlag,'immediate'=>$immediateFlag],['id'=>1]);
