@@ -114,6 +114,7 @@ jobs:
           php php/tests/work_report_template_repository_test.php
           php php/tests/substitute_mysql_concurrency_test.php
           php php/tests/presence_mysql_idempotency_test.php
+          php php/tests/attendance_correction_mysql_test.php
   panel-build:
     runs-on: ubuntu-24.04
     steps:

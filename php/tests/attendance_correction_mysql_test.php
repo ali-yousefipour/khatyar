@@ -1,0 +1,84 @@
+<?php
+declare(strict_types=1);
+date_default_timezone_set('Asia/Tehran');
+$dsn=getenv('WORK_REPORT_TEST_DSN');
+if(!$dsn||!str_contains($dsn,'host=127.0.0.1;')||!str_contains($dsn,'dbname=work_report_test;'))throw new RuntimeException('Isolated local CI MySQL only');
+$connect=static fn()=>new PDO($dsn,(string)getenv('WORK_REPORT_TEST_USER'),(string)getenv('WORK_REPORT_TEST_PASSWORD'),[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false]);
+$pdo=$connect();$other=$connect();
+if($pdo->query('SELECT DATABASE()')->fetchColumn()!=='work_report_test')throw new RuntimeException('Unsafe database');
+require __DIR__.'/../lib/Db.php';
+$rp=new ReflectionProperty(Db::class,'pdo');$rp->setAccessible(true);$rp->setValue(null,$pdo);
+$GLOBALS['CONFIG']=['jwt_secret'=>'ci-only-attendance-correction-test-signing-key'];
+$source=file_get_contents(__DIR__.'/../lib/routes.php');
+$start=strpos($source,'function gregorian_to_jalali(');$end=strpos($source,'function j_to_ts(',$start);
+if($start===false||$end===false)throw new RuntimeException('Calendar helper missing');
+eval(substr($source,$start,$end-$start));
+$pdo->exec('CREATE TEMPORARY TABLE users(id INT PRIMARY KEY) ENGINE=InnoDB');
+$pdo->exec('CREATE TEMPORARY TABLE `lines`(id INT PRIMARY KEY) ENGINE=InnoDB');
+$pdo->exec("CREATE TEMPORARY TABLE staff_attendance(id BIGINT AUTO_INCREMENT PRIMARY KEY,user_id INT NOT NULL,line_id INT NULL,method VARCHAR(32) NOT NULL,check_in DATETIME NOT NULL,check_out DATETIME NULL,in_lat DECIMAL(10,7) NULL,in_lng DECIMAL(10,7) NULL,out_lat DECIMAL(10,7) NULL,out_lng DECIMAL(10,7) NULL,KEY idx_user_in(user_id,check_in)) ENGINE=InnoDB");
+$pdo->exec('CREATE TEMPORARY TABLE attendance_change_audit(id BIGINT AUTO_INCREMENT PRIMARY KEY,user_id INT NOT NULL,jdate VARCHAR(10) NOT NULL,punch_id BIGINT NULL,action VARCHAR(40) NOT NULL,actor_id INT NOT NULL,before_json JSON NULL,after_json JSON NULL,created_at DATETIME DEFAULT CURRENT_TIMESTAMP,KEY idx_person_day(user_id,jdate,created_at)) ENGINE=InnoDB');
+$pdo->exec('CREATE TEMPORARY TABLE finalized_work_months(jy SMALLINT NOT NULL,jm TINYINT NOT NULL,PRIMARY KEY(jy,jm)) ENGINE=InnoDB');
+function _final_work_month($y,$m){return Db::one('SELECT jy,jm FROM finalized_work_months WHERE jy=? AND jm=?',[$y,$m]);}
+function _attendance_change_audit_schema(){throw new RuntimeException('Test audit table must already exist');}
+require __DIR__.'/../app/api/attendance-correction.php';
+function same($expected,$actual,$label){if($expected!==$actual)throw new RuntimeException($label.': '.json_encode($actual));echo "PASS $label\n";}
+function rejects(int $status,callable $fn,string $label){try{$fn();throw new RuntimeException('Expected rejection: '.$label);}catch(KhAttendanceCorrectionError $e){same($status,$e->getCode(),$label);}}
+function verified(array $r): array {return ['date'=>$r['date'],'in_time'=>$r['in_time'],'out_time'=>$r['out_time'],'out_next_day'=>$r['out_next_day'],'verified'=>true];}
+function countFor(int $uid): int {return (int)Db::one('SELECT COUNT(*) n FROM staff_attendance WHERE user_id=?',[$uid])['n'];}
+Db::run('INSERT INTO users(id) VALUES (1),(2),(3),(4),(5)');
+Db::run('INSERT INTO `lines`(id) VALUES (1),(2)');
+$admin=['id'=>1,'is_admin'=>1,'level'=>1];
+$base=['user_id'=>2,'line_id'=>1,'from'=>'2024-01-01','to'=>'2024-01-03','method'=>'manual','in_time'=>'09:00','out_time'=>'14:00','variance'=>0];
+$preview=KhAttendanceCorrection::preview($base,$admin);
+same(3,count($preview['rows']),'inclusive preview');
+same(0,countFor(2),'preview never writes');
+same(true,$preview['rows'][0]['available'],'eligible day');
+$rows=array_map('verified',array_slice($preview['rows'],0,2));
+$payload=['token'=>$preview['token'],'reason'=>'CI documented recovery','rows'=>$rows];
+$wrong=$payload;$wrong['rows'][0]['verified']=false;
+rejects(422,fn()=>KhAttendanceCorrection::apply($wrong,$admin),'unverified row rejected');
+rejects(409,fn()=>KhAttendanceCorrection::apply(array_replace($payload,['token'=>$preview['token'].'x']),$admin),'tampered token rejected');
+rejects(403,fn()=>KhAttendanceCorrection::apply($payload,['id'=>4,'is_admin'=>1,'level'=>2]),'non-root rejected');
+same(0,countFor(2),'validation no writes');
+$res=KhAttendanceCorrection::apply($payload,$admin);
+same(2,$res['count'],'two selected records committed');
+same(2,countFor(2),'real attendance rows');
+same(2,(int)Db::one('SELECT COUNT(*) n FROM attendance_change_audit WHERE user_id=2')['n'],'audit row per attendance');
+$p=Db::one('SELECT method,line_id,in_lat,out_lat FROM staff_attendance WHERE user_id=2 LIMIT 1');
+same('manual',$p['method'],'manual source preserved');
+same(1,(int)$p['line_id'],'line persisted');
+same(null,$p['in_lat'],'no fabricated GPS');
+$replay=KhAttendanceCorrection::apply($payload,$admin);
+same(true,$replay['replayed'],'same batch idempotent');
+same(2,countFor(2),'no duplicate on replay');
+$changed=$payload;$changed['rows'][0]['in_time']='09:01';
+rejects(409,fn()=>KhAttendanceCorrection::apply($changed,$admin),'changed replay rejected');
+$again=KhAttendanceCorrection::preview($base,$admin);
+same(false,$again['rows'][0]['available'],'existing day blocked');
+same(true,$again['rows'][2]['available'],'unselected day remains open');
+Db::run("INSERT INTO staff_attendance(user_id,line_id,method,check_in,check_out) VALUES(3,1,'manual','2024-01-02 09:00:00','2024-01-02 14:00:00')");
+$conflict=KhAttendanceCorrection::preview(array_replace($base,['user_id'=>3]),$admin);
+$all=array_map('verified',$conflict['rows']);
+rejects(409,fn()=>KhAttendanceCorrection::apply(['token'=>$conflict['token'],'reason'=>'CI overlap rollback','rows'=>$all],$admin),'late row conflict rolls back batch');
+same(1,countFor(3),'pre-existing attendance unchanged');
+same(0,(int)Db::one('SELECT COUNT(*) n FROM attendance_change_audit WHERE user_id=3')['n'],'no audit residue on rollback');
+Db::run("INSERT INTO staff_attendance(user_id,line_id,method,check_in,check_out,in_lat,in_lng,out_lat,out_lng) VALUES(4,1,'gps','2024-01-01 09:00:00','2024-01-01 14:00:00',36.3,59.6,36.3,59.6)");
+$gps=KhAttendanceCorrection::preview(array_replace($base,['user_id'=>4,'method'=>'gps']),$admin);
+same(1,count($gps['rows']),'actual GPS review');
+same(false,isset($gps['token']),'GPS cannot be submitted as synthetic correction');
+$overnight=KhAttendanceCorrection::preview(array_replace($base,['user_id'=>5,'to'=>'2024-01-01','in_time'=>'22:00','out_time'=>'06:00']),$admin);
+$op=['token'=>$overnight['token'],'reason'=>'CI verified overnight','rows'=>[verified($overnight['rows'][0])]];
+[$jy,$jm]=gregorian_to_jalali(2024,1,1);
+$lock='khatyar-work-final-'.$jy.'-'.$jm;
+$st=$other->prepare('SELECT GET_LOCK(?,0)');$st->execute([$lock]);same(1,(int)$st->fetchColumn(),'independent monthly lock');
+rejects(409,fn()=>KhAttendanceCorrection::apply($op,$admin),'active finalizer blocks correction');
+$other->prepare('SELECT RELEASE_LOCK(?)')->execute([$lock]);
+Db::run('INSERT INTO finalized_work_months(jy,jm) VALUES(?,?)',[$jy,$jm]);
+$closed=KhAttendanceCorrection::preview(array_replace($base,['user_id'=>5,'to'=>'2024-01-01']),$admin);
+same(false,$closed['rows'][0]['available'],'frozen day shown blocked');
+rejects(409,fn()=>KhAttendanceCorrection::apply($op,$admin),'stale preview cannot alter frozen month');
+same(0,countFor(5),'frozen period unchanged');
+Db::run('DELETE FROM finalized_work_months WHERE jy=? AND jm=?',[$jy,$jm]);
+KhAttendanceCorrection::apply($op,$admin);
+same('2024-01-02 06:00:00',Db::one('SELECT check_out FROM staff_attendance WHERE user_id=5')['check_out'],'night shift stored next day');
+echo "PASS isolated real MySQL attendance correction transactions, audit, replay, GPS and month guards\n";

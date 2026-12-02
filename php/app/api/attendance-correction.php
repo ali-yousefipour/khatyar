@@ -42,8 +42,8 @@ final class KhAttendanceCorrection {
     return sprintf('%04d-%02d-%02d',...gregorian_to_jalali($y,$m,$day));
   }
   private static function month(string $d): array {return array_map('intval',array_slice(explode('-',self::jdate($d)),0,2));}
-  private static function months(array $dates): array {
-    $m=[];foreach($dates as $d)foreach([$d,self::date($d)->modify('+1 day')->format('Y-m-d')] as $day){[$y,$n]=self::month($day);$m[$y.'-'.$n]=[$y,$n];}
+  private static function months(array $dates,bool $includeNext=true): array {
+    $m=[];foreach($dates as $d)foreach($includeNext?[$d,self::date($d)->modify('+1 day')->format('Y-m-d')]:[$d] as $day){[$y,$n]=self::month($day);$m[$y.'-'.$n]=[$y,$n];}
     ksort($m,SORT_STRING);return $m;
   }
   private static function existing(int $uid,string $from,string $to,bool $lock=false): array {
@@ -56,7 +56,7 @@ final class KhAttendanceCorrection {
   }
   private static function identity(int $uid,int $line): void {
     if($uid<=0||!Db::one('SELECT id FROM users WHERE id=?',[$uid]))self::fail('کاربر یافت نشد',404);
-    if($line<=0||!Db::one('SELECT id FROM lines WHERE id=?',[$line]))self::fail('خط یافت نشد',404);
+    if($line<=0||!Db::one('SELECT id FROM `lines` WHERE id=?',[$line]))self::fail('خط یافت نشد',404);
   }
   private static function secret(): string {
     $s=(string)($GLOBALS['CONFIG']['jwt_secret']??'');if(strlen($s)<16)self::fail('پیکربندی پیش‌نمایش در دسترس نیست',503);return $s;
@@ -115,7 +115,8 @@ final class KhAttendanceCorrection {
       if(self::future($co))self::fail('ثبت زمان آینده مجاز نیست');
       $rows[$d]=['date'=>$d,'jdate'=>self::jdate($d),'check_in'=>$ci,'check_out'=>$co];
     }
-    ksort($rows);$months=self::months(array_keys($rows));$locks=[];$pdo=Db::pdo();
+    ksort($rows);$days=array_keys($rows);foreach($rows as $r)$days[]=substr($r['check_out'],0,10);
+    $months=self::months(array_unique($days),false);$locks=[];$pdo=Db::pdo();
     try{
       foreach($months as [$y,$m]){
         $name='khatyar-work-final-'.$y.'-'.$m;
