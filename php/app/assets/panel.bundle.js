@@ -15532,7 +15532,7 @@ function AttendanceDailyReport({ initialUserId = null, initialName = '', initial
             const station = String((punch === null || punch === void 0 ? void 0 : punch[k]) || (d === null || d === void 0 ? void 0 : d[k]) || "—");
             const method = String((k === "in_station" ? ((punch === null || punch === void 0 ? void 0 : punch.check_in_method) || (punch === null || punch === void 0 ? void 0 : punch.in_method)) : ((punch === null || punch === void 0 ? void 0 : punch.check_out_method) || (punch === null || punch === void 0 ? void 0 : punch.out_method))) || (punch === null || punch === void 0 ? void 0 : punch.method) || (d === null || d === void 0 ? void 0 : d.method) || "").toLowerCase();
             const label = method.includes("wifi") || method.includes("wi-fi") ? "Wi-Fi" : method.includes("gps") ? "GPS" : method.includes("manual") || method.includes("admin") ? "ثبت دستی" : method.includes("qr") ? "QR" : method.includes("nfc") ? "NFC" : method.includes("bluetooth") ? "Bluetooth" : "";
-            return station + (label ? " (" + label + ")" : "");
+            return attendanceStationName(station, method) + (label && label !== "ثبت دستی" ? " (" + label + ")" : "");
         }
         if (k === "first_in")
             return n(d.first_in) || ins[0] || "--:--";
@@ -16150,6 +16150,15 @@ function AttendanceRequestModal({ userId, jdate, onSaved, onClose }) {
             err));
 }
 // پاپ‌آپ لیست ورود و خروج یک روز
+function attendanceStationName(value, method) {
+    const name = String(value !== null && value !== void 0 ? value : "").trim();
+    if (/manual|admin/i.test(String(method || ""))) {
+        if (name === "ایستگاه ثبت دستی" || name === "ثبت دستی" || name === "اصلاح مدیر")
+            return "—";
+        return name.replace(/^اصلاح مدیر:\s*/u, "").trim() || "—";
+    }
+    return name || "—";
+}
 function ManualPunchSource({ punch, side }) {
     var _a;
     const meta = (_a = punch.manual_provenance) === null || _a === void 0 ? void 0 : _a[side];
@@ -16205,18 +16214,18 @@ function PunchPopup({ day, onClose, onEdit, onDel, onAdd }) {
                             React.createElement("span", { style: { color: "#6cf", cursor: "pointer", marginInlineStart: 4 }, onClick: () => onEdit({ ...p, field: "in" }) }, "\u270E"),
                             React.createElement("span", { style: { color: "#f66", cursor: "pointer", marginInlineStart: 4 }, onClick: () => onDel(p) }, "\uD83D\uDDD1")),
                         React.createElement("td", null, (p.method) && React.createElement("span", { title: p.method, style: { color: "#69f", fontSize: 14 } }, "\u24D8"))),
-                    (p.in_station || p.device) && React.createElement("tr", null,
+                    (p.in_station || p.out_station || p.device) && React.createElement("tr", null,
                         React.createElement("td", { colSpan: 3, style: { fontSize: 10.5, color: "#9aa", padding: "0 6px 6px", lineHeight: 1.7 } },
                             p.device && React.createElement("div", null,
                                 "\u062F\u0633\u062A\u06AF\u0627\u0647 \u0648\u0631\u0648\u062F: ",
                                 p.device),
                             p.in_station && React.createElement("div", null,
                                 "\u0645\u062D\u0644 \u0648\u0631\u0648\u062F: ",
-                                p.in_station,
+                                attendanceStationName(p.in_station, p.method),
                                 (p.in_lat) && React.createElement("a", { href: "https://maps.google.com/?q=" + p.in_lat + "," + p.in_lng, target: "_blank", style: { color: "#6cf", marginInlineStart: 4 } }, "(\u0645\u0634\u0627\u0647\u062F\u0647 \u0631\u0648\u06CC \u0646\u0642\u0634\u0647)")),
                             p.out_station && React.createElement("div", null,
                                 "\u0645\u062D\u0644 \u062E\u0631\u0648\u062C: ",
-                                p.out_station,
+                                attendanceStationName(p.out_station, p.method),
                                 (p.out_lat) && React.createElement("a", { href: "https://maps.google.com/?q=" + p.out_lat + "," + p.out_lng, target: "_blank", style: { color: "#6cf", marginInlineStart: 4 } }, "(\u0645\u0634\u0627\u0647\u062F\u0647 \u0631\u0648\u06CC \u0646\u0642\u0634\u0647)")))))))),
         React.createElement("button", { className: "btn g", style: { width: "100%", marginTop: 8, fontSize: 12 }, onClick: onAdd }, "+ \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u062A\u0631\u062F\u062F \u062F\u0633\u062A\u06CC"),
         React.createElement("button", { onClick: onClose, style: { position: "absolute", top: 6, left: 8, border: "none", background: "none", color: "#9aa", cursor: "pointer", fontSize: 16 } }, "\u00D7")));
