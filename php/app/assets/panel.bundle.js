@@ -8714,6 +8714,7 @@ function MaintenanceModeSettings() {
         React.createElement("button", { className: "btn p", style: { marginTop: 10 }, disabled: saving, onClick: save }, saving ? 'در حال ذخیره…' : 'ذخیره حالت نگهداری'));
 }
 const SETTINGS_SECTION_INDEX = [
+    { "id": "settings-attendance-correction", "tab": "attendance-correction", "title": "اصلاح تردد" },
     { "id": "settings-staff-attendance-timing", "tab": "general", "title": "زمان‌بندی ورود و خروج پرسنل؛ خروج خودکار و حداقل فاصله ورود مجدد" },
     {
         "id": "settings-section-1",
@@ -9475,6 +9476,193 @@ function UserProfileFormDesigner() {
                                     React.createElement("button", { className: "btn g", style: { marginTop: 6 }, onClick: () => editRule(ri, r => { var _a; return r.when[groupKey].push({ field: (_a = fields.find(f => f.key !== selected)) === null || _a === void 0 ? void 0 : _a.key, op: "eq", value: "" }); }) }, "+ \u0634\u0631\u0637 \u062F\u06CC\u06AF\u0631"));
                             })))));
 }
+function AttendanceCorrectionSettings() {
+    const [access, setAccess] = useState(null), [users, setUsers] = useState([]), [lines, setLines] = useState([]);
+    const [loading, setLoading] = useState(true), [attempt, setAttempt] = useState(0), [busy, setBusy] = useState(false);
+    const [error, setError] = useState(''), [notice, setNotice] = useState(''), [plan, setPlan] = useState(null), [applied, setApplied] = useState(false), [reason, setReason] = useState('');
+    const [pq, setPq] = useState(''), [lq, setLq] = useState('');
+    const lock = useRef(false);
+    const [f, setF] = useState({ user_id: '', from: '', to: '', line_id: '', method: 'manual', in_time: '09:00', out_time: '14:00', variance: '0' });
+    useEffect(() => {
+        let live = true;
+        setLoading(true);
+        setError('');
+        (async () => {
+            try {
+                const me = await GET('/auth/me'), u = (me === null || me === void 0 ? void 0 : me.user) || me;
+                if (!live)
+                    return;
+                const ok = Number(u === null || u === void 0 ? void 0 : u.level) === 1 && Boolean(u === null || u === void 0 ? void 0 : u.is_admin);
+                setAccess(ok);
+                if (!ok)
+                    return;
+                const [us, ls] = await Promise.all([db.usersLite(true), db.lines()]);
+                if (live) {
+                    setUsers(Array.isArray(us) ? us : []);
+                    setLines(Array.isArray(ls) ? ls : []);
+                }
+            }
+            catch (e) {
+                if (live)
+                    setError(e.message || 'دریافت کاربران و خطوط ناموفق بود');
+            }
+            finally {
+                if (live)
+                    setLoading(false);
+            }
+        })();
+        return () => { live = false; };
+    }, [attempt]);
+    const change = (k, v) => { if (lock.current)
+        return; setF(old => ({ ...old, [k]: v })); setPlan(null); setApplied(false); setNotice(''); setError(''); };
+    const personName = u => ((u.first_name || '') + ' ' + (u.last_name || '')).trim() || u.full_name || u.name || String(u.id);
+    const lineName = l => [l.code, l.origin, l.destination].filter(Boolean).join(' — ');
+    const people = users.filter(u => String(u.id) === f.user_id || normalizePanelMenuText(personName(u)).includes(normalizePanelMenuText(pq)));
+    const lineOptions = lines.filter(l => String(l.id) === f.line_id || normalizePanelMenuText(lineName(l)).includes(normalizePanelMenuText(lq)));
+    const rowChange = (i, k, v) => { if (lock.current || applied)
+        return; setPlan(old => old ? ({ ...old, rows: old.rows.map((r, j) => j === i ? ({ ...r, [k]: v, ...(['in_time', 'out_time', 'out_next_day'].includes(k) ? { verified: false } : {}) }) : r) }) : old); };
+    const selected = ((plan === null || plan === void 0 ? void 0 : plan.rows) || []).filter(r => r.selected && r.available);
+    const preview = async () => {
+        if (lock.current)
+            return;
+        lock.current = true;
+        setBusy(true);
+        setError('');
+        setNotice('');
+        setApplied(false);
+        setPlan(null);
+        try {
+            const d = await SEND('POST', '/admin/attendance-correction/preview', { ...f, user_id: Number(f.user_id), line_id: Number(f.line_id), variance: Number(f.variance) });
+            if (!d || !Array.isArray(d.rows))
+                throw new Error('پاسخ پیش‌نمایش معتبر نیست');
+            setPlan({ ...d, rows: d.rows.map(r => ({ ...r, selected: !!r.available, verified: false })) });
+        }
+        catch (e) {
+            setError(e.message || 'خطا در پیش‌نمایش');
+        }
+        finally {
+            lock.current = false;
+            setBusy(false);
+        }
+    };
+    const apply = async () => {
+        var _a;
+        if (lock.current || applied || !(plan === null || plan === void 0 ? void 0 : plan.token) || !selected.length || selected.some(r => !r.verified) || reason.trim().length < 5)
+            return;
+        lock.current = true;
+        setBusy(true);
+        setError('');
+        setNotice('');
+        try {
+            const d = await SEND('POST', '/admin/attendance-correction/apply', { token: plan.token, reason: reason.trim(), rows: selected.map(({ date, in_time, out_time, out_next_day, verified }) => ({ date, in_time, out_time, out_next_day, verified })) });
+            if (!(d === null || d === void 0 ? void 0 : d.ok))
+                throw new Error('ثبت نهایی تأیید نشد');
+            setApplied(true);
+            setNotice(faPlain(String(d.count)) + ' تردد اصلاحی ثبت شد؛ در گزارش کارکرد دوره باز قابل مشاهده است.');
+            (_a = window.KhatyarToast) === null || _a === void 0 ? void 0 : _a.success('اصلاح تردد ثبت شد.');
+        }
+        catch (e) {
+            setError(e.message || 'ثبت نهایی ناموفق بود');
+        }
+        finally {
+            lock.current = false;
+            setBusy(false);
+        }
+    };
+    if (loading)
+        return React.createElement("p", { role: "status" }, "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0627\u0637\u0644\u0627\u0639\u0627\u062A\u2026");
+    if (access !== true)
+        return React.createElement("div", { role: "alert" },
+            React.createElement("p", null, error || 'این بخش فقط برای مدیر کل سامانه مجاز است.'),
+            error && React.createElement("button", { className: "btn g", onClick: () => setAttempt(n => n + 1) }, "\u062A\u0644\u0627\u0634 \u0645\u062C\u062F\u062F"));
+    return React.createElement("div", { dir: "rtl" },
+        React.createElement("p", { className: "muted" }, "\u0627\u0635\u0644\u0627\u062D \u062A\u0631\u062F\u062F\u0647\u0627\u06CC \u062C\u0627\u0627\u0641\u062A\u0627\u062F\u0647 \u0628\u0631 \u0627\u0633\u0627\u0633 \u0645\u0633\u062A\u0646\u062F \u0648\u0627\u0642\u0639\u06CC. \u062A\u0631\u062F\u062F \u0645\u0648\u062C\u0648\u062F \u0648 \u0645\u0627\u0647 \u0646\u0647\u0627\u06CC\u06CC\u200C\u0634\u062F\u0647 \u062A\u063A\u06CC\u06CC\u0631 \u0646\u0645\u06CC\u200C\u06A9\u0646\u062F."),
+        error && React.createElement("div", { role: "alert", style: { color: 'var(--danger)', margin: '10px 0' } },
+            error,
+            !users.length && React.createElement("button", { className: "btn g", onClick: () => setAttempt(n => n + 1) }, "\u062A\u0644\u0627\u0634 \u0645\u062C\u062F\u062F")),
+        notice && React.createElement("p", { role: "status", style: { color: 'var(--ok)', fontWeight: 700 } }, notice),
+        React.createElement("fieldset", { disabled: busy, style: { border: 0, padding: 0, margin: 0, minWidth: 0 } },
+            React.createElement("div", { className: "grid2", style: { gap: 12 } },
+                React.createElement("div", null,
+                    React.createElement("label", { className: "settings-field" },
+                        "\u062C\u0633\u062A\u062C\u0648\u06CC \u067E\u0631\u0633\u0646\u0644",
+                        React.createElement("input", { className: "input", value: pq, onChange: e => setPq(e.target.value), placeholder: "\u0646\u0627\u0645 \u06CC\u0627 \u0646\u0627\u0645 \u062E\u0627\u0646\u0648\u0627\u062F\u06AF\u06CC" })),
+                    React.createElement("label", { className: "settings-field" },
+                        "\u06A9\u0627\u0631\u0628\u0631",
+                        React.createElement("select", { className: "input", value: f.user_id, onChange: e => change('user_id', e.target.value) },
+                            React.createElement("option", { value: "" }, "\u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0627\u0631\u0628\u0631"),
+                            people.map(u => React.createElement("option", { key: u.id, value: u.id }, personName(u)))))),
+                React.createElement("div", null,
+                    React.createElement("label", { className: "label" }, "\u0627\u0632 \u062A\u0627\u0631\u06CC\u062E"),
+                    React.createElement(JDate, { value: f.from, onChange: v => change('from', v), portal: true }),
+                    React.createElement("label", { className: "label" }, "\u062A\u0627 \u062A\u0627\u0631\u06CC\u062E"),
+                    React.createElement(JDate, { value: f.to, onChange: v => change('to', v), portal: true })),
+                React.createElement("div", null,
+                    React.createElement("label", { className: "settings-field" },
+                        "\u062C\u0633\u062A\u062C\u0648\u06CC \u062E\u0637",
+                        React.createElement("input", { className: "input", value: lq, onChange: e => setLq(e.target.value), placeholder: "\u0634\u0645\u0627\u0631\u0647 \u06CC\u0627 \u0646\u0627\u0645 \u062E\u0637" })),
+                    React.createElement("label", { className: "settings-field" },
+                        "\u062E\u0637 \u0645\u062D\u0644 \u062E\u062F\u0645\u062A",
+                        React.createElement("select", { className: "input", value: f.line_id, onChange: e => change('line_id', e.target.value), disabled: !f.from || !f.to },
+                            React.createElement("option", { value: "" }, "\u0627\u0646\u062A\u062E\u0627\u0628 \u062E\u0637"),
+                            lineOptions.map(l => React.createElement("option", { key: l.id, value: l.id }, lineName(l)))))),
+                React.createElement("div", null,
+                    React.createElement("label", { className: "settings-field" },
+                        "\u0646\u0648\u0639 \u062A\u0631\u062F\u062F",
+                        React.createElement("select", { className: "input", value: f.method, onChange: e => change('method', e.target.value) },
+                            React.createElement("option", { value: "manual" }, "\u062A\u0631\u062F\u062F \u062F\u0633\u062A\u06CC (\u0627\u0635\u0644\u0627\u062D \u0645\u062F\u06CC\u0631\u06CC\u062A\u06CC)"),
+                            React.createElement("option", { value: "gps" }, "GPS \u0648\u0627\u0642\u0639\u06CC (\u0633\u0648\u0627\u0628\u0642 \u062B\u0628\u062A\u200C\u0634\u062F\u0647)"))),
+                    f.method === 'gps' && React.createElement("p", { className: "muted" }, "\u0641\u0642\u0637 \u0631\u06A9\u0648\u0631\u062F \u0648\u0627\u0642\u0639\u06CC GPS \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u0631\u06A9\u0648\u0631\u062F \u0645\u0635\u0646\u0648\u0639\u06CC \u062A\u0648\u0644\u06CC\u062F \u0646\u0645\u06CC\u200C\u0634\u0648\u062F.")),
+                f.method === 'manual' && React.createElement(React.Fragment, null,
+                    React.createElement("label", { className: "settings-field" },
+                        "\u0633\u0627\u0639\u062A \u0648\u0631\u0648\u062F \u067E\u0627\u06CC\u0647",
+                        React.createElement("input", { className: "input", type: "time", dir: "ltr", value: f.in_time, onChange: e => change('in_time', e.target.value) })),
+                    React.createElement("label", { className: "settings-field" },
+                        "\u0633\u0627\u0639\u062A \u062E\u0631\u0648\u062C \u067E\u0627\u06CC\u0647",
+                        React.createElement("input", { className: "input", type: "time", dir: "ltr", value: f.out_time, onChange: e => change('out_time', e.target.value) }),
+                        React.createElement("small", { className: "muted" }, "\u062E\u0631\u0648\u062C \u0642\u0628\u0644 \u0627\u0632 \u0648\u0631\u0648\u062F: \u0631\u0648\u0632 \u0628\u0639\u062F.")),
+                    React.createElement("label", { className: "settings-field" },
+                        "\u062A\u063A\u06CC\u06CC\u0631 \u0632\u0645\u0627\u0646 (\u062F\u0642\u06CC\u0642\u0647\u061B \u067E\u06CC\u0634\u0646\u0647\u0627\u062F \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634)",
+                        React.createElement("input", { className: "input", type: "number", min: "0", max: "120", step: "1", value: f.variance, onChange: e => change('variance', e.target.value) }),
+                        React.createElement("small", { className: "muted" }, "\u062A\u063A\u06CC\u06CC\u0631 \u0645\u062B\u0628\u062A \u06CC\u0627 \u0645\u0646\u0641\u06CC\u061B \u062B\u0628\u062A \u0641\u0642\u0637 \u067E\u0633 \u0627\u0632 \u062A\u0637\u0628\u06CC\u0642 \u0628\u0627 \u0645\u0633\u062A\u0646\u062F \u0648\u0627\u0642\u0639\u06CC.")))),
+            React.createElement("button", { type: "button", className: "btn p", style: { marginTop: 16 }, disabled: busy || !f.user_id || !f.from || !f.to || f.from > f.to || !f.line_id || (f.method === 'manual' && (!f.in_time || !f.out_time || f.in_time === f.out_time || f.variance === '' || !Number.isInteger(Number(f.variance)) || Number(f.variance) < 0 || Number(f.variance) > 120)), onClick: preview }, busy ? 'در حال پردازش…' : 'نمایش پیش‌نمایش ترددها')),
+        plan && React.createElement("section", { style: { marginTop: 20, borderTop: '1px solid var(--line)', paddingTop: 14 } },
+            React.createElement("h4", null, plan.method === 'gps' ? 'سوابق واقعی GPS' : 'پیش‌نمایش اصلاح تردد'),
+            React.createElement("p", { className: "muted" }, plan.method === 'gps' ? 'ترددهای واقعی GPS قبلاً ثبت شده‌اند.' : faPlain(String(plan.rows.length)) + ' روز در بازه · ' + faPlain(String(selected.length)) + ' روز انتخاب‌شده'),
+            !plan.rows.length ? React.createElement("p", null, "\u062A\u0631\u062F\u062F\u06CC \u06CC\u0627\u0641\u062A \u0646\u0634\u062F.") : React.createElement("div", { style: { overflowX: 'auto' } },
+                React.createElement("table", { className: "table", style: { width: '100%', minWidth: plan.method === 'manual' ? 680 : 420 } },
+                    React.createElement("thead", null,
+                        React.createElement("tr", null,
+                            plan.method === 'manual' && React.createElement("th", null, "\u0627\u0646\u062A\u062E\u0627\u0628"),
+                            React.createElement("th", null, "\u062A\u0627\u0631\u06CC\u062E \u0634\u0645\u0633\u06CC"),
+                            React.createElement("th", null, "\u0648\u0631\u0648\u062F"),
+                            React.createElement("th", null, "\u062E\u0631\u0648\u062C"),
+                            React.createElement("th", null, "\u0648\u0636\u0639\u06CC\u062A"),
+                            plan.method === 'manual' && React.createElement("th", null, "\u062A\u0637\u0628\u06CC\u0642 \u0628\u0627 \u0645\u0633\u062A\u0646\u062F"))),
+                    React.createElement("tbody", null, plan.rows.map((r, i) => React.createElement("tr", { key: r.id || r.date },
+                        plan.method === 'manual' && React.createElement("td", null,
+                            React.createElement("input", { type: "checkbox", "aria-label": 'انتخاب ' + r.jdate, disabled: !r.available || busy || applied, checked: r.selected, onChange: e => rowChange(i, 'selected', e.target.checked) })),
+                        React.createElement("td", null, faPlain(r.jdate.replace(/-/g, '/'))),
+                        React.createElement("td", null, plan.method === 'manual' ? React.createElement("input", { className: "input", type: "time", dir: "ltr", "aria-label": 'ورود ' + r.jdate, disabled: !r.available || busy || applied, value: r.in_time, onChange: e => rowChange(i, 'in_time', e.target.value) }) : faPlain(r.in_time)),
+                        React.createElement("td", null, plan.method === 'manual' ? React.createElement(React.Fragment, null,
+                            React.createElement("input", { className: "input", type: "time", dir: "ltr", "aria-label": 'خروج ' + r.jdate, disabled: !r.available || busy || applied, value: r.out_time, onChange: e => rowChange(i, 'out_time', e.target.value) }),
+                            React.createElement("label", { style: { display: 'block', fontSize: 12 } },
+                                React.createElement("input", { type: "checkbox", checked: r.out_next_day, disabled: !r.available || busy || applied, onChange: e => rowChange(i, 'out_next_day', e.target.checked) }),
+                                " \u0631\u0648\u0632 \u0628\u0639\u062F")) : React.createElement(React.Fragment, null,
+                            faPlain(r.out_time),
+                            r.out_next_day ? ' (روز بعد)' : '')),
+                        React.createElement("td", null, plan.method === 'gps' ? 'GPS ثبت‌شده' : r.available ? (applied && r.selected ? 'ثبت شد' : r.verified ? 'بررسی‌شده' : 'پیشنهادی') : React.createElement("span", { style: { color: 'var(--danger)' } }, r.reason)),
+                        plan.method === 'manual' && React.createElement("td", null,
+                            React.createElement("label", null,
+                                React.createElement("input", { type: "checkbox", disabled: !r.available || !r.selected || busy || applied, checked: r.verified, onChange: e => rowChange(i, 'verified', e.target.checked) }),
+                                " \u0633\u0627\u0639\u062A \u0648\u0627\u0642\u0639\u06CC \u0628\u0631\u0631\u0633\u06CC \u0634\u062F"))))))),
+            plan.method === 'manual' && React.createElement("div", { style: { marginTop: 14 } },
+                React.createElement("label", { className: "settings-field" },
+                    "\u0639\u0644\u062A \u0627\u0635\u0644\u0627\u062D \u0648 \u0645\u0631\u062C\u0639 \u0645\u0633\u062A\u0646\u062F",
+                    React.createElement("textarea", { className: "input", rows: "3", maxLength: "1000", disabled: busy || applied, value: reason, onChange: e => setReason(e.target.value), placeholder: "\u0634\u0645\u0627\u0631\u0647 \u06AF\u0632\u0627\u0631\u0634\u060C \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u062A\u0623\u06CC\u06CC\u062F\u0634\u062F\u0647 \u06CC\u0627 \u062A\u0648\u0636\u06CC\u062D \u0645\u0633\u062A\u0646\u062F" })),
+                React.createElement("p", { className: "muted" }, "\u0647\u0645\u0647 \u0631\u062F\u06CC\u0641\u200C\u0647\u0627\u06CC \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647 \u0628\u0627\u06CC\u062F \u0628\u0631\u0631\u0633\u06CC \u0634\u0648\u0646\u062F. \u0634\u0646\u0627\u0633\u0647 \u0645\u062F\u06CC\u0631\u060C \u062F\u0644\u06CC\u0644 \u0648 \u062A\u0627\u0631\u06CC\u062E \u062B\u0628\u062A \u062F\u0631 \u0633\u0648\u0627\u0628\u0642 \u0645\u0645\u06CC\u0632\u06CC \u0630\u062E\u06CC\u0631\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F."),
+                React.createElement("button", { type: "button", className: "btn p", disabled: busy || applied || !selected.length || selected.some(r => !r.verified || !r.in_time || !r.out_time) || reason.trim().length < 5, onClick: apply }, applied ? 'ثبت نهایی انجام شد' : busy ? 'در حال ثبت…' : 'تأیید نهایی و ثبت در کارکرد'))));
+}
 function Settings() {
     var _a, _b, _c, _e, _f, _g, _h, _j, _k, _l, _m, _p, _q, _r, _u, _v, _w, _x, _y, _z, _0;
     const [v, setV] = useState(null);
@@ -9510,7 +9698,7 @@ function Settings() {
         settingsLock.current = false;
         setSettingsSaving(false);
     } };
-    const TABS = [["general", "⚙️", "سازمان و هویت"], ["subscription", "💳", "اشتراک"], ["monitoring", "⏱️", "موقعیت، نظارت و هشدارها"], ["dashboard", "📊", "داشبورد و محاسبهٔ عملکرد"], ["hr", "👥", "منابع انسانی"], ["fields", "🧩", "فیلدهای پرسنل"], ["appitems", "📱", "آیتم‌های اپ هر سمت"], ["sms", "💬", "پیامک"], ["bale", "🤖", "ربات‌ها"], ["security", "🔐", "امنیت و نسخه اپ"], ["radio", "📻", "تنظیمات بی‌سیم"], ["files", "📎", "تصاویر و پیوست‌ها"], ["drivers", "🚕", "خطوط و رانندگان"], ["print", "🖨️", "قالب چاپ"], ["access", "🛡️", "دسترسی‌ها"], ["backup", "💾", "پشتیبان‌گیری و پاکسازی"]];
+    const TABS = [["general", "⚙️", "سازمان و هویت"], ["subscription", "💳", "اشتراک"], ["monitoring", "⏱️", "موقعیت، نظارت و هشدارها"], ["dashboard", "📊", "داشبورد و محاسبهٔ عملکرد"], ["hr", "👥", "منابع انسانی"], ["fields", "🧩", "فیلدهای پرسنل"], ["appitems", "📱", "آیتم‌های اپ هر سمت"], ["sms", "💬", "پیامک"], ["bale", "🤖", "ربات‌ها"], ["security", "🔐", "امنیت و نسخه اپ"], ["radio", "📻", "تنظیمات بی‌سیم"], ["files", "📎", "تصاویر و پیوست‌ها"], ["drivers", "🚕", "خطوط و رانندگان"], ["print", "🖨️", "قالب چاپ"], ["access", "🛡️", "دسترسی‌ها"], ["attendance-correction", "🕒", "اصلاح تردد"], ["backup", "💾", "پشتیبان‌گیری و پاکسازی"]];
     const Field = (k, l) => {
         var _a;
         return React.createElement("label", { className: "settings-field" },
@@ -9544,6 +9732,9 @@ function Settings() {
             React.createElement("span", null, l),
             React.createElement("small", { className: "settings-section-count" }, fa(SETTINGS_SECTION_INDEX.filter(section => section.tab === k).length))))),
         React.createElement("div", { className: "grid2 settings-tabs tab-" + tab },
+            visitedTabs.includes("attendance-correction") && React.createElement("div", { id: "settings-attendance-correction", className: "panel t-attendance-correction" },
+                React.createElement("h3", null, "\u0627\u0635\u0644\u0627\u062D \u062A\u0631\u062F\u062F"),
+                React.createElement(AttendanceCorrectionSettings, null)),
             visitedTabs.includes("general") && React.createElement("div", { id: "settings-section-1", className: "panel t-general" },
                 React.createElement("h3", null, "\u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0639\u0645\u0648\u0645\u06CC"),
                 Field("org_name", "نام سازمان"),
@@ -15541,7 +15732,7 @@ function AttendanceDailyReport({ initialUserId = null, initialName = '', initial
                                 dayAuditError,
                                 React.createElement("button", { className: "btn g", onClick: () => setDayAuditReload(v => v + 1) }, "\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647")) : dayAudit.length ? React.createElement("div", { className: "attendance-audit-list" }, dayAudit.map((a, i) => {
                                 var _a, _b, _c, _e, _f, _g, _h;
-                                const names = { punch_edit: 'ویرایش تردد', punch_add: 'افزودن تردد دستی', punch_delete: 'حذف تردد', gps_waiver: 'بی‌اثر کردن کسری GPS', internet_waiver: 'بی‌اثر کردن خاموشی اینترنت', surplus_convert: 'تبدیل مازاد به اضافه‌کار', surplus_reset: 'بازنشانی اضافه‌کار', request_edit: 'اصلاح درخواست ثبت‌شده' };
+                                const names = { punch_edit: 'ویرایش تردد', punch_add: 'افزودن تردد دستی', punch_bulk_add: 'اصلاح گروهی تردد', punch_delete: 'حذف تردد', gps_waiver: 'بی‌اثر کردن کسری GPS', internet_waiver: 'بی‌اثر کردن خاموشی اینترنت', surplus_convert: 'تبدیل مازاد به اضافه‌کار', surplus_reset: 'بازنشانی اضافه‌کار', request_edit: 'اصلاح درخواست ثبت‌شده' };
                                 const b = a.before || {}, n = a.after || {};
                                 const vals = a.action === 'gps_waiver' || a.action === 'internet_waiver' ? [['بازه', `${b.start_at || '—'} تا ${b.end_at || '—'}`, 'بی‌اثر شد'], ['مدت', b.minutes != null ? `${b.minutes} دقیقه` : '—', 'بدون کسر']] :
                                     a.action === 'request_edit' ? [['ورود در درخواست', b.in_time || b.from_time || '—', n.in_time || n.from_time || '—'], ['خروج در درخواست', b.out_time || b.to_time || '—', n.out_time || n.to_time || '—'], ['مدت (دقیقه)', (_a = b.minutes) !== null && _a !== void 0 ? _a : '—', (_b = n.minutes) !== null && _b !== void 0 ? _b : '—'], ['وضعیت', b.status || '—', n.status || '—']] :
@@ -15820,7 +16011,7 @@ function ManualPunchSource({ punch, side }) {
         return null;
     }
     return React.createElement("div", { style: { marginTop: 5, padding: "5px 7px", border: "1px solid var(--line)", borderRadius: 6, fontSize: 11, lineHeight: 1.8, textAlign: "right", whiteSpace: "normal", overflowWrap: "anywhere" } },
-        React.createElement("b", null, meta.source === "request" ? "درخواست تردد دستی" : meta.action === "punch_edit" ? "اصلاح توسط مسئول" : "ثبت دستی توسط مسئول"),
+        React.createElement("b", null, meta.source === "request" ? "درخواست تردد دستی" : meta.action === "punch_edit" ? "اصلاح توسط مسئول" : meta.action === "punch_bulk_add" ? "اصلاح گروهی توسط مدیر" : "ثبت دستی توسط مسئول"),
         React.createElement("div", null,
             "\u062B\u0628\u062A\u200C\u06A9\u0646\u0646\u062F\u0647: ",
             meta.actor || "نامشخص"),
