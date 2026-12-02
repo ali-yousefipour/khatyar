@@ -92,6 +92,8 @@ jobs:
           php tests/delivery_queue_retry_test.php
           php -l lib/Http.php
           php -l app/index.php
+          php -l app/api/attendance-correction.php
+          php tests/attendance_correction_test.php
           php -l lib/routes.php
           php tests/seniority_start_contract_test.php
           php tests/seniority_start_profile_test.php

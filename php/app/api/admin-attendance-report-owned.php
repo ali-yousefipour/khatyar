@@ -25,7 +25,7 @@ function attendance_punch_provenance(int $uid,array $ids): array {
     }
   }catch(Throwable $e){error_log('attendance request provenance unavailable: '.$e->getMessage());}
   try{
-    $rows=Db::all("SELECT a.punch_id,a.action,a.before_json,a.after_json,a.created_at,CONCAT_WS(' ',u.first_name,u.last_name) actor_name FROM attendance_change_audit a LEFT JOIN users u ON u.id=a.actor_id WHERE a.user_id=? AND a.punch_id IN ($marks) AND a.action IN ('punch_add','punch_edit') ORDER BY a.id",array_merge([$uid],$ids));
+    $rows=Db::all("SELECT a.punch_id,a.action,a.before_json,a.after_json,a.created_at,CONCAT_WS(' ',u.first_name,u.last_name) actor_name FROM attendance_change_audit a LEFT JOIN users u ON u.id=a.actor_id WHERE a.user_id=? AND a.punch_id IN ($marks) AND a.action IN ('punch_add','punch_edit','punch_bulk_add') ORDER BY a.id",array_merge([$uid],$ids));
     foreach($rows as $r){
       $before=json_decode((string)$r['before_json'],true)?:[];$after=json_decode((string)$r['after_json'],true)?:[];
       foreach(['in'=>'check_in','out'=>'check_out'] as $side=>$key){
