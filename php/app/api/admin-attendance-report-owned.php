@@ -30,7 +30,7 @@ function attendance_punch_provenance(int $uid,array $ids): array {
       $before=json_decode((string)$r['before_json'],true)?:[];$after=json_decode((string)$r['after_json'],true)?:[];
       foreach(['in'=>'check_in','out'=>'check_out'] as $side=>$key){
         if(empty($after[$key])||($r['action']==='punch_edit'&&($before[$key]??null)===$after[$key]))continue;
-        $result[(int)$r['punch_id']][$side]=['source'=>'admin','actor'=>$r['actor_name'],'registered_at'=>$dateLabel($r['created_at']),'action'=>$r['action']];
+        $result[(int)$r['punch_id']][$side]=['source'=>'admin','actor'=>$r['actor_name'],'registered_at'=>$dateLabel($r['created_at']),'action'=>$r['action'],'location_source'=>$after['location_source']??null,'station_name'=>$after['station_reference']['name']??null];
       }
     }
   }catch(Throwable $e){error_log('attendance admin provenance unavailable: '.$e->getMessage());}

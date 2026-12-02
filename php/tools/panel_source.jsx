@@ -5451,10 +5451,11 @@ function AttendanceCorrectionSettings(){
   const [access,setAccess]=useState(null),[users,setUsers]=useState([]),[lines,setLines]=useState([]);
   const [loading,setLoading]=useState(true),[attempt,setAttempt]=useState(0),[busy,setBusy]=useState(false);
   const [error,setError]=useState(''),[notice,setNotice]=useState(''),[plan,setPlan]=useState(null),[applied,setApplied]=useState(false),[reason,setReason]=useState('');
+  const [stations,setStations]=useState([]),[stationQuery,setStationQuery]=useState(''),[stationError,setStationError]=useState('');
   const [pq,setPq]=useState(''),[lq,setLq]=useState('');
   const lock=useRef(false);
   const [policyConfirmed,setPolicyConfirmed]=useState(false),[replaceConfirmed,setReplaceConfirmed]=useState(false);
-  const [f,setF]=useState({user_id:'',from:'',to:'',line_ids:[],method:'manual',in_time:'09:00',out_time:'14:00',variance:'0',outward:false,random:true,existing_policy:'keep'});
+  const [f,setF]=useState({user_id:'',from:'',to:'',line_ids:[],station_ids:[],method:'manual',in_time:'09:00',out_time:'14:00',variance:'0',outward:false,random:true,existing_policy:'keep'});
   useEffect(()=>{let live=true;setLoading(true);setError('');
     (async()=>{try{
       const me=await GET('/auth/me'),u=me?.user||me;if(!live)return;
@@ -5464,7 +5465,8 @@ function AttendanceCorrectionSettings(){
     }catch(e){if(live)setError(e.message||'دریافت کاربران و خطوط ناموفق بود');}
     finally{if(live)setLoading(false);}})();return()=>{live=false;};
   },[attempt]);
-  const change=(k,v)=>{if(lock.current)return;setF(old=>({...old,[k]:v}));setPlan(null);setApplied(false);setNotice('');setError('');setPolicyConfirmed(false);setReplaceConfirmed(false);};
+  useEffect(()=>{if(access!==true||f.method!=='station')return;let live=true;setStationError('');GET('/geofences').then(ls=>{if(live){if(!Array.isArray(ls))throw new Error('پاسخ ایستگاه‌ها نامعتبر است');setStations(ls);}}).catch(e=>{if(live)setStationError(e.message||'دریافت ایستگاه‌ها ناموفق بود');});return()=>{live=false;};},[access,f.method,attempt]);
+  const change=(k,v)=>{if(lock.current)return;setF(old=>({...old,[k]:v,...(k==='line_ids'?{station_ids:[]}:{}),...(k==='method'&&v==='station'?{variance:'0',random:false,outward:false}:{})}));setPlan(null);setApplied(false);setNotice('');setError('');setPolicyConfirmed(false);setReplaceConfirmed(false);};
   const personName=u=>((u.first_name||'')+' '+(u.last_name||'')).trim()||u.full_name||u.name||String(u.id);
   const lineName=l=>[l.code,l.origin,l.destination].filter(Boolean).join(' — ');
   const people=users.filter(u=>String(u.id)===f.user_id||normalizePanelMenuText(personName(u)).includes(normalizePanelMenuText(pq)));
@@ -5472,17 +5474,20 @@ function AttendanceCorrectionSettings(){
   const selectedLines=lines.filter(l=>f.line_ids.includes(String(l.id)));
   const toggleLine=id=>{const key=String(id);if(f.line_ids.includes(key))change('line_ids',f.line_ids.filter(v=>v!==key));else if(f.line_ids.length<100)change('line_ids',[...f.line_ids,key]);};
   const lineLabel=id=>{const l=lines.find(x=>Number(x.id)===Number(id));return l?lineName(l):faPlain(String(id));};
+  const stationOptions=stations.filter(g=>f.line_ids.includes(String(g.line_id)));
+  const toggleStation=id=>{const key=String(id);if(f.station_ids.includes(key))change('station_ids',f.station_ids.filter(x=>x!==key));else if(f.station_ids.length<100)change('station_ids',[...f.station_ids,key]);};
+  const stationRowChange=(i,id)=>{if(lock.current||applied)return;const g=plan?.stations?.find(x=>Number(x.id)===Number(id));if(!g)return;setPlan(old=>({...old,rows:old.rows.map((r,j)=>j===i?({...r,station_id:Number(g.id),line_id:Number(g.line_id),verified:false}):r)}));};
   const rowChange=(i,k,v)=>{if(lock.current||applied)return;setPlan(old=>old?({...old,rows:old.rows.map((r,j)=>j===i?({...r,[k]:v,...(['in_time','out_time','out_next_day','line_id'].includes(k)?{verified:false}:{})}):r)}):old);};
   const selected=(plan?.rows||[]).filter(r=>r.selected&&r.available);
   const preview=async(policy=f.existing_policy,confirmed=false)=>{if(lock.current)return;lock.current=true;setBusy(true);setError('');setNotice('');setApplied(false);setPlan(null);setPolicyConfirmed(confirmed);setReplaceConfirmed(false);setF(old=>({...old,existing_policy:policy}));
-    try{const d=await SEND('POST','/admin/attendance-correction/preview',{...f,existing_policy:policy,user_id:Number(f.user_id),line_ids:f.line_ids.map(Number),...(f.line_ids.length===1?{line_id:Number(f.line_ids[0])}:{}),variance:Number(f.variance)});
+    try{const d=await SEND('POST','/admin/attendance-correction/preview',{...f,existing_policy:policy,user_id:Number(f.user_id),line_ids:f.line_ids.map(Number),station_ids:f.station_ids.map(Number),...(f.line_ids.length===1?{line_id:Number(f.line_ids[0])}:{}),variance:Number(f.variance)});
       if(!d||!Array.isArray(d.rows))throw new Error('پاسخ پیش‌نمایش معتبر نیست');
-      setPlan({...d,rows:d.rows.map(r=>({...r,line_id:r.line_id??(f.line_ids.length===1?Number(f.line_ids[0]):null),selected:!!r.available,verified:false}))});
+      setPlan({...d,rows:d.rows.map(r=>({...r,line_id:r.line_id??(f.method!=='station'&&f.line_ids.length===1?Number(f.line_ids[0]):null),selected:!!r.available,verified:false}))});
     }catch(e){setError(e.message||'خطا در پیش‌نمایش');}finally{lock.current=false;setBusy(false);}
   };
-  const apply=async()=>{if(lock.current||applied||!plan?.token||(plan.existing_count>0&&!policyConfirmed)||(plan.existing_policy==='replace'&&!replaceConfirmed)||!selected.length||selected.some(r=>!r.verified)||reason.trim().length<5)return;
+  const apply=async()=>{if(lock.current||applied||!plan?.token||(plan.existing_count>0&&!policyConfirmed)||(plan.existing_policy==='replace'&&!replaceConfirmed)||!selected.length||selected.some(r=>!r.verified||(plan.method==='station'&&!r.station_id))||reason.trim().length<5)return;
     lock.current=true;setBusy(true);setError('');setNotice('');
-    try{const d=await SEND('POST','/admin/attendance-correction/apply',{token:plan.token,confirm_replace:replaceConfirmed,reason:reason.trim(),rows:selected.map(({date,line_id,in_time,out_time,out_next_day,verified})=>({date,line_id:Number(line_id),in_time,out_time,out_next_day,verified}))});
+    try{const d=await SEND('POST','/admin/attendance-correction/apply',{token:plan.token,confirm_replace:replaceConfirmed,reason:reason.trim(),rows:selected.map(({date,line_id,station_id,in_time,out_time,out_next_day,verified})=>({date,line_id:Number(line_id),station_id,in_time,out_time,out_next_day,verified}))});
       if(!d?.ok)throw new Error('ثبت نهایی تأیید نشد');
       setApplied(true);setNotice(faPlain(String(d.count))+' تردد اصلاحی ثبت شد'+(d.replaced?'؛ '+faPlain(String(d.replaced))+' تردد قبلی جایگزین شد':'')+'؛ در گزارش کارکرد دوره باز قابل مشاهده است.');window.KhatyarToast?.success('اصلاح تردد ثبت شد.');
     }catch(e){setError(e.message||'ثبت نهایی ناموفق بود');}finally{lock.current=false;setBusy(false);}
@@ -5504,46 +5509,55 @@ function AttendanceCorrectionSettings(){
             <div style={{maxHeight:210,overflowY:'auto',display:'grid',gap:6}}>{lineOptions.map(l=><label key={l.id} className="row"><input type="checkbox" checked={f.line_ids.includes(String(l.id))} disabled={!f.from||!f.to||(!f.line_ids.includes(String(l.id))&&f.line_ids.length>=100)} onChange={()=>toggleLine(l.id)}/>{lineName(l)}</label>)}{!lineOptions.length&&<small className="muted">خطی یافت نشد.</small>}</div>
             <small className="muted">یک یا چند خط (حداکثر ۱۰۰)؛ خط پیشنهادی هر روز در پیش‌نمایش قابل اصلاح است و ورود و خروج همان روز یک خط مشترک دارند. تأیید محل خدمت واقعی ضروری است.</small>
           </div></div>
-        <div><label className="settings-field">نوع تردد<select className="input" value={f.method} onChange={e=>change('method',e.target.value)}><option value="manual">تردد دستی (اصلاح مدیریتی)</option><option value="gps">GPS واقعی (سوابق ثبت‌شده)</option></select></label>{f.method==='gps'&&<p className="muted">فقط رکورد واقعی GPS نمایش داده می‌شود؛ رکورد مصنوعی تولید نمی‌شود.</p>}</div>
+        <div><label className="settings-field">نوع تردد<select className="input" value={f.method} onChange={e=>change('method',e.target.value)}><option value="manual">تردد دستی (اصلاح مدیریتی)</option><option value="gps">GPS واقعی (سوابق ثبت‌شده)</option><option value="station">اصلاح مدیریتی با ایستگاه</option></select></label>{f.method==='gps'&&<p className="muted">فقط رکورد واقعی GPS نمایش داده می‌شود؛ رکورد مصنوعی تولید نمی‌شود.</p>}</div>
       </div>
+      {f.method==='station'&&<div style={{border:'1px solid var(--line)',borderRadius:10,padding:14,marginTop:16}}>
+        <h4>ایستگاه‌های محل خدمت</h4>
+        <p className="muted">ایستگاه واقعی محل خدمت را برای هر روز بر اساس مستند انتخاب کنید. مختصات تعریف‌شده ایستگاه فقط به عنوان مرجع در لاگ ثبت می‌شود، نه GPS گوشی.</p>
+        {stationError&&<p role="alert">{stationError} <button type="button" className="btn g" onClick={()=>setAttempt(n=>n+1)}>تلاش مجدد</button></p>}
+        <label className="settings-field">جستجوی ایستگاه<input className="input" value={stationQuery} onChange={e=>setStationQuery(e.target.value)} placeholder="نام ایستگاه"/></label>
+        <p>تعداد انتخاب‌شده: {faPlain(String(f.station_ids.length))}</p>
+        <div style={{display:'grid',gap:6,maxHeight:220,overflowY:'auto'}}>{stationOptions.filter(g=>f.station_ids.includes(String(g.id))||normalizePanelMenuText(g.name||'').includes(normalizePanelMenuText(stationQuery))).map(g=><label className="row" key={g.id}><input type="checkbox" checked={f.station_ids.includes(String(g.id))} disabled={!f.station_ids.includes(String(g.id))&&f.station_ids.length>=100} onChange={()=>toggleStation(g.id)}/>{g.name} — {lineLabel(g.line_id)}</label>)}{!stationOptions.length&&<small>برای خطوط انتخابی ایستگاهی یافت نشد.</small>}</div>
+      </div>}
       <div style={{border:'1px solid var(--line)',borderRadius:10,padding:14,marginTop:16}}>
         <h4>زمان‌بندی ورود و خروج</h4>
-        {f.method==='gps'&&<p className="muted">در حالت مشاهده GPS واقعی، زمان‌بندی اصلاحی غیرفعال است.</p>}
+        {f.method==='gps'&&<p className="muted">در حالت مشاهده GPS واقعی، زمان‌بندی اصلاحی غیرفعال است.</p>}{f.method==='station'&&<p className="muted">ساعت مستند را وارد کنید؛ تغییر خودکار زمان در ثبت ایستگاهی غیرفعال است.</p>}
         <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(145px,1fr))',gap:12}}>
-          <div><label htmlFor="bulk-att-in" className="label">ساعت ورود</label><input id="bulk-att-in" className="input" style={{display:'block',width:'100%',minHeight:44}} type="time" dir="ltr" disabled={f.method!=='manual'} value={f.in_time} onChange={e=>change('in_time',e.target.value)}/></div>
-          <div><label htmlFor="bulk-att-out" className="label">ساعت خروج</label><input id="bulk-att-out" className="input" style={{display:'block',width:'100%',minHeight:44}} type="time" dir="ltr" disabled={f.method!=='manual'} value={f.out_time} onChange={e=>change('out_time',e.target.value)}/></div>
+          <div><label htmlFor="bulk-att-in" className="label">ساعت ورود</label><input id="bulk-att-in" className="input" style={{display:'block',width:'100%',minHeight:44}} type="time" dir="ltr" disabled={f.method==='gps'} value={f.in_time} onChange={e=>change('in_time',e.target.value)}/></div>
+          <div><label htmlFor="bulk-att-out" className="label">ساعت خروج</label><input id="bulk-att-out" className="input" style={{display:'block',width:'100%',minHeight:44}} type="time" dir="ltr" disabled={f.method==='gps'} value={f.out_time} onChange={e=>change('out_time',e.target.value)}/></div>
           <div><label htmlFor="bulk-att-variance" className="label">زمان تغییر (دقیقه)</label><input id="bulk-att-variance" className="input" style={{display:'block',width:'100%',minHeight:44}} type="number" min="0" max="120" step="1" disabled={f.method!=='manual'} value={f.variance} onChange={e=>change('variance',e.target.value)}/></div>
         </div>
         <label className="row" style={{marginTop:12}}><input type="checkbox" checked={f.outward} disabled={f.method!=='manual'} onChange={e=>change('outward',e.target.checked)}/> عدد تغییر به قبل از ساعت ورود و بعد از ساعت خروج اضافه شود</label>
         <label className="row"><input type="checkbox" checked={f.random} disabled={f.method!=='manual'} onChange={e=>change('random',e.target.checked)}/> تصادفی</label>
         <small className="muted">این گزینه‌ها فقط زمان پیشنهادی را تغییر می‌دهند؛ ثبت ساعات واقعی مستند الزامی است. خروج قبل از ورود، روز بعد محسوب می‌شود.</small>
       </div>
-      <button type="button" className="btn p" style={{marginTop:16}} disabled={busy||!f.user_id||!f.from||!f.to||f.from>f.to||!f.line_ids.length||(f.method==='manual'&&(!f.in_time||!f.out_time||f.in_time===f.out_time||f.variance===''||!Number.isInteger(Number(f.variance))||Number(f.variance)<0||Number(f.variance)>120))} onClick={()=>preview()}>{busy?'در حال پردازش…':'نمایش پیش‌نمایش ترددها'}</button>
+      <button type="button" className="btn p" style={{marginTop:16}} disabled={busy||!f.user_id||!f.from||!f.to||f.from>f.to||!f.line_ids.length||(f.method==='station'&&!f.station_ids.length)||(f.method!=='gps'&&(!f.in_time||!f.out_time||f.in_time===f.out_time||f.variance===''||!Number.isInteger(Number(f.variance))||Number(f.variance)<0||Number(f.variance)>120))} onClick={()=>preview()}>{busy?'در حال پردازش…':'نمایش پیش‌نمایش ترددها'}</button>
     </fieldset>
     {plan&&<section style={{marginTop:20,borderTop:'1px solid var(--line)',paddingTop:14}}>
       <h4>{plan.method==='gps'?'سوابق واقعی GPS':'پیش‌نمایش اصلاح تردد'}</h4>
-      {plan.method==='manual'&&plan.existing_count>0&&<div role="alert" style={{border:'1px solid var(--line)',borderRadius:8,padding:12,margin:'12px 0'}}>
+      {plan.method!=='gps'&&plan.existing_count>0&&<div role="alert" style={{border:'1px solid var(--line)',borderRadius:8,padding:12,margin:'12px 0'}}>
         <strong>{faPlain(String(plan.existing_count))} تردد قبلی در بازه وجود دارد. نحوه برخورد را انتخاب کنید.</strong>
         <div className="row" style={{flexWrap:'wrap',marginTop:8}}><button type="button" className={'btn '+(policyConfirmed&&plan.existing_policy==='keep'?'p':'g')} disabled={busy||applied} onClick={()=>preview('keep',true)}>نگه داشتن ترددهای قبلی</button><button type="button" className={'btn '+(policyConfirmed&&plan.existing_policy==='replace'?'p':'g')} disabled={busy||applied} onClick={()=>preview('replace',true)}>جایگزینی ترددهای دستی قبلی</button></div>
         <p className="muted">{!policyConfirmed?'برای ادامه یکی از گزینه‌ها را انتخاب کنید.':plan.existing_policy==='keep'?'فقط روزهای بدون تردد ثبت می‌شوند.':'فقط ترددهای دستی قابل اصلاح در روزهای تأییدشده جایگزین می‌شوند؛ سوابق قبلی در ممیزی باقی می‌مانند.'}</p>
         {policyConfirmed&&plan.existing_policy==='replace'&&<label className="row"><input type="checkbox" checked={replaceConfirmed} disabled={busy||applied} onChange={e=>setReplaceConfirmed(e.target.checked)}/> جایگزینی ترددهای دستی انتخاب‌شده را تأیید می‌کنم.</label>}
       </div>}
       <p className="muted">{plan.method==='gps'?'ترددهای واقعی GPS قبلاً ثبت شده‌اند.':faPlain(String(plan.rows.length))+' روز در بازه · '+faPlain(String(selected.length))+' روز انتخاب‌شده'}</p>
-      {!plan.rows.length?<p>ترددی یافت نشد.</p>:<div style={{overflowX:'auto'}}><table className="table" style={{width:'100%',minWidth:plan.method==='manual'?820:550}}><thead><tr>{plan.method==='manual'&&<th>انتخاب</th>}<th>تاریخ شمسی</th><th>خط ورود و خروج</th><th>ورود</th><th>خروج</th><th>وضعیت</th>{plan.method==='manual'&&<th>تطبیق با مستند</th>}</tr></thead><tbody>
+      {!plan.rows.length?<p>ترددی یافت نشد.</p>:<div style={{overflowX:'auto'}}><table className="table" style={{width:'100%',minWidth:plan.method!=='gps'?820:550}}><thead><tr>{plan.method!=='gps'&&<th>انتخاب</th>}<th>تاریخ شمسی</th><th>خط ورود و خروج</th>{plan.method==='station'&&<th>ایستگاه ورود و خروج</th>}<th>ورود</th><th>خروج</th><th>وضعیت</th>{plan.method!=='gps'&&<th>تطبیق با مستند</th>}</tr></thead><tbody>
         {plan.rows.map((r,i)=><tr key={r.id||r.date}>
-          {plan.method==='manual'&&<td><input type="checkbox" aria-label={'انتخاب '+r.jdate} disabled={!r.available||busy||applied} checked={r.selected} onChange={e=>rowChange(i,'selected',e.target.checked)}/></td>}
+          {plan.method!=='gps'&&<td><input type="checkbox" aria-label={'انتخاب '+r.jdate} disabled={!r.available||busy||applied} checked={r.selected} onChange={e=>rowChange(i,'selected',e.target.checked)}/></td>}
           <td>{faPlain(r.jdate.replace(/-/g,'/'))}{r.previous?.length>0&&<details style={{marginTop:6}}><summary>تردد قبلی ({faPlain(String(r.previous.length))})</summary>{r.previous.map(old=><div key={old.id} style={{fontSize:11,lineHeight:1.8}}>{lineLabel(old.line_id)} — {old.method==='manual'?'دستی':old.method==='gps'?'GPS':old.method}<div dir="ltr">{faPlain(String(old.check_in))} → {faPlain(String(old.check_out||'باز'))}</div></div>)}</details>}</td>
-          <td>{plan.method==='manual'?<select className="input" aria-label={'خط ورود و خروج '+r.jdate} value={r.line_id??''} disabled={!r.available||busy||applied} onChange={e=>rowChange(i,'line_id',Number(e.target.value))}><option value="" disabled>انتخاب خط</option>{selectedLines.map(l=><option key={l.id} value={l.id}>{lineName(l)}</option>)}</select>:lineLabel(r.line_id)}</td>
-          <td>{plan.method==='manual'?<input className="input" type="time" dir="ltr" aria-label={'ورود '+r.jdate} disabled={!r.available||busy||applied} value={r.in_time} onChange={e=>rowChange(i,'in_time',e.target.value)}/>:faPlain(r.in_time)}</td>
-          <td>{plan.method==='manual'?<><input className="input" type="time" dir="ltr" aria-label={'خروج '+r.jdate} disabled={!r.available||busy||applied} value={r.out_time} onChange={e=>rowChange(i,'out_time',e.target.value)}/><label style={{display:'block',fontSize:12}}><input type="checkbox" checked={r.out_next_day} disabled={!r.available||busy||applied} onChange={e=>rowChange(i,'out_next_day',e.target.checked)}/> روز بعد</label></>:<>{faPlain(r.out_time)}{r.out_next_day?' (روز بعد)':''}</>}</td>
+          <td>{plan.method==='manual'?<select className="input" aria-label={'خط ورود و خروج '+r.jdate} value={r.line_id??''} disabled={!r.available||busy||applied} onChange={e=>rowChange(i,'line_id',Number(e.target.value))}><option value="" disabled>انتخاب خط</option>{selectedLines.map(l=><option key={l.id} value={l.id}>{lineName(l)}</option>)}</select>:r.line_id?lineLabel(r.line_id):'—'}</td>
+          {plan.method==='station'&&<td><select className="input" aria-label={'ایستگاه '+r.jdate} value={r.station_id??''} disabled={!r.available||busy||applied} onChange={e=>stationRowChange(i,e.target.value)}><option value="">انتخاب ایستگاه واقعی</option>{(plan.stations||[]).map(g=><option key={g.id} value={g.id}>{g.name} — {lineLabel(g.line_id)}</option>)}</select></td>}
+          <td>{plan.method!=='gps'?<input className="input" type="time" dir="ltr" aria-label={'ورود '+r.jdate} disabled={!r.available||busy||applied} value={r.in_time} onChange={e=>rowChange(i,'in_time',e.target.value)}/>:faPlain(r.in_time)}</td>
+          <td>{plan.method!=='gps'?<><input className="input" type="time" dir="ltr" aria-label={'خروج '+r.jdate} disabled={!r.available||busy||applied} value={r.out_time} onChange={e=>rowChange(i,'out_time',e.target.value)}/><label style={{display:'block',fontSize:12}}><input type="checkbox" checked={r.out_next_day} disabled={!r.available||busy||applied} onChange={e=>rowChange(i,'out_next_day',e.target.checked)}/> روز بعد</label></>:<>{faPlain(r.out_time)}{r.out_next_day?' (روز بعد)':''}</>}</td>
           <td>{plan.method==='gps'?'GPS ثبت‌شده':r.available?(applied&&r.selected?'ثبت شد':r.verified?'بررسی‌شده':r.replacing?'جایگزینی '+faPlain(String(r.existing_count))+' تردد':'پیشنهادی'):<span style={{color:'var(--danger)'}}>{r.reason}</span>}</td>
-          {plan.method==='manual'&&<td><label><input type="checkbox" disabled={!r.available||!r.selected||busy||applied} checked={r.verified} onChange={e=>rowChange(i,'verified',e.target.checked)}/> ساعت و خط واقعی بررسی شد</label></td>}
+          {plan.method!=='gps'&&<td><label><input type="checkbox" disabled={!r.available||!r.selected||busy||applied} checked={r.verified} onChange={e=>rowChange(i,'verified',e.target.checked)}/> ساعت و {plan.method==='station'?'ایستگاه':'خط'} واقعی بررسی شد</label></td>}
         </tr>)}
       </tbody></table></div>}
-      {plan.method==='manual'&&<div style={{marginTop:14}}>
+      {plan.method!=='gps'&&<div style={{marginTop:14}}>
         <label className="settings-field">علت اصلاح و مرجع مستند<textarea className="input" rows="3" maxLength="1000" disabled={busy||applied} value={reason} onChange={e=>setReason(e.target.value)} placeholder="شماره گزارش، درخواست تأییدشده یا توضیح مستند"/></label>
         <p className="muted">همه ردیف‌های انتخاب‌شده باید بررسی شوند. شناسه مدیر، دلیل و تاریخ ثبت در سوابق ممیزی ذخیره می‌شود.</p>
-        <button type="button" className="btn p" disabled={busy||applied||(plan.existing_count>0&&!policyConfirmed)||(plan.existing_policy==='replace'&&!replaceConfirmed)||!selected.length||selected.some(r=>!r.verified||!r.line_id||!r.in_time||!r.out_time)||reason.trim().length<5} onClick={apply}>{applied?'ثبت نهایی انجام شد':busy?'در حال ثبت…':'تأیید نهایی و ثبت در کارکرد'}</button>
+        <button type="button" className="btn p" disabled={busy||applied||(plan.existing_count>0&&!policyConfirmed)||(plan.existing_policy==='replace'&&!replaceConfirmed)||!selected.length||selected.some(r=>!r.verified||!r.line_id||(plan.method==='station'&&!r.station_id)||!r.in_time||!r.out_time)||reason.trim().length<5} onClick={apply}>{applied?'ثبت نهایی انجام شد':busy?'در حال ثبت…':'تأیید نهایی و ثبت در کارکرد'}</button>
       </div>}
     </section>}
   </div>;
@@ -9074,7 +9088,7 @@ function AttendanceDailyReport({initialUserId=null,initialName='',initialFrom=''
                 a.action==='request_edit'?[['ورود در درخواست',b.in_time||b.from_time||'—',n.in_time||n.from_time||'—'],['خروج در درخواست',b.out_time||b.to_time||'—',n.out_time||n.to_time||'—'],['مدت (دقیقه)',b.minutes??'—',n.minutes??'—'],['وضعیت',b.status||'—',n.status||'—']]:
                 a.action.startsWith('surplus_')?[['دقیقهٔ تبدیل‌شده',b.minutes??'—',n.minutes??'—']]:
                 [['ورود',b.check_in||'—',n.check_in||'—'],['خروج',b.check_out||'—',n.check_out||'—'],['خط',b.line_id??'—',n.line_id??'—']];
-              return <article className="attendance-audit-item" key={a.action+'-'+a.id+'-'+i}><div className="attendance-audit-item-head"><div><strong>{names[a.action]||a.action}</strong><span className="attendance-audit-person">{a.actor_name?.trim()||'کاربر #'+(a.actor_id||'نامشخص')}</span></div><time>{faDate(a.created_at)}</time></div><div className="attendance-audit-values"><div className="attendance-audit-values-head"><span>مورد</span><span>قبل از تغییر</span><span>بعد از تغییر</span></div>{vals.map(([field,prior,next])=><div className="attendance-audit-values-row" key={field}><span>{field}</span><span>{/\\d{4}-\\d{2}-\\d{2}/.test(String(prior))?faDate(prior):faPlain(String(prior))}</span><span>{/\\d{4}-\\d{2}-\\d{2}/.test(String(next))?faDate(next):faPlain(String(next))}</span></div>)}</div>{n.reason&&<p className="attendance-audit-reason">علت: {n.reason}</p>}{a.punch_id&&<small className="muted">شناسه تردد: {faPlain(String(a.punch_id))}</small>}</article>;
+              return <article className="attendance-audit-item" key={a.action+'-'+a.id+'-'+i}><div className="attendance-audit-item-head"><div><strong>{n.source==='admin_station_correction'?'اصلاح ایستگاهی توسط مدیر':names[a.action]||a.action}</strong><span className="attendance-audit-person">{a.actor_name?.trim()||'کاربر #'+(a.actor_id||'نامشخص')}</span></div><time>{faDate(a.created_at)}</time></div><div className="attendance-audit-values"><div className="attendance-audit-values-head"><span>مورد</span><span>قبل از تغییر</span><span>بعد از تغییر</span></div>{vals.map(([field,prior,next])=><div className="attendance-audit-values-row" key={field}><span>{field}</span><span>{/\\d{4}-\\d{2}-\\d{2}/.test(String(prior))?faDate(prior):faPlain(String(prior))}</span><span>{/\\d{4}-\\d{2}-\\d{2}/.test(String(next))?faDate(next):faPlain(String(next))}</span></div>)}</div>{n.station_reference&&<p className="attendance-audit-reason">ایستگاه: {n.station_reference.name}؛ مختصات مرجع تعریف ایستگاه (نه GPS گوشی): {n.station_reference.center_lat!=null?`${n.station_reference.center_lat}, ${n.station_reference.center_lng}`:'محدوده چندضلعی'}</p>}{n.reason&&<p className="attendance-audit-reason">علت: {n.reason}</p>}{a.punch_id&&<small className="muted">شناسه تردد: {faPlain(String(a.punch_id))}</small>}</article>;
             })}</div>:<p className="muted attendance-audit-empty">سابقه‌ای برای این روز ثبت نشده است. ویرایش‌های قدیمی فاقد سابقهٔ تغییرات ممکن است در این فهرست دیده نشوند.</p>}
           </div>}
           <div style={{marginTop:16,paddingTop:14,borderTop:"1px solid var(--line)"}}>
@@ -9226,8 +9240,8 @@ function ManualPunchSource({punch,side}){
     return null;
   }
   return <div style={{marginTop:5,padding:"5px 7px",border:"1px solid var(--line)",borderRadius:6,fontSize:11,lineHeight:1.8,textAlign:"right",whiteSpace:"normal",overflowWrap:"anywhere"}}>
-    <b>{meta.source==="request"?"درخواست تردد دستی":meta.action==="punch_edit"?"اصلاح توسط مسئول":meta.action==="punch_bulk_add"?"اصلاح گروهی توسط مدیر":"ثبت دستی توسط مسئول"}</b>
-    <div>ثبت‌کننده: {meta.actor||"نامشخص"}</div>
+    <b>{meta.source==="request"?"درخواست تردد دستی":meta.action==="punch_edit"?"اصلاح توسط مسئول":meta.location_source==="configured_station_not_device"?"اصلاح ایستگاهی توسط مدیر":meta.action==="punch_bulk_add"?"اصلاح گروهی توسط مدیر":"ثبت دستی توسط مسئول"}</b>
+    <div>ثبت‌کننده: {meta.actor||"نامشخص"}</div>{meta.station_name&&<div>ایستگاه مرجع: {meta.station_name} (اصلاح مدیریتی)</div>}
     <div>زمان ثبت: {faPlain(String(meta.registered_at||"نامشخص"))}</div>
     {meta.source==="request"&&<><div>{meta.status==="approved"?"تأیید شده":"در انتظار تأیید"}</div>{meta.status==="approved"&&<><div>تأییدکننده: {meta.approver||"نامشخص"}</div><div>زمان تأیید: {faPlain(String(meta.approved_at||"نامشخص"))}</div></>}</>}
   </div>;

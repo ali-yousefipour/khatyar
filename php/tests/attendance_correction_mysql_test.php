@@ -15,10 +15,11 @@ if($start===false||$end===false)throw new RuntimeException('Calendar helper miss
 eval(substr($source,$start,$end-$start));
 $pdo->exec('CREATE TEMPORARY TABLE users(id INT PRIMARY KEY) ENGINE=InnoDB');
 $pdo->exec('CREATE TEMPORARY TABLE `lines`(id INT PRIMARY KEY) ENGINE=InnoDB');
-$pdo->exec("CREATE TEMPORARY TABLE staff_attendance(id BIGINT AUTO_INCREMENT PRIMARY KEY,user_id INT NOT NULL,line_id INT NULL,method VARCHAR(32) NOT NULL,check_in DATETIME NOT NULL,check_out DATETIME NULL,in_lat DECIMAL(10,7) NULL,in_lng DECIMAL(10,7) NULL,out_lat DECIMAL(10,7) NULL,out_lng DECIMAL(10,7) NULL,KEY idx_user_in(user_id,check_in)) ENGINE=InnoDB");
+$pdo->exec("CREATE TEMPORARY TABLE staff_attendance(id BIGINT AUTO_INCREMENT PRIMARY KEY,user_id INT NOT NULL,line_id INT NULL,method VARCHAR(32) NOT NULL,check_in DATETIME NOT NULL,check_out DATETIME NULL,in_lat DECIMAL(10,7) NULL,in_lng DECIMAL(10,7) NULL,out_lat DECIMAL(10,7) NULL,out_lng DECIMAL(10,7) NULL,in_station VARCHAR(255) NULL,out_station VARCHAR(255) NULL,KEY idx_user_in(user_id,check_in)) ENGINE=InnoDB");
 $pdo->exec('CREATE TEMPORARY TABLE attendance_change_audit(id BIGINT AUTO_INCREMENT PRIMARY KEY,user_id INT NOT NULL,jdate VARCHAR(10) NOT NULL,punch_id BIGINT NULL,action VARCHAR(40) NOT NULL,actor_id INT NOT NULL,before_json JSON NULL,after_json JSON NULL,created_at DATETIME DEFAULT CURRENT_TIMESTAMP,KEY idx_person_day(user_id,jdate,created_at)) ENGINE=InnoDB');
 $pdo->exec('CREATE TEMPORARY TABLE manual_attendance_provisional(attendance_id BIGINT NOT NULL) ENGINE=InnoDB');
 $pdo->exec('CREATE TEMPORARY TABLE attendance_action_receipts(attendance_id BIGINT NOT NULL) ENGINE=InnoDB');
+$pdo->exec('CREATE TEMPORARY TABLE geofences(id INT PRIMARY KEY,line_id INT,name VARCHAR(255),type VARCHAR(32),center_lat DECIMAL(10,7),center_lng DECIMAL(10,7),radius_m INT,polygon JSON NULL) ENGINE=InnoDB');
 $pdo->exec('CREATE TEMPORARY TABLE finalized_work_months(jy SMALLINT NOT NULL,jm TINYINT NOT NULL,PRIMARY KEY(jy,jm)) ENGINE=InnoDB');
 function _final_work_month($y,$m){return Db::one('SELECT jy,jm FROM finalized_work_months WHERE jy=? AND jm=?',[$y,$m]);}
 function _attendance_change_audit_schema(){throw new RuntimeException('Test audit table must already exist');}
@@ -27,7 +28,7 @@ function same($expected,$actual,$label){if($expected!==$actual)throw new Runtime
 function rejects(int $status,callable $fn,string $label){try{$fn();throw new RuntimeException('Expected rejection: '.$label);}catch(KhAttendanceCorrectionError $e){same($status,$e->getCode(),$label);}}
 function verified(array $r): array {return ['date'=>$r['date'],'line_id'=>$r['line_id'],'in_time'=>$r['in_time'],'out_time'=>$r['out_time'],'out_next_day'=>$r['out_next_day'],'verified'=>true];}
 function countFor(int $uid): int {return (int)Db::one('SELECT COUNT(*) n FROM staff_attendance WHERE user_id=?',[$uid])['n'];}
-Db::run('INSERT INTO users(id) VALUES (1),(2),(3),(4),(5),(6)');
+Db::run('INSERT INTO users(id) VALUES (1),(2),(3),(4),(5),(6),(7)');
 Db::run('INSERT INTO `lines`(id) VALUES (1),(2)');
 $admin=['id'=>1,'is_admin'=>1,'level'=>1];
 $base=['user_id'=>2,'line_id'=>1,'from'=>'2024-01-01','to'=>'2024-01-03','method'=>'manual','in_time'=>'09:00','out_time'=>'14:00','variance'=>0];
@@ -128,3 +129,35 @@ Db::run('INSERT INTO manual_attendance_provisional(attendance_id) VALUES(?)',[$l
 $lp=KhAttendanceCorrection::preview(array_replace($base,['user_id'=>6,'existing_policy'=>'replace']),$admin);
 same(false,$lp['rows'][2]['available'],'request-linked records protected');
 echo "PASS replacement and time option integration\n";
+
+Db::run("INSERT INTO geofences VALUES(11,1,'CI Station A','circle',36.3,59.6,100,NULL),(12,2,'CI Station B','circle',36.4,59.7,100,NULL)");
+$sb=array_replace($base,['user_id'=>7,'line_ids'=>[1,2],'method'=>'station','station_ids'=>[11,12],'variance'=>0,'random'=>false]);
+$sp=KhAttendanceCorrection::preview($sb,$admin);
+same('station',$sp['method'],'admin station mode');
+same(null,$sp['rows'][0]['station_id'],'multiple stations require deliberate daily selection');
+$sr=verified($sp['rows'][0]);$sr['line_id']=1;$sr['station_id']=11;
+$payload=['token'=>$sp['token'],'reason'=>'CI verified station record','rows'=>[$sr]];
+$bad=$payload;$bad['rows'][0]['station_id']=99;
+rejects(422,fn()=>KhAttendanceCorrection::apply($bad,$admin),'unselected station rejected');
+$bad=$payload;$bad['rows'][0]['line_id']=2;
+rejects(422,fn()=>KhAttendanceCorrection::apply($bad,$admin),'station line mismatch rejected');
+same(0,countFor(7),'station rejection atomic');
+same(1,KhAttendanceCorrection::apply($payload,$admin)['count'],'station correction committed');
+$p=Db::one('SELECT * FROM staff_attendance WHERE user_id=7');
+same('manual',$p['method'],'station correction never impersonates GPS');
+same(null,$p['in_lat'],'no simulated device location');
+same(null,$p['out_lng'],'no simulated device location on exit');
+same($p['in_station'],$p['out_station'],'same station on entry and exit');
+$a=Db::one("SELECT actor_id,after_json FROM attendance_change_audit WHERE user_id=7");
+$j=json_decode($a['after_json'],true);
+same(1,(int)$a['actor_id'],'admin identity recorded');
+same('configured_station_not_device',$j['location_source'],'station reference provenance');
+same(11,$j['station_reference']['id'],'station id audited');
+same('36.3000000',$j['station_reference']['center_lat'],'configured coordinates audited');
+same(true,KhAttendanceCorrection::apply($payload,$admin)['replayed'],'station replay safe');
+$bad=$payload;$bad['rows'][0]['station_id']=12;$bad['rows'][0]['line_id']=2;
+rejects(409,fn()=>KhAttendanceCorrection::apply($bad,$admin),'changed station replay rejected');
+$sp=KhAttendanceCorrection::preview($sb,$admin);$sr=verified($sp['rows'][1]);$sr['line_id']=1;$sr['station_id']=11;
+Db::run("UPDATE geofences SET name='CI Station A changed' WHERE id=11");
+rejects(409,fn()=>KhAttendanceCorrection::apply(['token'=>$sp['token'],'reason'=>'CI stale station','rows'=>[$sr]],$admin),'station definition change rejected');
+echo "PASS admin station correction provenance\n";

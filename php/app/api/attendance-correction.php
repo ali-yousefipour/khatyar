@@ -91,6 +91,18 @@ final class KhAttendanceCorrection {
     $ids=self::lineIds($ids);
     return $ids[random_int(0,count($ids)-1)];
   }
+  private static function stations(array $ids,array $lines,bool $lock=false): array {
+    $marks=implode(',',array_fill(0,count($ids),'?'));
+    $rows=Db::all('SELECT id,line_id,name,type,center_lat,center_lng,radius_m,polygon FROM geofences WHERE id IN ('.$marks.') ORDER BY id'.($lock?' FOR UPDATE':''),$ids);
+    if(count($rows)!==count($ids))self::fail('یک یا چند ایستگاه یافت نشد',404);
+    $result=[];
+    foreach($rows as $r){
+      if(!in_array((int)$r['line_id'],$lines,true)||trim((string)$r['name'])==='')self::fail('ایستگاه باید متعلق به خط انتخابی باشد');
+      $r['id']=(int)$r['id'];$r['line_id']=(int)$r['line_id'];
+      $result[$r['id']]=$r;
+    }
+    return $result;
+  }
   private static function identity(int $uid,array $lines,bool $lock=false): void {
     if($uid<=0||!Db::one('SELECT id FROM users WHERE id=?',[$uid]))self::fail('کاربر یافت نشد',404);
     $marks=implode(',',array_fill(0,count($lines),'?'));
@@ -107,14 +119,14 @@ final class KhAttendanceCorrection {
     $p=explode('.',$token);
     if(strlen($token)>8192||count($p)!==2||!hash_equals(hash_hmac('sha256','attendance-correction-v1:'.$p[0],self::secret()),$p[1]))self::fail('پیش‌نمایش نامعتبر است؛ دوباره پیش‌نمایش بگیرید',409);
     $d=json_decode((string)base64_decode(strtr($p[0],'-_','+/'),true),true);
-    if(!is_array($d)||($d['actor']??0)!==$actor||($d['exp']??0)<time()||($d['method']??'')!=='manual')self::fail('پیش‌نمایش معتبر نیست یا منقضی شده است',409);
+    if(!is_array($d)||($d['actor']??0)!==$actor||($d['exp']??0)<time()||!in_array(($d['method']??''),['manual','station'],true))self::fail('پیش‌نمایش معتبر نیست یا منقضی شده است',409);
     return $d;
   }
   private static function future(string $co): bool {return $co>(new DateTimeImmutable('now',new DateTimeZone('Asia/Tehran')))->format('Y-m-d H:i:s');}
   public static function preview(array $b,array $u): array {
     self::admin($u);$uid=(int)($b['user_id']??0);$lines=self::lineIds($b['line_ids']??[$b['line_id']??0]);$from=(string)($b['from']??'');$to=(string)($b['to']??'');
     $dates=self::dates($from,$to);self::identity($uid,$lines);$method=(string)($b['method']??'manual');
-    if(!in_array($method,['manual','gps'],true))self::fail('نوع تردد نامعتبر است');
+    if(!in_array($method,['manual','gps','station'],true))self::fail('نوع تردد نامعتبر است');
     $existing=self::existing($uid,$from,$to);
     if($method==='gps'){
       $rows=[];foreach($existing as $r){
@@ -124,6 +136,7 @@ final class KhAttendanceCorrection {
         $rows[]=['id'=>(int)$r['id'],'line_id'=>(int)$r['line_id'],'date'=>$d,'jdate'=>self::jdate($d),'in_time'=>substr($r['check_in'],11,5),'out_time'=>substr($r['check_out'],11,5),'out_next_day'=>substr($r['check_out'],0,10)!==$d];
       }return ['method'=>'gps','rows'=>$rows];
     }
+    $stations=$method==='station'?self::stations(self::lineIds($b['station_ids']??[]),$lines):[];
     $policy=(string)($b['existing_policy']??'keep');
     if(!in_array($policy,['keep','replace'],true))self::fail('روش برخورد با تردد قبلی نامعتبر است');
     $outward=$b['outward']??false;$random=$b['random']??true;
@@ -131,6 +144,7 @@ final class KhAttendanceCorrection {
     $in=self::clock((string)($b['in_time']??''));$out=self::clock((string)($b['out_time']??''));
     $v=filter_var($b['variance']??0,FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>120]]);
     if($v===false||$in===$out)self::fail('ساعت یا دامنه تغییر نامعتبر است');
+    if($method==='station'&&$v!==0)self::fail('اصلاح ایستگاهی فقط بر مبنای زمان مستند انجام می‌شود؛ تغییر تصادفی مجاز نیست');
     $frozen=[];foreach(self::months($dates) as $k=>[$y,$m])$frozen[$k]=(bool)_final_work_month($y,$m);
     $rows=[];
     foreach($dates as $d){
@@ -140,14 +154,15 @@ final class KhAttendanceCorrection {
       $oldFrozen=false;foreach($old as $r){if($r['check_out']){[$oy,$om]=self::month(substr($r['check_out'],0,10));if($frozen[$oy.'-'.$om]??true)$oldFrozen=true;}}
       $other=$canReplace?array_values(array_filter($existing,static fn($r)=>substr($r['check_in'],0,10)!==$d)):$existing;
       $reason=($frozen[$y.'-'.$m]||$frozen[$ey.'-'.$em]||($canReplace&&$oldFrozen))?'ماه نهایی‌شده':(self::future($co)?'زمان خروج در آینده':($old&&$policy==='replace'&&!$canReplace?'تردد حفاظت‌شده؛ اصلاح موردی لازم است':(self::conflict($other,$ci,$co)?'تردد موجود یا همپوشان':'')));
-      $rows[]=array_merge(['date'=>$d,'line_id'=>self::suggestedLine($lines),'jdate'=>self::jdate($d),'available'=>$reason==='','reason'=>$reason,'existing_count'=>count($old),'previous'=>array_map(static fn($r)=>['id'=>(int)$r['id'],'line_id'=>(int)$r['line_id'],'method'=>$r['method'],'check_in'=>$r['check_in'],'check_out'=>$r['check_out']],$old),'replacing'=>$canReplace&&$reason===''], $s);
+      $rows[]=array_merge(['date'=>$d,'station_id'=>count($stations)===1?(int)array_key_first($stations):null,'line_id'=>$method==='station'?(count($stations)===1?(int)reset($stations)['line_id']:null):self::suggestedLine($lines),'jdate'=>self::jdate($d),'available'=>$reason==='','reason'=>$reason,'existing_count'=>count($old),'previous'=>array_map(static fn($r)=>['id'=>(int)$r['id'],'line_id'=>(int)$r['line_id'],'method'=>$r['method'],'check_in'=>$r['check_in'],'check_out'=>$r['check_out']],$old),'replacing'=>$canReplace&&$reason===''], $s);
     }
-    return ['method'=>'manual','rows'=>$rows,'existing_count'=>array_sum(array_column($rows,'existing_count')),'existing_policy'=>$policy,'token'=>self::sign(['actor'=>(int)$u['id'],'uid'=>$uid,'lines'=>$lines,'from'=>$from,'to'=>$to,'method'=>'manual','variance'=>$v,'outward'=>$outward,'random'=>$random,'existing_policy'=>$policy,'snapshot'=>self::fingerprint($existing),'batch'=>bin2hex(random_bytes(16)),'exp'=>time()+1800])];
+    return ['method'=>$method,'stations'=>array_values($stations),'rows'=>$rows,'existing_count'=>array_sum(array_column($rows,'existing_count')),'existing_policy'=>$policy,'token'=>self::sign(['actor'=>(int)$u['id'],'uid'=>$uid,'lines'=>$lines,'from'=>$from,'to'=>$to,'method'=>$method,'station_ids'=>array_keys($stations),'station_snapshot'=>self::fingerprint($stations),'variance'=>$v,'outward'=>$outward,'random'=>$random,'existing_policy'=>$policy,'snapshot'=>self::fingerprint($existing),'batch'=>bin2hex(random_bytes(16)),'exp'=>time()+1800])];
   }
   public static function apply(array $b,array $u): array {
     self::admin($u);$p=self::readToken((string)($b['token']??''),(int)$u['id']);$uid=(int)$p['uid'];$lines=self::lineIds($p['lines']??[$p['line']??0]);
     $dates=self::dates($p['from'],$p['to']);self::identity($uid,$lines);
-    $policy=$p['existing_policy']??'keep';
+    $policy=$p['existing_policy']??'keep';$stationMode=$p['method']==='station';
+    $stationIds=$stationMode?self::lineIds($p['station_ids']??[]):[];
     if($policy==='replace'&&($b['confirm_replace']??false)!==true)self::fail('تأیید صریح جایگزینی ترددهای قبلی لازم است');
     $reason=trim((string)($b['reason']??''));
     if(mb_strlen($reason)<5||mb_strlen($reason)>1000)self::fail('علت اصلاح و مرجع مستند بین ۵ تا ۱۰۰۰ نویسه لازم است');
@@ -164,7 +179,9 @@ final class KhAttendanceCorrection {
       // Old single-line previews/clients remain compatible; multi-line rows must specify it.
       $line=self::lineIds([$r['line_id']??(count($lines)===1?$lines[0]:0)])[0];
       if(!in_array($line,$lines,true))self::fail('خط روز انتخابی خارج از فهرست پیش‌نمایش است');
-      $rows[$d]=['date'=>$d,'line_id'=>$line,'jdate'=>self::jdate($d),'check_in'=>$ci,'check_out'=>$co];
+      $stationId=$stationMode?self::lineIds([$r['station_id']??0])[0]:null;
+      if($stationMode&&!in_array($stationId,$stationIds,true))self::fail('ایستگاه خارج از فهرست تأییدشده است');
+      $rows[$d]=['date'=>$d,'line_id'=>$line,'station_id'=>$stationId,'jdate'=>self::jdate($d),'check_in'=>$ci,'check_out'=>$co];
     }
     ksort($rows);$days=array_keys($rows);foreach($rows as $r)$days[]=substr($r['check_out'],0,10);
     $months=self::months(array_unique($days),$policy==='replace');$locks=[];$pdo=Db::pdo();
@@ -186,16 +203,20 @@ final class KhAttendanceCorrection {
       if($prior){
         $seen=[];$ids=[];foreach($prior as $a){
           $v=json_decode($a['after_json'],true);$d=substr((string)($v['check_in']??''),0,10);$r=$rows[$d]??null;
-          if(!$r||isset($seen[$d])||$v['check_in']!==$r['check_in']||$v['check_out']!==$r['check_out']||(int)$v['line_id']!==$r['line_id']||$v['reason']!==$reason)self::fail('پیش‌نمایش قبلاً با اطلاعات دیگری ثبت شده است',409);
+          if(!$r||isset($seen[$d])||$v['check_in']!==$r['check_in']||$v['check_out']!==$r['check_out']||(int)$v['line_id']!==$r['line_id']||($v['station_reference']['id']??null)!==$r['station_id']||$v['reason']!==$reason)self::fail('پیش‌نمایش قبلاً با اطلاعات دیگری ثبت شده است',409);
           $seen[$d]=true;$ids[]=(int)$a['punch_id'];
         }
         if(count($seen)!==count($rows))self::fail('پیش‌نمایش قبلاً ثبت شده است',409);
         $replaced=$policy==='replace'?(int)(Db::one("SELECT COUNT(*) n FROM attendance_change_audit WHERE user_id=? AND jdate BETWEEN ? AND ? AND action='punch_bulk_replace' AND JSON_UNQUOTE(JSON_EXTRACT(after_json,'$.batch_id'))=?",[$uid,self::jdate($p['from']),self::jdate($p['to']),$p['batch']])['n']??0):0;
         $pdo->commit();return ['ok'=>true,'count'=>count($ids),'ids'=>$ids,'replayed'=>true,'replaced'=>$replaced];
       }
+      $stations=$stationMode?self::stations($stationIds,$lines,true):[];
+      if($stationMode&&!hash_equals((string)$p['station_snapshot'],self::fingerprint($stations)))self::fail('تعریف ایستگاه تغییر کرده است؛ پیش‌نمایش جدید بگیرید',409);
       $existing=self::existing($uid,$p['from'],$p['to'],true);$ids=[];$replaced=0;
       if($policy==='replace'&&!hash_equals((string)($p['snapshot']??''),self::fingerprint($existing)))self::fail('ترددهای قبلی پس از پیش‌نمایش تغییر کرده‌اند؛ پیش‌نمایش جدید بگیرید',409);
       foreach($rows as $r){
+        $station=$stationMode?($stations[$r['station_id']]??null):null;
+        if($stationMode&&(!$station||(int)$station['line_id']!==$r['line_id']))self::fail('خط و ایستگاه روز مطابقت ندارند');
         $old=self::dayRows($existing,$r['date']);
         if($policy==='replace'&&$old){
           if(!self::replaceable($old))self::fail('تردد حفاظت‌شده در '.$r['jdate'].'؛ هیچ ردیفی تغییر نکرد',409);
@@ -208,8 +229,14 @@ final class KhAttendanceCorrection {
           $existing=array_values(array_filter($existing,static fn($x)=>substr($x['check_in'],0,10)!==$r['date']));
         }
         if(self::conflict($existing,$r['check_in'],$r['check_out']))self::fail('تردد موجود یا همپوشان در '.$r['jdate'].'؛ هیچ ردیفی ثبت نشد',409);
-        $id=(int)Db::insert("INSERT INTO staff_attendance(user_id,line_id,method,check_in,check_out) VALUES(?,?,'manual',?,?)",[$uid,$r['line_id'],$r['check_in'],$r['check_out']]);
+        // The station is an admin-attested reference, not device telemetry.
+        // Never populate GPS fields or device timestamps from a geofence.
+        if($station){
+          $stationLabel=mb_substr('اصلاح مدیر: '.$station['name'],0,120);
+          $id=(int)Db::insert("INSERT INTO staff_attendance(user_id,line_id,method,check_in,check_out,in_station,out_station) VALUES(?,?,'manual',?,?,?,?)",[$uid,$r['line_id'],$r['check_in'],$r['check_out'],$stationLabel,$stationLabel]);
+        }else $id=(int)Db::insert("INSERT INTO staff_attendance(user_id,line_id,method,check_in,check_out) VALUES(?,?,'manual',?,?)",[$uid,$r['line_id'],$r['check_in'],$r['check_out']]);
         $audit=['id'=>$id,'user_id'=>$uid,'line_id'=>$r['line_id'],'method'=>'manual','check_in'=>$r['check_in'],'check_out'=>$r['check_out'],'source'=>'admin_bulk_correction','verification'=>'administrator_attested','reason'=>$reason,'batch_id'=>$p['batch'],'preview_variance_minutes'=>$p['variance'],'existing_policy'=>$policy,'preview_outward'=>$p['outward']??false,'preview_random'=>$p['random']??true];
+        if($station){$audit['source']='admin_station_correction';$audit['station_reference']=$station;$audit['location_source']='configured_station_not_device';}
         Db::run("INSERT INTO attendance_change_audit(user_id,jdate,punch_id,action,actor_id,before_json,after_json) VALUES(?,?,?,'punch_bulk_add',?,NULL,?)",[$uid,$r['jdate'],$id,(int)$u['id'],json_encode($audit,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]);
         $existing[]=['check_in'=>$r['check_in'],'check_out'=>$r['check_out']];$ids[]=$id;
       }
