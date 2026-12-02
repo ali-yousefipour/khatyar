@@ -8913,7 +8913,7 @@ function AttendanceDailyReport({initialUserId=null,initialName='',initialFrom=''
       const station=String(punch?.[k]||d?.[k]||"—");
       const method=String((k==="in_station"?(punch?.check_in_method||punch?.in_method):(punch?.check_out_method||punch?.out_method))||punch?.method||d?.method||"").toLowerCase();
       const label=method.includes("wifi")||method.includes("wi-fi")?"Wi-Fi":method.includes("gps")?"GPS":method.includes("manual")||method.includes("admin")?"ثبت دستی":method.includes("qr")?"QR":method.includes("nfc")?"NFC":method.includes("bluetooth")?"Bluetooth":"";
-      return station+(label?" ("+label+")":"");
+      return attendanceStationName(station,method)+(label&&label!=="ثبت دستی"?" ("+label+")":"");
     }
     if(k==="first_in")return n(d.first_in)||ins[0]||"--:--";
     if(k==="last_out")return n(d.last_out)||(outs.length?outs[outs.length-1]:"--:--");
@@ -9236,6 +9236,14 @@ function AttendanceRequestModal({userId,jdate,onSaved,onClose}){
 }
 
 // پاپ‌آپ لیست ورود و خروج یک روز
+function attendanceStationName(value,method){
+  const name=String(value??"").trim();
+  if(/manual|admin/i.test(String(method||""))){
+    if(name==="ایستگاه ثبت دستی"||name==="ثبت دستی"||name==="اصلاح مدیر")return "—";
+    return name.replace(/^اصلاح مدیر:\s*/u,"").trim()||"—";
+  }
+  return name||"—";
+}
 function ManualPunchSource({punch,side}){
   const meta=punch.manual_provenance?.[side];
   if(!meta){
@@ -9270,10 +9278,10 @@ function PunchPopup({day,onClose,onEdit,onDel,onAdd}){
           </td>
           <td>{(p.method)&&<span title={p.method} style={{color:"#69f",fontSize:14}}>ⓘ</span>}</td>
         </tr>
-        {(p.in_station||p.device)&&<tr><td colSpan={3} style={{fontSize:10.5,color:"#9aa",padding:"0 6px 6px",lineHeight:1.7}}>
+        {(p.in_station||p.out_station||p.device)&&<tr><td colSpan={3} style={{fontSize:10.5,color:"#9aa",padding:"0 6px 6px",lineHeight:1.7}}>
           {p.device&&<div>دستگاه ورود: {p.device}</div>}
-          {p.in_station&&<div>محل ورود: {p.in_station}{(p.in_lat)&&<a href={"https://maps.google.com/?q="+p.in_lat+","+p.in_lng} target="_blank" style={{color:"#6cf",marginInlineStart:4}}>(مشاهده روی نقشه)</a>}</div>}
-          {p.out_station&&<div>محل خروج: {p.out_station}{(p.out_lat)&&<a href={"https://maps.google.com/?q="+p.out_lat+","+p.out_lng} target="_blank" style={{color:"#6cf",marginInlineStart:4}}>(مشاهده روی نقشه)</a>}</div>}
+          {p.in_station&&<div>محل ورود: {attendanceStationName(p.in_station,p.method)}{(p.in_lat)&&<a href={"https://maps.google.com/?q="+p.in_lat+","+p.in_lng} target="_blank" style={{color:"#6cf",marginInlineStart:4}}>(مشاهده روی نقشه)</a>}</div>}
+          {p.out_station&&<div>محل خروج: {attendanceStationName(p.out_station,p.method)}{(p.out_lat)&&<a href={"https://maps.google.com/?q="+p.out_lat+","+p.out_lng} target="_blank" style={{color:"#6cf",marginInlineStart:4}}>(مشاهده روی نقشه)</a>}</div>}
         </td></tr>}
       </React.Fragment>)}</tbody>
     </table>}
