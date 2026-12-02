@@ -67,7 +67,12 @@ final class KhAttendanceCorrection {
       // Device evidence, open sessions and linked requests/receipts are never removed by a bulk correction.
       if($r['method']!=='manual'||!$r['check_out']||$r['in_lat']!==null||$r['in_lng']!==null||$r['out_lat']!==null||$r['out_lng']!==null)return false;
       if(substr($r['check_out'],0,10)>self::date(substr($r['check_in'],0,10))->modify('+1 day')->format('Y-m-d'))return false;
-      if(Db::one('SELECT attendance_id FROM manual_attendance_provisional WHERE attendance_id=? LIMIT 1',[(int)$r['id']])||Db::one('SELECT attendance_id FROM attendance_action_receipts WHERE attendance_id=? LIMIT 1',[(int)$r['id']]))return false;
+      try{
+        if(Db::one('SELECT attendance_id FROM manual_attendance_provisional WHERE attendance_id=? LIMIT 1',[(int)$r['id']])||Db::one('SELECT attendance_id FROM attendance_action_receipts WHERE attendance_id=? LIMIT 1',[(int)$r['id']]))return false;
+      }catch(PDOException $e){
+        if((string)$e->getCode()==='42S02')return false; // Missing provenance schema: fail closed.
+        throw $e;
+      }
     }
     return true;
   }
@@ -135,7 +140,7 @@ final class KhAttendanceCorrection {
       $oldFrozen=false;foreach($old as $r){if($r['check_out']){[$oy,$om]=self::month(substr($r['check_out'],0,10));if($frozen[$oy.'-'.$om]??true)$oldFrozen=true;}}
       $other=$canReplace?array_values(array_filter($existing,static fn($r)=>substr($r['check_in'],0,10)!==$d)):$existing;
       $reason=($frozen[$y.'-'.$m]||$frozen[$ey.'-'.$em]||($canReplace&&$oldFrozen))?'ماه نهایی‌شده':(self::future($co)?'زمان خروج در آینده':($old&&$policy==='replace'&&!$canReplace?'تردد حفاظت‌شده؛ اصلاح موردی لازم است':(self::conflict($other,$ci,$co)?'تردد موجود یا همپوشان':'')));
-      $rows[]=array_merge(['date'=>$d,'line_id'=>self::suggestedLine($lines),'jdate'=>self::jdate($d),'available'=>$reason==='','reason'=>$reason,'existing_count'=>count($old),'replacing'=>$canReplace&&$reason===''], $s);
+      $rows[]=array_merge(['date'=>$d,'line_id'=>self::suggestedLine($lines),'jdate'=>self::jdate($d),'available'=>$reason==='','reason'=>$reason,'existing_count'=>count($old),'previous'=>array_map(static fn($r)=>['id'=>(int)$r['id'],'line_id'=>(int)$r['line_id'],'method'=>$r['method'],'check_in'=>$r['check_in'],'check_out'=>$r['check_out']],$old),'replacing'=>$canReplace&&$reason===''], $s);
     }
     return ['method'=>'manual','rows'=>$rows,'existing_count'=>array_sum(array_column($rows,'existing_count')),'existing_policy'=>$policy,'token'=>self::sign(['actor'=>(int)$u['id'],'uid'=>$uid,'lines'=>$lines,'from'=>$from,'to'=>$to,'method'=>'manual','variance'=>$v,'outward'=>$outward,'random'=>$random,'existing_policy'=>$policy,'snapshot'=>self::fingerprint($existing),'batch'=>bin2hex(random_bytes(16)),'exp'=>time()+1800])];
   }
@@ -185,7 +190,8 @@ final class KhAttendanceCorrection {
           $seen[$d]=true;$ids[]=(int)$a['punch_id'];
         }
         if(count($seen)!==count($rows))self::fail('پیش‌نمایش قبلاً ثبت شده است',409);
-        $pdo->commit();return ['ok'=>true,'count'=>count($ids),'ids'=>$ids,'replayed'=>true];
+        $replaced=$policy==='replace'?(int)(Db::one("SELECT COUNT(*) n FROM attendance_change_audit WHERE user_id=? AND jdate BETWEEN ? AND ? AND action='punch_bulk_replace' AND JSON_UNQUOTE(JSON_EXTRACT(after_json,'$.batch_id'))=?",[$uid,self::jdate($p['from']),self::jdate($p['to']),$p['batch']])['n']??0):0;
+        $pdo->commit();return ['ok'=>true,'count'=>count($ids),'ids'=>$ids,'replayed'=>true,'replaced'=>$replaced];
       }
       $existing=self::existing($uid,$p['from'],$p['to'],true);$ids=[];$replaced=0;
       if($policy==='replace'&&!hash_equals((string)($p['snapshot']??''),self::fingerprint($existing)))self::fail('ترددهای قبلی پس از پیش‌نمایش تغییر کرده‌اند؛ پیش‌نمایش جدید بگیرید',409);
@@ -195,7 +201,7 @@ final class KhAttendanceCorrection {
           if(!self::replaceable($old))self::fail('تردد حفاظت‌شده در '.$r['jdate'].'؛ هیچ ردیفی تغییر نکرد',409);
           foreach($old as $before){
             $id=(int)$before['id'];
-            Db::run("INSERT INTO attendance_change_audit(user_id,jdate,punch_id,action,actor_id,before_json,after_json) VALUES(?,?,?,'punch_bulk_replace',?,?,?)",[$uid,$r['jdate'],$id,(int)$u['id'],json_encode($before,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),json_encode(['reason'=>$reason,'batch_id'=>$p['batch'],'source'=>'admin_bulk_correction','replacement'=>$r],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]);
+            Db::run("INSERT INTO attendance_change_audit(user_id,jdate,punch_id,action,actor_id,before_json,after_json) VALUES(?,?,?,'punch_bulk_replace',?,?,?)",[$uid,$r['jdate'],$id,(int)$u['id'],json_encode($before,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),json_encode(array_merge($r,['reason'=>$reason,'batch_id'=>$p['batch'],'source'=>'admin_bulk_correction','replacement'=>$r]),JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]);
             if(Db::exec('DELETE FROM staff_attendance WHERE id=? AND user_id=?',[$id,$uid])!==1)self::fail('تردد قبلی تغییر کرده است',409);
             $replaced++;
           }
