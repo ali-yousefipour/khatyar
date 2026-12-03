@@ -74,6 +74,11 @@ jobs:
           node scripts/test-role-app-items-contract.cjs
           node scripts/test-work-summary-months.cjs
           node scripts/test-startup-attendance-lifecycle.cjs
+          node scripts/test-company-crop-lifecycle.cjs
+          node scripts/test-daily-mission-loading.cjs
+          node scripts/test-leave-balance-display.cjs
+          node scripts/test-protected-asset-images.cjs
+          node scripts/test-station-edit-accuracy.cjs
         working-directory: mobile
       - name: Verify Babel and React Native syntax
         run: npm run validate:babel

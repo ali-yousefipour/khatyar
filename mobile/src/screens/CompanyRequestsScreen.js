@@ -74,7 +74,17 @@ function CropEditor({ source, onDone, onCancel }) {
   const [box, setBox] = useState({ left: 6, top: 6, right: 94, bottom: 94 });
   const boxRef = React.useRef(box);
   useEffect(() => { boxRef.current = box; }, [box]);
-  useEffect(() => { Image.getSize(source.uri, (w,h)=>setInfo({w,h}), ()=>setInfo({w:source.width||1200,h:source.height||900})); }, [source]);
+  const cropInFlight=React.useRef(false);
+  useEffect(() => {
+    let active=true;setInfo(null);
+    const accept=(w,h)=>{if(active&&Number.isFinite(Number(w))&&Number(w)>0&&Number.isFinite(Number(h))&&Number(h)>0)setInfo({w:Number(w),h:Number(h)});};
+    Image.getSize(source.uri,accept,()=>{
+      if(!active)return;
+      if(Number(source.width)>0&&Number(source.height)>0)accept(source.width,source.height);
+      else Alert.alert('تصویر قابل خواندن نیست','ابعاد تصویر دریافت نشد؛ تصویر را دوباره انتخاب کنید.');
+    });
+    return()=>{active=false;};
+  }, [source.uri,source.width,source.height]);
 
   const displayed = useMemo(() => {
     if (!info) return { x:0, y:0, width:layout.width, height:layout.height };
@@ -107,19 +117,19 @@ function CropEditor({ source, onDone, onCancel }) {
   const handlers = useMemo(() => ({ lt:makeHandle('lt'), rt:makeHandle('rt'), lb:makeHandle('lb'), rb:makeHandle('rb') }), [displayed.width, displayed.height]);
 
   async function crop() {
-    if (!info) return;
-    setBusy(true);
+    if (!info||cropInFlight.current) return;
+    cropInFlight.current=true;setBusy(true);
     try {
-      const originX=Math.max(0,Math.round(info.w*box.left/100));
-      const originY=Math.max(0,Math.round(info.h*box.top/100));
+      const originX=Math.max(0,Math.min(Math.floor(info.w)-1,Math.round(info.w*box.left/100)));
+      const originY=Math.max(0,Math.min(Math.floor(info.h)-1,Math.round(info.h*box.top/100)));
       const width=Math.max(1,Math.min(info.w-originX,Math.round(info.w*(box.right-box.left)/100)));
       const height=Math.max(1,Math.min(info.h-originY,Math.round(info.h*(box.bottom-box.top)/100)));
       const out=await ImageManipulator.manipulateAsync(source.uri,[{crop:{originX,originY,width,height}}],{compress:1,format:ImageManipulator.SaveFormat.JPEG,base64:false});
       const dataUri=await compressToDataUri(out.uri,{document:true});
       if(!dataUri) throw new Error('crop_base64_missing');
-      onDone({uri:out.uri,dataUri,cropMeta:{crop:{left:box.left,top:box.top,right:100-box.right,bottom:100-box.bottom},originalWidth:info.w,originalHeight:info.h,capture_source:source.captureSource||'unknown'}});
+      await onDone({uri:out.uri,dataUri,cropMeta:{crop:{left:box.left,top:box.top,right:100-box.right,bottom:100-box.bottom},originalWidth:info.w,originalHeight:info.h,capture_source:source.captureSource||'unknown'}});
     } catch(e) { Alert.alert('خطا','کراپ تصویر ناموفق بود. دوباره تصویر را انتخاب کنید.'); }
-    finally { setBusy(false); }
+    finally { cropInFlight.current=false;setBusy(false); }
   }
 
   const pos=(x,y)=>({left:displayed.x+displayed.width*x/100,top:displayed.y+displayed.height*y/100});
@@ -133,8 +143,8 @@ function CropEditor({ source, onDone, onCancel }) {
       <View {...handlers.lb} style={[st.cropHandle,pos(box.left,box.bottom)]} />
       <View {...handlers.rb} style={[st.cropHandle,pos(box.right,box.bottom)]} />
     </View>
-    <View style={st.row}><TouchableOpacity style={[st.btn,st.btnGhost]} onPress={onCancel}><Text style={st.btnGhostTxt}>انصراف</Text></TouchableOpacity>
-      <TouchableOpacity style={st.btn} onPress={crop} disabled={busy}>{busy?<ActivityIndicator size={30}/>:<Text style={st.btnTxt}>تأیید کراپ</Text>}</TouchableOpacity></View>
+    <View style={st.row}><TouchableOpacity style={[st.btn,st.btnGhost]} onPress={onCancel} disabled={busy} accessibilityRole="button"><Text style={st.btnGhostTxt}>انصراف</Text></TouchableOpacity>
+      <TouchableOpacity style={st.btn} onPress={crop} disabled={busy||!info} accessibilityRole="button" accessibilityState={{disabled:busy||!info,busy}}>{busy?<ActivityIndicator size={30}/>:<Text style={st.btnTxt}>{info?'تأیید برش':'در حال خواندن تصویر…'}</Text>}</TouchableOpacity></View>
   </View>;
 }
 

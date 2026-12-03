@@ -67,7 +67,11 @@ function AnnualLeaveStatus({ balance }) {
   const snapshot = balance?.official_snapshot;
   const hasDailyLimit = [daily.cap_month, daily.cap_year].some((v) => v != null && Number(v) > 0);
   const hasHourlyLimit = [hourly.cap_month, hourly.cap_year].some((v) => v != null && Number(v) > 0);
-  const fmt = (value, unit) => value == null ? 'نامحدود' : `${Number(value).toLocaleString('fa-IR', { maximumFractionDigits: 1 })} ${unit}`;
+  const fmt = (value, unit, unlimited = false) => {
+    if (value == null) return unlimited ? 'نامحدود' : '—';
+    if (value === '' || !Number.isFinite(Number(value))) return '—';
+    return `${Number(value).toLocaleString('fa-IR', { maximumFractionDigits: 1 })} ${unit}`;
+  };
   const fmtDuration = (value) => {
     if (value == null || !Number.isFinite(Number(value))) return '—';
     const minutes = Math.round(Number(value));
@@ -82,8 +86,8 @@ function AnnualLeaveStatus({ balance }) {
       <Text style={s.leaveLine}>در انتظار تأیید این ماه: <Text style={s.leavePending}>{fmt(data.pending_month || 0, unit)}</Text></Text>
       <Text style={s.leaveLine}>مصرف قطعی سال: <Text style={s.leaveValue}>{fmt(data.used_year, unit)}</Text></Text>
       <Text style={s.leaveLine}>در انتظار تأیید: <Text style={s.leavePending}>{fmt(data.pending_year || 0, unit)}</Text></Text>
-      <Text style={s.leaveLine}>مانده سهمیه سال: <Text style={s.leaveValue}>{fmt(data.left_year, unit)}</Text></Text>
-      <Text style={s.leaveLine}>مانده مجاز ماه جاری: <Text style={s.leaveValue}>{fmt(data.left_month, unit)}</Text></Text>
+      <Text style={s.leaveLine}>مانده سهمیه سال: <Text style={s.leaveValue}>{fmt(data.left_year, unit, true)}</Text></Text>
+      <Text style={s.leaveLine}>مانده مجاز ماه جاری: <Text style={s.leaveValue}>{fmt(data.left_month, unit, true)}</Text></Text>
     </View>
   );
   const hasLimit = hasDailyLimit || hasHourlyLimit;
@@ -96,10 +100,11 @@ function AnnualLeaveStatus({ balance }) {
           <Text style={s.leaveLine}>پوشش گزارش: تا {String(snapshot.through_jdate || '—').replace(/-/g, '/')}</Text>
           <Text style={s.leaveLine}>ماه گزارش: {Number(snapshot.period_year).toLocaleString('fa-IR')}/{Number(snapshot.period_month).toLocaleString('fa-IR', { minimumIntegerDigits: 2, useGrouping: false })}</Text>
           <Text style={s.leaveLine}>ماه — مجاز: <Text style={s.leaveValue}>{fmtDuration(snapshot.monthly_allowed_min)}</Text></Text>
-          <Text style={s.leaveLine}>ماه — مصرف‌شده: <Text style={s.leaveValue}>{fmtDuration(snapshot.monthly_used_min)}</Text> · مانده: <Text style={s.leaveValue}>{fmtDuration(snapshot.monthly_balance_min)}</Text></Text>
+          <Text style={s.leaveLine}>ماه — مصرف‌شده: <Text style={s.leaveValue}>{fmtDuration(snapshot.monthly_used_min)}</Text></Text>
+          <Text style={s.leaveLine}>ماه — باقی‌مانده: <Text style={s.leaveValue}>{fmtDuration(snapshot.monthly_balance_min)}</Text></Text>
           <Text style={s.leaveLine}>سال — مجاز: <Text style={s.leaveValue}>{fmtDuration(snapshot.yearly_allowed_min)}</Text></Text>
-          <Text style={s.leaveLine}>سال — مصرف‌شده: <Text style={s.leaveValue}>{fmtDuration(snapshot.yearly_used_min)}</Text> · مانده: <Text style={s.leaveValue}>{fmtDuration(snapshot.yearly_balance_min)}</Text></Text>
-          {snapshot.source_reported_at ? <Text style={s.modalHint}>زمان ثبت فایل مبنا: {snapshot.source_reported_at}</Text> : null}
+          <Text style={s.leaveLine}>سال — مصرف‌شده: <Text style={s.leaveValue}>{fmtDuration(snapshot.yearly_used_min)}</Text></Text>
+          <Text style={s.leaveLine}>سال — باقی‌مانده: <Text style={s.leaveValue}>{fmtDuration(snapshot.yearly_balance_min)}</Text></Text>
         </View>
       ) : null}
       {hasLimit ? (
@@ -693,7 +698,7 @@ const s = StyleSheet.create({
   balV: { fontFamily: FONT.regular, color: C.muted, fontSize: 12 },
   leaveUnit: { backgroundColor: '#f7fafc', borderColor: C.line, borderWidth: 1, borderRadius: 10, padding: 10, marginBottom: 9 },
   leaveUnitTitle: { fontFamily: FONT.bold, color: C.brand, fontSize: 13, textAlign: 'right', marginBottom: 5 },
-  leaveLine: { fontFamily: FONT.regular, color: C.slate, fontSize: 12, textAlign: 'right', paddingVertical: 2 },
-  leaveValue: { fontFamily: FONT.bold, color: C.ok },
-  leavePending: { fontFamily: FONT.bold, color: '#b36a00' },
+  leaveLine: { fontFamily: FONT.regular, color: C.ink, fontSize: 14, lineHeight: 26, textAlign: 'right', paddingVertical: 4 },
+  leaveValue: { fontFamily: FONT.bold, color: C.ink },
+  leavePending: { fontFamily: FONT.bold, color: '#875000' },
 });

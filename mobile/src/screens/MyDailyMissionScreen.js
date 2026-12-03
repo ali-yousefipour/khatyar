@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { View, ScrollView, StyleSheet, RefreshControl } from 'react-native';
 import { Text, TouchableOpacity } from '../components/AppText';
 import { request } from '../api';
@@ -15,27 +15,36 @@ export default function MyDailyMissionScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [loading, setLoading] = useState(true);
+  const active = useRef(false);
+  const inFlight = useRef(false);
 
   const load = async () => {
+    if (!active.current || inFlight.current) return;
+    inFlight.current = true;
     setLoading(true);
     try {
-      const results = await Promise.allSettled([
-        request('/operations/my-mission', { noStore: true }),
-        request('/my/missions/today', { noStore: true }),
-      ]);
-      const valid = results.map(x => x.status === 'fulfilled' ? x.value : null)
-        .find(x => x && (x.mission || Array.isArray(x.targets) || x.summary || x.role_key));
-      if (!valid) {
-        setLoadError(results.find(x => x.status === 'rejected')?.reason?.message || 'دریافت مأموریت ناموفق بود.');
-        return;
+      let lastError;
+      for (const endpoint of ['/operations/my-mission', '/my/missions/today']) {
+        try {
+          const value = await request(endpoint, { noStore: true });
+          if (!active.current) return;
+          if (!value || !(value.mission || Array.isArray(value.targets) || value.summary || value.role_key)) {
+            throw new Error('پاسخ مأموریت معتبر نیست.');
+          }
+          setData(value);
+          setLoadError(value.warning || '');
+          return;
+        } catch (error) {
+          if (!active.current) return;
+          lastError = error;
+        }
       }
-      setData(valid);
-      setLoadError(valid.warning || '');
-    } finally { setLoading(false); }
+      if (active.current) setLoadError(lastError?.message || 'دریافت مأموریت ناموفق بود.');
+    } finally { inFlight.current = false; if (active.current) setLoading(false); }
   };
 
-  useEffect(() => { load(); }, []);
-  const refresh = async () => { setRefreshing(true); try { await load(); } finally { setRefreshing(false); } };
+  useEffect(() => { active.current = true; load(); return () => { active.current = false; }; }, []);
+  const refresh = async () => { if (inFlight.current) return; setRefreshing(true); try { await load(); } finally { if (active.current) setRefreshing(false); } };
   if (!data && loading) return <View style={s.center}><ActivityIndicator color={C.brand} /></View>;
   if (!data) return <View style={s.center}><View style={s.errorCard}><Text style={s.errorText}>{loadError || 'اطلاعات مأموریت در دسترس نیست.'}</Text><TouchableOpacity style={s.retry} accessibilityRole="button" onPress={load}><Text style={s.retryText}>تلاش مجدد</Text></TouchableOpacity></View></View>;
 
