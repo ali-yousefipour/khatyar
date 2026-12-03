@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { View, ScrollView, StyleSheet, RefreshControl } from 'react-native';
 import { Text, TouchableOpacity } from '../components/AppText';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
@@ -27,13 +27,36 @@ export default function RoleDashboardScreen() {
   const [data, setData] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const active = useRef(false);
+  const inFlight = useRef(false);
+
   const load = async () => {
-    const responses = await Promise.allSettled([request('/operations/my-dashboard'), request('/my/role-dashboard')]);
-    const result = responses.map(x => x.status === 'fulfilled' ? x.value : null).find(x => x && (x.me || x.role_key || x.subordinates));
-    if (result) { setData(result); setError(''); } else setError(responses.find(x => x.status === 'rejected')?.reason?.message || 'دریافت داشبورد ناموفق بود');
+    if (!active.current || inFlight.current) return;
+    inFlight.current = true;
+
+    try {
+      let lastError;
+      for (const endpoint of ['/operations/my-dashboard', '/my/role-dashboard']) {
+        try {
+          const value = await request(endpoint, { noStore: true });
+          if (!active.current) return;
+          if (!value || !(value.me || value.role_key || Array.isArray(value.subordinates))) {
+            throw new Error('پاسخ داشبورد معتبر نیست.');
+          }
+          setData(value);
+          setError(value.warning || '');
+          return;
+        } catch (error) {
+          if (!active.current) return;
+          lastError = error;
+        }
+      }
+      if (active.current) setError(lastError?.message || 'دریافت داشبورد ناموفق بود.');
+    } finally { inFlight.current = false; }
   };
-  useEffect(() => { load(); }, []);
-  const refresh = async () => { setRefreshing(true); try { await load(); } finally { setRefreshing(false); } };
+
+  useEffect(() => { active.current = true; load(); return () => { active.current = false; }; }, []);
+  const refresh = async () => { if (inFlight.current) return; setRefreshing(true); try { await load(); } finally { if (active.current) setRefreshing(false); } };
   if (!data) return <View style={s.loading}>{error ? <><Text style={s.errorTitle}>دریافت داشبورد ناموفق بود</Text><Text style={s.errorMessage}>{error}</Text><TouchableOpacity accessibilityRole="button" onPress={load} style={s.retry}><Text style={s.retryText}>تلاش دوباره</Text></TouchableOpacity></> : <ActivityIndicator color={C.brand} />}</View>;
 
   const me = data.me || {};
