@@ -11,9 +11,11 @@ class Db {
   static $randomEnabled = false;
   static $presenceRequired = 1;
   static $immediateNotice = null;
+  static $immediateLedger = null;
   static $presenceConfig = [];
   static $locks = 0;
   static function one($query, $params=[]) {
+    if(str_contains($query,'FROM presence_immediate_requests'))return self::$immediateLedger;
     if(str_contains($query,'information_schema.COLUMNS'))return ['COLUMN_NAME'=>$params[0]??'selfie_path'];
     if(str_contains($query,'SELECT presence_required FROM users'))return ['presence_required'=>self::$presenceRequired];
     if(str_contains($query,'GET_LOCK(')){self::$locks++;return ['acquired'=>1];}
@@ -193,6 +195,17 @@ foreach ([['default_count'=>-1],['default_count'=>25],['default_count'=>'3'],['r
 Db::$writes=[];$saveSettings([],['presence_check'=>['default_count'=>6,'role_counts'=>['9'=>0,'10'=>24]]],['id'=>1]);
 if(count(Db::$writes)!==1)throw new LogicException('Valid role count settings not persisted');
 echo "PASS presence settings validate integer role counts from zero through 24\n";
+Db::$immediateNotice=null;
+Db::$immediateLedger=['request_key'=>$urgent['request_id'],'target_ids'=>'[1,2]','created_at'=>(new DateTimeImmutable('@'.$capturedTs))->setTimezone(new DateTimeZone('Asia/Tehran'))->format('Y-m-d H:i:s')];
+Db::$writes=[];Media::$results=['ledger-selfie.jpg','ledger-vehicles.jpg'];
+$result=$handler([],$urgent,['id'=>1]);
+if(empty($result['ok'])||count(Db::$writes)!==1)throw new LogicException('Deleted inbox notification must retain exact owned immediate challenge');
+Db::$writes=[];
+try{$handler([],$urgent,['id'=>3]);throw new LogicException('Immediate ledger exposed another recipient challenge');}
+catch(RuntimeException $e){if($e->getCode()!==422||Db::$writes!==[])throw $e;}
+Db::$immediateLedger['request_key']='another-request';
+if(_presence_immediate_notice(1,$urgent['request_id'])!==null)throw new LogicException('Immediate ledger request identity mismatch accepted');
+echo "PASS immediate challenge lookup: durable recipient ledger, deleted inbox, exact ID and account isolation\n";
 if(Db::$locks!==0)throw new LogicException('MySQL presence lock leaked during validation or failed image storage');
 echo "PASS random presence six-per-day cap enforced before storing images\\n";
 echo "PASS presence insert/update: both photos required, failed saves rejected, partial files cleaned up\n";

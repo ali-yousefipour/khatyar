@@ -1019,6 +1019,23 @@ function _presence_checks_per_shift(array $cfg,int $roleId): int {
   $raw=$cfg['role_counts'][(string)$roleId]??$cfg['default_count']??6;
   return max(0,min(24,(int)$raw));
 }
+function _presence_immediate_notice(int $userId,string $requestId): ?array {
+  // Match the exact challenge, independent of JSON spacing or newer notices.
+  $rows=Db::all('SELECT data,created_at FROM notifications WHERE user_id=? AND data LIKE ? ORDER BY id DESC LIMIT 50',[$userId,'%'.$requestId.'%']);
+  foreach($rows as $row){
+    $notice=json_decode((string)($row['data']??''),true);
+    if(!is_array($notice)||($notice['type']??'')!=='presence_check'||($notice['request_id']??'')!==$requestId||empty($notice['immediate']))continue;
+    $notice['ts']=(int)($notice['ts']??strtotime((string)($notice['immediate_at']??$row['created_at'])));
+    return $notice;
+  }
+  // The notification inbox is deletable; its removal cannot revoke a challenge.
+  try{$row=Db::one('SELECT request_key,target_ids,created_at FROM presence_immediate_requests WHERE request_key=? LIMIT 1',[$requestId]);}
+  catch(PDOException $e){if((int)($e->errorInfo[1]??0)===1146)return null;throw $e;}
+  $targets=json_decode((string)($row['target_ids']??''),true);
+  if(!$row||($row['request_key']??'')!==$requestId||!is_array($targets)||!in_array($userId,array_map('intval',$targets),true))return null;
+  $ts=DateTimeImmutable::createFromFormat('!Y-m-d H:i:s',(string)$row['created_at'],new DateTimeZone('Asia/Tehran'));
+  return $ts?['type'=>'presence_check','immediate'=>true,'request_id'=>$requestId,'ts'=>$ts->getTimestamp(),'window_minutes'=>3]:null;
+}
 // Challenge windows are checked by the backend even for offline replay.
 // Load the feature dependency only for its own endpoint: a partial FTP release
 // must not prevent unrelated API routes, including login, from bootstrapping.
@@ -1064,17 +1081,7 @@ route('POST', '/api/my/presence-check', function($p,$b,$u){
   }
   try{
     PresenceChallengeGuard::validate($b,(int)$u['id'],$capturedTs,$policy,
-      static function(int $uid,string $rid): ?array {
-        $rows=Db::all("SELECT data,created_at FROM notifications WHERE user_id=? AND data LIKE ? ORDER BY id DESC LIMIT 50",
-          [$uid,'%"immediate":true%']);
-        foreach($rows as $row){
-          $notice=json_decode((string)($row['data']??''),true);
-          if(!is_array($notice)||($notice['type']??'')!=='presence_check'||($notice['request_id']??'')!==$rid)continue;
-          $notice['ts']=(int)($notice['ts']??strtotime((string)($notice['immediate_at']??$row['created_at'])));
-          return $notice;
-        }
-        return null;
-      },
+      static fn(int $uid,string $rid): ?array => _presence_immediate_notice($uid,$rid),
       static function(int $uid,int $start): ?array {
         $zone=new DateTimeZone('Asia/Tehran');
         $from=(new DateTimeImmutable('@'.($start-3)))->setTimezone($zone)->format('Y-m-d H:i:s');
