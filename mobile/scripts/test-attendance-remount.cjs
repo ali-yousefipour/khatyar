@@ -48,6 +48,6 @@ return request;`)(attendanceMutationEpoch,calls,memCache,stored);
   const screen=fs.readFileSync(path.join(root,'src/screens/CheckInScreen.js'),'utf8');
   assert.match(screen,/const attendanceStateEpochRef = attendanceMutationEpoch/);
   assert.match(screen,/else if\(fallback\|\|queuedOpen\)/);
-  assert.match(screen,/if\(syncEpoch!==attendanceStateEpochRef.current\)return/);
+  assert.match(screen,/if\(!active\|\|syncEpoch!==attendanceStateEpochRef.current\)return/);
   console.log('PASS attendance remount: queued session, account isolation, authoritative closure, stale GET sharing/cache and cross-screen generations');
 })().catch(error=>{console.error(error);process.exitCode=1;});
