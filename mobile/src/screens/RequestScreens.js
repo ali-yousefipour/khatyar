@@ -13,6 +13,7 @@ import ActivityIndicator from '../components/PulseLoadingIndicator';
 import ImageViewer from '../components/ImageViewer';
 import CompanyPayrollHistory from './CompanyPayrollHistory';
 import JDatePicker from '../components/JDatePicker';
+import {g2j,jToday,tehranGregorianParts} from '../jdate';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
 const TY = { annual: 'مرخصی استحقاقی', sick: 'مرخصی استعلاجی', mission: 'ماموریت', overtime: 'اضافه‌کار', manual: 'تردد دستی' };
@@ -141,27 +142,36 @@ const inboxStyle=StyleSheet.create({
 // خلاصهٔ کارکرد ماهانهٔ من
 export function WorkSummaryScreen() {
   const [data, setData] = useState(undefined);
-  const [ym, setYm] = useState(null);
+  const [ym, setYm] = useState(()=>{const p=tehranGregorianParts(new Date());return (p?g2j(p.year,p.month,p.day):jToday()).slice(0,2);});
   const [slip, setSlip] = useState(null);
   const [company, setCompany] = useState({});
   const [loadError, setLoadError] = useState('');
+  const [reload,setReload]=useState(0);
+  const loadGeneration=useRef(0);
+  const changeMonth=delta=>{
+    loadGeneration.current++;
+    setData(undefined);setSlip(null);setLoadError('');
+    setYm(([year,month])=>{const index=year*12+month-1+delta;return [Math.floor(index/12),index%12+1];});
+  };
   useFocusEffect(useCallback(() => {
     let active = true;
-    setData(undefined);
+    const generation=++loadGeneration.current;
+    const current=()=>active&&generation===loadGeneration.current;
+    const period='?year='+ym[0]+'&month='+ym[1];
+    setData(undefined);setSlip(null);
     setLoadError('');
-    request('/my/work-summary', { noStore: true }).then((r) => {
-      if (!active) return;
+    request('/my/work-summary'+period, { noStore: true }).then((r) => {
+      if (!current()) return;
       setData(r.data ? { ...r.data, through_jdate: r.through_jdate } : null);
-      setYm([r.year, r.month]);
     }).catch((e) => {
-      if (!active) return;
+      if (!current()) return;
       setData(null);
       setLoadError(e.message || 'دریافت کارکرد ناموفق بود.');
     });
-    request('/my/payslip', { noStore: true }).then((r) => { if (active) setSlip(r); }).catch(() => {});
-    request('/my/company-info', { noStore: true }).then((r) => { if (active) setCompany(r); }).catch(() => {});
+    request('/my/payslip'+period, { noStore: true }).then((r) => { if (current()) setSlip(r); }).catch(() => {});
+    request('/my/company-info', { noStore: true }).then((r) => { if (current()) setCompany(r); }).catch(() => {});
     return () => { active = false; };
-  }, []));
+  }, [ym[0],ym[1],reload]));
   const hm = (m) => faNum(`${Math.floor((m || 0) / 60)}:${String((m || 0) % 60).padStart(2, '0')}`);
   const money = (n) => faNum(Number(n || 0).toLocaleString());
   const J = ['فروردین', 'اردیبهشت', 'خرداد', 'تیر', 'مرداد', 'شهریور', 'مهر', 'آبان', 'آذر', 'دی', 'بهمن', 'اسفند'];
@@ -210,7 +220,6 @@ table{width:100%;border-collapse:collapse;font-size:12px}td{padding:6px 4px;bord
     } catch (e) { Alert.alert('خطا', 'تولید فیش ممکن نشد. ' + (e.message || '')); }
   };
 
-  if (data === undefined) return <View style={s.center}><ActivityIndicator color={C.brand} /></View>;
   const groups = [
     {title:'اضافه‌کار و مازاد حضور',icon:'clock-plus-outline',items:[['اضافه‌کار',data?.overtime,C.ok],['مازاد حضور',data?.surplus,C.slate],['مازاد تبدیل‌شده به اضافه‌کار',data?.adjusted_ot,C.ok]]},
     {title:'کسری و تأخیر',icon:'clock-alert-outline',items:[['کسری کار',data?.shortage,C.danger],['غیبت',data?.absent_min,C.danger],['تأخیر ورود',data?.late_in,C.danger],['تعجیل خروج',data?.early_out,C.danger]]},
@@ -224,10 +233,14 @@ table{width:100%;border-collapse:collapse;font-size:12px}td{padding:6px 4px;bord
       <View style={s.workHero}>
         <View style={s.workHeroHeading}><MaterialCommunityIcons name="chart-timeline-variant" size={27} color="#f4d89d"/><Text style={s.workHeroTitle}>گزارش کارکرد من</Text></View>
         <Text style={s.workHeroMonth}>{ym ? `${J[ym[1]-1]} ${faNum(ym[0])}` : 'ماه جاری'}</Text>
+        <View style={s.workMonthNav}>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="ماه قبل" onPress={()=>changeMonth(-1)} style={s.workMonthButton}><MaterialCommunityIcons name="chevron-right" size={20} color="#fff"/><Text style={s.workMonthButtonText}>ماه قبل</Text></TouchableOpacity>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel="ماه بعد" onPress={()=>changeMonth(1)} style={s.workMonthButton}><Text style={s.workMonthButtonText}>ماه بعد</Text><MaterialCommunityIcons name="chevron-left" size={20} color="#fff"/></TouchableOpacity>
+        </View>
         {workPercent !== null && <View style={s.workPercentRing}><Text style={s.workPercentValue}>{faNum(workPercent)}٪</Text><Text style={s.workPercentLabel}>نسبت کارکرد به موظفی</Text></View>}
         {data?.through_jdate ? <Text style={s.workHeroThrough}>محاسبه تا {faNum(String(data.through_jdate).replace(/-/g,'/'))}</Text> : null}
       </View>
-      {data ? <>
+      {data===undefined?<View style={s.center}><ActivityIndicator color={C.brand}/><Text style={s.muted}>در حال دریافت کارکرد این ماه…</Text></View>:data ? <>
         <View style={s.workPrimaryGrid}>
           {[['روزهای حضور',`${faNum(data.present_days||0)} روز`,'calendar-check-outline'],['کارکرد',hm(data.worked),'clock-check-outline'],['موظفی',hm(data.expected),'calendar-clock'],['اضافه‌کار',hm(data.overtime),'clock-plus-outline']].map(([label,value,icon])=><View key={label} style={s.workPrimaryCard}><View style={s.workPrimaryCardHead}><MaterialCommunityIcons name={icon} size={20} color={C.brand}/><Text style={s.workPrimaryLabel}>{label}</Text></View><Text style={s.workPrimaryValue} numberOfLines={1} adjustsFontSizeToFit>{value}</Text></View>)}
         </View>
@@ -236,7 +249,7 @@ table{width:100%;border-collapse:collapse;font-size:12px}td{padding:6px 4px;bord
           <View style={s.workGroupHeading}><MaterialCommunityIcons name={group.icon} size={21} color={C.brand}/><Text style={s.workGroupTitle}>{group.title}</Text></View>
           {group.items.map(([label,value,color])=><View key={label} style={s.workMetricRow}><Text style={s.workMetricLabel}>{label}</Text><Text style={[s.workMetricValue,color&&{color}]}>{value===null||value===undefined?'—':hm(value)}</Text></View>)}
         </View>)}
-      </> : <View style={s.workGroup}><Text style={s.muted}>{loadError||'برای این ماه شیفت یا ترددی ثبت نشده است.'}</Text></View>}
+      </> : <View style={s.workGroup}><Text style={s.muted}>{loadError||'برای این ماه شیفت یا ترددی ثبت نشده است.'}</Text>{!!loadError&&<TouchableOpacity accessibilityRole="button" onPress={()=>setReload(value=>value+1)} style={s.printBtn}><Text style={s.printBtnTxt}>تلاش مجدد</Text></TouchableOpacity>}</View>}
       {slip && (slip.gross > 0 || slip.net > 0) ? <View style={s.workGroup}>
         <View style={s.workGroupHeading}><MaterialCommunityIcons name="receipt-text-outline" size={21} color={C.brand}/><Text style={s.workGroupTitle}>فیش حقوقی</Text></View>
         {Object.entries(slip.earnings||{}).filter(([,v])=>v).map(([k,v])=><View key={k} style={s.workMetricRow}><Text style={s.workMetricLabel}>{k}</Text><Text style={[s.workMetricValue,{color:C.ok}]}>{money(v)} ریال</Text></View>)}
@@ -261,6 +274,9 @@ const s = StyleSheet.create({
   workHero:{backgroundColor:'#075f51',borderRadius:24,padding:20,marginBottom:14,elevation:3},
   workHeroHeading:{flexDirection:'row-reverse',alignItems:'center',gap:9},
   workHeroTitle:{fontFamily:FONT.bold,color:'#fff',fontSize:19},
+  workMonthNav:{flexDirection:'row-reverse',justifyContent:'space-between',gap:12,marginTop:14},
+  workMonthButton:{flexDirection:'row-reverse',alignItems:'center',justifyContent:'center',gap:5,minHeight:48,paddingHorizontal:12,borderRadius:12,backgroundColor:'#087565'},
+  workMonthButtonText:{fontFamily:FONT.bold,color:'#fff',fontSize:13},
   workHeroMonth:{fontFamily:FONT.bold,color:'#fff',fontSize:23,textAlign:'right',marginTop:12},
   workHeroThrough:{fontFamily:FONT.regular,color:'#e3f5ef',fontSize:12,textAlign:'right',marginTop:7},
   workPercentRing:{alignSelf:'center',width:135,height:135,borderRadius:68,borderWidth:10,borderColor:'#b0e7cf',borderTopColor:'#f2cf8a',borderRightColor:'#f2cf8a',alignItems:'center',justifyContent:'center',marginVertical:12},
