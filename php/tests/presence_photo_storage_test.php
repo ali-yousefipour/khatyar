@@ -186,7 +186,10 @@ if(_presence_checks_per_shift(['default_count'=>4,'role_counts'=>['9'=>0]],9)!==
 echo "PASS role shift quotas: override, default, zero and server enforcement\n";
 $settingsStart=strpos($source,"route('PUT', '/api/admin/settings', function(")+strlen("route('PUT', '/api/admin/settings', ");
 $settingsEnd=strpos($source,'}, false, ADMIN);',$settingsStart);
-$saveSettings=eval('return '.substr($source,$settingsStart,$settingsEnd-$settingsStart).'};');
+// The extracted handler's __DIR__ is this fixture directory, not php/lib.
+$settingsHandler=str_replace("require_once __DIR__.'/BalePresentation.php';",'',substr($source,$settingsStart,$settingsEnd-$settingsStart));
+require_once __DIR__.'/../lib/BalePresentation.php';
+$saveSettings=eval('return '.$settingsHandler.'};');
 foreach ([['default_count'=>-1],['default_count'=>25],['default_count'=>'3'],['role_counts'=>['9'=>1.5]],['role_counts'=>['x'=>2]],['role_counts'=>true]] as $invalidCounts) {
   Db::$writes=[];
   try{$saveSettings([],['presence_check'=>$invalidCounts],['id'=>1]);throw new LogicException('Invalid role count settings saved');}
