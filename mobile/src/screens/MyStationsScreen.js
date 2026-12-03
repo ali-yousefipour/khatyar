@@ -82,7 +82,7 @@ export default function MyStationsScreen({ navigation }) {
         <Text style={s.text}>تابلوها: {fa(x.sign_count || 0)} عدد</Text>
         <Text style={s.text}>آدرس: {x.physical_address || '—'}</Text>
         <Text style={s.text}>ثبت: {x.captured_at_jalali || '—'}</Text>
-        {x.location_photo_path ? <HistoricalMediaImage uri={x.location_photo_path} style={s.photo} accessibilityLabel="تصویر ایستگاه" /> : null}
+        {x.location_photo_path ? <HistoricalMediaImage uri={'/api/station-image.php?station_id='+encodeURIComponent(x.id)+'&v='+encodeURIComponent(x.updated_at||x.captured_at||'')} style={s.photo} accessibilityLabel="تصویر ایستگاه" /> : null}
       </TouchableOpacity>)}
     </ScrollView>
   );

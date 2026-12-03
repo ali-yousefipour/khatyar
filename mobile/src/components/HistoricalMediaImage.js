@@ -44,7 +44,7 @@ export default function HistoricalMediaImage({ uri, style, resizeMode = 'cover',
         onError={() => setFailed(true)} style={styles.fill} />
     </TouchableOpacity> : <View style={styles.fallback}>
       <MaterialCommunityIcons name={removed ? 'image-remove-outline' : 'image-off-outline'} size={30} color={C.muted} />
-      <Text style={styles.message}>{removed ? 'به دلیل قدیمی بودن، تصویر حذف شده است' : 'بارگذاری تصویر ممکن نشد'}</Text>
+      <Text style={styles.message}>{removed ? 'فایل تصویر در سرور در دسترس نیست' : 'بارگذاری تصویر ممکن نشد'}</Text>
       {!removed && <TouchableOpacity accessibilityRole="button" accessibilityLabel="تلاش دوباره برای دریافت تصویر"
         onPress={retry} style={styles.retry}><Text style={styles.retryText}>تلاش دوباره</Text></TouchableOpacity>}
     </View>}
