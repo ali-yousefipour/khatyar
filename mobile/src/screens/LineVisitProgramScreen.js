@@ -13,10 +13,18 @@ import {C,FONT} from '../theme';
 import {faNum} from '../num';
 import ActivityIndicator from '../components/PulseLoadingIndicator';
 
+export function validVisitCoordinates(coords){
+ if(!coords)return false;
+ const values=[coords.latitude,coords.longitude,coords.accuracy];
+ if(values.some(value=>value==null||value===''||!Number.isFinite(Number(value))))return false;
+ return Math.abs(Number(coords.latitude))<=90&&Math.abs(Number(coords.longitude))<=180&&Number(coords.accuracy)>=0&&Number(coords.accuracy)<=150;
+}
+
 export default function LineVisitProgramScreen(){
  const {user}=useAuth();
  const cacheKey=user?.id?`@khatyar:visit-program:reference:v1:${user.id}`:null;
  const loadSequence=useRef(0);
+ const operationInFlight=useRef(false);
  const [offlineSnapshot,setOfflineSnapshot]=useState(false);
  const scrollRef=useRef(null);
  const [data,setData]=useState(null),[selected,setSelected]=useState(null),[actual,setActual]=useState(''),[note,setNote]=useState(''),[photo,setPhoto]=useState(null),[busy,setBusy]=useState(false),[refreshing,setRefreshing]=useState(false),[loadError,setLoadError]=useState(''),[filter,setFilter]=useState('all');
@@ -52,14 +60,14 @@ export default function LineVisitProgramScreen(){
  const refresh=async()=>{setRefreshing(true);await load();setRefreshing(false)};
  const choose=l=>{setSelected(l);setActual(String(l.present_count||0));setPhoto(null);setNote('');scrollRef.current?.scrollTo({y:0,animated:true});};
  const camera=async()=>{try{const p=await requestCameraAccess();if(!p.granted)return Alert.alert('توجه','دسترسی دوربین لازم است');const r=await launchCamera({quality:1});if(!r.canceled&&r.assets?.[0]?.uri)setPhoto(await compressToDataUri(r.assets[0].uri));}catch(e){Alert.alert('خطای دوربین',e?.message||'ثبت تصویر انجام نشد.');}};
- const pos=async()=>{const p=await getFastPosition({maxAgeMs:5000,timeoutMs:18000,highAccuracy:true});if(!p?.coords)throw new Error('موقعیت مکانی دریافت نشد');if(Number(p.coords.accuracy||0)>150)throw new Error('دقت موقعیت کافی نیست؛ چند لحظه در فضای باز منتظر بمانید.');return p.coords;};
+ const pos=async()=>{const p=await getFastPosition({maxAgeMs:5000,timeoutMs:18000,highAccuracy:true});if(!p?.coords)throw new Error('موقعیت مکانی دریافت نشد');if(!validVisitCoordinates(p.coords))throw new Error('دقت موقعیت کافی نیست؛ چند لحظه در فضای باز منتظر بمانید.');return p.coords;};
  const start=async()=>{
-  if(!selected)return;
+  if(!selected||operationInFlight.current)return;
   if(offlineSnapshot)return Alert.alert('نیازمند اتصال', 'شروع بازدید مأموریتی باید توسط سرور و با کنترل موقعیت تأیید شود؛ اطلاعات قدیمی برای شروع معتبر نیست.');
-  setBusy(true);try{const c=await pos();const r=await request('/mission-visits/start',{method:'POST',queueIfOffline:false,body:{line_id:selected.line.id,lat:c.latitude,lng:c.longitude,accuracy:c.accuracy,provider:'gps',photo_data:photo}});Alert.alert('شروع شد',r.already_started?'بازدید قبلاً شروع شده بود.':'زمان و موقعیت شروع بازدید ثبت شد.');setSelected(null);await load();}catch(e){Alert.alert('خطا',e.message||'شروع بازدید ناموفق بود')}finally{setBusy(false)}};
+  operationInFlight.current=true;setBusy(true);try{const c=await pos();const r=await request('/mission-visits/start',{method:'POST',queueIfOffline:false,body:{line_id:selected.line.id,lat:c.latitude,lng:c.longitude,accuracy:c.accuracy,provider:'gps',photo_data:photo}});Alert.alert('شروع شد',r.already_started?'بازدید قبلاً شروع شده بود.':'زمان و موقعیت شروع بازدید ثبت شد.');setSelected(null);await load();}catch(e){Alert.alert('خطا',e.message||'شروع بازدید ناموفق بود')}finally{operationInFlight.current=false;setBusy(false)}};
  const finish=async()=>{
-  if(!selected?.today_visit?.id)return;
-  if(offlineSnapshot)return Alert.alert('نیازمند اتصال', 'برای جلوگیری از ثبت ناقص و اختلاف شمارش، تأیید پایان بازدید مأموریتی باید آنلاین انجام شود. عکس و گزارش را تا اتصال حفظ کنید.');if(!photo)return Alert.alert('عکس الزامی است','تصویر پایان بازدید باید مستقیم از دوربین ثبت شود.');if(!note.trim())return Alert.alert('گزارش الزامی است','شرح بازدید را ثبت کنید.');const count=Number(actual);if(!Number.isSafeInteger(count)||count<0)return Alert.alert('تعداد نامعتبر','تعداد واقعی خودروها باید عدد صحیح صفر یا بیشتر باشد.');setBusy(true);try{const c=await pos();const r=await request('/mission-visits/finish',{method:'POST',queueIfOffline:false,body:{session_id:selected.today_visit.id,actual_present_count:count,report_text:note.trim(),photo_data:photo,lat:c.latitude,lng:c.longitude,accuracy:c.accuracy,provider:'gps'}});Alert.alert(r.validated?'پوشش معتبر ثبت شد':'بازدید ثبت شد',`اعتبار پوشش: ${faNum(Math.round(r.validation_percent||0))}٪\nچک‌لیست این بازدید: ${faNum(r.snapshot?.checked_count||0)}\nاختلاف شمارش: ${faNum(r.difference||0)}`);setSelected(null);await load();}catch(e){Alert.alert('خطا',e.message||'پایان بازدید ناموفق بود')}finally{setBusy(false)}};
+  if(!selected?.today_visit?.id||operationInFlight.current)return;
+  if(offlineSnapshot)return Alert.alert('نیازمند اتصال', 'برای جلوگیری از ثبت ناقص و اختلاف شمارش، تأیید پایان بازدید مأموریتی باید آنلاین انجام شود. عکس و گزارش را تا اتصال حفظ کنید.');if(!photo)return Alert.alert('عکس الزامی است','تصویر پایان بازدید باید مستقیم از دوربین ثبت شود.');if(!note.trim())return Alert.alert('گزارش الزامی است','شرح بازدید را ثبت کنید.');const count=Number(actual);if(!Number.isSafeInteger(count)||count<0)return Alert.alert('تعداد نامعتبر','تعداد واقعی خودروها باید عدد صحیح صفر یا بیشتر باشد.');operationInFlight.current=true;setBusy(true);try{const c=await pos();const r=await request('/mission-visits/finish',{method:'POST',queueIfOffline:false,body:{session_id:selected.today_visit.id,actual_present_count:count,report_text:note.trim(),photo_data:photo,lat:c.latitude,lng:c.longitude,accuracy:c.accuracy,provider:'gps'}});Alert.alert(r.validated?'پوشش معتبر ثبت شد':'بازدید ثبت شد',`اعتبار پوشش: ${faNum(Math.round(r.validation_percent||0))}٪\nچک‌لیست این بازدید: ${faNum(r.snapshot?.checked_count||0)}\nاختلاف شمارش: ${faNum(r.difference||0)}`);setSelected(null);await load();}catch(e){Alert.alert('خطا',e.message||'پایان بازدید ناموفق بود')}finally{operationInFlight.current=false;setBusy(false)}};
  if(!data&&!loadError)return <View style={s.center}><ActivityIndicator color={C.brand}/></View>;
  if(!data&&loadError)return <View style={s.center}><View style={s.errorCard}><Text style={s.error}>{loadError}</Text><TouchableOpacity accessibilityRole="button" onPress={load} style={s.retry}><Text style={s.retryText}>تلاش مجدد</Text></TouchableOpacity></View></View>;
  const summary=data.summary||{};

@@ -1,0 +1,15 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
+const source=fs.readFileSync(path.join(__dirname,'../src/screens/LineVisitProgramScreen.js'),'utf8');
+const helper=source.slice(source.indexOf('export function validVisitCoordinates'),source.indexOf('export default function')).replace('export ','');
+const valid=new Function(helper+';return validVisitCoordinates;')();
+assert.equal(valid({latitude:36,longitude:59,accuracy:0}),true);
+assert.equal(valid({latitude:'36',longitude:'59',accuracy:'150'}),true);
+for(const accuracy of [null,undefined,'',NaN,Infinity,-1,151])assert.equal(valid({latitude:36,longitude:59,accuracy}),false);
+for(const latitude of [null,undefined,'',NaN,Infinity,91,-91])assert.equal(valid({latitude,longitude:59,accuracy:10}),false);
+assert.equal(valid({latitude:36,longitude:181,accuracy:10}),false);
+assert.equal(valid(null),false);
+assert.match(source,/if\(!selected\|\|operationInFlight.current\)return/);
+assert.match(source,/if\(!selected\?\.today_visit\?\.id\|\|operationInFlight.current\)return/);
+assert.equal((source.match(/operationInFlight.current=true;setBusy\(true\)/g)||[]).length,2);
+assert.equal((source.match(/finally\{operationInFlight.current=false;setBusy\(false\)\}/g)||[]).length,2);
+console.log('PASS visit: unknown/invalid GPS rejected, zero/boundary accuracy retained, start/finish guarded');
