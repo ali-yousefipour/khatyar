@@ -1,12 +1,12 @@
 import {attendanceMutationEpoch,retainQueuedOpen,subscribeAttendanceChanges,publishAttendanceChange,acquireAttendanceAction,attendanceQueueState,attendanceActionMode} from '../attendanceState';
 import {mergePresenceRows} from '../presencePresentation';
-import React, { useEffect, useRef, useState, useCallback } from 'react';
+import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import {pending as pendingOfflineItems,subscribeOfflineQueueChanges,enqueue as enqueueOfflineItem} from '../offline';
 import {useCameraSession} from '../cameraSession';
 import { useNavigation, useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { faNum } from '../num';
 import { tehranTimeToEpochMs } from '../jdate';
-import { View, StyleSheet, Alert, ScrollView, PanResponder, Animated, Modal, Platform, PermissionsAndroid, Linking, useWindowDimensions } from 'react-native';
+import { View, StyleSheet, Alert, ScrollView, PanResponder, Animated, Modal, Platform, AppState, PermissionsAndroid, Linking, useWindowDimensions } from 'react-native';
 import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import { WebView } from 'react-native-webview';
 import * as Location from 'expo-location';
@@ -98,6 +98,11 @@ function CheckInCore({ viewportHeight }) {
   const { user } = useAuth();
   const navigation=useNavigation();
   const screenFocused=useIsFocused();
+  const [appState,setAppState]=useState(AppState.currentState);
+  useEffect(()=>{const sub=AppState.addEventListener('change',setAppState);return()=>sub.remove();},[]);
+  const screenActive=screenFocused&&appState==='active';
+  const loadGenerationRef=useRef(0);
+  const loadInFlightRef=useRef(null);
   const [attendanceQueue,setAttendanceQueue]=useState(null);
   const queueStateRef=useRef(null);
   const queueReadEpoch=useRef(0);
@@ -130,7 +135,7 @@ function CheckInCore({ viewportHeight }) {
   const exitReminderIdRef = useRef(null);
   const exitReminderAlertRef = useRef(false);
   const [perm, requestPerm] = useCameraPermissions();
-  const {cameraActive:qrCameraActive,cameraKey:qrCameraKey}=useCameraSession(screenFocused&&scanOpen&&!!perm?.granted);
+  const {cameraActive:qrCameraActive,cameraKey:qrCameraKey}=useCameraSession(screenActive&&scanOpen&&!!perm?.granted);
   useEffect(()=>{if(!screenFocused)setScanOpen(false);},[screenFocused]);
   const timerRef = useRef(null);
   const timerSyncRef = useRef(null);
@@ -360,8 +365,10 @@ function CheckInCore({ viewportHeight }) {
     }
   };
 
-  const load = async ({ refreshLocation = true, refreshCache = false } = {}) => {
+  const performLoad = async ({ refreshLocation = true, refreshCache = false } = {}) => {
     const loadEpoch = attendanceStateEpochRef.current;
+    const generation=loadGenerationRef.current;
+    const current=()=>generation===loadGenerationRef.current&&loadEpoch===attendanceStateEpochRef.current;
     setLoadError(null);
     // اول کش محلی را بخوان؛ ثبت حضور باید حتی بدون اینترنت بتواند از آخرین
     // اطلاعات خطوط مجاز و جلسهٔ باز استفاده کند. سپس نسخهٔ تازه را در پس‌زمینه بگیر.
@@ -377,16 +384,17 @@ function CheckInCore({ viewportHeight }) {
           cachedCfg={lines:metadata.lines.filter(l=>ids.has(Number(l.id))),open:await readLocalOpen()};
         }
       }
-      if (cachedCfg && typeof cachedCfg === 'object' && loadEpoch === attendanceStateEpochRef.current) {
+      if (cachedCfg && Array.isArray(cachedCfg.lines) && current()) {
         setCfg(cachedCfg);
         await cacheAuthorizedWifi(cachedCfg);
         const localOpen = await readLocalOpen();
-        if (loadEpoch === attendanceStateEpochRef.current) {
+        if (current()) {
           setOpen(localOpen || null);
           setLoading(false); // The offline dashboard must not wait for network timeouts.
         }
       }
     } catch {}
+    if(!current())return;
     const pendingManual=await getProvisionalManual(user?.id);
     let manualOnline=true;
     if(pendingManual){try{const network=await NetInfo.fetch();manualOnline=network?.isConnected!==false&&network?.isInternetReachable!==false;}catch{}}
@@ -398,8 +406,9 @@ function CheckInCore({ viewportHeight }) {
     const currentManual=manualResult.status==='fulfilled'&&Array.isArray(manualResult.value)
       ? await reconcileProvisionalManual(user?.id,manualResult.value)
       : pendingManual;
-    if (loadEpoch !== attendanceStateEpochRef.current) return;
+    if (!current()) return;
     if (timerResult && timerResult.status === 'fulfilled') {
+      if(!current())return;
       setTimerInfo(timerResult.value);
       try {
         const localOpen = await readLocalOpen();
@@ -422,11 +431,12 @@ function CheckInCore({ viewportHeight }) {
       } catch {}
     }
     if (cfgResult.status === 'fulfilled') {
-      if (loadEpoch !== attendanceStateEpochRef.current) return;
+      if (!current()) return;
       const fresh = cfgResult.value;
+      if(!fresh||!Array.isArray(fresh.lines))throw new Error('اطلاعات خطوط حضور معتبر نیست. لطفاً دوباره تلاش کنید.');
       setCfg(fresh);
       await cacheAuthorizedWifi(fresh);
-      if (loadEpoch !== attendanceStateEpochRef.current) return;
+      if (!current()) return;
       // وقتی API آنلاین با موفقیت پاسخ داده، وضعیت جلسهٔ سرور مرجع قطعی است.
       // نباید جلسهٔ قدیمیِ کش‌شده بعد از Auto-close دوباره به‌عنوان جلسهٔ باز نمایش داده شود.
       const serverOpen=fresh.open||null;
@@ -441,7 +451,7 @@ function CheckInCore({ viewportHeight }) {
       const manualEnded=pendingManualState&&!!currentManual.end_ms&&(!serverStart||serverStart<=Number(currentManual.end_ms));
       const fallback=provisionalOpen(currentManual);
       const queuedOpen=retainQueuedOpen(await readLocalOpen(),await hasPendingAttendanceCheckin(user?.id),user?.id);
-      if(loadEpoch!==attendanceStateEpochRef.current)return;
+      if(!current())return;
       if(manualEnded||checkoutForOpen){
         // Preserve the user's local checkout until its receipt is reconciled.
         // Never discard the queued operation or repopulate a closed local open.
@@ -454,11 +464,13 @@ function CheckInCore({ viewportHeight }) {
           ? {...serverOpen,provisional:true,manual_request_id:currentManual.request_id}
           : serverOpen;
         await persistLocalOpen(serverOpen);
+        if(!current())return;
         setOpen(displayOpen);
       } else if(fallback||queuedOpen){
         setOpen(fallback||queuedOpen);
       } else {
         await persistLocalOpen(null);
+        if(!current())return;
         setOpen(null);
       }
     } else if (!cfg) {
@@ -472,7 +484,7 @@ function CheckInCore({ viewportHeight }) {
       try {
         const localOpen = await readLocalOpen();
         const localWorked = await readLocalWorked();
-        if (localOpen?.check_in) {
+        if (localOpen?.check_in&&current()) {
           const sessionDate = String(localOpen.check_in).slice(0,10);
           const workedDate = String(localWorked?.gdate || '');
           const completedSec = workedDate === sessionDate
@@ -494,25 +506,40 @@ function CheckInCore({ viewportHeight }) {
       } catch {}
     }
 
+    if(!current())return;
     setLoading(false); // صفحه را فوری نشان بده
     // تعیین خودکار محدوده: ابتدا موقعیت تقریبی شبکه/GSM و سپس جایگزینی با GPS دقیق.
     if (refreshLocation) try {
       const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status === 'granted') {
+      if (status === 'granted'&&current()) {
         const gsm = await getGsmPosition({ timeoutMs: 4500 });
-        if (gsm?.coords) {
+        if (gsm?.coords&&current()) {
           setPos({ lat: gsm.coords.latitude, lng: gsm.coords.longitude, acc: gsm.coords.accuracy, ts: gsm.timestamp, viaGsm: true });
         }
         // GPS دقیق بعد از نمایش سریع محدوده، بدون نیاز به دکمهٔ کاربر دریافت و جایگزین می‌شود.
+        if(!current())return;
         const gps = await getAccuratePosition({ samples: 5, timeoutMs: 10000, desiredAccuracy: 12 });
-        if (gps?.coords) {
+        if (gps?.coords&&current()) {
           setPos({ lat: gps.coords.latitude, lng: gps.coords.longitude, acc: gps.coords.accuracy, ts: gps.timestamp, viaGsm: false });
         }
       }
     } catch {}
   };
+  const load = (options) => {
+    const epoch=attendanceStateEpochRef.current,generation=loadGenerationRef.current;
+    const pending=loadInFlightRef.current;
+    if(pending?.epoch===epoch&&pending.generation===generation)return pending.promise;
+    const promise=performLoad(options).catch(error=>{
+      if(generation===loadGenerationRef.current&&epoch===attendanceStateEpochRef.current){
+        setLoadError(error?.message||'دریافت اطلاعات حضور ناموفق بود.');setLoading(false);
+      }
+    }).finally(()=>{if(loadInFlightRef.current?.promise===promise)loadInFlightRef.current=null;});
+    loadInFlightRef.current={epoch,generation,promise};
+    return promise;
+  };
   useEffect(() => {
-    load();
+    if(!screenActive)return;
+    load({refreshLocation:!pos});
     queueStateRef.current=null;setAttendanceQueue(null);refreshAttendanceQueue();
     const unsubscribeQueue=subscribeOfflineQueueChanges((items,receipt)=>{
       const previous=queueStateRef.current;queueReadEpoch.current++;
@@ -532,9 +559,14 @@ function CheckInCore({ viewportHeight }) {
     });
     const unsubscribeAttendance=subscribeAttendanceChanges(()=>{load({refreshLocation:false}).catch(()=>{});});
     let alive = true;
+    let wasReachable=null;
     let netSub = null;
     try { netSub = NetInfo.addEventListener(state => {
-      if (!alive || state?.isInternetReachable !== true) return;
+      if(!alive)return;
+      const reachable=state?.isInternetReachable;
+      const recovered=reachable===true&&wasReachable===false;
+      if(reachable!=null)wasReachable=reachable;
+      if(!recovered)return;
       // Network listeners can fire repeatedly; refresh presence promptly without
       // waiting for a potentially long offline-upload queue.
       const now = Date.now();
@@ -545,14 +577,14 @@ function CheckInCore({ viewportHeight }) {
       flushQueuedRequests().catch(() => {});
       load({refreshLocation:false}).catch(() => {});
     }); } catch {}
-    AsyncStorage.getItem('attendance_exit_reminder_8h').then(v => setExitReminder(v === '1')).catch(() => {});
-    getAppConfig().then((c) => c && setAppCfg(c)).catch(() => {});
+    AsyncStorage.getItem('attendance_exit_reminder_8h').then(v => {if(alive)setExitReminder(v === '1')}).catch(() => {});
+    getAppConfig().then((c) => {if(alive&&c)setAppCfg(c)}).catch(() => {});
     return () => {
-      alive = false;queueReadEpoch.current++;unsubscribeQueue();unsubscribeAttendance();try { netSub?.(); } catch {};
-      if (exitReminderIdRef.current) Notifications.cancelScheduledNotificationAsync(exitReminderIdRef.current).catch(() => {});
+      alive = false;loadGenerationRef.current++;queueReadEpoch.current++;unsubscribeQueue();unsubscribeAttendance();try { netSub?.(); } catch {};
+
     };
-  }, [user?.id]);
-  useFocusEffect(useCallback(()=>{refreshAttendanceQueue();},[user?.id]));
+  }, [user?.id,screenActive]);
+  useEffect(()=>()=>{if(exitReminderIdRef.current)Notifications.cancelScheduledNotificationAsync(exitReminderIdRef.current).catch(()=>{});},[user?.id]);
   useEffect(()=>{ let alive=true; (async()=>{ const mode=await AsyncStorage.getItem('map_offline_mode')||'smart'; const provider=await AsyncStorage.getItem('map_offline_provider')||appCfg?.map_provider||'osm'; const net=await NetInfo.fetch(); const offline=mode==='offline'||(mode==='smart'&&net.isConnected===false); let tiles={}; if(offline){ const c=pos||{lat:36.297,lng:59.606}; tiles=await loadLocalTilesAround(c.lat,c.lng,15,3,provider); } if(alive)setMapRuntime({mode,provider,offline,tiles}); })().catch(()=>{}); return()=>{alive=false}; },[pos?.lat,pos?.lng,appCfg?.map_provider]);
 
 
@@ -674,6 +706,7 @@ function CheckInCore({ viewportHeight }) {
   // تایمر حضور: مجموع تمام بازه‌های حضور امروز + بازهٔ باز فعلی.
   // خروج زودهنگام تایمر را صفر نمی‌کند؛ ورود بعدی ادامهٔ مجموع قبلی است.
   useEffect(() => {
+    if (!screenActive)return;
     if (open && open.check_in) {
       const start = tehranTimeToEpochMs(open.check_in);
       if (start == null) { setElapsed(Number(timerInfo?.elapsed_sec || 0)); return; }
@@ -686,7 +719,7 @@ function CheckInCore({ viewportHeight }) {
       setElapsed(0);
       if (timerRef.current) clearInterval(timerRef.current);
     }
-  }, [open, timerInfo?.completed_sec]);
+  }, [screenActive,open, timerInfo?.completed_sec]);
 
 
   useEffect(() => {
@@ -711,12 +744,15 @@ function CheckInCore({ viewportHeight }) {
   // همگام‌سازی دوره‌ای تایمر با سرور؛ محاسبهٔ لحظه‌ای روی گوشی انجام می‌شود اما مرجع زمان سرور است.
   useEffect(() => {
     if (timerSyncRef.current) clearInterval(timerSyncRef.current);
-    if (!open) { surplusAlertShownRef.current = false; return; }
+    if (!screenActive||!open) { surplusAlertShownRef.current = false; return; }
+    let active=true,pending=false;
     const syncTimer = async () => {
+      if(!active||pending)return;
+      pending=true;
       try {
         const syncEpoch=attendanceStateEpochRef.current;
         const r = await request('/my/work-timer',{noStore:true});
-        if(syncEpoch!==attendanceStateEpochRef.current)return;
+        if(!active||syncEpoch!==attendanceStateEpochRef.current)return;
         if (r) {
           setTimerInfo(r);
           if (r.auto_closed) {
@@ -727,13 +763,13 @@ function CheckInCore({ viewportHeight }) {
             Alert.alert('ثبت حضور بسته شد', 'برای این حضور بیش از ۱۴ ساعت خروج ثبت نشده بود؛ جلسه کاری به‌صورت خودکار بسته شد و اکنون امکان ثبت حضور جدید دارید.');
           }
         }
-      } catch {}
+      } catch {} finally {pending=false;}
     };
     timerSyncRef.current = setInterval(syncTimer, Math.max(30, +(timerInfo?.next_sync_sec || 60)) * 1000);
-    return () => { if (timerSyncRef.current) clearInterval(timerSyncRef.current); };
-  }, [open?.id, timerInfo?.next_sync_sec]);
+    return () => { active=false; if (timerSyncRef.current) clearInterval(timerSyncRef.current); };
+  }, [screenActive,open?.id, timerInfo?.next_sync_sec]);
 
-  const line = cfg?.lines?.find((l) => l.id === lineId);
+  const line = useMemo(()=>cfg?.lines?.find(l=>l.id===lineId),[cfg?.lines,lineId]);
   // اگر روش فعلی برای خط انتخابی مجاز نباشد، به اولین روش مجاز سوییچ کن
   useEffect(() => {
     if (!line) return;
@@ -745,9 +781,11 @@ function CheckInCore({ viewportHeight }) {
   // فاصلهٔ این بخش فقط وضعیت جغرافیایی محدوده را نشان می‌دهد؛ منع مجوز ثبت حضور در محدودهٔ خط، جداگانه از پاسخ ثبت حضور اعلام می‌شود.
   // نزدیک‌ترین فاصله تا محدودهٔ خط انتخاب‌شده
   const toleranceM = appCfg?.checkin_error_radius_m || 0;
-  let distance = null;
-  const distanceFences = open ? (cfg?.lines || []).flatMap((l) => l.geofences || []) : (line?.geofences || []);
-  if (pos && distanceFences.length) distance = Math.min(...distanceFences.map((g) => distanceToFence(pos.lat, pos.lng, g)));
+  const distance=useMemo(()=>{
+    const fences=open?(cfg?.lines||[]).flatMap(l=>l.geofences||[]):(line?.geofences||[]);
+    if(!pos||!fences.length)return null;
+    return fences.reduce((nearest,g)=>Math.min(nearest,distanceToFence(pos.lat,pos.lng,g)),Infinity);
+  },[pos,!!open,cfg?.lines,line?.geofences]);
   const inArea = distance != null && distance <= toleranceM;
 
   const fmtTime = (s) => {
@@ -1214,6 +1252,9 @@ function CheckInCore({ viewportHeight }) {
     }
   };
 
+  const mapLine=useMemo(()=>({geofences:(cfg?.lines||[]).flatMap(l=>l.geofences||[])}),[cfg?.lines]);
+  const mapSource=useMemo(()=>({html:buildMapHtml(mapLine,pos,appCfg,mapRuntime)}),[mapLine,pos,appCfg,mapRuntime]);
+
   if (loading) return <View style={s.center}><ActivityIndicator color={C.brand} /></View>;
   if (loadError && !cfg) return <View style={s.center}>
     <Text style={{ color: '#b04a42', fontFamily: FONT.bold, textAlign: 'center', marginBottom: 14, paddingHorizontal: 20 }}>{loadError}</Text>
@@ -1224,8 +1265,7 @@ function CheckInCore({ viewportHeight }) {
   if (!cfg?.lines?.length) return <View style={s.center}><Text style={s.muted}>خط مجازی برای شما تعریف نشده است.</Text></View>;
 
   // هنگام حضور باز، نقشه محدوده تمام خطوط مجاز را نشان می‌دهد؛ بنابراین خروج در خطی غیر از خط ورود نیز قابل مشاهده و کنترل است.
-  const mapLine = { geofences: (cfg?.lines || []).flatMap((l) => l.geofences || []) };
-  const mapHtml = buildMapHtml(mapLine, pos, appCfg, mapRuntime);
+
   const onMapTileMessage=async event=>{
     try{
       const data=JSON.parse(event.nativeEvent.data||'{}');
@@ -1254,12 +1294,12 @@ function CheckInCore({ viewportHeight }) {
       </View>}
       {/* نقشه */}
       <View style={[s.mapBox,s.mapFullScreen,{height:viewportHeight > 0 ? viewportHeight : 420}]}>
-        <WebView ref={mapWebRef} cacheEnabled={true} cacheMode="LOAD_DEFAULT" onMessage={onMapTileMessage} originWhitelist={['*', 'file://']} source={{ html: mapHtml }}
+        {screenActive?<WebView ref={mapWebRef} cacheEnabled={true} cacheMode="LOAD_DEFAULT" onMessage={onMapTileMessage} originWhitelist={['*', 'file://']} source={mapSource}
           style={{ flex: 1 }} scrollEnabled={false}
           javaScriptEnabled domStorageEnabled mixedContentMode="always"
           setSupportMultipleWindows={false}
           allowFileAccess allowUniversalAccessFromFileURLs allowFileAccessFromFileURLs
-          onError={() => {}} />
+          onError={() => {}} />:null}
         <View pointerEvents="box-none" style={s.mapOverlayTop}>
           <View pointerEvents="box-none" style={s.mapInfoColumn}>
           <View style={s.mapLineGlass}><MaterialCommunityIcons name="bus-marker" size={18} color={C.brand}/><Text numberOfLines={1} style={s.mapLineGlassText}>{open ? `خط ورود: ${faNum(String(cfg?.lines?.find(l=>Number(l.id)===Number(open.line_id))?.code||open.line_id||'نامشخص'))}` : line ? `خط ${faNum(line.code||line.id)}` : 'در حال تشخیص خط...'}</Text>{open?<MaterialCommunityIcons name="check-circle" size={18} color={C.ok}/>:null}</View>
@@ -1416,7 +1456,7 @@ function CheckInPerformanceTab(){
   const sessions=dailyAttendanceSessions(data);
   const openRequest=(type)=>{if(!data?.date)return;navigation.navigate('Requests',{initialType:type,initialDate:data.date,returnToDailyPerformance:true});};
   return <ScrollView persistentScrollbar={true} contentContainerStyle={{padding:14,paddingBottom:32}}>
-    {err?<Text style={s.warnText}>{err}</Text>:null}
+    {err?<View><Text style={s.warnText}>{err}</Text><TouchableOpacity accessibilityRole="button" accessibilityState={{disabled:busy}} disabled={busy} style={s.readBtn} onPress={loadSchedule}><Text style={s.readBtnTxt}>{busy?'در حال بروزرسانی…':'تلاش دوباره'}</Text></TouchableOpacity></View>:null}
     {coverageError?<Text style={s.warnText}>{coverageError}</Text>:null}
     <View style={s.perfNav}>
       <TouchableOpacity style={s.perfNavBtn} onPress={()=>shiftDate(1)} disabled={busy}><Text style={[s.perfNavTxt,busy&&{opacity:.5}]}>روز بعد ›</Text></TouchableOpacity>
@@ -1603,7 +1643,7 @@ function CheckInShiftTab(){
   const unknownDuty=summaries.some(d=>d.unknown);
   const shiftType=data?.shift?.type??data?.shift_type;
   return <ScrollView persistentScrollbar contentContainerStyle={{padding:14,paddingBottom:45}}>
-    {scheduleFromCache?<Text style={s.warnText}>نمایش اطلاعات ذخیره‌شده؛ اعتبار فعلی تخصیص‌ها تأیید نشده است. {lastScheduleRefresh?'آخرین دریافت: '+new Intl.DateTimeFormat('fa-IR',{dateStyle:'short',timeStyle:'short',timeZone:'Asia/Tehran'}).format(new Date(lastScheduleRefresh)):'زمان دریافت نامشخص است.'}</Text>:lastScheduleRefresh?<Text style={s.shiftHeroSub}>آخرین دریافت موفق برنامه: {new Intl.DateTimeFormat('fa-IR',{dateStyle:'short',timeStyle:'short',timeZone:'Asia/Tehran'}).format(new Date(lastScheduleRefresh))}</Text>:null}
+    {scheduleFromCache?<Text style={s.warnText}>نمایش اطلاعات ذخیره‌شده؛ اعتبار فعلی تخصیص‌ها تأیید نشده است. {lastScheduleRefresh?'آخرین دریافت: '+new Intl.DateTimeFormat('fa-IR',{dateStyle:'short',timeStyle:'short',timeZone:'Asia/Tehran'}).format(new Date(lastScheduleRefresh)):'زمان دریافت نامشخص است.'}</Text>:lastScheduleRefresh?<Text style={[s.shiftHeroSub,{color:C.muted}]}>آخرین دریافت موفق برنامه: {new Intl.DateTimeFormat('fa-IR',{dateStyle:'short',timeStyle:'short',timeZone:'Asia/Tehran'}).format(new Date(lastScheduleRefresh))}</Text>:null}
     {err?<Text style={s.warnText}>{err}</Text>:null}
     {coverageError?<Text style={s.warnText}>{coverageError}</Text>:null}
     <View style={s.shiftHero}><Text style={s.shiftHeroTitle}>تقویم شیفت کاری</Text><Text style={s.shiftHeroSub}>برنامه ماه جاری • تاریخ شمسی</Text></View>

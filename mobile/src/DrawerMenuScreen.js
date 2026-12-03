@@ -1,3 +1,4 @@
+import { navigateToItem } from './navigationRef';
 import { userQueueItems } from './queuePresentation';
 import React from 'react';
 import { Alert, Image, Modal, Platform, ScrollView, StyleSheet, View } from 'react-native';
@@ -98,7 +99,7 @@ export default function DrawerMenuScreen({ navigation, onStartFlasher, onStartTh
   const assetType = access?.asset_type || (roleTitle.includes('گشت موتوری') ? 'motorcycle' : 'car');
 
   const go = (screen) => {
-    try { navigation?.navigate?.('Main', { screen }); } catch (_) {}
+    navigateToItem(navigation,'Main',{screen});
     requestAnimationFrame(() => requestAnimationFrame(() => {
       try { navigation?.dispatch?.(DrawerActions.closeDrawer()); } catch (_) {}
     }));

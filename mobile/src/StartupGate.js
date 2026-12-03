@@ -17,16 +17,16 @@ const MAINTENANCE_CACHE_KEY = 'startup_maintenance_status_v1';
 const startupVersion = Application.nativeApplicationVersion || '1.3.74';
 
 async function readMaintenanceStatus() {
+  let timer;
   try {
     const net=await Network.getNetworkStateAsync().catch(()=>null);
     if(net?.isConnected===false||net?.isInternetReachable===false)throw new Error('offline');
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 3000);
+    timer = setTimeout(() => ctrl.abort(), 3000);
     const response = await fetch(`${apiBase()}/system/maintenance-status?_=${Date.now()}`, {
       headers: { 'cache-control': 'no-cache', pragma: 'no-cache' },
       signal: ctrl.signal,
     });
-    clearTimeout(timer);
     const data = await response.json();
     if (!response.ok || !data || typeof data !== 'object') throw new Error('maintenance_status_invalid');
     const normalized = {
@@ -43,7 +43,7 @@ async function readMaintenanceStatus() {
       if (raw) return JSON.parse(raw);
     } catch (_) {}
     return { enabled: false, message: '', unavailable: true };
-  }
+  } finally { clearTimeout(timer); }
 }
 
 export default function StartupGate({ children }) {

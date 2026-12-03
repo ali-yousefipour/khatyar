@@ -73,6 +73,7 @@ jobs:
           node scripts/test-restricted-screen-runtime.cjs
           node scripts/test-role-app-items-contract.cjs
           node scripts/test-work-summary-months.cjs
+          node scripts/test-startup-attendance-lifecycle.cjs
         working-directory: mobile
       - name: Verify Babel and React Native syntax
         run: npm run validate:babel
