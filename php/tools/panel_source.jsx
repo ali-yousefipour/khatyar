@@ -3388,6 +3388,21 @@ function MissionTemplatesAdmin(){
   const [templates,setTemplates]=useState([]);
   const [title,setTitle]=useState(""); const [roleKey,setRoleKey]=useState("line_supervisor"); const [period,setPeriod]=useState("daily");
   const [isDefault,setIsDefault]=useState(true); const [targets,setTargets]=useState([]);
+  const [editing,setEditing]=useState(null),[saving,setSaving]=useState(false);
+  const recommended={
+    line_supervisor:[['driver_attendance_percent',80,1],['vehicle_checklist_percent',30,1.5],['expired_notice_percent',100,2],['subscription_debt_notice_percent',100,2],['end_shift_report',100,1]],
+    motor_patrol:[['assigned_lines_visit_percent',70,2],['driver_attendance_percent',40,1],['vehicle_checklist_percent',25,1.5],['expired_notice_percent',100,2],['subscription_debt_notice_percent',100,2],['station_visit_percent',70,1],['end_shift_report',100,1]],
+    vehicle_patrol:[['assigned_lines_visit_percent',70,2],['driver_attendance_percent',35,1],['vehicle_checklist_percent',25,1.5],['expired_notice_percent',100,2],['subscription_debt_notice_percent',100,2],['subordinate_review_percent',50,2],['end_shift_report',100,1]],
+    resident_inspector:[['driver_attendance_percent',80,1],['vehicle_checklist_percent',30,1.5],['expired_notice_percent',100,2],['subscription_debt_notice_percent',100,2],['subordinate_review_percent',100,2],['end_shift_report',100,1]],
+    chief_inspector:[['assigned_lines_visit_percent',30,1],['subordinate_review_percent',60,3],['end_shift_report',100,1]]
+  };
+  const prepareRecommended=()=>{
+    const existing=templates.find(t=>t.role_key===roleKey&&t.period==='daily'&&Number(t.is_default)&&!t.zone_id);
+    setEditing(existing?.id||null);setPeriod('daily');setIsDefault(true);
+    setTitle('مأموریت روزانه '+(MISSION_ROLE_LABELS[roleKey]||roleKey));
+    setTargets((recommended[roleKey]||[]).map(([metric_key,target_percent,weight])=>({metric_key,target_percent,weight,is_required:true,minimum_count:null})));
+    setMsg('پیشنهاد بر اساس الگوی مرجع سامانه آماده شد؛ اهداف را بررسی و ذخیره کنید.');
+  };
   const [msg,setMsg]=useState("");
   const [users,setUsers]=useState([]); const [ovUser,setOvUser]=useState(""); const [ovTargets,setOvTargets]=useState([]); const [overrides,setOverrides]=useState([]);
   const [settings,setSettings]=useState(null);
@@ -3403,12 +3418,13 @@ function MissionTemplatesAdmin(){
   useEffect(()=>{ loadMetrics(); loadTemplates(); db.users().then(setUsers).catch(()=>{}); },[]);
   useEffect(()=>{ if(tab==="overrides")loadOverrides(); if(tab==="settings")loadSettings(); if(tab==="visits")loadVisits(); },[tab]);
 
-  const saveTemplate=async()=>{ setMsg("");
+  const saveTemplate=async()=>{ if(saving)return; setMsg("");
     if(!title.trim()){setMsg("عنوان الگو را وارد کنید");return;}
     if(!targets.length){setMsg("حداقل یک هدف تعریف کنید");return;}
-    try{ await SEND("POST","/admin/mission-templates",{title:title.trim(),role_key:roleKey,period,is_default:isDefault,is_active:true,targets});
-      (setMsg("✓ الگو ذخیره شد"),window.KhatyarToast?.success("✓ الگو ذخیره شد")); setTitle(""); setTargets([]); loadTemplates(); }
-    catch(e){ setMsg(e.message||"خطا در ذخیره"); } };
+    setSaving(true);
+    try{ await SEND(editing?"PUT":"POST","/admin/mission-templates"+(editing?"/"+editing:""),{title:title.trim(),role_key:roleKey,period,is_default:isDefault,is_active:true,targets});
+      (setMsg("✓ الگو ذخیره شد"),window.KhatyarToast?.success("✓ الگو ذخیره شد")); setTitle(""); setTargets([]); setEditing(null); await loadTemplates(); }
+    catch(e){ setMsg(e.message||"خطا در ذخیره"); } finally{setSaving(false);} };
   const delTemplate=async(id)=>{ if(!confirm("این الگوی مأموریت حذف شود؟"))return; await SEND("DELETE","/admin/mission-templates/"+id); loadTemplates(); };
 
   const saveOverride=async()=>{ setMsg("");
@@ -3438,25 +3454,26 @@ function MissionTemplatesAdmin(){
 
     {tab==="templates"&&<div>
       <div style={{border:"1px solid var(--line)",borderRadius:10,padding:12,marginBottom:16}}>
-        <h4 style={{marginBottom:8}}>افزودن الگوی جدید</h4>
+        <h4 style={{marginBottom:8}}>{editing?"ویرایش الگوی مأموریت":"افزودن الگوی جدید"}</h4>
         <div className="row" style={{gap:8,flexWrap:"wrap",marginBottom:8}}>
           <div><label className="label">عنوان الگو</label><input className="input" value={title} onChange={e=>setTitle(e.target.value)} placeholder="مثلاً الگوی روزانهٔ ناظر خط"/></div>
-          <div><label className="label">سمت</label><select className="input" value={roleKey} onChange={e=>setRoleKey(e.target.value)}>
+          <div><label className="label">سمت</label><select className="input" value={roleKey} disabled={!!editing} onChange={e=>setRoleKey(e.target.value)}>
             {Object.entries(MISSION_ROLE_LABELS).filter(([k])=>k!=='administrative_visit'&&k!=='other').map(([k,l])=><option key={k} value={k}>{l}</option>)}
           </select></div>
-          <div><label className="label">دوره</label><select className="input" value={period} onChange={e=>setPeriod(e.target.value)}>
+          <div><label className="label">دوره</label><select className="input" value={period} disabled={!!editing} onChange={e=>setPeriod(e.target.value)}>
             <option value="daily">روزانه</option><option value="weekly">هفتگی</option><option value="monthly">ماهانه</option></select></div>
           <label style={{display:"flex",alignItems:"center",gap:4,fontSize:12,marginTop:18}}><input type="checkbox" checked={isDefault} onChange={e=>setIsDefault(e.target.checked)}/>الگوی پیش‌فرض این سمت</label>
         </div>
         <MissionTargetsEditor metrics={metrics} targets={targets} setTargets={setTargets}/>
-        <button className="btn p" style={{marginTop:10}} onClick={saveTemplate}>ذخیرهٔ الگو</button>
+        <button className="btn g" disabled={saving} onClick={prepareRecommended}>آماده‌سازی پیشنهاد روزانه این سمت</button>
+        <button className="btn p" style={{marginTop:10}} onClick={saveTemplate} disabled={saving}>{saving?"در حال ذخیره…":"ذخیرهٔ الگو"}</button>{editing&&<button className="btn g" disabled={saving} onClick={()=>{setEditing(null);setTitle("");setTargets([]);}}>انصراف از ویرایش</button>}
       </div>
       <div style={{overflowX:"auto"}}>
         <table style={{fontSize:12.5,minWidth:560}}><thead><tr><th>عنوان</th><th>سمت</th><th>دوره</th><th>پیش‌فرض</th><th>تعداد اهداف</th><th></th></tr></thead>
         <tbody>{templates.map(t=>(<tr key={t.id}><td style={{fontWeight:700}}>{t.title}</td><td>{MISSION_ROLE_LABELS[t.role_key]||t.role_key}</td>
           <td style={{fontSize:11}}>{t.period==='daily'?'روزانه':t.period==='weekly'?'هفتگی':'ماهانه'}</td>
           <td>{Number(t.is_default)?'✓':'—'}</td><td>{fa((t.targets||[]).length)}</td>
-          <td><button className="btn g" onClick={()=>delTemplate(t.id)}>حذف</button></td></tr>))}</tbody></table>
+          <td><button className="btn g" disabled={saving} onClick={()=>{setEditing(t.id);setTitle(t.title);setRoleKey(t.role_key);setPeriod(t.period);setIsDefault(!!Number(t.is_default));setTargets((t.targets||[]).map(x=>({...x,is_required:!!Number(x.is_required)})));}}>ویرایش و مشاهده اهداف</button></td></tr>))}</tbody></table>
         {!templates.length&&<p style={{color:"var(--muted)",textAlign:"center",padding:16}}>هنوز الگویی تعریف نشده است.</p>}
       </div>
     </div>}
@@ -4718,6 +4735,34 @@ function SmsCreditAndLimit(){
 }
 
 
+function BaleNotificationEditor({v,set,save}){
+  const sections=[['messages','پیام‌های عمومی'],['attendance','حضور و غیاب'],['presence_check','صحت‌سنجی حضور'],['report','گزارش‌ها'],['inbox_report','گزارش دریافتی'],['birthday','تولد'],['warnings','تذکرها'],['bills','قبوض و بدهی'],['driver','پیام راننده'],['user','پیام پرسنل'],['bale_form_submission','نتیجه فرم ربات'],['bale_welcome','خوش‌آمد'],['bale_help','راهنما'],['bale_menu','پیام منو']];
+  const [section,setSection]=useState('messages'),[busy,setBusy]=useState(false);
+  const rules=v.bale_notification_rules||{};
+  const rule=rules[section]||{enabled:true,template:'{text}'};
+  const update=patch=>set('bale_notification_rules',{...rules,[section]:{...rule,...patch}});
+  const sample={'{text}':'عنوان اعلان نمونه\nمتن اصلی پیام سامانه برای این بخش.','{title}':'عنوان اعلان نمونه','{body}':'متن اصلی پیام سامانه برای این بخش.','{reference}':'۱۲۳۴'};
+  const preview=String(rule.template||'{text}').replace(/\{(?:text|title|body|reference)\}/g,key=>sample[key]);
+  const persist=async()=>{if(busy)return;setBusy(true);try{await save();}finally{setBusy(false);}};
+  return <section aria-label="طراحی اعلان‌های بله" dir="rtl">
+    <h4>ساختار پیام و اعلان هر بخش</h4>
+    <p className="muted">متن اصلی هر رویداد از سامانه دریافت می‌شود. با افزودن عنوان سازمانی، جداکننده و راهنمای پیگیری، قالب آن را تنظیم کنید. پیش‌نمایش، پیامی ارسال نمی‌کند.</p>
+    <button className="btn g" disabled={busy} onClick={()=>set('bale_notification_rules',Object.fromEntries(sections.map(([key,title])=>[key,rules[key]||{enabled:true,template:'خطیار | '+title+'\n──────────\n{text}\n──────────\nسامانه مدیریت و نظارت خطیار'}])))}>آماده‌سازی قالب سازمانی برای بخش‌ها</button>
+    <div className="grid2">
+      <div className="panel">
+        <label className="label" htmlFor="bale-notification-section">بخش سامانه</label>
+        <select id="bale-notification-section" className="input" value={section} onChange={e=>setSection(e.target.value)}>{sections.map(([key,title])=><option key={key} value={key}>{title}</option>)}</select>
+        <label className="row" style={{gap:8,margin:'12px 0'}}><input type="checkbox" checked={rule.enabled!==false} onChange={e=>update({enabled:e.target.checked})}/>ارسال پیام این بخش فعال باشد</label>
+        <label className="label" htmlFor="bale-notification-template">قالب پیام</label>
+        <textarea id="bale-notification-template" className="input" rows={8} maxLength={3000} value={rule.template} onChange={e=>update({template:e.target.value})}/>
+        <p className="muted">متغیر الزامی: <code dir="ltr">{'{text}'}</code> (متن کامل اصلی). متغیرهای اختیاری: <code dir="ltr">{'{title} / {body} / {reference}'}</code>. اولویت قالب: نوع رویداد، دسته اعلان، نوع مخاطب.</p>
+        <button className="btn p" disabled={busy||!String(rule.template).includes('{text}')} onClick={persist}>{busy?'در حال ذخیره…':'ذخیره تنظیمات اعلان‌ها'}</button>
+        <button className="btn g" disabled={busy} onClick={()=>update({enabled:true,template:'{text}'})}>بازگشت به متن اصلی</button>
+      </div>
+      <div className="panel"><h4>پیش‌نمایش پیام بله</h4><div role="status" style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',lineHeight:2,padding:20,borderRadius:16,background:'#edf8f4',color:'#142033',border:'1px solid #b9daca'}}>{rule.enabled===false?'ارسال این بخش غیرفعال است.':preview}</div><p className="muted">گیرندگان، سطح دسترسی و محتوای اصلی رویداد با تغییر قالب عوض نمی‌شوند. پیام‌های پرداخت و اتصال حساب از قالب‌های عمومی مستقل‌اند.</p></div>
+    </div>
+  </section>;
+}
 function BaleSettings({v,setV,set,save}){
   const [tab,setTab]=useState('basic');
   const [platform,setPlatform]=useState('bale');
@@ -4755,7 +4800,7 @@ function BaleSettings({v,setV,set,save}){
   const saveForm=async()=>{ if(!formEdit.title.trim()) return alert('عنوان فرم لازم است'); try{await db.messengerFormSave(platform,{...formEdit,is_active:formEdit.is_active?1:0,require_national_code:formEdit.require_national_code?1:0,auto_prefill_driver:formEdit.auto_prefill_driver?1:0}); setFormEdit(emptyForm); setNotice('فرم '+platformTitle+' ذخیره شد.'); await load();}catch(e){alert(e.message||'خطا در ذخیره فرم');} };
   const editForm=(f)=>setFormEdit({...f,fields:(f.fields||[]).map(x=>({...x,options:[]}))});
   const review=async(id,status)=>{ const note=prompt('یادداشت مدیر:','')||''; await db.messengerSubmissionReview(platform,id,{status,review_note:note}); load(); };
-  const tabs=[['basic','تنظیمات'],['menu','منوی ربات'],['replies','پاسخ سفارشی'],['forms','فرم‌ها'],['submissions','ثبت‌نام‌ها'],['logs','لاگ']];
+  const tabs=[['basic','تنظیمات'],...(platform==='bale'?[['notifications','قالب اعلان‌ها']]:[]),['menu','منوی ربات'],['replies','پاسخ سفارشی'],['forms','فرم‌ها'],['submissions','ثبت‌نام‌ها'],['logs','لاگ']];
   return <div>
     {loading&&<div className="notice">در حال دریافت اطلاعات ربات {platformTitle}…</div>}
     {loadError&&<div className="notice err">{loadError} <button className="btn" onClick={load}>تلاش مجدد</button></div>}
@@ -4763,9 +4808,10 @@ function BaleSettings({v,setV,set,save}){
     <div className="tabbar" style={{marginBottom:10}}>{[['bale','بله'],['telegram','تلگرام'],['eitaa','ایتا']].map(([k,l])=><button key={k} className={'tabbtn'+(platform===k?' on':'')} onClick={()=>setPlatform(k)}>{l}</button>)}</div>
     <div className="tabbar" style={{marginBottom:10}}>{tabs.map(([k,l])=><button key={k} className={'tabbtn'+(tab===k?' on':'')} onClick={()=>setTab(k)}>{l}</button>)}</div>
 
+    {tab==='notifications'&&platform==='bale'&&<BaleNotificationEditor v={v} set={set} save={save}/>}
     {tab==='basic'&&<div>
       <label className="row" style={{gap:8,marginBottom:10}}><input type="checkbox" checked={!!getP('enabled')} onChange={e=>setP('enabled',e.target.checked)}/><b>فعال‌سازی ربات {platformTitle}</b></label>
-      <label className="label">توکن ربات {platformTitle}</label><input className="input" dir="ltr" value={getP('bot_token')} onChange={e=>setP('bot_token',e.target.value)} placeholder={'توکن ربات '+platformTitle}/>
+      <label className="label">توکن ربات {platformTitle}</label><input className="input" type="password" autoComplete="off" dir="ltr" value={getP('bot_token')} onChange={e=>setP('bot_token',e.target.value)} placeholder={'توکن ربات '+platformTitle}/>
       <label className="label">آدرس API {platformTitle}</label><input className="input" dir="ltr" value={getP('api_base', platform==='telegram'?'https://api.telegram.org':(platform==='eitaa'?'https://eitaayar.ir/api':'https://tapi.bale.ai'))} onChange={e=>setP('api_base',e.target.value)} />
       <label className="label">حالت مسیر API</label><select className="input" value={getP('api_mode', platform==='eitaa'?'token_method':'bot_token_method')} onChange={e=>setP('api_mode',e.target.value)}><option value="bot_token_method">/botTOKEN/method</option><option value="token_method">/TOKEN/method</option><option value="query_token">/method?token=TOKEN</option></select>
       <label className="label">کلید محرمانه Webhook</label><input className="input" dir="ltr" value={getP('webhook_secret')} onChange={e=>setP('webhook_secret',e.target.value)} placeholder="یک رشته تصادفی طولانی"/>
@@ -4780,6 +4826,7 @@ function BaleSettings({v,setV,set,save}){
       <div className="panel" style={{marginTop:12}}><h4>کاربران/رانندگان متصل به ربات</h4><table><thead><tr><th>نام</th><th>موبایل</th><th>Chat ID</th><th>آخرین فعالیت</th></tr></thead><tbody>{subs.map(x=><tr key={x.id}><td>{x.user_name||x.driver_name||x.display_name||'—'}</td><td>{x.mobile}</td><td dir="ltr">{x.chat_id}</td><td>{fj(x.last_seen_at||x.created_at)}</td></tr>)}</tbody></table></div>
     </div>}
 
+    {tab==='menu'&&platform==='bale'&&<div className="panel"><h4>دکمه‌های ثابت و چیدمان</h4>{[['register','ثبت‌نام'],['profile','اطلاعات من'],['help','راهنما'],['disconnect','قطع اتصال']].map(([key,title])=><label key={key} className="row" style={{gap:8}}><input type="checkbox" checked={(v.bale_builtin_menu||{})[key]!==false} onChange={e=>set('bale_builtin_menu',{...(v.bale_builtin_menu||{}),[key]:e.target.checked})}/>{title}</label>)}<p className="muted">مخفی‌کردن دکمه، دستور مربوط به آن را غیرفعال نمی‌کند. راهنما در منوی کاملاً خالی حفظ می‌شود.</p><label className="label">ستون‌های منوی سفارشی<select className="input" value={v.bale_menu_columns||2} onChange={e=>set('bale_menu_columns',Number(e.target.value))}>{[1,2,3].map(n=><option key={n} value={n}>{fa(n)} ستون</option>)}</select><button className="btn p" onClick={save}>ذخیره چیدمان منو</button></label></div>}
     {tab==='menu'&&<div className="grid2">
       <div className="panel"><h4>تعریف آیتم منو</h4>
         <label className="label">عنوان دکمه</label><input className="input" value={menuEdit.title||''} onChange={e=>setMenuEdit({...menuEdit,title:e.target.value})}/>

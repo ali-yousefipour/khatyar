@@ -67,7 +67,7 @@ class DeliveryQueue {
       try {
         $payload = json_decode($r['payload'] ?? '{}', true) ?: [];
         if ($r['channel'] === 'bale' && class_exists('BaleBot')) {
-          $res = BaleBot::sendToMobile($r['to_value'], trim(($r['title'] ?: '')."\n".($r['body'] ?: '')), $r['target_type'], $r['target_id']);
+          $res = BaleBot::sendToMobile($r['to_value'], trim(($r['title'] ?: '')."\n".($r['body'] ?: '')), $r['target_type'], $r['target_id'], $payload);
           $ok = !empty($res['ok']); $err = $ok ? null : json_encode($res, JSON_UNESCAPED_UNICODE);
         } elseif (in_array($r['channel'], ['telegram','eitaa'], true) && class_exists('MessengerBot')) {
           $res = MessengerBot::sendToMobile($r['channel'], $r['to_value'], trim(($r['title'] ?: '')."\n".($r['body'] ?: '')), $r['target_type'], $r['target_id']);

@@ -12814,6 +12814,8 @@ route('GET', '/api/admin/settings', function($p,$b,$u){
   return $out;
 },false,ADMIN);
 route('PUT', '/api/admin/settings', function($p,$b,$u){
+  require_once __DIR__.'/BalePresentation.php';
+  try { BalePresentation::validate($b); } catch (InvalidArgumentException $e) { Http::error($e->getMessage(),422); }
   if(array_key_exists('presence_check',$b)){
     if(!is_array($b['presence_check']))Http::error('تنظیمات صحت‌سنجی معتبر نیست.',422);
     $presence=$b['presence_check'];
@@ -17546,6 +17548,38 @@ route('GET','/api/admin/mission-templates',function($p,$b,$u){
   }
   return $tpls;
 },false,ADMIN);
+function _v191_validate_mission_targets(array $targets): void {
+  if (!$targets || count($targets)>30) Http::error('بین یک تا ۳۰ هدف تعریف کنید.',422);
+  $allowed=array_column(Db::all('SELECT metric_key FROM mission_metric_catalog WHERE is_active=1'),'metric_key');$seen=[];
+  foreach($targets as $target){
+    if(!is_array($target))Http::error('ساختار هدف معتبر نیست.',422);
+    $key=$target['metric_key']??'';
+    if(!in_array($key,$allowed,true)||isset($seen[$key]))Http::error('شاخص نامعتبر یا تکراری است.',422);
+    $seen[$key]=true;
+    foreach(['target_percent'=>100,'weight'=>100] as $field=>$max){
+      $value=$target[$field]??($field==='weight'?1:null);
+      if(!is_numeric($value)||!is_finite((float)$value)||(float)$value<0||(float)$value>$max||($field==='weight'&&(float)$value===0.0))Http::error('درصد هدف یا وزن معتبر نیست.',422);
+    }
+    if(isset($target['minimum_count']) && (filter_var($target['minimum_count'],FILTER_VALIDATE_INT)===false || (int)$target['minimum_count']<0))Http::error('حداقل تعداد معتبر نیست.',422);
+  }
+}
+route('PUT','/api/admin/mission-templates/{id}',function($p,$b,$u){
+  _v191_mission_tables();
+  $existing=Db::one('SELECT * FROM mission_templates WHERE id=?',[(int)$p['id']]);
+  if(!$existing)Http::error('الگو یافت نشد.',404);
+  $title=trim((string)($b['title']??''));$targets=$b['targets']??[];
+  if(mb_strlen($title)<2||mb_strlen($title)>191||!is_array($targets))Http::error('عنوان یا اهداف معتبر نیست.',422);
+  _v191_validate_mission_targets($targets);
+  // Editing retains the role, period, effective dates and zone of this template.
+  Db::pdo()->beginTransaction();
+  try{
+    Db::run('UPDATE mission_templates SET title=?,is_default=?,is_active=?,updated_at=NOW() WHERE id=?',[$title,!empty($b['is_default'])?1:0,!empty($b['is_active'])?1:0,(int)$p['id']]);
+    Db::run('DELETE FROM mission_template_targets WHERE template_id=?',[(int)$p['id']]);
+    foreach($targets as $t)Db::run('INSERT INTO mission_template_targets(template_id,metric_key,target_percent,weight,is_required,minimum_count) VALUES(?,?,?,?,?,?)',[(int)$p['id'],$t['metric_key'],(float)$t['target_percent'],(float)($t['weight']??1),!empty($t['is_required'])?1:0,$t['minimum_count']??null]);
+    Db::pdo()->commit();
+  }catch(Throwable $e){if(Db::pdo()->inTransaction())Db::pdo()->rollBack();throw $e;}
+  return ['ok'=>true,'id'=>(int)$p['id']];
+},false,ADMIN);
 route('POST','/api/admin/mission-templates',function($p,$b,$u){
   _v191_mission_tables();
   $title = trim((string)($b['title'] ?? '')); if (mb_strlen($title)<2) Http::error('عنوان الگو الزامی است',400);
@@ -17554,6 +17588,7 @@ route('POST','/api/admin/mission-templates',function($p,$b,$u){
   $period = in_array($b['period'] ?? 'daily',['daily','weekly','monthly'],true) ? $b['period'] : 'daily';
   $targets = is_array($b['targets'] ?? null) ? $b['targets'] : [];
   if (!$targets) Http::error('حداقل یک هدف باید تعریف شود',400);
+  _v191_validate_mission_targets($targets);
   Db::pdo()->beginTransaction();
   try {
     $tid = Db::insert("INSERT INTO mission_templates(title,role_key,period,zone_id,is_default,is_active,effective_from,effective_to,created_by) VALUES(?,?,?,?,?,?,?,?,?)",

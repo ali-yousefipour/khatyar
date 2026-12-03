@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__.'/BalePresentation.php';
 class BaleBot {
   private static function setting($key, $default=null) {
     try { $r = Db::one("SELECT value FROM app_settings WHERE `key`=?", [$key]); if ($r) return json_decode($r['value'], true); } catch (Throwable $e) {}
@@ -215,6 +216,9 @@ class BaleBot {
   public static function sendMessage($chatId, $text, $data=[], $replyMarkup=null) {
     $chatId = trim((string)$chatId); $text = trim((string)$text);
     if ($chatId === '' || $text === '') return ['ok'=>false,'error'=>'empty_chat_or_text'];
+    $text=BalePresentation::render($text,(array)$data,(array)self::setting('bale_notification_rules',[]));
+    if ($text===null) return ['ok'=>true,'skipped'=>true,'reason'=>'notification_disabled'];
+    $data['bale_rendered']=true;
     $payload = ['chat_id'=>$chatId, 'text'=>$text];
     if (is_array($replyMarkup)) $payload['reply_markup'] = $replyMarkup;
     $res = self::request('sendMessage', $payload);
@@ -238,24 +242,29 @@ class BaleBot {
   }
   public static function mainKeyboard() {
     self::ensureProTables();
-    $rows = [['ثبت‌نام','اطلاعات من'], ['راهنما','قطع اتصال']];
+    $builtins=(array)self::setting('bale_builtin_menu',[]);$rows=[];
+    foreach([['register'=>'ثبت‌نام','profile'=>'اطلاعات من'],['help'=>'راهنما','disconnect'=>'قطع اتصال']] as $group){
+      $row=[];foreach($group as $key=>$title)if(($builtins[$key]??true)!==false)$row[]=$title;
+      if($row)$rows[]=$row;
+    }
     try {
       $items = Db::all("SELECT title FROM bale_menu_items WHERE platform='bale' AND is_active=1 ORDER BY sort_order,id LIMIT 20");
       $buf = [];
-      foreach ($items as $it) { $buf[] = $it['title']; if (count($buf) === 2) { $rows[]=$buf; $buf=[]; } }
+      $columns=max(1,min(3,(int)self::setting('bale_menu_columns',2)));
+      foreach ($items as $it) { $buf[] = $it['title']; if (count($buf) === $columns) { $rows[]=$buf; $buf=[]; } }
       if ($buf) $rows[] = $buf;
     } catch (Throwable $e) {}
-    return self::keyboard($rows);
+    return self::keyboard($rows?:[['راهنما']]);
   }
   public static function sendMenu($chatId, $text='منوی ربات سامانه تاکسیرانی') {
     return self::sendMessage($chatId, $text, ['target_type'=>'bale_menu'], self::mainKeyboard());
   }
-  public static function sendToMobile($mobile, $text, $targetType=null, $targetId=null) {
+  public static function sendToMobile($mobile, $text, $targetType=null, $targetId=null, $data=[]) {
     $mobile = self::normalizeMobile($mobile);
     if (!$mobile) return ['ok'=>false,'error'=>'invalid_mobile'];
     $sub = Db::one("SELECT chat_id FROM bale_subscribers WHERE mobile=? AND is_active=1 ORDER BY id DESC LIMIT 1", [$mobile]);
     if (!$sub) return ['ok'=>false,'error'=>'not_connected'];
-    return self::sendMessage($sub['chat_id'], $text, ['target_type'=>$targetType, 'target_id'=>$targetId, 'mobile'=>$mobile]);
+    return self::sendMessage($sub['chat_id'], $text, ['target_type'=>$targetType, 'target_id'=>$targetId, 'mobile'=>$mobile]+(array)$data);
   }
 
   public static function itemEnabled($item, $default=true) {
@@ -285,6 +294,7 @@ class BaleBot {
       }
       if (!$sub || empty($sub['chat_id'])) { $out['not_connected']++; continue; }
       $res = self::sendMessage($sub['chat_id'], $text, ['target_type'=>'user', 'target_id'=>$uid, 'item'=>$item] + (array)$data);
+      if(!empty($res['skipped']))continue;
       if (!empty($res['ok'])) $out['sent']++; else $out['failed']++;
     }
     // شناسه‌هایی که در جدول users یافت نشدند نیز به‌عنوان ناموفق ثبت شوند.
@@ -295,7 +305,8 @@ class BaleBot {
     if (!self::isEnabled() || !self::itemEnabled($item, true)) return ['sent'=>0,'not_connected'=>0,'failed'=>0];
     $out = ['sent'=>0,'not_connected'=>0,'failed'=>0];
     foreach (array_values(array_unique($mobiles)) as $m) {
-      $res = self::sendToMobile($m, $text, $targetType, $targetId);
+      $res = self::sendToMobile($m, $text, $targetType, $targetId, ['item'=>$item]);
+      if(!empty($res['skipped']))continue;
       if (!empty($res['ok'])) $out['sent']++;
       elseif (($res['error'] ?? '') === 'not_connected') $out['not_connected']++;
       else $out['failed']++;
