@@ -1,0 +1,61 @@
+name: Khatyar development tools
+on:
+  push:
+    branches: [main, 'codex/**']
+    paths:
+      [
+        'AGENTS.md',
+        '.agents/**',
+        'scripts/**',
+        'tools/dev/**',
+        '.github/workflows/development-tools.yml',
+      ]
+  pull_request:
+    paths:
+      [
+        'AGENTS.md',
+        '.agents/**',
+        'scripts/**',
+        'tools/dev/**',
+        '.github/workflows/development-tools.yml',
+      ]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.23.1'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: mbstring, pdo_mysql, fileinfo, gd, zip
+          coverage: none
+          tools: composer:2.8.12
+      - run: npm ci --prefix tools/dev --ignore-scripts --no-fund
+      - run: composer install --working-dir=tools/dev --no-interaction --no-scripts --no-plugins --prefer-dist
+      - name: Validate tools and changed files
+        env:
+          KHATYAR_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
+        run: |
+          node scripts/test-dev-tools.cjs
+          node scripts/check-quality.cjs
+      - run: node scripts/test-changed.cjs --all
+      - run: node scripts/check-api-contracts.cjs
+      - name: PHP analysis smoke
+        run: php tools/dev/vendor/phpstan/phpstan/phpstan.phar analyse --configuration=tools/dev/phpstan.neon --memory-limit=512M --no-progress php/lib/Http.php php/lib/Db.php
+      - name: Preserve complete check logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: development-check-logs
+          path: .dev-logs/
+          include-hidden-files: true
+          retention-days: 7
