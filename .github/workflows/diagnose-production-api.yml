@@ -54,6 +54,21 @@ jobs:
               $start = microtime(true);
               $db = Db::pdo();
               $out['checks']['connect_ms'] = round((microtime(true)-$start)*1000);
+              // Bounded, read-only media evidence: counts only, never paths or identities.
+              foreach (['stations'=>"SELECT location_photo_path path FROM line_station_locations WHERE location_photo_path IS NOT NULL AND location_photo_path<>'' LIMIT 500",'station_signs'=>"SELECT photo_path path FROM line_station_signs WHERE photo_path IS NOT NULL AND photo_path<>'' LIMIT 500"] as $kind=>$sql) {
+                  try {
+                      $counts=['sampled'=>0,'present'=>0,'missing'=>0,'unsupported_path'=>0];
+                      $root=realpath(dirname(__DIR__).'/uploads/line-locations');
+                      foreach($db->query($sql)->fetchAll(PDO::FETCH_ASSOC) as $media){
+                          $counts['sampled']++;$relative='/'.ltrim(str_replace('\\','/',(string)$media['path']),'/');
+                          if(strpos($relative,'/uploads/line-locations/')!==0||strpos($relative,'..')!==false){$counts['unsupported_path']++;continue;}
+                          $file=realpath(dirname(__DIR__).$relative);
+                          if($root&&$file&&strpos($file,$root.DIRECTORY_SEPARATOR)===0&&is_file($file))$counts['present']++;else $counts['missing']++;
+                      }
+                      $out['checks']['media_'.$kind]=$counts;
+                  }catch(Throwable $e){$out['checks']['media_'.$kind]=['available'=>false,'error'=>check_error($e)];}
+              }
+
               // Count only this authenticated DB account's connections, never expose process text or identities.
               try {
                   $row=$db->query("SELECT COUNT(*) AS total, SUM(COMMAND='Sleep') AS idle FROM information_schema.PROCESSLIST WHERE USER=SUBSTRING_INDEX(CURRENT_USER(),'@',1)")->fetch(PDO::FETCH_ASSOC);
