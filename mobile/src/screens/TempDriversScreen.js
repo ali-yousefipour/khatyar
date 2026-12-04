@@ -1,5 +1,5 @@
 import {MaterialCommunityIcons} from '@expo/vector-icons';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { View, StyleSheet, ScrollView, Alert, RefreshControl } from 'react-native';
 import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import { request } from '../api';
@@ -9,6 +9,7 @@ import ActivityIndicator from '../components/PulseLoadingIndicator';
 import DriverPhotoAvatar from '../components/DriverPhotoAvatar';
 
 export default function TempDriversScreen() {
+  const adding=useRef(false);
   const [tab, setTab] = useState('add'); // add | list
   const [nid, setNid] = useState('');
   const [vehicleQ, setVehicleQ] = useState('');
@@ -65,21 +66,23 @@ export default function TempDriversScreen() {
     : (found?.driver?.id ? [Number(found.driver.id)] : []);
 
   const add = async () => {
+    if(adding.current)return;
     const ids = chosenDriverIds();
     if (!ids.length) return Alert.alert('توجه', 'ابتدا راننده یا خودرو را جستجو و راننده‌های موردنظر را انتخاب کنید.');
     if (!lineId) return Alert.alert('توجه', 'خط ویژه را انتخاب کنید.');
-    setBusy(true);
+    adding.current=true;setBusy(true);
     try {
       const result = await request('/temp-drivers', { method: 'POST', queueIfOffline: false, body: {
         driver_ids: ids, national_id: found?.driver?.national_id || null, line_id: lineId,
         line_code_in_line: codeInLine || null, note: note || null,
       }});
-      Alert.alert('ثبت شد', `${faNum(result.added_count || ids.length)} راننده به خط ویژه اضافه شد.${result.skipped?.length ? ` ${faNum(result.skipped.length)} مورد تکراری یا نامعتبر بود.` : ''}`);
+      if(result?.ok!==true||!Number.isSafeInteger(Number(result.added_count))||Number(result.added_count)<1||Number(result.added_count)>ids.length)throw new Error('پاسخ ثبت معتبر نیست؛ پیش از ارسال مجدد، فهرست رانندگان موقت را بررسی کنید.');
+      Alert.alert('ثبت شد', `${faNum(Number(result.added_count))} راننده به خط ویژه اضافه شد.${result.skipped?.length ? ` ${faNum(result.skipped.length)} مورد تکراری یا نامعتبر بود.` : ''}`);
       setLineId(null); setCodeInLine(''); setNote('');
       if (found) await lookup();
       if (vehicleFound) await lookupVehicle();
-    } catch (e) { Alert.alert('خطا', e.message || 'افزودن ناموفق بود.'); }
-    finally { setBusy(false); }
+    } catch (e) { Alert.alert('خطا', (e.message || 'افزودن ناموفق بود.')+'\nاگر پاسخ سرور دریافت نشد، پیش از ارسال دوباره فهرست رانندگان موقت را بررسی کنید؛ ممکن است ثبت انجام شده باشد.'); }
+    finally { adding.current=false;setBusy(false); }
   };
 
   const removeTemp = async (id) => {
