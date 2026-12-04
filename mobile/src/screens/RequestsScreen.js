@@ -188,6 +188,7 @@ export default function RequestsScreen({ route }) {
 
 function NewRequest({ onDone, initialType, initialDate }) {
   const {user}=useAuth();
+  const submitInFlight=React.useRef(false);
   const [type, setType] = useState(['annual','sick','mission','overtime','manual'].includes(initialType) ? initialType : 'annual');
   const [unit, setUnit] = useState('daily');
   const [fromJ, setFromJ] = useState(() => initialDate || todayJ());
@@ -324,6 +325,7 @@ function NewRequest({ onDone, initialType, initialDate }) {
   };
 
   const submit = async () => {
+    if(submitInFlight.current)return;
     if (cfg.manual && !theDate) return Alert.alert('توجه', 'تاریخ را از تقویم انتخاب کنید.');
     if (cfg.manual && !selfie) return Alert.alert('تصویر سلفی لازم است', 'ابتدا با دوربین اصلی گوشی یک عکس سلفی بگیرید، سپس درخواست تردد دستی را ثبت کنید.');
     if (cfg.manual && (manualKind === 'in' || manualKind === 'both') && !inTime) return Alert.alert('توجه', 'ساعت ورود را انتخاب کنید.');
@@ -332,7 +334,7 @@ function NewRequest({ onDone, initialType, initialDate }) {
     if (!cfg.manual && unit === 'daily' && (!fromJ || !toJd)) return Alert.alert('توجه', 'بازهٔ تاریخ را از تقویم انتخاب کنید.');
     if (needsSubstitute && reqSub && !sub) return Alert.alert('توجه', 'برای این مرخصی، معرفی نیروی جایگزین الزامی است.');
     if (needsSubstitute && sub && sub.available === false) return Alert.alert('توجه', sub.reason || 'نیروی جایگزین انتخابی در این بازه در دسترس نیست.');
-    setBusy(true);
+    submitInFlight.current=true;setBusy(true);
     try {
       const clientUuid='manual_request_'+String(user?.id||'')+'_'+Date.now()+'_'+Math.random().toString(36).slice(2,8);
       const body = { type, reason, ...(cfg.manual?{client_uuid:clientUuid,client_time:Date.now()}:null) };
@@ -364,7 +366,7 @@ function NewRequest({ onDone, initialType, initialDate }) {
       }
       onDone();
     } catch (e) { Alert.alert('خطا', e.message || 'ارسال ناموفق'); }
-    finally { setBusy(false); }
+    finally { submitInFlight.current=false;setBusy(false); }
   };
 
   return (
