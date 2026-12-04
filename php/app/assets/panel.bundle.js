@@ -1436,11 +1436,11 @@ function Dashboard() {
             React.createElement(DashboardManagementInsights, { stats: s, workers: tw }))));
 }
 function DashboardDiscipline() {
-    const [days, setDays] = useState(30), [data, setData] = useState(null), [err, setErr] = useState(''), [retry, setRetry] = useState(0);
+    const [days, setDays] = useState(-1), [data, setData] = useState(null), [err, setErr] = useState(''), [retry, setRetry] = useState(0);
     const [from, setFrom] = useState(''), [to, setTo] = useState(''), [custom, setCustom] = useState(''), [selected, setSelected] = useState(null);
     const [busy, setBusy] = useState(false), [clock, setClock] = useState(Date.now());
     const mounted = useRef(false), refreshing = useRef(false), offset = useRef(0);
-    const query = days === 0 ? custom : 'days=' + days;
+    const query = days === -1 ? 'period=month' : days === 0 ? custom : 'days=' + days;
     const syncClock = v => { if (Number.isFinite(v === null || v === void 0 ? void 0 : v.server_now))
         offset.current = v.server_now * 1000 - Date.now(); setClock(Date.now()); };
     useEffect(() => { mounted.current = true; const timer = setInterval(() => setClock(Date.now()), 1000); return () => { mounted.current = false; clearInterval(timer); }; }, []);
@@ -1513,6 +1513,7 @@ function DashboardDiscipline() {
             React.createElement("label", null,
                 "\u0628\u0627\u0632\u0647 ",
                 React.createElement("select", { disabled: busy, value: days, onChange: e => setDays(Number(e.target.value)) },
+                    React.createElement("option", { value: -1 }, "\u0645\u0627\u0647 \u062C\u0627\u0631\u06CC \u0634\u0645\u0633\u06CC (\u0631\u0648\u0632\u0647\u0627\u06CC \u06A9\u0627\u0645\u0644)"),
                     [7, 14, 30].map(n => React.createElement("option", { key: n, value: n },
                         fa(n),
                         " \u0631\u0648\u0632 \u0627\u062E\u06CC\u0631")),

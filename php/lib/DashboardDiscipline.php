@@ -124,6 +124,10 @@ function dashboard_discipline_day(string $g): string {
 }
 function dashboard_discipline_period(array $params): array {
   $tz=new DateTimeZone('Asia/Tehran');$today=new DateTimeImmutable('today',$tz);
+  if(($params['period']??'')==='month'){
+    [,,$day]=gregorian_to_jalali((int)$today->format('Y'),(int)$today->format('m'),(int)$today->format('d'));
+    return ['custom'=>true,'from'=>$today->modify('-'.((int)$day-1).' days')->format('Y-m-d'),'to'=>$today->modify('-1 day')->format('Y-m-d'),'days'=>0];
+  }
   if(isset($params['from'])||isset($params['to'])){
     $parse=static function($v)use($tz){
       if(!is_string($v)||!preg_match('/^\d{4}-\d{2}-\d{2}$/D',$v))Http::error('تاریخ نامعتبر است',422);

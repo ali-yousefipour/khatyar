@@ -19,3 +19,11 @@ check($r['corrections'][0]['manual']===2&&$r['corrections'][0]['edits']===1,'ded
 $r=dashboard_discipline_snapshot($raw,'1405-08-02','1405-08-02',$people);
 check($r['irregular'][0]['shortage']===70&&$r['irregular'][0]['late']===0&&$r['irregular'][0]['early']===1,'filter cached daily metrics');
 echo "Dashboard discipline tests passed\n";
+
+function gregorian_to_jalali($y,$m,$d){return [1405,9,$GLOBALS['fixture_jday']];}
+foreach([1,13,31] as $day){
+ $GLOBALS['fixture_jday']=$day;$today=new DateTimeImmutable('today',new DateTimeZone('Asia/Tehran'));
+ $period=dashboard_discipline_period(['period'=>'month']);
+ check($period['from']===$today->modify('-'.($day-1).' days')->format('Y-m-d'),'current month starts at Jalali day one');
+ check($period['to']===$today->modify('-1 day')->format('Y-m-d'),'only completed days included');
+}

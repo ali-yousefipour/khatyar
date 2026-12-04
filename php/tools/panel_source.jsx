@@ -957,11 +957,11 @@ function Dashboard(){
 
 
 function DashboardDiscipline(){
-  const [days,setDays]=useState(30),[data,setData]=useState(null),[err,setErr]=useState(''),[retry,setRetry]=useState(0);
+  const [days,setDays]=useState(-1),[data,setData]=useState(null),[err,setErr]=useState(''),[retry,setRetry]=useState(0);
   const [from,setFrom]=useState(''),[to,setTo]=useState(''),[custom,setCustom]=useState(''),[selected,setSelected]=useState(null);
   const [busy,setBusy]=useState(false),[clock,setClock]=useState(Date.now());
   const mounted=useRef(false),refreshing=useRef(false),offset=useRef(0);
-  const query=days===0?custom:'days='+days;
+  const query=days===-1?'period=month':days===0?custom:'days='+days;
   const syncClock=v=>{if(Number.isFinite(v?.server_now))offset.current=v.server_now*1000-Date.now();setClock(Date.now());};
   useEffect(()=>{mounted.current=true;const timer=setInterval(()=>setClock(Date.now()),1000);return()=>{mounted.current=false;clearInterval(timer);};},[]);
   useEffect(()=>{
@@ -992,7 +992,7 @@ function DashboardDiscipline(){
   const hm=n=>fa(Math.floor(n/60))+':'+String(n%60).padStart(2,'0').replace(/[0-9]/g,d=>'۰۱۲۳۴۵۶۷۸۹'[Number(d)]);
   const tables=[{title:'۱۰ نیروی دارای بیشترین اصلاحات تردد',rows:data?.corrections,cols:[['تردد دستی','manual'],['اصلاح ساعت','edits'],['مجموع','total']]},{title:'۱۰ نیروی دارای بیشترین بی‌نظمی کاری',rows:data?.irregular,cols:[['کسر کار','shortage'],['دیرکرد','late'],['تعجیل','early'],['خروج خودکار','auto_close']]}];
   return <section className="panel" dir="rtl" style={{marginTop:16}}>
-    <div className="dashboard-section-head" style={{flexWrap:'wrap'}}><div><h2>نظم کاری نیروها</h2><span className="muted">نیروهای فعال موظف به حضور</span></div><label>بازه <select disabled={busy} value={days} onChange={e=>setDays(Number(e.target.value))}>{[7,14,30].map(n=><option key={n} value={n}>{fa(n)} روز اخیر</option>)}<option value={0}>بازه دلخواه</option></select></label></div>
+    <div className="dashboard-section-head" style={{flexWrap:'wrap'}}><div><h2>نظم کاری نیروها</h2><span className="muted">نیروهای فعال موظف به حضور</span></div><label>بازه <select disabled={busy} value={days} onChange={e=>setDays(Number(e.target.value))}><option value={-1}>ماه جاری شمسی (روزهای کامل)</option>{[7,14,30].map(n=><option key={n} value={n}>{fa(n)} روز اخیر</option>)}<option value={0}>بازه دلخواه</option></select></label></div>
     {days===0&&<div className="row" style={{flexWrap:'wrap',gap:10,margin:'12px 0'}}><div><label>از تاریخ</label><JDate value={from} onChange={setFrom} portal/></div><div><label>تا تاریخ</label><JDate value={to} onChange={setTo} portal/></div><button className="btn p" disabled={busy||!from||!to||from>to} onClick={()=>{setCustom('from='+encodeURIComponent(from)+'&to='+encodeURIComponent(to));setRetry(n=>n+1)}}>اعمال بازه</button><small className="muted">حداکثر ۳۱ روز کامل</small></div>}
     {query&&<div className="panel" style={{margin:'12px 0',display:'flex',flexWrap:'wrap',gap:12,alignItems:'center',justifyContent:'space-between'}}>
       <div><b>نتایج ذخیره‌شده در دیتابیس</b><div className="muted" style={{fontSize:12}}>آخرین محاسبه این بازه: {timeLabel(data?.generated_at)}</div>{running&&<div role="status" className="muted">{fa(data.job.processed)} نیرو بررسی شده است · {faText(data.job.from)} تا {faText(data.job.to)}</div>}</div>
