@@ -19,7 +19,7 @@
 - ابزارهای موجود: Git، ripgrep، Python/PyYAML، Node/npm، adb و Android SDK محلی. Android SDK و cacheهای untracked وارد Git نمی‌شوند.
 - tools/dev/package-lock.json ابزارهای مستقل ESLint 10.16.0 و Prettier 3.6.2 را تثبیت می‌کند؛ Node حداقل 22.13 لازم است. نصب: `npm ci --prefix tools/dev --ignore-scripts`.
 - tools/dev/composer.lock تحلیلگر PHPStan 2.1.32 را تثبیت می‌کند؛ نصب: `composer install --working-dir=tools/dev --no-interaction --no-scripts --no-plugins`. PHP-CS-Fixer اضافه نشده؛ بازقالب‌بندی کل PHP برای این درخواست ضرورتی ندارد.
-- PHP CLI 8.2.36 x64 NTS از php.net با SHA-256 رسمی و Composer 2.8.12 با کنترل امضای SHA-384 installer، خارج از مخزن در `%USERPROFILE%/.codex/tools/` نصب شدند. این فایل‌ها بخشی از deploy نیستند. متغیرهای `KHATYAR_PHP` و `KHATYAR_COMPOSER` مسیر قابل جایگزینی می‌دهند؛ در Linux از php/composer روی PATH استفاده می‌شود. extensionهای mbstring، openssl، pdo_mysql، fileinfo، zip و gd برای تست‌ها فعال‌اند.
+- PHP CLI 8.2.36 x64 NTS از php.net با SHA-256 رسمی و Composer 2.11.3 با کنترل امضای SHA-384 installer، خارج از مخزن در `%USERPROFILE%/.codex/tools/` نصب شدند. این فایل‌ها بخشی از deploy نیستند. متغیرهای `KHATYAR_PHP` و `KHATYAR_COMPOSER` مسیر قابل جایگزینی می‌دهند؛ در Linux از php/composer روی PATH استفاده می‌شود. extensionهای mbstring، openssl، pdo_mysql، fileinfo، zip و gd برای تست‌ها فعال‌اند.
 - ESLint قواعد محدود correctness را بدون autofix اجرا می‌کند. PHPStan در سطح 0 با سقف حافظهٔ 512M برای PHP تغییرکرده اجرا می‌شود؛ scanDirectories نمادهای php/lib را می‌شناسد و Http::error مطابق پیاده‌سازی terminating شناخته شده است؛ baseline کل پروژه یا تضمین امنیت کامل نیست. Prettier فقط با انتخاب صریح فایل و config tools/dev/.prettierrc.json استفاده شود؛ روی کل پروژه اجرا نشود.
 
 ## فرمان‌ها

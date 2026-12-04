@@ -38,7 +38,7 @@ jobs:
           php-version: '8.2'
           extensions: mbstring, pdo_mysql, fileinfo, gd, zip
           coverage: none
-          tools: composer:2.8.12
+          tools: composer:2.11.3
       - run: npm ci --prefix tools/dev --ignore-scripts --no-fund
       - run: composer install --working-dir=tools/dev --no-interaction --no-scripts --no-plugins --prefer-dist
       - name: Validate tools and changed files

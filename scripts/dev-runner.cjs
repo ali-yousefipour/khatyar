@@ -39,6 +39,9 @@ function git(args) {
   return r.stdout.split('\0').filter(Boolean);
 }
 function changed(base = process.env.KHATYAR_BASE) {
+  // GitHub uses an all-zero before SHA on the first push of a new branch.
+  if (base && /^0+$/.test(base))
+    base = git(['merge-base', 'HEAD', 'origin/main'])[0].trim();
   // Only tracked changes: never execute or lint unrelated private untracked files.
   return [
     ...new Set([

@@ -4,8 +4,12 @@ const path = require('node:path');
 const os = require('node:os');
 const { spawnSync } = require('node:child_process');
 const { selectTests } = require('./test-changed.cjs');
-const { root, php } = require('./dev-runner.cjs');
+const { root, php, changed } = require('./dev-runner.cjs');
 const full = selectTests([], true).selected;
+assert.doesNotThrow(
+  () => changed('0'.repeat(40)),
+  'First branch push must accept GitHub zero SHA',
+);
 assert(full.length > 10);
 assert.equal(full.length, new Set(full).size);
 for (const file of full) assert(fs.existsSync(path.join(root, file)), file);
