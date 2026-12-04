@@ -299,6 +299,7 @@ route('GET', '/api/admin/attendance-report', function($p,$b,$u){
   $uid=(int)($_GET['user_id']??0);
   $from=trim($_GET['from']??''); $to=trim($_GET['to']??'');
   if(!$uid||!$from||!$to) Http::error('پرسنل و بازهٔ تاریخ را مشخص کنید',400);
+  if(!Db::one('SELECT id FROM users WHERE id=? AND is_active=1',[$uid]))Http::error('پرسنل فعال یافت نشد',404);
   return attendance_report_owned_by_entry_date($uid,$from,$to);
 }, false, 3);
 // Waive one verified GPS deduction without deleting any original device event.

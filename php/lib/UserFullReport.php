@@ -202,7 +202,7 @@ final class UserFullReport {
     }
     if(in_array('personnel_signature',$imageKeys,true))$select[]='u.signature_data';
     // Filters are server-validated and parameterized; never interpolate request values.
-    $conditions=[];$params=[];
+    $conditions=['u.is_active=1'];$params=[];
     $active=(string)($body['active']??'all');
     if(!in_array($active,['all','1','0'],true))Http::error('فیلتر وضعیت نامعتبر است',422);
     if($active!=='all'){$conditions[]='u.is_active=?';$params[]=(int)$active;}

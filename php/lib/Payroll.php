@@ -132,7 +132,7 @@ class Payroll {
     }catch(Throwable $error){if($commit && $pdo->inTransaction())$pdo->rollBack();throw $error;}
   }
   static function listing($filters,$userId=null) {
-    self::ensure();$where=['r.batch_id=p.batch_id'];$params=[];
+    self::ensure();$where=['r.batch_id=p.batch_id', '(r.user_id IS NULL OR EXISTS (SELECT 1 FROM users report_user WHERE report_user.id=r.user_id AND report_user.is_active=1))'];$params=[];
     if($userId!==null){$where[]='r.user_id=?';$params[]=$userId;}
     foreach(['year'=>'p.period_jy','month'=>'p.period_jm','user_id'=>'r.user_id'] as $key=>$column)if(!empty($filters[$key]) && ($userId===null || $key!=='user_id')){$where[]=$column.'=?';$params[]=(int)$filters[$key];}
     if($userId===null && ($filters['status']??'')==='pending')$where[]='r.user_id IS NULL';
@@ -153,7 +153,7 @@ class Payroll {
   }
   static function detail($id,$userId=null) {
     self::ensure();$params=[(int)$id];$scope='';if($userId!==null){$scope=' AND r.user_id=?';$params[]=$userId;}
-    $row=Db::one('SELECT r.*,p.period_jy,p.period_jm,b.file_name,b.created_at,b.revision FROM payroll_rows r JOIN payroll_batches b ON b.id=r.batch_id JOIN payroll_periods p ON p.id=b.period_id WHERE r.id=? AND r.batch_id=p.batch_id'.$scope,$params);
+    $row=Db::one('SELECT r.*,p.period_jy,p.period_jm,b.file_name,b.created_at,b.revision FROM payroll_rows r JOIN payroll_batches b ON b.id=r.batch_id JOIN payroll_periods p ON p.id=b.period_id WHERE r.id=? AND r.batch_id=p.batch_id AND (r.user_id IS NULL OR EXISTS (SELECT 1 FROM users report_user WHERE report_user.id=r.user_id AND report_user.is_active=1))'.$scope,$params);
     if(!$row)throw new PayrollError('فیش یافت نشد',404);
     $row['data']=json_decode($row['payload'],true,512,JSON_THROW_ON_ERROR);$row['warnings']=json_decode($row['warnings']??'[]',true);unset($row['payload']);
     return ['row'=>$row,'fields'=>self::FIELDS,'labels'=>self::LABELS];

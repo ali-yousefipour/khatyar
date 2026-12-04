@@ -345,6 +345,7 @@ try {
   $to = trim((string)($_GET['to'] ?? ''));
   if (!$uid || !$from || !$to) aar_error('پرسنل و بازهٔ تاریخ را مشخص کنید', 400);
 
+  if(!Db::one('SELECT id FROM users WHERE id=? AND is_active=1',[$uid]))aar_error('پرسنل فعال یافت نشد',404);
   $report = _frozen_attendance_report($uid,$from,$to);
   if($report===null){
     $report = _attendance_report($uid, $from, $to);

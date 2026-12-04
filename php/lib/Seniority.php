@@ -100,7 +100,7 @@ class Seniority {
       LEFT JOIN personnel_seniority s ON s.user_id=u.id
       LEFT JOIN (SELECT user_id,SUM(credited_days) total_days FROM personnel_seniority_months GROUP BY user_id) m ON m.user_id=u.id
       LEFT JOIN personnel_seniority_months cm ON cm.user_id=u.id AND cm.jyear=? AND cm.jmonth=?
-      ORDER BY u.last_name,u.first_name,u.id",[$year,$month]);
+      WHERE u.is_active=1 ORDER BY u.last_name,u.first_name,u.id",[$year,$month]);
     foreach ($rows as &$row) {
       $row['initialized'] = $row['base_days']!==null;
       $row['seniority_days'] = $row['initialized']?self::total($row,$row['monthly_days']):null;

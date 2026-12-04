@@ -47,6 +47,8 @@ jobs:
           php php/tests/station_image_owner_scope_test.php
           php php/tests/station_schema_metadata_test.php
           php php/tests/station_geofence_atomicity_test.php
+          php php/tests/inactive_report_users_test.php
+          php php/tests/attendance_export_active_subjects_test.php
           php php/tests/mission_template_edit_test.php
           php php/tests/delivery_queue_retry_test.php
       - name: Mobile API, offline queue, images and shift scheduling

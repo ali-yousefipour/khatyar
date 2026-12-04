@@ -15,7 +15,7 @@ class Db {
   static $queries=[];static $transaction;static $period=['id'=>1,'batch_id'=>5,'revision'=>2];static $row=['id'=>8,'batch_id'=>5,'user_id'=>null];static $duplicate=false;static $users=[];static $inserted=[];static $failInsert=false;
   static function pdo(){return self::$transaction??(self::$transaction=new PayrollTestTransaction());}
   static function run($sql,$parameters=[]){self::$queries[]=[$sql,$parameters];if(str_contains($sql,'UPDATE payroll_periods SET batch_id')){self::$period['batch_id']=$parameters[0];self::$period['revision']=$parameters[1];}}
-  static function all($sql,$parameters=[]){self::$queries[]=[$sql,$parameters];return str_contains($sql,'FROM users')?self::$users:[];}
+  static function all($sql,$parameters=[]){self::$queries[]=[$sql,$parameters];return str_starts_with($sql,'SELECT id,username,national_code,personnel_code FROM users')?self::$users:[];}
   static function one($sql,$parameters=[]){self::$queries[]=[$sql,$parameters];if(str_contains($sql,'SELECT COUNT'))return ['count'=>0,'total_net'=>'0','pending'=>0];if(str_contains($sql,'SELECT p.*')||str_contains($sql,'SELECT * FROM payroll_periods'))return self::$period;if(str_contains($sql,'SELECT * FROM payroll_rows'))return self::$row;if(str_contains($sql,'SELECT id FROM users'))return ['id'=>9];if(str_contains($sql,'SELECT id FROM payroll_rows'))return self::$duplicate?['id'=>10]:null;return null;}
   static function insert($sql,$parameters=[]){if(self::$failInsert && str_contains($sql,'INSERT INTO payroll_rows'))throw new RuntimeException('synthetic database failure');self::$inserted[]=[$sql,$parameters];return count(self::$inserted)+100;}
 }
@@ -79,6 +79,7 @@ try{
   Payroll::listing(['user_id'=>999,'q'=>'someone','page'=>2],9);
   $list=array_values(array_filter(Db::$queries,fn($query)=>str_contains($query[0],'ORDER BY p.period_jy')))[0];
   check($list[1]===[9],'self cannot request another user');check(str_contains($list[0],'LIMIT 50 OFFSET 50'),'pagination');
+  check(str_contains($list[0],'r.user_id IS NULL OR EXISTS (SELECT 1 FROM users report_user WHERE report_user.id=r.user_id AND report_user.is_active=1)'),'listing excludes linked inactive accounts without discarding unmatched imported rows');
   fails(fn()=>Payroll::detail(5,9),404);$query=end(Db::$queries);check($query[1]===[5,9] && str_contains($query[0],'r.user_id=?'),'detail ownership');
   Payroll::map(8,9,1);check(Db::$transaction->committed,'mapping commits');
   Db::$transaction=new PayrollTestTransaction();Db::$duplicate=true;fails(fn()=>Payroll::map(8,9,1),409);check(Db::$transaction->rolledBack,'mapping conflict rolls back');Db::$duplicate=false;

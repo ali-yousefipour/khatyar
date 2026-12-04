@@ -1279,7 +1279,7 @@ route('GET', '/api/admin/presence-checks', function($p,$b,$u){
   $rows = Db::all("SELECT pc.id, pc.user_id, CONCAT(us.first_name,' ',us.last_name) name, r.title role,
       pc.slot, pc.slot_date, pc.lat, pc.lng, pc.captured_at,
       ((pc.selfie_path IS NOT NULL AND pc.selfie_path<>'') OR (pc.selfie IS NOT NULL AND pc.selfie<>'')) has_selfie, ((pc.vehicles_photo_path IS NOT NULL AND pc.vehicles_photo_path<>'') OR (pc.vehicles_photo IS NOT NULL AND pc.vehicles_photo<>'')) has_vehicles
-    FROM presence_checks pc JOIN users us ON us.id=pc.user_id LEFT JOIN roles r ON r.id=us.role_id
+    FROM presence_checks pc JOIN users us ON us.id=pc.user_id AND us.is_active=1 LEFT JOIN roles r ON r.id=us.role_id
     WHERE $cond ORDER BY pc.slot_date DESC, pc.slot DESC, name", $args);
   foreach ($rows as &$r) $r['captured_fa'] = fa_datetime($r['captured_at']); // وقت تهران (سرور)
   return $rows;
@@ -1329,7 +1329,7 @@ route('GET', '/api/admin/presence-checks/export', function($p,$b,$u){
   if ($uid) { $cond .= " AND pc.user_id=?"; $args[]=$uid; }
   $rows = Db::all("SELECT pc.id, CONCAT(us.first_name,' ',us.last_name) name, r.title role, pc.slot, pc.slot_date,
       pc.lat, pc.lng, pc.captured_at, ((pc.selfie_path IS NOT NULL AND pc.selfie_path<>'') OR (pc.selfie IS NOT NULL AND pc.selfie<>'')) has_selfie, ((pc.vehicles_photo_path IS NOT NULL AND pc.vehicles_photo_path<>'') OR (pc.vehicles_photo IS NOT NULL AND pc.vehicles_photo<>'')) has_vehicles
-    FROM presence_checks pc JOIN users us ON us.id=pc.user_id LEFT JOIN roles r ON r.id=us.role_id
+    FROM presence_checks pc JOIN users us ON us.id=pc.user_id AND us.is_active=1 LEFT JOIN roles r ON r.id=us.role_id
     WHERE $cond ORDER BY pc.slot_date DESC, pc.slot DESC, name", $args);
   // Exported URLs expire after one day and are restricted to their own image.
   $base = (isset($_SERVER['HTTPS'])&&$_SERVER['HTTPS']!=='off'?'https':'http').'://'.($_SERVER['HTTP_HOST'] ?? '').'/api/presence-image/';
@@ -1348,7 +1348,7 @@ route('GET', '/api/admin/presence-checks/export', function($p,$b,$u){
 
 // تصاویر یک ثبت خاص
 route('GET', '/api/admin/presence-checks/{id}', function($p,$b,$u){
-  $r = Db::one("SELECT pc.*, CONCAT(us.first_name,' ',us.last_name) name FROM presence_checks pc JOIN users us ON us.id=pc.user_id WHERE pc.id=?", [$p['id']]);
+  $r = Db::one("SELECT pc.*, CONCAT(us.first_name,' ',us.last_name) name FROM presence_checks pc JOIN users us ON us.id=pc.user_id AND us.is_active=1 WHERE pc.id=?", [$p['id']]);
   if (!$r) Http::error('یافت نشد', 404);
   // Short-lived, image-specific URL tokens; never embed the logged-in user's access token.
   $hasSelfie = !empty($r['selfie_path']) || !empty($r['selfie']);
@@ -4534,7 +4534,7 @@ function _work_report_reuse_load($u,$y,$m,$token){
   if(!is_file($path)||filemtime($path)<time()-300)return null;
   $v=json_decode((string)@file_get_contents($path),true);
   if(!is_array($v)||!is_string($v['token']??null)||!hash_equals($v['token'],$token)||($v['at']??0)<time()-300||!is_array($v['rows']??null))return null;
-  return $v['rows'];
+  return _work_only_active_users($v['rows']);
 }
 function _work_progress_path($uid,$id){
   if(!is_string($id)||!preg_match('/^[a-f0-9]{32}$/D',$id))return null;
@@ -4809,7 +4809,9 @@ function _shift_rotation_report($year,$month){
       $metadata[$uid]=$person['organization_person']??['first_name'=>$person['name']??''];
       if(!isset($daily[$uid]))$daily[$uid]=['user'=>['name'=>$person['name']??''],'days'=>[]];
     }
+    $activePeople=_work_month_people(false);
     foreach($daily as $uid=>$report){
+      if(!isset($activePeople[(int)$uid]))continue;
       $person=$report['rotation_person']??($metadata[(int)$uid]??[]);
       $person['id']=(int)$uid;
       if(empty($person['first_name'])&&empty($person['last_name']))$person['first_name']=$report['user']['name']??'';
@@ -4906,7 +4908,7 @@ function _attendance_report_impl($userId,$fromJ,$toJ,$ownedByEntry=false){
   try { if (!Db::one("SHOW COLUMNS FROM users WHERE Field='birth_date'")) Db::run("ALTER TABLE users ADD COLUMN birth_date VARCHAR(20) NULL"); } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
   try { if (!Db::one("SHOW COLUMNS FROM users WHERE Field='rank_stars'")) Db::run("ALTER TABLE users ADD COLUMN rank_stars TINYINT NULL"); } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
   }
-  $u = Db::one("SELECT id, CONCAT(first_name,' ',last_name) name, COALESCE(NULLIF(personnel_code,''), id) pcode, device_model, work_policy_id FROM users WHERE id=?", [$userId]);
+  $u = Db::one("SELECT id, CONCAT(first_name,' ',last_name) name, COALESCE(NULLIF(personnel_code,''), id) pcode, device_model, work_policy_id FROM users WHERE id=? AND is_active=1", [$userId]);
   if(!$u) Http::error('پرسنل یافت نشد',404);
   // شیفت کاربر در هر روز جداگانه بر اساس بازهٔ تخصیص تشخیص داده می‌شود.
   $shift = null;
@@ -5034,6 +5036,7 @@ route('GET', '/api/admin/attendance-report', function($p,$b,$u){
   $from=trim($_GET['from']??''); $to=trim($_GET['to']??'');
   if(!$uid||!$from||!$to) Http::error('پرسنل و بازهٔ تاریخ را مشخص کنید',400);
   require_once (is_file(__DIR__.'/../app/api/admin-attendance-report-owned.php')?__DIR__.'/../app/api/admin-attendance-report-owned.php':__DIR__.'/../khat-yar.ir/api/admin-attendance-report-owned.php');
+  if(!Db::one('SELECT id FROM users WHERE id=? AND is_active=1',[$uid]))Http::error('پرسنل فعال یافت نشد',404);
   return attendance_report_owned_by_entry_date($uid,$from,$to);
 }, false, ADMIN);
 
@@ -6734,13 +6737,13 @@ route('GET', '/api/my/request-inbox', function($p,$b,$u){
   catch (Throwable $e) { error_log('request inbox reconciliation failed: '.$e->getMessage()); }
   return Db::all("SELECT r.id,r.type,r.unit,r.from_jdate,r.to_jdate,r.the_date,r.from_time,r.to_time,r.manual_kind,r.in_time,r.out_time,r.minutes,r.reason,r.status,r.created_at,r.attachment_name,r.selfie_data,
      CONCAT(us.first_name,' ',us.last_name) requester
-   FROM requests r JOIN users us ON us.id=r.user_id
+   FROM requests r JOIN users us ON us.id=r.user_id AND us.is_active=1
    WHERE r.pending_on=? AND r.status='pending' ORDER BY r.id DESC", [$u['id']]);
 });
 
 // جزئیات یک درخواست (شامل پیوست/سلفی)
 route('GET', '/api/requests/{id}', function($p,$b,$u){
-  $r = Db::one("SELECT r.*, CONCAT(us.first_name,' ',us.last_name) requester FROM requests r JOIN users us ON us.id=r.user_id WHERE r.id=?", [$p['id']]);
+  $r = Db::one("SELECT r.*, CONCAT(us.first_name,' ',us.last_name) requester FROM requests r JOIN users us ON us.id=r.user_id AND us.is_active=1 WHERE r.id=?", [$p['id']]);
   if (!$r) Http::error('یافت نشد',404);
   if ((int)$r['user_id']!==(int)$u['id'] && !_req_admin_can_view_request($u,$r)) Http::error('دسترسی ندارید',403);
   return $r;
@@ -6989,7 +6992,7 @@ route('GET', '/api/admin/personnel-leave-report', function($p,$b,$u){
       s.monthly_used_min,s.monthly_used_count,s.yearly_used_min,s.yearly_used_count,
       s.monthly_balance_min,s.yearly_balance_min,s.monthly_allowed_min,s.yearly_allowed_min
     FROM personnel_leave_snapshots s LEFT JOIN users u ON u.id=s.user_id LEFT JOIN roles r ON r.id=u.role_id
-    WHERE s.period_year=? AND s.period_month=?";
+    WHERE s.period_year=? AND s.period_month=? AND (s.user_id IS NULL OR u.is_active=1)";
   $args=[$year,$month];$snapshotId=(int)($_GET['snapshot_id']??0);
   if($snapshotId>0){$sql.=" AND s.id=?";$args[]=$snapshotId;}
   $sql.=" ORDER BY COALESCE(u.last_name,s.personnel_name),s.personnel_code,s.id";
@@ -7073,7 +7076,10 @@ function _req_balance($uid){
 route('GET', '/api/my/leave-balance', fn($p,$b,$u) => _req_balance($u['id']));
 
 // مانده مرخصی یک کاربر (ادمین)
-route('GET', '/api/admin/users/{id}/leave-balance', fn($p,$b,$u) => _req_balance((int)$p['id']), false, ADMIN);
+route('GET', '/api/admin/users/{id}/leave-balance', function($p,$b,$u){
+  $uid=(int)$p['id'];if(!Db::one('SELECT id FROM users WHERE id=? AND is_active=1',[$uid]))Http::error('پرسنل فعال یافت نشد',404);
+  return _req_balance($uid);
+}, false, ADMIN);
 
 // ثبت درخواست توسط مدیر/اپراتور برای پرسنل انتخاب‌شده
 route('POST', '/api/admin/requests', function($p,$b,$u){
@@ -7473,7 +7479,7 @@ route('GET', '/api/admin/attendance-day-requests', function($p,$b,$u){
   $rows=Db::all("SELECT r.id,r.user_id,r.pending_on,r.approver_id,r.type,r.unit,r.from_jdate,r.to_jdate,r.the_date,
       r.from_time,r.to_time,r.in_time,r.out_time,r.minutes,r.reason,r.status,r.created_at,
       r.approver_note,CONCAT_WS(' ',ap.first_name,ap.last_name) approver
-    FROM requests r LEFT JOIN users ap ON ap.id=r.approver_id
+    FROM requests r JOIN users report_user ON report_user.id=r.user_id AND report_user.is_active=1 LEFT JOIN users ap ON ap.id=r.approver_id
     WHERE r.user_id=?
       AND REPLACE(COALESCE(NULLIF(r.from_jdate,''),NULLIF(r.the_date,'')), '/', '-')<=?
       AND REPLACE(COALESCE(NULLIF(r.to_jdate,''),NULLIF(r.from_jdate,''),NULLIF(r.the_date,'')), '/', '-')>=?
@@ -7489,7 +7495,7 @@ route('GET', '/api/admin/requests', function($p,$b,$u){
       CONCAT(us.first_name,' ',us.last_name) requester,
       CONCAT(COALESCE(ap.first_name,''),' ',COALESCE(ap.last_name,'')) approver,
       COALESCE(NULLIF(TRIM(CONCAT(COALESCE(pn.first_name,''),' ',COALESCE(pn.last_name,''))),''),pn.username,'') pending_on_name
-    FROM requests r JOIN users us ON us.id=r.user_id LEFT JOIN users ap ON ap.id=r.approver_id
+    FROM requests r JOIN users us ON us.id=r.user_id AND us.is_active=1 LEFT JOIN users ap ON ap.id=r.approver_id
     LEFT JOIN users pn ON pn.id=r.pending_on
     $where ORDER BY r.id DESC LIMIT 500", $args);
 }, false, ADMIN);
@@ -7500,7 +7506,7 @@ route('GET', '/api/admin/requests/{id}/detail', function($p,$b,$u){
   $row=Db::one("SELECT r.*,CONCAT_WS(' ',us.first_name,us.last_name) requester,
       CONCAT_WS(' ',ap.first_name,ap.last_name) approver,
       CONCAT_WS(' ',pn.first_name,pn.last_name) pending_on_name
-    FROM requests r JOIN users us ON us.id=r.user_id LEFT JOIN users ap ON ap.id=r.approver_id
+    FROM requests r JOIN users us ON us.id=r.user_id AND us.is_active=1 LEFT JOIN users ap ON ap.id=r.approver_id
     LEFT JOIN users pn ON pn.id=r.pending_on WHERE r.id=?",[$id]);
   if(!$row)Http::error('درخواست یافت نشد',404);
   if(!_req_admin_can_view_request($u,$row))Http::error('این درخواست در دسترس شما نیست',403);
@@ -7628,7 +7634,7 @@ route('GET', '/api/admin/requests/export', function($p,$b,$u){
   [$where,$args]=_req_report_filter($_GET,$u);
   $rows = Db::all("SELECT r.*, CONCAT(us.first_name,' ',us.last_name) requester,
       CONCAT(COALESCE(ap.first_name,''),' ',COALESCE(ap.last_name,'')) approver
-    FROM requests r JOIN users us ON us.id=r.user_id LEFT JOIN users ap ON ap.id=r.approver_id $where ORDER BY r.id DESC LIMIT 5000", $args);
+    FROM requests r JOIN users us ON us.id=r.user_id AND us.is_active=1 LEFT JOIN users ap ON ap.id=r.approver_id $where ORDER BY r.id DESC LIMIT 5000", $args);
   $TY=['annual'=>'مرخصی استحقاقی','sick'=>'مرخصی استعلاجی','unpaid'=>'مرخصی بدون حقوق','mission'=>'ماموریت','overtime'=>'اضافه‌کار','manual'=>'تردد دستی'];
   $ST=['pending'=>'در انتظار','approved'=>'تأییدشده','rejected'=>'ردشده','canceled'=>'لغوشده'];
   require_once __DIR__.'/XlsxWriter.php';
@@ -10175,6 +10181,7 @@ route('DELETE', '/api/admin/user-commitments/{id}', function($p,$b,$u){
 route('GET', '/api/admin/user-activity', function($p,$b,$u){
   $uid = (int)($_GET['user_id'] ?? 0); $date = $_GET['date'] ?? date('Y-m-d');
   if (!$uid) Http::error('user_id لازم است', 400);
+  if(!Db::one('SELECT id FROM users WHERE id=? AND is_active=1',[$uid]))Http::error('پرسنل فعال یافت نشد',404);
   $rows = Db::all("SELECT kind, at FROM user_activity WHERE user_id=? AND DATE(at)=? ORDER BY at", [$uid, $date]);
   $dur = ['active'=>0,'online'=>0,'gps_on'=>0,'session'=>0]; $open = [];
   $logins = []; $logouts = [];
@@ -14478,6 +14485,7 @@ route('GET', '/api/admin/user-activity-range', function($p,$b,$u){
   $normDate=function($v){ $v=str_replace('/','-',trim((string)$v)); if(preg_match('/^(\d{4})-(\d{1,2})-(\d{1,2})$/',$v,$m) && (int)$m[1]<1700){ [$gy,$gm,$gd]=jalali_to_gregorian((int)$m[1],(int)$m[2],(int)$m[3]); return sprintf('%04d-%02d-%02d',$gy,$gm,$gd); } return date('Y-m-d',strtotime($v)); };
   $from=$normDate($from); $to=$normDate($to);
   if(!$uid) Http::error('user_id لازم است',400);
+  if(!Db::one('SELECT id FROM users WHERE id=? AND is_active=1',[$uid]))Http::error('پرسنل فعال یافت نشد',404);
   $rows=Db::all("SELECT kind, at FROM user_activity WHERE user_id=? AND DATE(at) BETWEEN ? AND ? ORDER BY at",[$uid,$from,$to]);
   $dur=['online'=>0,'gps'=>0,'session'=>0,'active'=>0]; $open=[]; $logins=[];$logouts=[];
   foreach($rows as $r){ $ts=strtotime($r['at']);
@@ -14588,6 +14596,7 @@ route('GET', '/api/admin/user-activity-all', function($p,$b,$u){
 route('GET', '/api/admin/user-activity/export', function($p,$b,$u){
   $uid=(int)($_GET['user_id']??0); $from=$_GET['from']??date('Y-m-d'); $to=$_GET['to']??$from;
   if(!$uid) Http::error('user_id لازم است',400);
+  if(!Db::one('SELECT id FROM users WHERE id=? AND is_active=1',[$uid]))Http::error('پرسنل فعال یافت نشد',404);
   $normDate=function($v){ $v=str_replace('/','-',trim((string)$v)); if(preg_match('/^(\d{4})-(\d{1,2})-(\d{1,2})$/',$v,$m) && (int)$m[1]<1700){ [$gy,$gm,$gd]=jalali_to_gregorian((int)$m[1],(int)$m[2],(int)$m[3]); return sprintf('%04d-%02d-%02d',$gy,$gm,$gd); } return date('Y-m-d',strtotime($v)); };
   $from=$normDate($from); $to=$normDate($to);
   $info=Db::one("SELECT CONCAT(first_name,' ',last_name) name FROM users WHERE id=?", [$uid]);
@@ -14687,7 +14696,7 @@ route('GET', '/api/admin/shift-live', function($p,$b,$u){
     return Db::all("SELECT ua.id,ua.user_id,ua.line_id,ua.checkin_at,ua.checkout_at,
         u.first_name,u.last_name,r.title role_title,l.code line_code,l.origin,l.destination
       FROM user_attendance ua
-      JOIN users u ON u.id=ua.user_id
+      JOIN users u ON u.id=ua.user_id AND u.is_active=1
       LEFT JOIN roles r ON r.id=u.role_id
       LEFT JOIN `lines` l ON l.id=ua.line_id
       WHERE ua.checkout_at IS NULL
@@ -15181,7 +15190,7 @@ route('GET', '/api/admin/attendance-reject-logs', function($p,$b,$u){
   if ($userId > 0) { $where .= ' AND ar.user_id=?'; $args[] = $userId; }
   return Db::all("SELECT ar.*, CONCAT(u.first_name,' ',u.last_name) user_name, l.code line_code, CONCAT(l.origin,' - ',l.destination) line_title
     FROM attendance_reject_logs ar
-    LEFT JOIN users u ON u.id=ar.user_id
+    JOIN users u ON u.id=ar.user_id AND u.is_active=1
     LEFT JOIN `lines` l ON l.id=ar.line_id
     WHERE $where ORDER BY ar.id DESC LIMIT 500", $args);
 }, false, ADMIN);
@@ -17554,7 +17563,7 @@ route('GET','/api/admin/mission-daily-performance',function($p,$b,$u){
   _v191_mission_tables();
   $date = _v191_norm_date($_GET['date'] ?? null, date('Y-m-d'));
   return ['items'=>Db::all("SELECT m.*,CONCAT(us.first_name,' ',us.last_name) user_name,r.title role_title
-    FROM mission_daily_progress m JOIN users us ON us.id=m.user_id LEFT JOIN roles r ON r.id=us.role_id
+    FROM mission_daily_progress m JOIN users us ON us.id=m.user_id AND us.is_active=1 LEFT JOIN roles r ON r.id=us.role_id
     WHERE m.progress_date=? ORDER BY m.weighted_achievement DESC,us.last_name",[$date])];
 },false,ADMIN);
 
@@ -17563,7 +17572,7 @@ route('GET','/api/admin/mission-visit-report',function($p,$b,$u){
   $from = _v191_norm_date($_GET['from'] ?? null, date('Y-m-01')); $to = _v191_norm_date($_GET['to'] ?? null, date('Y-m-d'));
   return ['items'=>Db::all("SELECT v.*,CONCAT(us.first_name,' ',us.last_name) user_name,r.title role_title,l.code line_code,l.origin,l.destination,
     TIMESTAMPDIFF(MINUTE,v.started_at,v.finished_at) duration_minutes
-    FROM mission_visit_sessions v JOIN users us ON us.id=v.user_id LEFT JOIN roles r ON r.id=us.role_id JOIN `lines` l ON l.id=v.line_id
+    FROM mission_visit_sessions v JOIN users us ON us.id=v.user_id AND us.is_active=1 LEFT JOIN roles r ON r.id=us.role_id JOIN `lines` l ON l.id=v.line_id
     WHERE DATE(v.started_at) BETWEEN ? AND ? ORDER BY v.started_at DESC",[$from,$to])];
 },false,ADMIN);
 
@@ -17831,7 +17840,7 @@ route('GET','/api/admin/score-daily',function($p,$b,$u){
   _v195_scoring_tables();
   $date=_v191_norm_date($_GET['date']??null, date('Y-m-d'));
   $rows=Db::all("SELECT s.*,TRIM(CONCAT(COALESCE(us.first_name,''),' ',COALESCE(us.last_name,''))) user_name,r.title role_title
-    FROM mission_score_daily s JOIN users us ON us.id=s.user_id LEFT JOIN roles r ON r.id=us.role_id WHERE s.score_date=? ORDER BY s.user_id",[$date]);
+    FROM mission_score_daily s JOIN users us ON us.id=s.user_id AND us.is_active=1 LEFT JOIN roles r ON r.id=us.role_id WHERE s.score_date=? ORDER BY s.user_id",[$date]);
   $byUser=[];
   foreach($rows as $r){ $uid=(int)$r['user_id'];
     if(!isset($byUser[$uid])) $byUser[$uid]=['user_id'=>$uid,'user_name'=>$r['user_name'],'role_title'=>$r['role_title'],'role_key'=>$r['role_key'],'total_points'=>0,'items'=>[]];
@@ -17864,7 +17873,7 @@ route('GET','/api/admin/score-daily/adjustments',function($p,$b,$u){
   $where=$uid?"WHERE a.user_id=?":""; $args=$uid?[(int)$uid]:[];
   return ['items'=>Db::all("SELECT a.*,TRIM(CONCAT(COALESCE(us.first_name,''),' ',COALESCE(us.last_name,''))) user_name,
     TRIM(CONCAT(COALESCE(ab.first_name,''),' ',COALESCE(ab.last_name,''))) adjusted_by_name
-    FROM mission_score_adjustments a JOIN users us ON us.id=a.user_id LEFT JOIN users ab ON ab.id=a.adjusted_by
+    FROM mission_score_adjustments a JOIN users us ON us.id=a.user_id AND us.is_active=1 LEFT JOIN users ab ON ab.id=a.adjusted_by
     $where ORDER BY a.adjusted_at DESC LIMIT 200",$args)];
 },false,ADMIN);
 route('GET','/api/my/score/today',function($p,$b,$u){
@@ -18059,7 +18068,7 @@ function _v197_leaderboard($periodType,$jy=null,$jm=null,$jd=null){
       SUM(CASE WHEN s.rule_key='line_visit_validated' THEN s.points ELSE 0 END) visit_points,
       SUM(CASE WHEN sr.is_negative=1 THEN s.points ELSE 0 END) negative_points,
       SUM(CASE WHEN sr.is_negative=0 THEN s.points ELSE 0 END) positive_points
-    FROM mission_score_daily s JOIN users us ON us.id=s.user_id LEFT JOIN roles r ON r.id=us.role_id LEFT JOIN score_rules sr ON sr.rule_key=s.rule_key
+    FROM mission_score_daily s JOIN users us ON us.id=s.user_id AND us.is_active=1 LEFT JOIN roles r ON r.id=us.role_id LEFT JOIN score_rules sr ON sr.rule_key=s.rule_key
     WHERE s.score_date BETWEEN ? AND ? GROUP BY s.user_id ORDER BY total_points DESC",[$start,$end]);
   $i=0; foreach($rows as &$r){ $i++; $r['rank']=$i; $r['total_points']=round((float)$r['total_points'],2); }
   return ['period_type'=>$periodType,'period_key'=>$periodKey,'from'=>$start,'to'=>$end,'items'=>$rows];
@@ -18116,7 +18125,7 @@ route('GET','/api/my/badges',function($p,$b,$u){
 route('GET','/api/admin/badges',function($p,$b,$u){
   _v197_badge_tables();
   $type=$_GET['period_type']??null; $where=$type?"WHERE mb.period_type=?":""; $args=$type?[$type]:[];
-  return ['items'=>Db::all("SELECT mb.*,TRIM(CONCAT(COALESCE(us.first_name,''),' ',COALESCE(us.last_name,''))) user_name FROM mission_badges mb JOIN users us ON us.id=mb.user_id $where ORDER BY mb.awarded_at DESC LIMIT 300",$args)];
+  return ['items'=>Db::all("SELECT mb.*,TRIM(CONCAT(COALESCE(us.first_name,''),' ',COALESCE(us.last_name,''))) user_name FROM mission_badges mb JOIN users us ON us.id=mb.user_id AND us.is_active=1 $where ORDER BY mb.awarded_at DESC LIMIT 300",$args)];
 },false,ADMIN);
 
 /* ================= v198: داشبورد مدیریتی کل‌شهر (فاز ۶ عملیات میدانی) ================= */
@@ -18428,7 +18437,7 @@ route('GET','/api/admin/inventory/ledger',function($p,$b,$u){
       TRIM(CONCAT(COALESCE(fu.first_name,''),' ',COALESCE(fu.last_name,''))) from_name,
       TRIM(CONCAT(COALESCE(tu.first_name,''),' ',COALESCE(tu.last_name,''))) to_name
     FROM inventory_transfers t JOIN inventory_item_types it ON it.id=t.item_type_id
-    LEFT JOIN users fu ON fu.id=t.from_user_id JOIN users tu ON tu.id=t.to_user_id
+    LEFT JOIN users fu ON fu.id=t.from_user_id JOIN users tu ON tu.id=t.to_user_id AND tu.is_active=1
     WHERE $where ORDER BY t.created_at DESC,t.id DESC LIMIT 500",$pr);
   foreach ($rows as &$r3) { $r3['created_at_fa'] = fa_datetime($r3['created_at']); $r3['confirmed_at_fa'] = fa_datetime($r3['confirmed_at']); } unset($r3);
   return ['items'=>$rows];

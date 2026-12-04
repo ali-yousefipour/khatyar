@@ -23,7 +23,7 @@ try{
   $app=uef_col('users','app_version')?'u.app_version':'NULL';
   $sig=uef_col('users','signature_data')?'u.signature_data':'NULL';
   $photoPath=uef_col('users','photo_path')?'u.photo_path':'NULL';
-  $users=Db::all("SELECT u.id,u.username,u.first_name,u.last_name,r.title role_title,u.phone,u.email,u.national_code,$birth birth_date,$mar marital_status,$children children_count,$address address,$sen seniority_start,u.is_active,$sms can_send_sms,$dev device_model,$and android_version,$app app_version,$sig signature_data,$photoPath photo_path FROM users u LEFT JOIN roles r ON r.id=u.role_id ORDER BY u.id");
+  $users=Db::all("SELECT u.id,u.username,u.first_name,u.last_name,r.title role_title,u.phone,u.email,u.national_code,$birth birth_date,$mar marital_status,$children children_count,$address address,$sen seniority_start,u.is_active,$sms can_send_sms,$dev device_model,$and android_version,$app app_version,$sig signature_data,$photoPath photo_path FROM users u LEFT JOIN roles r ON r.id=u.role_id WHERE u.is_active=1 ORDER BY u.id");
   $fields=uef_table('custom_fields')?Db::all("SELECT id,label FROM custom_fields WHERE is_active=1 ORDER BY sort_order,id"):[];
   $allVals=uef_table('custom_field_values')?Db::all("SELECT user_id,field_id,value FROM custom_field_values"):[];
   $valMap=[];foreach($allVals as $v)$valMap[$v['user_id']][$v['field_id']]=$v['value'];

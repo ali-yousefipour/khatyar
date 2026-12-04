@@ -25,7 +25,7 @@ try {
  $id=filter_var($_GET['asset_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
  $key=(string)($_GET['photo_key']??'');
  if(!$id||!preg_match('/^[a-z_]{3,48}$/D',$key))pvp_error(422,'شناسه تصویر معتبر نیست');
- $photo=Db::one('SELECT a.user_id,p.data_uri FROM personnel_vehicle_assets a INNER JOIN personnel_vehicle_asset_photos p ON p.asset_id=a.id WHERE a.id=? AND p.photo_key=? LIMIT 1',[(int)$id,$key]);
+ $photo=Db::one('SELECT a.user_id,p.data_uri FROM personnel_vehicle_assets a INNER JOIN personnel_vehicle_asset_photos p ON p.asset_id=a.id INNER JOIN users owner ON owner.id=a.user_id AND owner.is_active=1 WHERE a.id=? AND p.photo_key=? LIMIT 1',[(int)$id,$key]);
  if(!$photo)pvp_error(404,'تصویر یافت نشد');
  // Management checklist inspectors can view their assigned vehicle evidence,
  // but ordinary accounts can only read their own records.

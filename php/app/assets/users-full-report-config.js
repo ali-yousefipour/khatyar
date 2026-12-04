@@ -100,7 +100,7 @@ for(const s of [second,third])el('option',{value:'',text:'بدون مرتب‌س
 for(const s of [secondDir,thirdDir]){el('option',{value:'asc',text:'صعودی'},s);el('option',{value:'desc',text:'نزولی'},s);}
 const filterArea=el('div',{class:'kh-ur-controls'},box);
 const activeLabel=el('label',{text:'وضعیت کاربران'},filterArea),active=el('select',{},activeLabel);
-for(const [value,title] of [['all','همه کاربران'],['1','فقط فعال'],['0','فقط غیرفعال']])el('option',{value,text:title},active);
+for(const [value,title] of [['1','فقط کاربران فعال']])el('option',{value,text:title},active);
 const roleLabel=el('label',{text:'سمت سازمانی'},filterArea),role=el('select',{},roleLabel);
 const zoneLabel=el('label',{text:'منطقه'},filterArea),zone=el('select',{},zoneLabel);
 el('option',{value:'',text:'تمام سمت‌ها'},role);
@@ -233,7 +233,7 @@ request(API+'full-report-options').then(r=>r.json()).then(data=>{
  second.value=stored?.sorts?.[1]?.key||'';third.value=stored?.sorts?.[2]?.key||'';
  secondDir.value=stored?.sorts?.[1]?.direction==='desc'?'desc':'asc';
  thirdDir.value=stored?.sorts?.[2]?.direction==='desc'?'desc':'asc';
- active.value=['1','0'].includes(stored?.active)?stored.active:'all';
+ active.value='1';
  for(const [key,input] of Object.entries(dateInputs))input.value=stored?.[key]||'';
  let preferredRole=stored?.role_id||'',preferredZone=stored?.zone_id||'';
  Promise.all([
@@ -294,7 +294,7 @@ request(API+'full-report-options').then(r=>r.json()).then(data=>{
    second.value=settings.sorts?.[1]?.key||'';third.value=settings.sorts?.[2]?.key||'';
    secondDir.value=settings.sorts?.[1]?.direction==='desc'?'desc':'asc';
    thirdDir.value=settings.sorts?.[2]?.direction==='desc'?'desc':'asc';
-   active.value=['all','1','0'].includes(settings.active)?settings.active:'all';
+   active.value='1';
    preferredRole=settings.role_id||'';preferredZone=settings.zone_id||'';
    role.value=String(preferredRole);zone.value=String(preferredZone);
    for(const [key,input] of Object.entries(dateInputs))input.value=settings[key]||'';
@@ -323,7 +323,7 @@ request(API+'full-report-options').then(r=>r.json()).then(data=>{
    checks.sort((a,b)=>canonicalOrder.indexOf(a.value)-canonicalOrder.indexOf(b.value));
    for(const check of checks){check.checked=true;fields.appendChild(check.parentElement);}
    sort.value=columns.some(c=>c.key==='id')?'id':columns[0].key;
-   dir.value='asc';second.value='';third.value='';active.value='all';
+   dir.value='asc';second.value='';third.value='';active.value='1';
    role.value='';zone.value='';preferredRole='';preferredZone='';
    for(const input of Object.values(dateInputs))input.value='';
    updateCount();status.textContent='تمام ستون‌ها با ترتیب پیش‌فرض اصلی سامانه فعال شدند.';

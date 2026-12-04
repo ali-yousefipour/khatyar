@@ -15698,7 +15698,7 @@ function AttendanceDailyReport({ initialUserId = null, initialName = '', initial
         return; try {
         const rows = [columns.map(x => x[0])];
         (data.days || []).forEach(d => rows.push(columns.map(x => x[1](d))));
-        const response = await _fetchWithAuth("/api/admin-attendance-xlsx.php", { method: "POST", headers: { "content-type": "application/json", "accept": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }, body: JSON.stringify({ rows }), cache: "no-store" });
+        const response = await _fetchWithAuth("/api/admin-attendance-xlsx.php", { method: "POST", headers: { "content-type": "application/json", "accept": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }, body: JSON.stringify({ rows, user_id: Number(uid) }), cache: "no-store" });
         if (!response.ok) {
             let message = "خطا در ساخت فایل Excel";
             try {
@@ -17293,7 +17293,7 @@ function WorkReviewReport() {
         const op = (_a = window.KhatyarLongOperation) === null || _a === void 0 ? void 0 : _a.begin('در حال تهیه اکسل کارکرد', { stage: 'آماده‌سازی داده‌های گزارش…', delay: 0 });
         try {
             const exportRows = [['نام و نام خانوادگی', 'از تاریخ', 'تا تاریخ', ...fields.map(([, label]) => label)], ...rows.map(r => [r.name || '—', applied.from, applied.to, ...fields.map(([key]) => { const v = reportValue(r, key); return gpsKeys.has(key) && v == null ? '—' : hm(v); })])];
-            const response = await _fetchWithAuth('/api/admin-attendance-xlsx.php', { method: 'POST', headers: { 'content-type': 'application/json', 'accept': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }, body: JSON.stringify({ rows: exportRows, report: 'work_review' }), cache: 'no-store' });
+            const response = await _fetchWithAuth('/api/admin-attendance-xlsx.php', { method: 'POST', headers: { 'content-type': 'application/json', 'accept': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }, body: JSON.stringify({ rows: exportRows, report: 'work_review', user_ids: rows.map(r => Number(r.user_id)) }), cache: 'no-store' });
             if (!response.ok) {
                 const problem = await response.json().catch(() => ({}));
                 throw Error(problem.error || 'ساخت خروجی اکسل کارکرد ناموفق بود.');

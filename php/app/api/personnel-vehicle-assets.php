@@ -141,7 +141,7 @@ function pva_auth(): array { global $CONFIG; $tok=Http::bearer(); $p=$tok?Jwt::v
 function pva_role_kind(string $title,$forChecklist=false){ $t=pva_norm($title); $senior=((mb_strpos($t,'سربازرس')!==false || mb_strpos($t,'بازرس')!==false) && mb_strpos($t,'ارشد')!==false); if($forChecklist)return $senior; if(mb_strpos($t,'گشت موتوری')!==false)return 'motorcycle'; if(mb_strpos($t,'گشت خودرویی')!==false)return 'car'; if(mb_strpos($t,'سربازرس')!==false)return 'car'; return false; }
 function pva_is_check_authorized(array $u): bool { return (bool)((int)($u['is_admin']??0) || ((int)($u['role_level']??0)>=1 && (int)($u['role_level']??0)<=3) || pva_role_kind((string)($u['role_title']??''),true)); }
 function pva_years(): array { $y=(int)date('Y')-621; $a=[]; for($x=$y;$x>=1390;$x--)$a[]=$x; return $a; }
-function pva_asset(int $id): ?array { return Db::one('SELECT * FROM personnel_vehicle_assets WHERE id=? LIMIT 1',[$id]); }
+function pva_asset(int $id): ?array { return Db::one('SELECT a.* FROM personnel_vehicle_assets a JOIN users owner ON owner.id=a.user_id AND owner.is_active=1 WHERE a.id=? LIMIT 1',[$id]); }
 function pva_history(int $id): array { static $hasJson=null; if($hasJson===null)$hasJson=pva_column_exists('personnel_vehicle_checklist_history','checks_json'); $json=$hasJson?',h.checks_json':''; return Db::all("SELECT h.id,h.result,h.note{$json},h.checked_at,h.checker_id,CONCAT(COALESCE(u.first_name,''),' ',COALESCE(u.last_name,'')) checker_name FROM personnel_vehicle_checklist_history h LEFT JOIN users u ON u.id=h.checker_id WHERE h.asset_id=? ORDER BY h.checked_at DESC,h.id DESC",[$id]); }
 function pva_photo_keys(string $type): array { return $type==='motorcycle'?['motor_front','motor_back','motor_right','motor_left','motor_card_front','motor_card_back','green_card','insurance','license_front','license_back']:['car_front','car_back','car_right','car_left','license_front','license_back','vehicle_card_front','vehicle_card_back','technical_inspection','insurance','green_card']; }
 /**
@@ -224,7 +224,7 @@ function pva_list(bool $photos=false): array {
   $rows=Db::all("SELECT a.*,u.first_name,u.last_name,u.username,u.phone,u.national_code,r.title role_title,
     h.checklist_first_at,h.checklist_last_at,h.checklist_count,h.checklist_dates,h.last_result,h.last_checker_name
     FROM personnel_vehicle_assets a
-    JOIN users u ON u.id=a.user_id
+    JOIN users u ON u.id=a.user_id AND u.is_active=1
     LEFT JOIN roles r ON r.id=u.role_id
     LEFT JOIN (SELECT x.asset_id,MIN(x.checked_at) checklist_first_at,MAX(x.checked_at) checklist_last_at,COUNT(*) checklist_count,
       GROUP_CONCAT(DATE_FORMAT(x.checked_at,'%Y/%m/%d %H:%i:%s') ORDER BY x.checked_at DESC SEPARATOR ' | ') checklist_dates,
@@ -360,7 +360,7 @@ try {
   }
   if($op==='export'){
     if(!pva_admin_allowed($u))pva_fail('دسترسی مدیریتی لازم است',403);
-    $rows=Db::all("SELECT a.*,u.first_name,u.last_name,u.username,u.phone,u.national_code,r.title role_title FROM personnel_vehicle_assets a JOIN users u ON u.id=a.user_id LEFT JOIN roles r ON r.id=u.role_id ORDER BY u.last_name,u.first_name,a.asset_type");
+    $rows=Db::all("SELECT a.*,u.first_name,u.last_name,u.username,u.phone,u.national_code,r.title role_title FROM personnel_vehicle_assets a JOIN users u ON u.id=a.user_id AND u.is_active=1 LEFT JOIN roles r ON r.id=u.role_id ORDER BY u.last_name,u.first_name,a.asset_type");
     $sheets=[];
     foreach(['car'=>'خودروها','motorcycle'=>'موتورسیکلت‌ها'] as $kind=>$sheetName){
       $assets=array_values(array_filter($rows,static fn($r)=>(string)$r['asset_type']===$kind));
