@@ -1,11 +1,12 @@
 import React,{forwardRef,useEffect,useRef,useState,useSyncExternalStore} from 'react';
 import {Image} from 'react-native';
+import {renewImageSource} from '../api';
 import {imageCacheEpoch,subscribeImageCacheInvalidation,isPersistentImageSource,resolvePersistentImage} from '../mediaCache';
 
 // Keep the ordinary React Native Image interface for bundled assets, new
 // camera captures, data URIs, and external media. Only authenticated
 // first-party downloaded pictures enter the durable, account-scoped cache.
-const CachedImage=forwardRef(function CachedImage({source,onError,...props},ref){
+const CachedImage=forwardRef(function CachedImage({source,onError,forceMediaReload=false,...props},ref){
   const epoch=useSyncExternalStore(subscribeImageCacheInvalidation,imageCacheEpoch,imageCacheEpoch);
   const [resolved,setResolved]=useState(null);
   const errorRef=useRef(onError);errorRef.current=onError;
@@ -19,16 +20,17 @@ const CachedImage=forwardRef(function CachedImage({source,onError,...props},ref)
       if(!alive||epoch!==imageCacheEpoch())return;
       setResolved({identity,value});
     };
-    resolvePersistentImage(source,publish).then(value=>{
+    let status=0;
+    resolvePersistentImage(source,publish,{renewSource:renewImageSource,force:forceMediaReload,onStatus:value=>{status=value;}}).then(value=>{
       if(!alive||epoch!==imageCacheEpoch())return;
       publish(value);
-      if(!value)errorRef.current?.({nativeEvent:{error:'Image unavailable'}});
+      if(!value)errorRef.current?.({nativeEvent:{error:'Image unavailable',status}});
     }).catch(()=>{
       if(!alive||epoch!==imageCacheEpoch())return;
       publish(null);errorRef.current?.({nativeEvent:{error:'Image unavailable'}});
     });
     return()=>{alive=false;};
-  },[identity,eligible]);
+  },[identity,eligible,forceMediaReload]);
   const display=eligible?(resolved?.identity===identity?resolved.value:undefined):source;
   return <Image {...props} ref={ref} source={display||undefined} onError={onError}/>;
 });

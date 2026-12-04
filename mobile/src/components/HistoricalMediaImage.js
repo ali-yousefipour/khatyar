@@ -11,40 +11,21 @@ export function isRemovedMediaStatus(status) {
   return status === 404 || status === 410;
 }
 
-async function checkRemovedMedia(uri) {
-  const source = imageSource(uri);
-  if (!source?.uri || !/^https?:\/\//i.test(source.uri)) return false;
-  try {
-    const response = await fetch(source.uri, {
-      method: 'HEAD', headers: source.headers || {}, cache: 'no-store',
-    });
-    return isRemovedMediaStatus(response.status);
-  } catch (_) {
-    return false;
-  }
-}
-
 export default function HistoricalMediaImage({ uri, style, resizeMode = 'cover', onPress, accessibilityLabel }) {
   const [failed, setFailed] = useState(false);
-  const [removed, setRemoved] = useState(false);
+  const [status, setStatus] = useState(0);
+  const removed = isRemovedMediaStatus(status);
   const [attempt, setAttempt] = useState(0);
-  useEffect(() => { setFailed(false); setRemoved(false); setAttempt(0); }, [uri]);
-  useEffect(() => {
-    if (!failed) return undefined;
-    let active = true;
-    checkRemovedMedia(uri).then(value => { if (active) setRemoved(value); });
-    return () => { active = false; };
-  }, [failed, uri, attempt]);
-
-  const retry = () => { setFailed(false); setRemoved(false); setAttempt(x => x + 1); };
+  useEffect(() => { setFailed(false); setStatus(0); setAttempt(0); }, [uri]);
+  const retry = () => { setFailed(false); setStatus(0); setAttempt(x => x + 1); };
   return <View style={[styles.frame, style]}>
     {!failed ? <TouchableOpacity disabled={!onPress} accessibilityRole={onPress ? 'button' : undefined}
       accessibilityLabel={accessibilityLabel} onPress={onPress} style={styles.fill}>
       <Image key={`${uri}-${attempt}`} source={imageSource(uri)} resizeMode={resizeMode}
-        onError={() => setFailed(true)} style={styles.fill} />
+        forceMediaReload={attempt>0} onError={event => {setStatus(Number(event?.nativeEvent?.status)||0);setFailed(true);}} style={styles.fill} />
     </TouchableOpacity> : <View style={styles.fallback}>
       <MaterialCommunityIcons name={removed ? 'image-remove-outline' : 'image-off-outline'} size={30} color={C.muted} />
-      <Text style={styles.message}>{removed ? 'فایل تصویر در سرور در دسترس نیست' : 'بارگذاری تصویر ممکن نشد'}</Text>
+      <Text style={styles.message}>{removed ? 'فایل تصویر در سرور در دسترس نیست' : status===401?'نشست تصویر معتبر نیست':status===403?'دسترسی به تصویر مجاز نیست':status===415?'فرمت تصویر معتبر نیست':'بارگذاری تصویر ممکن نشد'}</Text>
       {!removed && <TouchableOpacity accessibilityRole="button" accessibilityLabel="تلاش دوباره برای دریافت تصویر"
         onPress={retry} style={styles.retry}><Text style={styles.retryText}>تلاش دوباره</Text></TouchableOpacity>}
     </View>}

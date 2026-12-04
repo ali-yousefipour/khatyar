@@ -306,6 +306,17 @@ export function imageSource(val){
   }
   return {uri,...(firstParty&&accessToken?{headers:{Authorization:'Bearer '+accessToken,'X-Access-Token':accessToken}}:{})};
 }
+// A 401 from a protected image uses the existing single-flight session renewal.
+export async function renewImageSource(source){
+  const epoch=userCacheEpoch;
+  if(!source?.uri?.startsWith(apiBase()+'/'))return null;
+  const previous=String(source.headers?.Authorization||source.headers?.authorization||source.headers?.['X-Access-Token']||'').replace(/^Bearer\s+/i,'');
+  const owner=await readVerifiedUser();
+  if(epoch!==userCacheEpoch||!owner?.id||queueTokenOwner(previous)!==Number(owner.id))return null;
+  if(!accessToken||accessToken===previous){if(!await refreshAccess())return null;}
+  if(epoch!==userCacheEpoch||queueTokenOwner(accessToken)!==Number(owner.id))return null;
+  return imageSource(source.uri);
+}
 async function queueMultipart(path,fields,fileField,fileUri,fileName,mimeType,ensureSameAccount=()=>{}){
   const id=String(fields?.client_uuid||`q_${Date.now().toString(36)}_${Math.random().toString(36).slice(2,10)}`);
   const owner=await readVerifiedUser();

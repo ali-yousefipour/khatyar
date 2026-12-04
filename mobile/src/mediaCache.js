@@ -17,10 +17,23 @@ async function drop(uri){if(uri)await FileSystem.deleteAsync(uri,{idempotent:tru
 function cacheIdentity(source){
   // Persist only authenticated first-party media, never signed URLs or
   // arbitrary external images. External images keep their normal HTTP cache.
-  if(!ROOT||typeof source?.uri!=='string'||!/^https:\/\/khat-yar\.ir\/api\/media\?/.test(source.uri))return null;
+  if(!ROOT||typeof source?.uri!=='string'||!/^https:\/\/khat-yar\.ir\/api\/(?:media|station-image\.php|personnel-vehicle-asset-photo\.php)\?/.test(source.uri))return null;
   try{
     const query=source.uri.slice(source.uri.indexOf('?')+1).split('&');
     const parts=query.map(x=>{const i=x.indexOf('=');return [decodeURIComponent(i<0?x:x.slice(0,i)),i<0?'':decodeURIComponent(x.slice(i+1))];});
+    if(!header(source.headers,'authorization')&&!header(source.headers,'x-access-token'))return null;
+    const endpoint=source.uri.split('?')[0].split('/').pop();
+    if(new Set(parts.map(([k])=>k)).size!==parts.length)return null;
+    const params=Object.fromEntries(parts);
+    if(endpoint==='station-image.php'){
+      const idKey=params.station_id?'station_id':'sign_id';
+      if(parts.some(([k])=>k!==idKey&&k!=='v')||!/^\d+$/.test(params[idKey]||'')||Number(params[idKey])<1)return null;
+      return 'station:'+idKey+':'+params[idKey];
+    }
+    if(endpoint==='personnel-vehicle-asset-photo.php'){
+      if(parts.some(([k])=>!['asset_id','photo_key','v'].includes(k))||!/^\d+$/.test(params.asset_id||'')||Number(params.asset_id)<1||!/^[a-z_]{3,48}$/.test(params.photo_key||''))return null;
+      return 'vehicle:'+params.asset_id+':'+params.photo_key;
+    }
     if(parts.some(([k])=>k!=='path'&&k!=='v')||parts.filter(([k])=>k==='path').length!==1||parts.filter(([k])=>k==='v').length>1)return null;
     const path=parts.find(([k])=>k==='path')[1];
     if(!/^uploads\/[A-Za-z0-9_./-]+\.(?:jpg|jpeg|png|webp|gif)$/i.test(path)||path.split('/').includes('..'))return null;
@@ -67,7 +80,8 @@ export async function clearPrivateImageCache(){
     await drop(ROOT);
   }).catch(()=>{}).finally(()=>{if(epoch===generation)clearing=false;});
 }
-export async function resolvePersistentImage(source,onLocal=()=>{}){
+export async function resolvePersistentImage(source,onLocal=()=>{},options={}){
+  const {renewSource,onStatus=()=>{},force=false}=options;
   const key=cacheIdentity(source),epoch=generation;
   if(!key)return source;
   if(clearing)return null;
@@ -83,17 +97,26 @@ export async function resolvePersistentImage(source,onLocal=()=>{}){
   });
   if(!await stillCurrent())return null;
   // Cached bytes can render immediately. A subsequent 304 never replaces them.
-  if(old)onLocal({uri:old.uri});
+  // Station and vehicle permissions can change independently of the account.
+  // Revalidate them before displaying cached bytes; never show revoked evidence.
+  const strict=key.startsWith('station:')||key.startsWith('vehicle:');
+  if(old&&!strict&&!force)onLocal({uri:old.uri});
   const now=Date.now();
-  if(old&&old.version===source.uri&&now>=old.checkedAt&&now-old.checkedAt<FRESH_MS)return {uri:old.uri};
+  if(!strict&&!force&&old&&old.version===source.uri&&now>=old.checkedAt&&now-old.checkedAt<FRESH_MS)return {uri:old.uri};
   const flightKey=epoch+':'+uid+':'+key;
   const previous=inflight.get(flightKey);
   if(previous){
-    if(previous.version===source.uri)return previous.task;
+    if(previous.version===source.uri&&!force){
+      const value=await previous.task;
+      if(!await stillCurrent())return null;
+      onStatus(previous.status);
+      return value;
+    }
     await previous.task.catch(()=>null);
     if(!await stillCurrent())return null;
-    return resolvePersistentImage(source,onLocal);
+    return resolvePersistentImage(source,onLocal,options);
   }
+  const flight={version:source.uri,status:0,task:null};
   const task=withDownload(async()=>{
     if(!await stillCurrent())return null;
     const dir=ROOT+uid+'/';
@@ -103,10 +126,20 @@ export async function resolvePersistentImage(source,onLocal=()=>{}){
     let newFile=null;
     try{
       const headers={...source.headers};
-      if(old?.etag)headers['If-None-Match']=old.etag;
-      const response=await FileSystem.downloadAsync(source.uri,tmp,{headers,md5:true});
+      if(old?.etag&&!force)headers['If-None-Match']=old.etag;
+      let response=await FileSystem.downloadAsync(source.uri,tmp,{headers,md5:true});
+      if(!await stillCurrent())return null;
+      if(Number(response?.status)===401&&typeof renewSource==='function'){
+        const renewed=await renewSource(source).catch(()=>null);
+        if(!await stillCurrent())return null;
+        if(renewed&&cacheIdentity(renewed)===key&&tokenOwner(renewed)===uid){
+          await drop(tmp);
+          response=await FileSystem.downloadAsync(renewed.uri,tmp,{headers:{...headers,...renewed.headers},md5:true});
+        }
+      }
       if(!await stillCurrent())return null;
       const status=Number(response?.status);
+      flight.status=status;onStatus(status);
       if([401,403,404,410].includes(status)){
         await serial(async()=>{if(epoch!==generation)return;const data=await index(uid),item=data[key];delete data[key];await writeIndex(uid,data);await drop(safeFile(uid,item?.name));});
         return null;
@@ -115,17 +148,17 @@ export async function resolvePersistentImage(source,onLocal=()=>{}){
         await serial(async()=>{if(epoch!==generation)return;const data=await index(uid);if(data[key]?.name===old.name){data[key]={...data[key],checkedAt:Date.now(),usedAt:Date.now(),version:source.uri};await writeIndex(uid,data);}});
         return {uri:old.uri};
       }
-      if(status!==200)return old?{uri:old.uri}:null;
+      if(status!==200)return old&&!strict&&!force?{uri:old.uri}:null;
       const mime=String(header(response.headers,'content-type')).split(';')[0].trim().toLowerCase();
       const ext=({'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif'})[mime];
       const info=await FileSystem.getInfoAsync(tmp,{md5:true});
       const bytes=Number(info?.size||0),md5=String(response.md5||info?.md5||'');
-      if(!ext||!info?.exists||bytes<1||bytes>12*1024*1024||!/^([a-f0-9]{32})$/i.test(md5))return old?{uri:old.uri}:null;
+      if(!ext||!info?.exists||bytes<1||bytes>12*1024*1024||!/^([a-f0-9]{32})$/i.test(md5))return old&&!strict&&!force?{uri:old.uri}:null;
       const etag=String(header(response.headers,'etag')).slice(0,200);
       const result=await serial(async()=>{
         if(epoch!==generation)return null;
         const data=await index(uid),prior=data[key];
-        if(old&&old.md5===md5&&prior?.name===old.name){
+        if(!force&&old&&old.md5===md5&&prior?.name===old.name){
           data[key]={...prior,etag,checkedAt:Date.now(),usedAt:Date.now(),version:source.uri};await writeIndex(uid,data);return {uri:old.uri};
         }
         const name=stamp+'.'+ext;newFile=dir+name;
@@ -138,9 +171,9 @@ export async function resolvePersistentImage(source,onLocal=()=>{}){
         return saved;
       });
       return result;
-    }catch{return await stillCurrent()&&old?{uri:old.uri}:null;}
+    }catch{return await stillCurrent()&&old&&!strict&&!force?{uri:old.uri}:null;}
     finally{await drop(tmp);await drop(newFile);}
-  }).catch(()=>old&&epoch===generation?{uri:old.uri}:null).finally(()=>{if(inflight.get(flightKey)?.task===task)inflight.delete(flightKey);});
-  inflight.set(flightKey,{version:source.uri,task});
+  }).catch(()=>old&&!strict&&!force&&epoch===generation?{uri:old.uri}:null).finally(()=>{if(inflight.get(flightKey)?.task===task)inflight.delete(flightKey);});
+  flight.task=task;inflight.set(flightKey,flight);
   return task;
 }
