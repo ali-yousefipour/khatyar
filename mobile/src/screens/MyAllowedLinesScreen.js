@@ -1,5 +1,5 @@
 import {request} from '../api';
-import React,{useEffect,useLayoutEffect,useState,useRef} from 'react';
+import React,{useEffect,useLayoutEffect,useState,useRef,useMemo} from 'react';
 import { ScrollView, View, StyleSheet, Modal } from 'react-native';
 import { Text, TouchableOpacity } from '../components/AppText';
 import {WebView} from 'react-native-webview';
@@ -36,7 +36,7 @@ export default function MyAllowedLinesScreen({navigation}){
   useLayoutEffect(()=>{navigation.setOptions({headerShown:false});},[navigation]);
   const{user}=useAuth();
   const [members,setMembers]=useState(null),[memberRows,setMemberRows]=useState([]),[memberBusy,setMemberBusy]=useState(false),[memberError,setMemberError]=useState(''),[memberMore,setMemberMore]=useState(false);
-  const memberEpoch=useRef(0);
+  const memberEpoch=useRef(0),lineEpoch=useRef(0);
   useEffect(()=>()=>{memberEpoch.current++;},[]);
   const closeMembers=()=>{memberEpoch.current++;setMembers(null);};
   const openMembers=async(line,kind,label,page=1)=>{
@@ -52,9 +52,27 @@ export default function MyAllowedLinesScreen({navigation}){
 
   const[lines,setLines]=useState(null),[loading,setLoading]=useState(true),[error,setError]=useState(false);
   const[tab,setTab]=useState('map'),[geo,setGeo]=useState([]),[selected,setSelected]=useState(null);
-  const readGeofences=async()=>{try{const raw=await AsyncStorage.getItem('presence_line_metadata_v1');const saved=raw?JSON.parse(raw):null;if(Number(saved?.user_id)===Number(user?.id)&&Array.isArray(saved?.lines))setGeo(saved.lines);}catch{}};
-  const refresh=async()=>{setLoading(true);try{const rows=await refreshAllowedLines(user?.id);setLines(rows);setError(false);await readGeofences();}catch(_){setError(true);}finally{setLoading(false)}};
-  useEffect(()=>{let active=true;(async()=>{await readGeofences();const cached=await readAllowedLines(user?.id);if(!active)return;if(cached!==null){setLines(cached);setLoading(false);}try{const rows=await refreshAllowedLines(user?.id);if(active){setLines(rows);setError(false);}}catch(_){if(active)setError(true);}finally{if(active)setLoading(false);}})();return()=>{active=false}},[user?.id]);
+  const readGeofences=async(isCurrent=()=>true)=>{try{const raw=await AsyncStorage.getItem('presence_line_metadata_v1');const saved=raw?JSON.parse(raw):null;if(isCurrent()&&Number(saved?.user_id)===Number(user?.id)&&Array.isArray(saved?.lines))setGeo(saved.lines);}catch{}};
+  const refresh=async()=>{
+    const epoch=++lineEpoch.current,isCurrent=()=>epoch===lineEpoch.current;
+    setLoading(true);
+    try{const rows=await refreshAllowedLines(user?.id);if(!isCurrent())return;setLines(rows);setError(false);await readGeofences(isCurrent);}
+    catch(_){if(isCurrent())setError(true);}
+    finally{if(isCurrent())setLoading(false);}
+  };
+  useEffect(()=>{
+    let active=true;const epoch=++lineEpoch.current,isCurrent=()=>active&&epoch===lineEpoch.current;
+    setLines(null);setGeo([]);setSelected(null);closeMembers();setError(false);setLoading(true);
+    (async()=>{
+      await readGeofences(isCurrent);if(!isCurrent())return;
+      const cached=await readAllowedLines(user?.id);if(!isCurrent())return;
+      if(cached!==null){setLines(cached);setLoading(false);}
+      try{const rows=await refreshAllowedLines(user?.id);if(isCurrent()){setLines(rows);setError(false);}}
+      catch(_){if(isCurrent())setError(true);}finally{if(isCurrent())setLoading(false);}
+    })().catch(()=>{if(isCurrent()){setError(true);setLoading(false);}});
+    return()=>{active=false;lineEpoch.current++;memberEpoch.current++;};
+  },[user?.id]);
+  const mapSource=useMemo(()=>({html:allowedLinesMapHtml(geo.filter(x=>(lines||[]).some(l=>Number(l.id)===Number(x.id))))}),[geo,lines]);
   return <ScrollView style={s.page} contentContainerStyle={s.content}>
     <DetailPageHeader title="خطوط مجاز شما" navigation={navigation}/>
     <View style={s.head}><MaterialCommunityIcons name="routes" size={30} color="#e3fff1"/><View style={{flex:1}}><Text style={s.title}>خطوط مجاز شما</Text><Text style={[s.hint,{color:'#d8f5e9'}]}>خطوط اختصاص‌یافته به حساب کاربری شما و آمار هر خط</Text></View></View>
@@ -62,7 +80,7 @@ export default function MyAllowedLinesScreen({navigation}){
     {lines!==null&&<View style={s.countBar}><Text style={s.countBarTitle}>{faNum(lines.length)} خط مجاز</Text><Text style={s.hint}>{loading?'در حال به‌روزرسانی…':error?'اطلاعات ذخیره‌شده':'اطلاعات به‌روز'}</Text></View>}
     {error&&<View style={s.notice}><MaterialCommunityIcons name="wifi-off" size={22} color="#a65e00"/><View style={{flex:1}}><Text style={s.noticeText}>{lines!==null?'اتصال به سرور برقرار نشد؛ آخرین اطلاعات ذخیره‌شده نمایش داده می‌شود.':'دریافت خطوط مجاز ممکن نشد. اتصال اینترنت را بررسی کنید.'}</Text><TouchableOpacity accessibilityRole="button" onPress={refresh} disabled={loading} style={s.retry}><Text style={s.retryText}>{loading?'در حال دریافت…':'تلاش دوباره'}</Text></TouchableOpacity></View></View>}
     {lines===null&&!error?<Text style={s.hint}>در حال دریافت خطوط مجاز…</Text>:null}
-    {tab==='map'&&lines?.length>0?<View style={s.card}><Text style={s.lineTitle}>نقشه خطوط مجاز شما</Text><Text style={s.hint}>برای مشاهده مشخصات هر خط، محدوده آن را لمس کنید. با + و − بزرگ‌نمایی را تغییر دهید.</Text><WebView originWhitelist={['*']} style={{height:410,marginTop:12,borderRadius:15,overflow:'hidden'}} source={{html:allowedLinesMapHtml(geo.filter(x=>lines.some(l=>Number(l.id)===Number(x.id))))}} onMessage={e=>{try{const id=Number(JSON.parse(e.nativeEvent.data).id);setSelected(lines.find(x=>Number(x.id)===id)||null)}catch{}}}/>{selected?<View style={s.detail}><Text style={s.lineTitle}>خط {faNum(selected.code??selected.id)}</Text><Text style={s.route}>{selected.origin||'مبدأ نامشخص'} ← {selected.destination||'مقصد نامشخص'}</Text><Text style={s.hint}>ناوگان: {faNum(selected.fleet_count??'—')} • راننده اصلی: {faNum(selected.primary_driver_count??'—')} • راننده کمکی: {faNum(selected.helper_driver_count??'—')}</Text></View>:null}{!geo.some(x=>lines.some(l=>Number(l.id)===Number(x.id))&&Array.isArray(x.geofences)&&x.geofences.length)?<Text style={s.noticeText}>محدوده‌های خطوط در حافظه دستگاه موجود نیست. ابتدا صفحه «حضور من» را هنگام اتصال اینترنت باز کنید تا اطلاعات محدوده‌ها ذخیره شود.</Text>:null}</View>:null}
+    {tab==='map'&&lines?.length>0?<View style={s.card}><Text style={s.lineTitle}>نقشه خطوط مجاز شما</Text><Text style={s.hint}>برای مشاهده مشخصات هر خط، محدوده آن را لمس کنید. با + و − بزرگ‌نمایی را تغییر دهید.</Text><WebView originWhitelist={['*']} style={{height:410,marginTop:12,borderRadius:15,overflow:'hidden'}} source={mapSource} onMessage={e=>{try{const id=Number(JSON.parse(e.nativeEvent.data).id);setSelected(lines.find(x=>Number(x.id)===id)||null)}catch{}}}/>{selected?<View style={s.detail}><Text style={s.lineTitle}>خط {faNum(selected.code??selected.id)}</Text><Text style={s.route}>{selected.origin||'مبدأ نامشخص'} ← {selected.destination||'مقصد نامشخص'}</Text><Text style={s.hint}>ناوگان: {faNum(selected.fleet_count??'—')} • راننده اصلی: {faNum(selected.primary_driver_count??'—')} • راننده کمکی: {faNum(selected.helper_driver_count??'—')}</Text></View>:null}{!geo.some(x=>lines.some(l=>Number(l.id)===Number(x.id))&&Array.isArray(x.geofences)&&x.geofences.length)?<Text style={s.noticeText}>محدوده‌های خطوط در حافظه دستگاه موجود نیست. ابتدا صفحه «حضور من» را هنگام اتصال اینترنت باز کنید تا اطلاعات محدوده‌ها ذخیره شود.</Text>:null}</View>:null}
     {lines?.length===0?<View style={s.card}><Text style={s.hint}>هنوز خطی به حساب شما اختصاص داده نشده است.</Text></View>:null}
     {tab==='lines'&&lines?.map((line,index)=><View key={String(line.id||index)} style={s.card}><View style={s.lineHead}><View style={{flex:1}}><Text style={s.lineTitle}>خط {faNum(line.code??line.id)}</Text><Text style={s.route}>{line.origin||'مبدأ نامشخص'}{line.destination?' ← '+line.destination:''}</Text></View><MaterialCommunityIcons name="bus-multiple" size={28} color={C.brand}/></View>{lineStatus(line.status)&&<Text style={s.status}>{lineStatus(line.status)}</Text>}<View style={s.stats}>{[['ناوگان',line.fleet_count,'fleet'],['بهره‌برداران',line.primary_driver_count,'beneficiary'],['رانندگان کمکی',line.helper_driver_count,'helper']].map(([label,value,kind])=><TouchableOpacity key={label} style={s.stat} accessibilityRole="button" accessibilityLabel={'مشاهده '+label+' خط '+line.code} onPress={()=>openMembers(line,kind,label)}><Text style={s.count}>{value==null?'—':faNum(value)}</Text><Text style={s.hint}>{label}</Text></TouchableOpacity>)}</View></View>)}
     <Modal visible={!!members} transparent animationType="slide" onRequestClose={closeMembers}>
