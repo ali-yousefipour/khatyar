@@ -1,5 +1,6 @@
-import React,{useEffect,useLayoutEffect,useState} from 'react';
-import { ScrollView, View, StyleSheet } from 'react-native';
+import {request} from '../api';
+import React,{useEffect,useLayoutEffect,useState,useRef} from 'react';
+import { ScrollView, View, StyleSheet, Modal } from 'react-native';
 import { Text, TouchableOpacity } from '../components/AppText';
 import {WebView} from 'react-native-webview';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -34,6 +35,21 @@ const lineStatus=value=>({active:'فعال',inactive:'غیرفعال',disabled:'
 export default function MyAllowedLinesScreen({navigation}){
   useLayoutEffect(()=>{navigation.setOptions({headerShown:false});},[navigation]);
   const{user}=useAuth();
+  const [members,setMembers]=useState(null),[memberRows,setMemberRows]=useState([]),[memberBusy,setMemberBusy]=useState(false),[memberError,setMemberError]=useState(''),[memberMore,setMemberMore]=useState(false);
+  const memberEpoch=useRef(0);
+  useEffect(()=>()=>{memberEpoch.current++;},[]);
+  const closeMembers=()=>{memberEpoch.current++;setMembers(null);};
+  const openMembers=async(line,kind,label,page=1)=>{
+    const epoch=++memberEpoch.current;
+    setMembers({line,kind,label,page});setMemberBusy(true);setMemberError('');setMemberRows([]);setMemberMore(false);
+    try{const result=await request('/my/lines/'+encodeURIComponent(line.id)+'/members?kind='+kind+'&page='+page,{noStore:true});
+      if(epoch!==memberEpoch.current)return;
+      if(!Array.isArray(result?.items))throw Error('پاسخ فهرست معتبر نیست.');
+      setMemberRows(result.items);setMemberMore(result.has_more===true);
+    }catch(error){if(epoch===memberEpoch.current)setMemberError(error.message||'دریافت فهرست ناموفق بود.');}
+    finally{if(epoch===memberEpoch.current)setMemberBusy(false);}
+  };
+
   const[lines,setLines]=useState(null),[loading,setLoading]=useState(true),[error,setError]=useState(false);
   const[tab,setTab]=useState('map'),[geo,setGeo]=useState([]),[selected,setSelected]=useState(null);
   const readGeofences=async()=>{try{const raw=await AsyncStorage.getItem('presence_line_metadata_v1');const saved=raw?JSON.parse(raw):null;if(Number(saved?.user_id)===Number(user?.id)&&Array.isArray(saved?.lines))setGeo(saved.lines);}catch{}};
@@ -48,7 +64,15 @@ export default function MyAllowedLinesScreen({navigation}){
     {lines===null&&!error?<Text style={s.hint}>در حال دریافت خطوط مجاز…</Text>:null}
     {tab==='map'&&lines?.length>0?<View style={s.card}><Text style={s.lineTitle}>نقشه خطوط مجاز شما</Text><Text style={s.hint}>برای مشاهده مشخصات هر خط، محدوده آن را لمس کنید. با + و − بزرگ‌نمایی را تغییر دهید.</Text><WebView originWhitelist={['*']} style={{height:410,marginTop:12,borderRadius:15,overflow:'hidden'}} source={{html:allowedLinesMapHtml(geo.filter(x=>lines.some(l=>Number(l.id)===Number(x.id))))}} onMessage={e=>{try{const id=Number(JSON.parse(e.nativeEvent.data).id);setSelected(lines.find(x=>Number(x.id)===id)||null)}catch{}}}/>{selected?<View style={s.detail}><Text style={s.lineTitle}>خط {faNum(selected.code??selected.id)}</Text><Text style={s.route}>{selected.origin||'مبدأ نامشخص'} ← {selected.destination||'مقصد نامشخص'}</Text><Text style={s.hint}>ناوگان: {faNum(selected.fleet_count??'—')} • راننده اصلی: {faNum(selected.primary_driver_count??'—')} • راننده کمکی: {faNum(selected.helper_driver_count??'—')}</Text></View>:null}{!geo.some(x=>lines.some(l=>Number(l.id)===Number(x.id))&&Array.isArray(x.geofences)&&x.geofences.length)?<Text style={s.noticeText}>محدوده‌های خطوط در حافظه دستگاه موجود نیست. ابتدا صفحه «حضور من» را هنگام اتصال اینترنت باز کنید تا اطلاعات محدوده‌ها ذخیره شود.</Text>:null}</View>:null}
     {lines?.length===0?<View style={s.card}><Text style={s.hint}>هنوز خطی به حساب شما اختصاص داده نشده است.</Text></View>:null}
-    {tab==='lines'&&lines?.map((line,index)=><View key={String(line.id||index)} style={s.card}><View style={s.lineHead}><View style={{flex:1}}><Text style={s.lineTitle}>خط {faNum(line.code??line.id)}</Text><Text style={s.route}>{line.origin||'مبدأ نامشخص'}{line.destination?' ← '+line.destination:''}</Text></View><MaterialCommunityIcons name="bus-multiple" size={28} color={C.brand}/></View>{lineStatus(line.status)&&<Text style={s.status}>{lineStatus(line.status)}</Text>}<View style={s.stats}>{[['ناوگان',line.fleet_count],['راننده اصلی',line.primary_driver_count],['راننده کمکی',line.helper_driver_count]].map(([label,value])=><View key={label} style={s.stat}><Text style={s.count}>{value==null?'—':faNum(value)}</Text><Text style={s.hint}>{label}</Text></View>)}</View></View>)}
+    {tab==='lines'&&lines?.map((line,index)=><View key={String(line.id||index)} style={s.card}><View style={s.lineHead}><View style={{flex:1}}><Text style={s.lineTitle}>خط {faNum(line.code??line.id)}</Text><Text style={s.route}>{line.origin||'مبدأ نامشخص'}{line.destination?' ← '+line.destination:''}</Text></View><MaterialCommunityIcons name="bus-multiple" size={28} color={C.brand}/></View>{lineStatus(line.status)&&<Text style={s.status}>{lineStatus(line.status)}</Text>}<View style={s.stats}>{[['ناوگان',line.fleet_count,'fleet'],['بهره‌برداران',line.primary_driver_count,'beneficiary'],['رانندگان کمکی',line.helper_driver_count,'helper']].map(([label,value,kind])=><TouchableOpacity key={label} style={s.stat} accessibilityRole="button" accessibilityLabel={'مشاهده '+label+' خط '+line.code} onPress={()=>openMembers(line,kind,label)}><Text style={s.count}>{value==null?'—':faNum(value)}</Text><Text style={s.hint}>{label}</Text></TouchableOpacity>)}</View></View>)}
+    <Modal visible={!!members} transparent animationType="slide" onRequestClose={closeMembers}>
+      <View style={{flex:1,justifyContent:'center',padding:20,backgroundColor:'rgba(0,0,0,.45)'}}><View style={{backgroundColor:'#fff',borderRadius:18,padding:18,maxHeight:'85%'}}>
+        <Text style={s.lineTitle}>{members?.label} — خط {faNum(members?.line?.code||'')}</Text>
+        <TouchableOpacity accessibilityRole="button" onPress={closeMembers} style={s.retry}><Text style={s.retryText}>بستن</Text></TouchableOpacity>
+        <ScrollView>{memberBusy?<Text style={s.hint}>در حال دریافت…</Text>:memberError?<Text style={s.noticeText}>{memberError}</Text>:memberRows.length===0?<Text style={s.hint}>موردی ثبت نشده است.</Text>:memberRows.map(row=><View key={row.id} style={s.detail}><Text style={s.route}>{members?.kind==='fleet'?[row.plate,row.model_name].filter(Boolean).join(' — '):[row.first_name,row.last_name].filter(Boolean).join(' ')}</Text></View>)}</ScrollView>
+        {members&&<View style={s.stats}><TouchableOpacity style={s.retry} disabled={memberBusy||members.page<=1} onPress={()=>openMembers(members.line,members.kind,members.label,members.page-1)}><Text style={s.retryText}>قبلی</Text></TouchableOpacity><TouchableOpacity style={s.retry} disabled={memberBusy||!memberMore} onPress={()=>openMembers(members.line,members.kind,members.label,members.page+1)}><Text style={s.retryText}>بعدی</Text></TouchableOpacity>{memberError&&<TouchableOpacity style={s.retry} onPress={()=>openMembers(members.line,members.kind,members.label,members.page)}><Text style={s.retryText}>تلاش مجدد</Text></TouchableOpacity>}</View>}
+      </View></View>
+    </Modal>
   </ScrollView>;
 }
 const s=StyleSheet.create({tabs:{flexDirection:'row-reverse',gap:8,marginBottom:14},tab:{flex:1,alignItems:'center',justifyContent:'center',padding:13,borderRadius:13,backgroundColor:'#fff',borderWidth:1,borderColor:'#bedfd4'},tabOn:{backgroundColor:C.brand},tabText:{fontFamily:FONT.bold,color:C.brand},tabTextOn:{color:'#fff'},detail:{marginTop:12,padding:12,backgroundColor:'#ecfaf4',borderRadius:12},page:{flex:1,backgroundColor:'#edf8f5'},content:{padding:16,paddingBottom:48},head:{backgroundColor:'#075d4b',borderRadius:16,padding:16,flexDirection:'row-reverse',alignItems:'center',gap:12,marginTop:14,marginBottom:16,borderWidth:1,borderColor:'#1fba8c'},title:{fontFamily:FONT.bold,fontSize:19,color:'#fff',textAlign:'right'},hint:{fontFamily:FONT.regular,fontSize:13,color:C.muted,textAlign:'right',lineHeight:21},countBar:{flexDirection:'row-reverse',justifyContent:'space-between',alignItems:'center',marginBottom:13,backgroundColor:'#def5eb',borderRadius:15,padding:13,borderWidth:1,borderColor:'#bde4d5'},countBarTitle:{fontFamily:FONT.bold,fontSize:14,color:C.ink},notice:{backgroundColor:'#fff8e8',borderRadius:14,padding:14,marginBottom:12,flexDirection:'row-reverse',gap:10},noticeText:{fontFamily:FONT.regular,color:C.ink,fontSize:12,textAlign:'right',lineHeight:21},retry:{alignSelf:'flex-end',minHeight:48,justifyContent:'center',paddingHorizontal:15},retryText:{fontFamily:FONT.bold,color:C.brand},card:{backgroundColor:'#fff',borderWidth:1,borderColor:'#bfe3d6',borderRadius:20,padding:16,marginBottom:13,elevation:3,shadowColor:'#0b624b',shadowOpacity:.08,shadowRadius:10},lineHead:{flexDirection:'row-reverse',alignItems:'center',gap:12},lineTitle:{fontFamily:FONT.bold,fontSize:17,color:C.brand,textAlign:'right'},route:{fontFamily:FONT.regular,fontSize:13,color:C.ink,textAlign:'right',marginTop:7},status:{fontFamily:FONT.bold,color:C.brand,backgroundColor:'#eaf6f0',borderRadius:99,alignSelf:'flex-start',overflow:'hidden',paddingHorizontal:12,paddingVertical:5,marginTop:10,fontSize:12},stats:{flexDirection:'row-reverse',gap:8,marginTop:14},stat:{flex:1,alignItems:'center',padding:10,borderRadius:13,backgroundColor:'#e9f8f1',borderWidth:1,borderColor:'#d1eddf'},count:{fontFamily:FONT.bold,fontSize:17,color:C.ink}});

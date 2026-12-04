@@ -13868,6 +13868,18 @@ route('GET', '/api/my/lines', fn($p,$b,$u) => Db::all(
      (SELECT COUNT(DISTINCT vd.driver_id) FROM vehicle_drivers vd JOIN vehicles v ON v.id=vd.vehicle_id WHERE v.line_id=l.id AND vd.role='beneficiary') primary_driver_count,
      (SELECT COUNT(DISTINCT vd.driver_id) FROM vehicle_drivers vd JOIN vehicles v ON v.id=vd.vehicle_id WHERE v.line_id=l.id AND vd.role='helper') helper_driver_count
    FROM user_lines ul JOIN `lines` l ON l.id=ul.line_id WHERE ul.user_id=? ORDER BY l.code", [$u['id']]));
+route('GET','/api/my/lines/{id}/members',function($p,$b,$u){
+  $id=(int)$p['id'];
+  if(!Db::one('SELECT line_id FROM user_lines WHERE user_id=? AND line_id=?',[(int)$u['id'],$id]))Http::error('خط در دسترس شما نیست.',403);
+  $kind=$_GET['kind']??'fleet';
+  if(!in_array($kind,['fleet','beneficiary','helper'],true))Http::error('نوع فهرست معتبر نیست.',422);
+  $page=filter_var($_GET['page']??1,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>10000]]);
+  if($page===false)Http::error('صفحه معتبر نیست.',422);
+  $offset=($page-1)*50;
+  if($kind==='fleet')$rows=Db::all("SELECT id,plate,model_name FROM vehicles WHERE line_id=? ORDER BY id LIMIT 51 OFFSET $offset",[$id]);
+  else $rows=Db::all("SELECT DISTINCT d.id,d.first_name,d.last_name FROM vehicle_drivers vd JOIN vehicles v ON v.id=vd.vehicle_id JOIN drivers d ON d.id=vd.driver_id WHERE v.line_id=? AND vd.role=? ORDER BY d.id LIMIT 51 OFFSET $offset",[$id,$kind]);
+  return ['items'=>array_slice($rows,0,50),'has_more'=>count($rows)>50,'page'=>$page];
+});
 route('GET', '/api/my/reports', function($p,$b,$u){
   _ensure_reports_index();
   $q = trim((string)($_GET['q'] ?? ''));
