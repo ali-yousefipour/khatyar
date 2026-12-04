@@ -1,8 +1,8 @@
 <?php
 ini_set('display_errors','0'); error_reporting(E_ALL);
-require dirname(__DIR__, 2).'/lib/Db.php'; require dirname(__DIR__, 2).'/lib/Jwt.php'; $CFG=require dirname(__DIR__, 2).'/config.php';
+require dirname(__DIR__, 2).'/lib/Http.php'; require dirname(__DIR__, 2).'/lib/Db.php'; require dirname(__DIR__, 2).'/lib/Jwt.php'; $CFG=require dirname(__DIR__, 2).'/config.php';
 function image_fail($s,$m){http_response_code($s);header('Content-Type: application/json; charset=utf-8');echo json_encode(['error'=>$m],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);exit;}
-$h=$_SERVER['HTTP_AUTHORIZATION']??'';$q=(string)($_GET['access_token']??'');$raw='';if(preg_match('/Bearer\s+(.+)/i',$h,$m))$raw=trim($m[1]);elseif($q!=='')$raw=$q;else image_fail(401,'توکن نامعتبر است');
+$raw=Http::bearer();if(!$raw)$raw=trim((string)($_GET['access_token']??''));if($raw==='')image_fail(401,'توکن نامعتبر است');
 $p=Jwt::verify($raw,$CFG['jwt_secret']);if(!$p)image_fail(401,'توکن منقضی یا نامعتبر است');
 $u=Db::one("SELECT u.id,u.is_active,r.title role_title,r.is_admin FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=?",[$p['sub']]);if(!$u||!$u['is_active'])image_fail(401,'کاربر نامعتبر است');
 $admin=!empty($u['is_admin'])||in_array($u['role_title']??'', ['مدیر کل','رییس اداره بازرسی','نیروی اداری ارشد'],true);

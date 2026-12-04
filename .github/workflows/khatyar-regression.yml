@@ -41,6 +41,7 @@ jobs:
           php php/tests/attendance_replay_receipts_test.php
           php php/tests/bale_presentation_test.php
           php php/tests/my_line_members_test.php
+          php php/tests/station_image_auth_headers_test.php
           php php/tests/mission_template_edit_test.php
           php php/tests/delivery_queue_retry_test.php
       - name: Mobile API, offline queue, images and shift scheduling
