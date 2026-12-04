@@ -7018,8 +7018,8 @@ function _req_balance($uid){
         monthly_used_min,monthly_balance_min,monthly_allowed_min,
         yearly_used_min,yearly_balance_min,yearly_allowed_min
       FROM personnel_leave_snapshots
-      WHERE user_id=? AND period_year<=?
-      ORDER BY period_year DESC,period_month DESC,id DESC LIMIT 1", [(int)$uid,$jy]);
+      WHERE user_id=? AND (period_year<? OR (period_year=? AND period_month<=?))
+      ORDER BY period_year DESC,period_month DESC,id DESC LIMIT 1", [(int)$uid,$jy,$jy,$jm]);
     if ($officialSnapshot) {
       foreach (['period_year','period_month','monthly_used_min','monthly_balance_min','monthly_allowed_min','yearly_used_min','yearly_balance_min','yearly_allowed_min'] as $key) {
         $officialSnapshot[$key] = (int)$officialSnapshot[$key];
