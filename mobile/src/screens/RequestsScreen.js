@@ -352,16 +352,19 @@ function NewRequest({ onDone, initialType, initialDate }) {
       }
       if (needsSubstitute && sub) body.substitute_user_id = sub.id;
       const result=await request('/my/requests', { method:'POST',body,timeoutMs:60000,queueIfOffline:true });
+      let provisionalFailed=false;
+      const recordProvisional=async(queued,id)=>{try{await applyManualRequestLocally(Number(user?.id),body,clientUuid,queued,id);}catch(_){provisionalFailed=true;}};
+      const provisionalHint=()=>provisionalFailed?'\nبه‌روزرسانی کارکرد موقت روی گوشی انجام نشد. درخواست را دوباره ثبت نکنید؛ وضعیت را در درخواست‌های من بررسی کنید.':'';
       if(result?.queued){
-        if(cfg.manual) await applyManualRequestLocally(Number(user?.id),body,clientUuid,true,null);
+        if(cfg.manual) await recordProvisional(true,null);
         Alert.alert('در صف ارسال',cfg.manual
-          ? 'درخواست تردد دستی روی گوشی ذخیره شد و پس از اتصال ارسال می‌شود. تردد شما به‌صورت موقت لحاظ شده و در صورت رد مسئول از کارکرد حذف می‌شود.'
+          ? 'درخواست تردد دستی روی گوشی ذخیره شد و پس از اتصال ارسال می‌شود.'+(provisionalFailed?'':' تردد شما به‌صورت موقت لحاظ شده و در صورت رد مسئول از کارکرد حذف می‌شود.')+provisionalHint()
           : 'درخواست ذخیره شد و پس از اتصال به اینترنت ارسال می‌شود.');
       } else {
         if(!Number(result?.id))throw new Error('سرور ثبت درخواست را تأیید نکرد.');
-        if(cfg.manual) await applyManualRequestLocally(Number(user?.id),body,clientUuid,false,result.id);
+        if(cfg.manual) await recordProvisional(false,result.id);
         Alert.alert('درخواست ثبت شد',cfg.manual
-          ? 'ورود یا خروج شما تا زمان بررسی مسئول به‌صورت موقت لحاظ می‌شود. در صورت تأیید نشدن، این تردد از کارکرد شما حذف خواهد شد.'
+          ? (provisionalFailed?'درخواست شما توسط سرور ثبت شد.':'ورود یا خروج شما تا زمان بررسی مسئول به‌صورت موقت لحاظ می‌شود. در صورت تأیید نشدن، این تردد از کارکرد شما حذف خواهد شد.')+provisionalHint()
           : 'درخواست شما ارسال و برای تأیید ارجاع شد.');
       }
       onDone();
