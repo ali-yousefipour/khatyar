@@ -16,7 +16,7 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
  assert.equal(values.length,initial,'old account config cannot update unmounted form');
  let resolveList;const writes=[];
  const ctx={user:{id:7},type:'annual',unit:'daily',fromJ:'1405-09-01',toJd:'1405-09-02',theDate:'',needsSubstitute:true,substituteLoadEpoch:{current:0},
-  useEffect:fn=>{cleanup=fn();},request:()=>new Promise(resolve=>resolveList=resolve),setSubLoading:v=>writes.push(['loading',v]),setSubs:v=>writes.push(['list',v]),setSub:v=>writes.push(['selection',v]),setSubOpen:()=>{}};
+  useEffect:fn=>{cleanup=fn();},request:(url,options)=>{assert.deepEqual(options,{noStore:true,forceNetwork:true,queueIfOffline:false},'availability must not fall back to stale offline permissions');return new Promise(resolve=>resolveList=resolve);},setSubLoading:v=>writes.push(['loading',v]),setSubs:v=>writes.push(['list',v]),setSub:v=>writes.push(['selection',v]),setSubOpen:()=>{}};
  const make=new Function('ctx','with(ctx){'+source.slice(loadStart,loadEnd)+';return loadSubs;}');
  make(ctx);assert.equal(typeof cleanup,'function');const before=writes.length;cleanup();resolveList({substitutes:[{id:3}]});await flush();
  assert.equal(writes.length,before,'late list/finally cannot change unmounted or replaced date range');

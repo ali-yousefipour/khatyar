@@ -283,7 +283,7 @@ function NewRequest({ onDone, initialType, initialDate }) {
     if (!needsSubstitute || !f || !t) return;
     setSubLoading(true);
     try {
-      const r = await request(`/my/substitutes?from=${encodeURIComponent(f)}&to=${encodeURIComponent(t)}`);
+      const r = await request(`/my/substitutes?from=${encodeURIComponent(f)}&to=${encodeURIComponent(t)}`, { noStore: true, forceNetwork: true, queueIfOffline: false });
       if(seq!==substituteLoadEpoch.current)return;
       const fresh=Array.isArray(r.substitutes)?r.substitutes:[];
       setSubs(fresh);
