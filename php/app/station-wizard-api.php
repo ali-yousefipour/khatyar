@@ -8,7 +8,11 @@ function sw_user(){global $C;$h=$_SERVER['HTTP_AUTHORIZATION']??'';if(!preg_matc
 function sw_admin($u){return !empty($u['is_admin'])||in_array($u['role_title']??'', ['مدیر کل','رییس اداره بازرسی','نیروی اداری ارشد'],true);}
 function sw_okline($u,$id){if(sw_admin($u))return true;return !!Db::one('SELECT 1 FROM user_lines WHERE user_id=? AND line_id=?',[$u['id'],$id]);}
 function sw_dist($a,$b,$c,$d){$p=M_PI/180;$x=sin(($c-$a)*$p/2)**2+cos($a*$p)*cos($c*$p)*sin(($d-$b)*$p/2)**2;return 6371000*2*asin(min(1,sqrt($x)));}
-function sw_col($table,$col,$def){$q=Db::one("SELECT COUNT(*) c FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?",[$table,$col]);if(!(int)($q['c']??0))Db::run("ALTER TABLE `$table` ADD COLUMN `$col` ".$def);}
+function sw_col($table,$col,$def){
+ static $columns=[];
+ if(!isset($columns[$table]))$columns[$table]=array_fill_keys(array_column(Db::all("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?",[$table]),'COLUMN_NAME'),true);
+ if(!isset($columns[$table][$col])){Db::run("ALTER TABLE `$table` ADD COLUMN `$col` ".$def);$columns[$table][$col]=true;}
+}
 function sw_schema(){
  Db::run("CREATE TABLE IF NOT EXISTS line_station_locations (id BIGINT AUTO_INCREMENT PRIMARY KEY,line_id INT NOT NULL,station_code VARCHAR(80) NULL,station_status VARCHAR(30) NOT NULL DEFAULT 'registered',station_name VARCHAR(190) NULL,latitude DECIMAL(10,7) NOT NULL,longitude DECIMAL(10,7) NOT NULL,accuracy_m DECIMAL(10,2) NULL,physical_address TEXT NULL,street VARCHAR(190) NULL,location_photo_path VARCHAR(500) NULL,captured_by INT NOT NULL,captured_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,INDEX idx_lsl_line(line_id),INDEX idx_lsl_captured(captured_by,captured_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
  foreach([['station_code','VARCHAR(80) NULL'],['station_status',"VARCHAR(30) NOT NULL DEFAULT 'registered'"],['station_name','VARCHAR(190) NULL'],['physical_address','TEXT NULL'],['street','VARCHAR(190) NULL'],['location_photo_path','VARCHAR(500) NULL'],['updated_at','DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP']] as $x)sw_col('line_station_locations',$x[0],$x[1]);
