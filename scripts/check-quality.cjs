@@ -7,7 +7,7 @@ const files = process.argv.includes('--all')
 run('git', ['diff', '--check'], 'diff-whitespace');
 run('git', ['diff', '--cached', '--check'], 'staged-whitespace');
 const js = files.filter(
-  (p) => /\.(js|jsx|cjs|mjs)$/.test(p) && !/(^|\/)assets\/|\.bundle\./.test(p),
+  (p) => /\.(js|jsx|cjs|mjs)$/.test(p) && !/\.bundle\./.test(p),
 );
 if (js.length)
   run(

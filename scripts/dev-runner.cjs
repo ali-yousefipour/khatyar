@@ -27,7 +27,12 @@ function run(command, args, label, options = {}) {
   if (!ok) {
     if (result.error) console.error(result.error.message);
     console.error(
-      fs.readFileSync(log, 'utf8').split(/\r?\n/).slice(-12).join('\n'),
+      fs
+        .readFileSync(log, 'utf8')
+        .split(/\r?\n/)
+        .slice(-12)
+        .join('\n')
+        .slice(-6000),
     );
     process.exitCode = 1;
   }

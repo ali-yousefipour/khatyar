@@ -39,7 +39,7 @@ const groups = [
   [
     /radio/i,
     [
-      'mobile/scripts/test-radio-live.cjs',
+      'mobile/scripts/test-radio-connection-recovery.cjs',
       'php/tests/radio_shift_gate_test.php',
       'php/tests/radio_auth_security_test.php',
     ],
