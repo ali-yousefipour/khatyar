@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useState, useMemo } from 'react';
+import React, { useEffect, useLayoutEffect, useState, useMemo, useRef } from 'react';
 import { View, FlatList, StyleSheet, ScrollView, Alert, useWindowDimensions } from 'react-native';
 import { Text, TouchableOpacity } from '../components/AppText';
 import { request } from '../api';
@@ -404,22 +404,31 @@ export function VehicleScreen({ route, navigation }) {
   const { width } = useWindowDimensions();
   const vehicle = route?.params?.vehicle || {};
   const drivers = Array.isArray(route?.params?.drivers) ? route.params.drivers : [];
-  function openDriver(d) {
+  const openingDriver=useRef(false),driverScreenActive=useRef(true);
+  useEffect(()=>{driverScreenActive.current=true;return()=>{driverScreenActive.current=false;};},[]);
+  const [driverLoading,setDriverLoading]=useState(false);
+  async function openDriver(d) {
+    if(openingDriver.current)return;
     if (d.access_blocked) {
       Alert.alert('دسترسی مسدود است',
         d.block_reason || 'پروانهٔ بهره‌برداری این رانندهٔ کمکی منقضی شده و قانوناً امکان استفاده از این تاکسی را ندارد.',
         [{ text: 'متوجه شدم' }]);
       return;
     }
-    navigation.navigate('Driver', {
-      driver: d,
-      vehicle: { ...vehicle, activity_type: d.role_fa, shift_fa: d.shift_fa, line_code_in_line: d.line_code_in_line },
-      warnings: [],
-    });
+    const national=String(d.national_id||d.national_code||'').replace(/[۰-۹]/g,x=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(x))).replace(/[٠-٩]/g,x=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(x)));
+    if(!/^\d{10}$/.test(national))return Alert.alert('اطلاعات ناقص','کد ملی راننده برای دریافت جزئیات کامل موجود نیست.');
+    openingDriver.current=true;setDriverLoading(true);
+    try{
+      const result=await request('/search?national_id='+encodeURIComponent(national),{noStore:true,queueIfOffline:false});
+      if(!driverScreenActive.current)return;
+      if(!result?.driver||Number(result.driver.id)!==Number(d.id))throw Error('پاسخ جزئیات راننده معتبر نیست.');
+      navigation.navigate('Driver',{driver:result.driver,vehicle:result.vehicle||{},warnings:Array.isArray(result.warnings)?result.warnings:[],temp_lines:Array.isArray(result.temp_lines)?result.temp_lines:[]});
+    }catch(error){if(driverScreenActive.current)Alert.alert('دریافت جزئیات ناموفق بود',error.message||'اتصال اینترنت را بررسی و دوباره تلاش کنید.');}
+    finally{openingDriver.current=false;if(driverScreenActive.current)setDriverLoading(false);}
   }
   return (
     <ScrollView persistentScrollbar style={{ flex:1, backgroundColor:'#edf8f5' }} contentContainerStyle={vs.page}>
-      <DetailPageHeader title="مشخصات تاکسی" navigation={navigation}/>
+      <DetailPageHeader title="مشخصات تاکسی" navigation={navigation}/>{driverLoading&&<Text accessibilityRole="alert" style={{textAlign:"center",color:C.ink,padding:12}}>در حال دریافت جزئیات کامل راننده…</Text>}
       <View style={vs.hero}>
         <View style={vs.heading}><MaterialCommunityIcons name="taxi" size={24} color="#e1fff3"/><Text style={vs.headingText}>مشخصات تاکسی</Text></View>
         <TaxiPlate plate={vehicle.plate} compact={width<355}/>

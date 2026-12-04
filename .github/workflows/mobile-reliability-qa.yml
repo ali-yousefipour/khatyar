@@ -79,6 +79,7 @@ jobs:
           node scripts/test-role-dashboard-loading.cjs
           node scripts/test-visit-gps-validation.cjs
           node scripts/test-temp-driver-submit.cjs
+          node scripts/test-plate-driver-parity.cjs
           node scripts/test-leave-balance-display.cjs
           node scripts/test-protected-asset-images.cjs
           node scripts/test-station-edit-accuracy.cjs
