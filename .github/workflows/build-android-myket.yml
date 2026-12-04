@@ -8,6 +8,11 @@ on:
         description: "Version matching mobile/package.json"
         required: true
         default: "2.0.10"
+      artifact_only:
+        description: "Build a private signed artifact for device acceptance; do not publish publicly"
+        type: boolean
+        required: false
+        default: false
   push:
     branches:
       - "main"
@@ -59,8 +64,10 @@ jobs:
           set -euo pipefail
           node --input-type=module --check < mobile/src/jdate.js
           echo "Jalali date module syntax is valid."
+          node .github/scripts/test-android-artifact-only.cjs
 
       - name: Verify public releases publishing permission is configured
+        if: github.event_name != 'workflow_dispatch' || !inputs.artifact_only
         shell: bash
         env:
           RELEASES_TOKEN: ${{ secrets.KHATYAR_RELEASES_TOKEN }}
@@ -464,7 +471,7 @@ jobs:
       # KHATYAR_RELEASES_TOKEN must be a fine-grained token with
       # Contents: Read and Write on ali-yousefipour/khatyar-releases.
       - name: Confirm matching backend deployment before APK publication
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || !inputs.artifact_only)
         timeout-minutes: 55
         shell: bash
         env:
@@ -476,7 +483,7 @@ jobs:
           node .github/scripts/verify-backend-deployment.cjs
 
       - name: Publish verified APK to public khatyar-releases
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || !inputs.artifact_only)
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.KHATYAR_RELEASES_TOKEN }}
