@@ -345,9 +345,9 @@ try {
     if(!pva_is_check_authorized($u))pva_fail('فقط کاربران سطح ۱ تا ۳، سربازرس ارشد یا مدیر سامانه دسترسی دارند',403);
     $b=pva_body();$id=(int)($b['asset_id']??0);$asset=pva_asset($id);if(!$asset)pva_fail('وسیله یافت نشد',404);
     $keys=pva_check_keys((string)$asset['asset_type']);$incoming=is_array($b['checks']??null)?$b['checks']:[];$checks=[];$missing=[];
-    foreach($keys as $k){if(!array_key_exists($k,$incoming)){$missing[]=$k;continue;} $v=$incoming[$k];$checks[$k]=['value'=>!empty($v['value']),'note'=>pva_norm($v['note']??'')];}
+    foreach($keys as $k){if(!array_key_exists($k,$incoming)){$missing[]=$k;continue;} $v=$incoming[$k];if(!is_array($v)||!array_key_exists('value',$v)||!in_array($v['value'],[true,false,1,0,'1','0'],true)||(!is_scalar($v['note']??'')&&($v['note']??null)!==null))pva_fail('مقدار چک‌لیست نامعتبر است: '.$k,422);$checks[$k]=['value'=>in_array($v['value'],[true,1,'1'],true),'note'=>pva_norm($v['note']??'')];}
     if($missing)pva_fail('همه موارد چک‌لیست باید تعیین تکلیف شوند: '.implode(', ',$missing));
-    $approved=!empty($b['approved']);
+    $decision=$b['approved']??null;if(!in_array($decision,[true,false,1,0,'1','0'],true))pva_fail('نتیجه چک‌لیست نامعتبر است',422);$approved=in_array($decision,[true,1,'1'],true);if($approved&&in_array(false,array_column($checks,'value'),true))pva_fail('برای تأیید نهایی تمام موارد چک‌لیست باید تأیید شوند',422);
     if($approved){$photoKeys=array_flip(pva_photo_keys((string)$asset['asset_type']));$have=array_flip(array_column(Db::all('SELECT photo_key FROM personnel_vehicle_asset_photos WHERE asset_id=?',[$id]),'photo_key'));$photoMissing=array_keys(array_diff_key($photoKeys,$have));if($photoMissing)pva_fail('برای تأیید نهایی همه تصاویر مدارک باید ثبت شده باشند.');}
     $status=$approved?'verified':'needs_correction';$note=pva_norm($b['note']??'');
     Db::pdo()->beginTransaction();try{
