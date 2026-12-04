@@ -73,6 +73,11 @@ jobs:
                   }catch(Throwable $e){$out['checks']['media_'.$kind]=['available'=>false,'error'=>check_error($e)];}
               }
 
+              // Leave import arithmetic only; no employee identities or amounts are logged.
+              try {
+                  $row=$db->query("SELECT COUNT(*) total_rows, SUM(monthly_allowed_min<>monthly_used_min+monthly_balance_min) monthly_mismatch, SUM(yearly_allowed_min<>yearly_used_min+yearly_balance_min) yearly_mismatch, SUM(user_id IS NULL) unlinked_rows FROM personnel_leave_snapshots")->fetch(PDO::FETCH_ASSOC);
+                  $out['checks']['leave_snapshot_arithmetic']=array_map('intval',$row?:[]);
+              }catch(Throwable $e){$out['checks']['leave_snapshot_arithmetic']=['available'=>false,'error'=>check_error($e)];}
               // Count only this authenticated DB account's connections, never expose process text or identities.
               try {
                   $row=$db->query("SELECT COUNT(*) AS total, SUM(COMMAND='Sleep') AS idle FROM information_schema.PROCESSLIST WHERE USER=SUBSTRING_INDEX(CURRENT_USER(),'@',1)")->fetch(PDO::FETCH_ASSOC);

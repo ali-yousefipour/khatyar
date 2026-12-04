@@ -1,0 +1,25 @@
+<?php
+$source=file_get_contents(__DIR__.'/../lib/routes.php');
+$a=strpos($source,'function gregorian_to_jalali(');$b=strpos($source,'function j_to_ts(',$a);eval(str_replace('__DIR__',var_export(dirname(__DIR__).'/lib',true),substr($source,$a,$b-$a)));
+$a=strpos($source,'function _req_policy_date(');$b=strpos($source,'function _req_validate_work_policy(',$a);eval(str_replace('__DIR__',var_export(dirname(__DIR__).'/lib',true),substr($source,$a,$b-$a)));
+$a=strpos($source,'function _req_snapshot_annual_balance(');$b=strpos($source,'function _req_balance(',$a);eval(substr($source,$a,$b-$a));
+function verifyLeave($condition,$name){if(!$condition)throw new RuntimeException($name);echo "PASS $name\n";}
+function dayLeave($from,$to=null,$status='approved'){return ['type'=>'annual','unit'=>'daily','from_jdate'=>$from,'to_jdate'=>$to??$from,'balance_status'=>$status];}
+function hourLeave($day,$from,$to,$status='approved'){return ['type'=>'annual','unit'=>'hourly','the_date'=>$day,'from_time'=>$from,'to_time'=>$to,'balance_status'=>$status];}
+$snapshot=['through_jdate'=>'1405-06-31','yearly_balance_min'=>600,'yearly_used_min'=>300];$today=_req_policy_date('1405-09-13');
+$rows=[dayLeave('1405-06-30','1405-07-02'),dayLeave('1405-09-01'),hourLeave('1405-07-01','08:00','08:01'),dayLeave('1405-09-20'),hourLeave('1405-09-10','08:00','09:00','pending')];
+$r=_req_snapshot_annual_balance($snapshot,$rows,1200,$today);
+verifyLeave($r['accrued_months']===3&&$r['accrued_min']===3600,'full months after snapshot include current month');
+verifyLeave($r['used_after_snapshot_min']===1441,'cutoff crossing apportioned and one minute retained');
+verifyLeave($r['approved_future_min']===480&&$r['pending_min']===60,'future approval and pending reserved separately');
+verifyLeave($r['remaining_min']===2759&&$r['available_min']===2219,'baseline plus accrual minus actual usage and reservations');
+$r=_req_snapshot_annual_balance($snapshot,[dayLeave('1405-09-12','1405-09-14')],0,$today);
+verifyLeave($r['used_after_snapshot_min']===960&&$r['approved_future_min']===480,'today/future crossing apportioned');
+$negative=$snapshot;$negative['yearly_balance_min']=-600;
+verifyLeave(_req_snapshot_annual_balance($negative,[],0,$today)['available_min']===-600,'negative imported balance preserved');
+verifyLeave(_req_snapshot_annual_balance($snapshot,[dayLeave('1405-06-01')],1200,_req_policy_date('1405-06-31'))['remaining_min']===600,'covered consumption never subtracted twice');
+verifyLeave(_req_snapshot_annual_balance($snapshot,[],1200,_req_policy_date('1406-01-01'))['accrued_months']===7,'Jalali year rollover');
+verifyLeave(_req_snapshot_annual_balance($snapshot,[],1200,_req_policy_date('1405-06-01'))===null,'future baseline rejected');
+
+verifyLeave(_req_snapshot_annual_balance($snapshot,$rows,1200,$today)['used_current_year_min']===1741,'current year combines baseline and subsequent consumption');
+verifyLeave(_req_snapshot_annual_balance($snapshot,[],1200,_req_policy_date('1406-01-01'))['used_current_year_min']===0,'new year usage excludes prior-year imported usage');

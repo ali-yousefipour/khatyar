@@ -42,6 +42,7 @@ jobs:
           php php/tests/bale_presentation_test.php
           php php/tests/my_line_members_test.php
           php php/tests/leave_snapshot_period_test.php
+          php php/tests/leave_snapshot_current_balance_test.php
           php php/tests/station_image_auth_headers_test.php
           php php/tests/station_image_owner_scope_test.php
           php php/tests/station_schema_metadata_test.php

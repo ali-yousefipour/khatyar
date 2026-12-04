@@ -5893,6 +5893,8 @@ function _req_policy_balance($uid,array $policy,$jy,$jm){
         $value['cap_'.$period]=$cap/$factor;$value['used_'.$period]=round($approved/$factor,2);$value['pending_'.$period]=round($pending/$factor,2);
         $unlimited=$type==='annual'&&!empty($config['allow_over_'.$period]);
         $value['left_'.$period]=$cap&&!$unlimited?max(0,($cap-$approved-$pending)/$factor):null;
+        $value['used_'.$period.'_min']=$approved;$value['pending_'.$period.'_min']=$pending;
+        $value['left_'.$period.'_min']=$cap&&!$unlimited?max(0,$cap-$approved-$pending):null;
         $value['cap_count_'.$period]=(int)($limits[$period.'_cap']??0);
         $value['used_count_'.$period]=$usage[$key]['count'][$unit]??0;
       }
@@ -7008,6 +7010,32 @@ route('GET', '/api/admin/personnel-leave-report', function($p,$b,$u){
 },false,ADMIN);
 
 // مانده مرخصی/ماموریت/اضافه‌کار یک کاربر (سقف منهای مصرف)
+function _req_snapshot_annual_balance(array $snapshot,array $rows,int $monthlyMinutes,?DateTimeImmutable $today=null): ?array {
+  $today=($today??new DateTimeImmutable('today',new DateTimeZone('Asia/Tehran')))->setTime(0,0);
+  $cutoff=_req_policy_date($snapshot['through_jdate']??null);
+  if(!$cutoff||$cutoff>$today)return null;
+  [$cy,$cm]=gregorian_to_jalali((int)$cutoff->format('Y'),(int)$cutoff->format('m'),(int)$cutoff->format('d'));
+  [$jy,$jm]=gregorian_to_jalali((int)$today->format('Y'),(int)$today->format('m'),(int)$today->format('d'));
+  $months=max(0,($jy-$cy)*12+$jm-$cm);$used=0;$future=0;$pending=0;
+  $yearStart=_req_policy_date(sprintf('%04d-01-01',$jy));$usedThisYear=$cy===$jy?(int)($snapshot['yearly_used_min']??0):0;
+  foreach($rows as $row){
+    $span=_req_policy_span($row);if(!$span)continue;
+    for($i=0;$i<$span['days'];$i++){
+      $day=$span['start']->setTime(0,0)->modify('+'.$i.' days');
+      if($day<=$cutoff)continue;
+      $minutes=$span['unit']==='daily'?480:$span['minutes'];
+      if(($row['balance_status']??'pending')==='approved'){
+        if($day>$today)$future+=$minutes;else {$used+=$minutes;if($day>=$yearStart)$usedThisYear+=$minutes;}
+      }else $pending+=$minutes;
+    }
+  }
+  $base=(int)$snapshot['yearly_balance_min'];$earned=$months*max(0,$monthlyMinutes);$remaining=$base+$earned-$used;
+  return ['source'=>'official_snapshot_plus_policy_monthly','through_jdate'=>$snapshot['through_jdate'],'base_balance_min'=>$base,
+    'monthly_accrual_min'=>max(0,$monthlyMinutes),'accrued_months'=>$months,'accrued_min'=>$earned,'used_after_snapshot_min'=>$used,
+    'used_current_year_min'=>$usedThisYear,'approved_future_min'=>$future,'pending_min'=>$pending,'remaining_min'=>$remaining,'available_min'=>$remaining-$future-$pending,
+    'as_of'=>sprintf('%04d-%02d-%02d',...gregorian_to_jalali((int)$today->format('Y'),(int)$today->format('m'),(int)$today->format('d')))];
+}
+
 function _req_balance($uid){
   _ensure_requests_table();
   [$jy,$jm] = array_slice(gregorian_to_jalali(date('Y'),date('m'),date('d')),0,2);
@@ -7028,7 +7056,16 @@ function _req_balance($uid){
   } catch (\Throwable $e) { error_log('leave balance snapshot lookup failed: '.$e->getMessage()); }
   $policy=_req_active_work_policy($uid);
   if(!$policy)Http::error('برای نمایش مانده، ابتدا سیاست کاری فعال به این کاربر تخصیص دهید.',422);
-  return ['year'=>$jy,'month'=>$jm,'balance'=>_req_policy_balance($uid,$policy,$jy,$jm),'official_snapshot'=>$officialSnapshot,
+  $annualCurrent=null;
+  if($officialSnapshot){
+    $rows=Db::all("SELECT unit,from_jdate,to_jdate,the_date,from_time,to_time,type,CASE WHEN MAX(status='approved')=1 THEN 'approved' ELSE 'pending' END balance_status
+      FROM requests WHERE user_id=? AND type='annual' AND status IN ('pending','approved')
+      GROUP BY type,unit,from_jdate,to_jdate,the_date,from_time,to_time",[(int)$uid]);
+    $annualConfig=$policy['config']['annual']??[];
+    $monthlyMinutes=max(0,(int)($annualConfig['month_h']??0))*60+max(0,(int)($annualConfig['month_m']??0));
+    $annualCurrent=_req_snapshot_annual_balance($officialSnapshot,$rows,$monthlyMinutes);
+  }
+  return ['year'=>$jy,'month'=>$jm,'balance'=>_req_policy_balance($uid,$policy,$jy,$jm),'official_snapshot'=>$officialSnapshot,'annual_current'=>$annualCurrent,
     'policy_id'=>(int)$policy['id'],'policy_title'=>$policy['title']??'','source'=>'work_policy'];
 }
 

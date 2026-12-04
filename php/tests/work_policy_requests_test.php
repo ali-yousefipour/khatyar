@@ -185,6 +185,8 @@ Db::$policy=policy(['annual'=>['month_h'=>8,'year_h'=>16,'daily'=>['month_cap'=>
 Db::$overlaps=[daily()+['balance_status'=>'approved'],hourly()+['balance_status'=>'pending']];
 $balance=_req_policy_balance(12,Db::$policy,1405,7);
 check($balance['annual_hourly']['cap_month']===8,'policy hour cap');
+check($balance['annual_hourly']['used_month_min']===480&&$balance['annual_hourly']['pending_month_min']===60,'exact minute usage exposed');
+check($balance['annual_hourly']['left_year_min']===420,'exact minute remainder exposed');
 check($balance['annual_daily']['cap_month']===1,'same duration expressed as days');
 check($balance['annual_hourly']['used_month']===8.0&&$balance['annual_hourly']['pending_month']===1.0,'combined daily and hourly usage');
 check($balance['annual_hourly']['left_month']===0&&$balance['annual_hourly']['left_year']===7,'same shared period cap as validation');

@@ -65,6 +65,7 @@ function AnnualLeaveStatus({ balance }) {
   const daily = balance?.balance?.annual_daily || {};
   const hourly = balance?.balance?.annual_hourly || {};
   const snapshot = balance?.official_snapshot;
+  const current = balance?.annual_current;
   const hasDailyLimit = [daily.cap_month, daily.cap_year].some((v) => v != null && Number(v) > 0);
   const hasHourlyLimit = [hourly.cap_month, hourly.cap_year].some((v) => v != null && Number(v) > 0);
   const fmt = (value, unit, unlimited = false) => {
@@ -77,23 +78,30 @@ function AnnualLeaveStatus({ balance }) {
     const minutes = Math.round(Number(value));
     const absolute = Math.abs(minutes);
     const sign = minutes < 0 ? 'منفی ' : '';
-    return `${sign}${Math.floor(absolute / 60).toLocaleString('fa-IR')} ساعت و ${String(absolute % 60).padStart(2, '0')} دقیقه`;
+    return `${sign}${Math.floor(absolute / 60).toLocaleString('fa-IR')} ساعت و ${(absolute % 60).toLocaleString('fa-IR',{minimumIntegerDigits:2,useGrouping:false})} دقیقه`;
   };
+  const exact = (data, key, unit, unlimited=false) => Object.prototype.hasOwnProperty.call(data,key+'_min') ? (data[key+'_min']==null ? (unlimited?'نامحدود':'—') : fmtDuration(data[key+'_min'])) : fmt(data[key],unit,unlimited);
   const unitSummary = (label, data, unit) => (
     <View key={label} style={s.leaveUnit}>
       <Text style={s.leaveUnitTitle}>{label}</Text>
-      <Text style={s.leaveLine}>مصرف قطعی ماه جاری: <Text style={s.leaveValue}>{fmt(data.used_month, unit)}</Text></Text>
-      <Text style={s.leaveLine}>در انتظار تأیید این ماه: <Text style={s.leavePending}>{fmt(data.pending_month || 0, unit)}</Text></Text>
-      <Text style={s.leaveLine}>مصرف قطعی سال: <Text style={s.leaveValue}>{fmt(data.used_year, unit)}</Text></Text>
-      <Text style={s.leaveLine}>در انتظار تأیید: <Text style={s.leavePending}>{fmt(data.pending_year || 0, unit)}</Text></Text>
-      <Text style={s.leaveLine}>مانده سهمیه سال: <Text style={s.leaveValue}>{fmt(data.left_year, unit, true)}</Text></Text>
-      <Text style={s.leaveLine}>مانده مجاز ماه جاری: <Text style={s.leaveValue}>{fmt(data.left_month, unit, true)}</Text></Text>
+      <Text style={s.leaveLine}>مصرف قطعی ماه جاری: <Text style={s.leaveValue}>{exact(data, 'used_month', unit)}</Text></Text>
+      <Text style={s.leaveLine}>در انتظار تأیید این ماه: <Text style={s.leavePending}>{exact(data, 'pending_month', unit)}</Text></Text>
+      <Text style={s.leaveLine}>مصرف قطعی سال: <Text style={s.leaveValue}>{exact(data, 'used_year', unit)}</Text></Text>
+      <Text style={s.leaveLine}>در انتظار تأیید: <Text style={s.leavePending}>{exact(data, 'pending_year', unit)}</Text></Text>
+      <Text style={s.leaveLine}>مانده سهمیه سال: <Text style={s.leaveValue}>{exact(data, 'left_year', unit, true)}</Text></Text>
+      <Text style={s.leaveLine}>مانده مجاز ماه جاری: <Text style={s.leaveValue}>{exact(data, 'left_month', unit, true)}</Text></Text>
     </View>
   );
-  const hasLimit = hasDailyLimit || hasHourlyLimit;
+  const hasUsage = [daily,hourly].some(x=>['used_month','used_year','pending_month','pending_year'].some(key=>Number(x[key])>0));
+  const hasLimit = hasDailyLimit || hasHourlyLimit || hasUsage;
   if (!hasLimit && !snapshot) return <Text style={s.muted}>گزارش رسمی مرخصی یا سهمیهٔ قابل دریافت برای این کاربر وجود ندارد.</Text>;
   return (
     <View>
+      {current ? <View style={s.leaveUnit}>
+        <Text style={s.leaveUnitTitle}>مانده فعلی مرخصی استحقاقی</Text>
+        {[['مانده مبنا',current.base_balance_min],['استحقاق افزوده پس از مبنا',current.accrued_min],['مصرف قطعی سال جاری',current.used_current_year_min],['مصرف قطعی پس از مبنا',current.used_after_snapshot_min],['مرخصی تأییدشده آینده',current.approved_future_min],['در انتظار تأیید',current.pending_min],['مانده پس از مصرف قطعی',current.remaining_min],['مانده قابل درخواست با کسر رزروها',current.available_min]].map(([label,value])=><Text key={label} style={s.leaveLine}>{label}: <Text style={s.leaveValue}>{fmtDuration(value)}</Text></Text>)}
+        <Text style={s.modalHint}>استحقاق هر ماه: {fmtDuration(current.monthly_accrual_min)}؛ سهم کامل {Number(current.accrued_months).toLocaleString('fa-IR')} ماه پس از ماه گزارش، شامل ماه جاری. درخواست در انتظار، مصرف قطعی نیست و فقط از مانده قابل درخواست کسر شده است.</Text>
+      </View> : null}
       {snapshot ? (
         <View style={s.leaveUnit}>
           <Text style={s.leaveUnitTitle}>آخرین گزارش رسمی مرخصی</Text>
@@ -109,9 +117,8 @@ function AnnualLeaveStatus({ balance }) {
       ) : null}
       {hasLimit ? (
         <View>
-          <Text style={s.modalHint}>وضعیت درخواست‌ها بر اساس سهمیه‌های جاری سامانه</Text>
-          {hasDailyLimit ? unitSummary('سهمیه روزانه', daily, 'روز') : null}
-          {hasHourlyLimit ? unitSummary('سهمیه ساعتی', hourly, 'ساعت') : null}
+          <Text style={s.modalHint}>محدودیت ثبت درخواست طبق سیاست کاری؛ این اعداد به مانده استحقاق بالا اضافه نمی‌شوند. هر روز مرخصی در محاسبات سامانه ۸ ساعت است.</Text>
+          {unitSummary('کنترل سقف مدت درخواست‌ها', hourly, 'ساعت')}
           <Text style={s.modalHint}>مصرف قطعی فقط درخواست‌های تأییدشده است؛ درخواست‌های در انتظار جدا نمایش داده می‌شوند و در محاسبهٔ ماندهٔ سهمیهٔ سامانه لحاظ شده‌اند.</Text>
         </View>
       ) : null}

@@ -5,14 +5,14 @@ const source = fs.readFileSync(path.join(__dirname, '../src/screens/RequestsScre
 const start = source.indexOf('  const fmt =');
 const end = source.indexOf('  const unitSummary', start);
 assert.ok(start > 0 && end > start);
-const {fmt, fmtDuration} = new Function(source.slice(start, end) + ';return {fmt,fmtDuration};')();
+const {fmt, fmtDuration, exact} = new Function(source.slice(start, end) + ';return {fmt,fmtDuration,exact};')();
 assert.equal(fmt(null, 'روز'), '—', 'missing usage is not unlimited');
 assert.equal(fmt(null, 'روز', true), 'نامحدود', 'null remaining is unlimited under the API contract');
 assert.equal(fmt(0, 'روز', true), '۰ روز', 'zero remaining stays zero');
 assert.equal(fmt('1.5', 'ساعت'), '۱٫۵ ساعت');
 for (const value of ['', 'invalid', Infinity]) assert.equal(fmt(value, 'روز'), '—');
-assert.equal(fmtDuration(-61), 'منفی ۱ ساعت و 01 دقیقه');
-assert.equal(fmtDuration('120'), '۲ ساعت و 00 دقیقه');
+assert.equal(fmtDuration(-61), 'منفی ۱ ساعت و ۰۱ دقیقه');
+assert.equal(fmtDuration('120'), '۲ ساعت و ۰۰ دقیقه');
 assert.equal(fmtDuration(null), '—');
 assert.doesNotMatch(source.slice(source.indexOf('function AnnualLeaveStatus'), source.indexOf('const faDigits')), /source_reported_at/);
 // WCAG contrast of the actual leave text and pending colors against the card.
@@ -26,3 +26,6 @@ const background = source.match(/leaveUnit: \{ backgroundColor: '#([\da-f]+)'/)[
 const pending = source.match(/leavePending: \{[^\n]*color: '#([\da-f]+)'/)[1];
 for (const color of [ink, pending]) assert.ok((luminance(background) + .05) / (luminance(color) + .05) >= 4.5, 'leave text contrast must reach 4.5:1');
 console.log('PASS leave balance: missing/zero/unlimited/negative values, no import date, text contrast');
+
+assert.equal(exact({used_month:0.02,used_month_min:1},'used_month','ساعت'),'۰ ساعت و ۰۱ دقیقه');
+assert.equal(exact({left_month_min:null},'left_month','ساعت',true),'نامحدود');
