@@ -1,3 +1,4 @@
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import React, { useEffect, useState, useCallback } from 'react';
 import { View, StyleSheet, ScrollView, Alert, Modal, FlatList, RefreshControl, I18nManager } from 'react-native';
 import { Text, TextInput, TouchableOpacity } from '../components/AppText';
@@ -17,6 +18,7 @@ const TABS = [
 ];
 
 export default function InventoryScreen() {
+  const modalInsets=useSafeAreaInsets();
   const [tab, setTab] = useState('balance');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -231,14 +233,14 @@ export default function InventoryScreen() {
       </ScrollView>
 
       <Modal visible={itemOpen} animationType="slide" transparent onRequestClose={()=>setItemOpen(false)}>
-        <ModalKeyboardView style={s.modalWrap}><View style={s.modalCard}><Text accessibilityRole="header" style={s.modalTitle}>انتخاب نوع قلم</Text>
+        <ModalKeyboardView style={s.modalWrap}><View style={[s.modalCard,{paddingBottom:16+modalInsets.bottom}]}><Text accessibilityRole="header" style={s.modalTitle}>انتخاب نوع قلم</Text>
           <TextInput style={s.input} value={itemQ} onChangeText={setItemQ} placeholder="جستجوی نام قلم" placeholderTextColor={C.muted} autoFocus/>
           <FlatList keyboardShouldPersistTaps="handled" data={itemTypes.filter(it=>String(it.name||'').includes(itemQ.trim()))} keyExtractor={it=>String(it.id)} style={{maxHeight:330,flexShrink:1,marginTop:8}} ListEmptyComponent={<Text style={s.empty}>قلمی یافت نشد.</Text>} renderItem={({item})=><TouchableOpacity accessibilityRole="button" style={s.optRow} onPress={()=>{setItemTypeId(item.id);setItemOpen(false);setItemQ('');}}><Text style={s.optName}>{item.name}</Text></TouchableOpacity>}/>
           <TouchableOpacity accessibilityRole="button" style={s.modalClose} onPress={()=>setItemOpen(false)}><Text style={s.modalCloseTxt}>بستن</Text></TouchableOpacity>
         </View></ModalKeyboardView>
       </Modal>
       <Modal visible={roleOpen} animationType="slide" transparent onRequestClose={()=>setRoleOpen(false)}>
-        <ModalKeyboardView style={s.modalWrap}><View style={s.modalCard}><Text accessibilityRole="header" style={s.modalTitle}>انتخاب سمت تحویل‌گیرنده</Text>
+        <ModalKeyboardView style={s.modalWrap}><View style={[s.modalCard,{paddingBottom:16+modalInsets.bottom}]}><Text accessibilityRole="header" style={s.modalTitle}>انتخاب سمت تحویل‌گیرنده</Text>
           <TextInput style={s.input} value={roleQ} onChangeText={setRoleQ} placeholder="جستجوی سمت" placeholderTextColor={C.muted} autoFocus/>
           <FlatList keyboardShouldPersistTaps="handled" data={roles.filter(r=>String(r).includes(roleQ.trim()))} keyExtractor={r=>String(r)} style={{maxHeight:330,flexShrink:1,marginTop:8}} ListEmptyComponent={<Text style={s.empty}>سمتی یافت نشد.</Text>} renderItem={({item})=><TouchableOpacity accessibilityRole="button" style={s.optRow} onPress={()=>{setRoleSel(item);setPicked(null);setNameQ('');setRoleOpen(false);setRoleQ('');}}><Text style={s.optName}>{item}</Text></TouchableOpacity>}/>
           <TouchableOpacity accessibilityRole="button" style={s.modalClose} onPress={()=>setRoleOpen(false)}><Text style={s.modalCloseTxt}>بستن</Text></TouchableOpacity>
@@ -246,7 +248,7 @@ export default function InventoryScreen() {
       </Modal>
       <Modal visible={dropOpen} animationType="slide" transparent onRequestClose={() => setDropOpen(false)}>
         <ModalKeyboardView style={s.modalWrap}>
-          <View style={s.modalCard}>
+          <View style={[s.modalCard,{paddingBottom:16+modalInsets.bottom}]}>
             <Text accessibilityRole="header" style={s.modalTitle}>انتخاب شخص ({roleSel})</Text>
             <TextInput style={s.input} value={nameQ} onChangeText={setNameQ} placeholder="جستجوی نام" placeholderTextColor={C.muted} autoFocus />
             <FlatList keyboardShouldPersistTaps="handled"

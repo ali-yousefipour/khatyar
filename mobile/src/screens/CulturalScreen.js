@@ -1,3 +1,4 @@
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import {MaterialCommunityIcons} from '@expo/vector-icons';
 import React, { useState, useEffect } from 'react';
 import { View, StyleSheet, ScrollView, Alert, Modal, RefreshControl } from 'react-native';
@@ -13,6 +14,7 @@ const todayObj = () => { const [jy, jm, jd] = jToday(); return { jy, jm, jd }; }
 const jdateToString = (d) => `${d?.jy}/${String(d?.jm).padStart(2, '0')}/${String(d?.jd).padStart(2, '0')}`;
 
 export default function CulturalScreen({ route }) {
+  const modalInsets=useSafeAreaInsets();
   const presetDriver = route?.params?.driver || null;
   const lockedToDriver = !!presetDriver?.national_id;
   const [types, setTypes] = useState([]);
@@ -167,7 +169,7 @@ export default function CulturalScreen({ route }) {
 
       <Modal visible={typeOpen} transparent animationType="slide" onRequestClose={() => setTypeOpen(false)}>
         <View style={s.modalWrap}>
-          <View style={s.modalCard}>
+          <View style={[s.modalCard,{paddingBottom:16+modalInsets.bottom}]}>
             <Text style={s.modalTitle}>انتخاب نوع فعالیت فرهنگی</Text>
             <ScrollView persistentScrollbar={true} style={{ maxHeight: 380 }}>
               {types.length === 0 ? <Text style={s.empty}>نوع فعالیتی تعریف نشده است.</Text> :
@@ -184,7 +186,7 @@ export default function CulturalScreen({ route }) {
 
       <Modal visible={placeOpen} transparent animationType="slide" onRequestClose={() => setPlaceOpen(false)}>
         <View style={s.modalWrap}>
-          <View style={s.modalCard}>
+          <View style={[s.modalCard,{paddingBottom:16+modalInsets.bottom}]}>
             <Text style={s.modalTitle}>انتخاب مکان خدمات</Text>
             <ScrollView persistentScrollbar={true} style={{ maxHeight: 380 }}>
               <TouchableOpacity style={s.typeRow} onPress={() => { setPlaceId(null); setPlaceOpen(false); }}>

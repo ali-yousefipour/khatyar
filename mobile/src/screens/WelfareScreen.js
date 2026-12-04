@@ -1,3 +1,4 @@
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 import React, { useState, useEffect } from 'react';
 import { View, StyleSheet, ScrollView, Alert, Modal, RefreshControl, useWindowDimensions } from 'react-native';
 import { Text, TextInput, TouchableOpacity } from '../components/AppText';
@@ -14,6 +15,7 @@ const todayObj = () => { const [jy, jm, jd] = jToday(); return { jy, jm, jd }; }
 const jdateToString = (d) => `${d?.jy}/${String(d?.jm).padStart(2, '0')}/${String(d?.jd).padStart(2, '0')}`;
 
 export default function WelfareScreen({ route }) {
+  const modalInsets=useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const presetDriver = route?.params?.driver || null;
   const lockedToDriver = !!presetDriver?.national_id;
@@ -181,7 +183,7 @@ export default function WelfareScreen({ route }) {
 
       <Modal visible={itemOpen} transparent animationType="slide" onRequestClose={() => setItemOpen(false)}>
         <View style={s.modalWrap}>
-          <View style={s.modalCard}>
+          <View style={[s.modalCard,{paddingBottom:16+modalInsets.bottom}]}>
             <Text style={s.modalTitle}>انتخاب نوع رفاهیات</Text>
             <ScrollView persistentScrollbar={true} style={{ maxHeight: 380 }}>
               {items.length === 0 ? <Text style={s.empty}>نوع رفاهیاتی تعریف نشده است.</Text> :
@@ -198,7 +200,7 @@ export default function WelfareScreen({ route }) {
 
       <Modal visible={placeOpen} transparent animationType="slide" onRequestClose={() => setPlaceOpen(false)}>
         <View style={s.modalWrap}>
-          <View style={s.modalCard}>
+          <View style={[s.modalCard,{paddingBottom:16+modalInsets.bottom}]}>
             <Text style={s.modalTitle}>انتخاب مکان ارائه</Text>
             <ScrollView persistentScrollbar={true} style={{ maxHeight: 380 }}>
               <TouchableOpacity style={s.typeRow} onPress={() => { setPlaceId(null); setPlaceOpen(false); }}>
