@@ -8,6 +8,8 @@ on:
       - 'mobile/App.js'
       - 'mobile/scripts/test-mobile-reliability.cjs'
       - 'mobile/scripts/test-remaining-screen-recovery.cjs'
+      - 'mobile/scripts/test-request-submit-lock.cjs'
+      - 'mobile/scripts/test-request-substitute-scope.cjs'
       - 'mobile/scripts/test-native-fontscale-policy.cjs'
       - 'mobile/scripts/test-route-grant-scope.cjs'
       - 'mobile/scripts/test-restricted-screen-runtime.cjs'
@@ -81,6 +83,7 @@ jobs:
           node scripts/test-visit-gps-validation.cjs
           node scripts/test-temp-driver-submit.cjs
           node scripts/test-request-submit-lock.cjs
+          node scripts/test-request-substitute-scope.cjs
           node scripts/test-plate-driver-parity.cjs
           node scripts/test-allowed-lines-loading.cjs
           node scripts/test-leave-balance-display.cjs

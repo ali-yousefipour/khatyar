@@ -267,10 +267,13 @@ function NewRequest({ onDone, initialType, initialDate }) {
 
   // بارگذاری تنظیم الزام جایگزین
   useEffect(() => {
+    let active = true;
+    setReqSub(false);setSubExempt(null);
     request('/my/app-config', { noStore: true, forceNetwork: true, queueIfOffline: false })
-      .then((c) => {setReqSub(!!c.leave_require_substitute);setSubExempt(!!c.leave_substitute_exempt);})
-      .catch(() => setReqSub(false)); // Do not block an exempt user; server enforces required coverage.
-  }, []);
+      .then((c) => {if(active){setReqSub(!!c.leave_require_substitute);setSubExempt(!!c.leave_substitute_exempt);}})
+      .catch(() => {if(active)setReqSub(false);}); // Server still enforces required coverage.
+    return () => { active = false; };
+  }, [user?.id]);
 
   // وقتی بازهٔ تاریخ مشخص شد، نیروهای جایگزینِ در دسترس را برای آن بازه می‌گیریم
   const loadSubs = async () => {
@@ -294,8 +297,9 @@ function NewRequest({ onDone, initialType, initialDate }) {
   };
   useEffect(() => {
     if (!needsSubstitute) { substituteLoadEpoch.current++;setSub(null); setSubs([]); setSubOpen(false);setSubLoading(false); return; }
-    loadSubs(); /* eslint-disable-next-line */
-  }, [type, unit, fromJ, toJd, theDate, needsSubstitute]);
+    loadSubs();
+    return () => { substituteLoadEpoch.current++; };
+  }, [type, unit, fromJ, toJd, theDate, needsSubstitute, user?.id]);
 
   const pickAttach = async () => {
     try {
@@ -364,6 +368,7 @@ function NewRequest({ onDone, initialType, initialDate }) {
     if (cfg.manual && (manualKind === 'out' || manualKind === 'both') && !outTime) return Alert.alert('توجه', 'ساعت خروج را انتخاب کنید.');
     if (!cfg.manual && unit === 'hourly' && !theDate) return Alert.alert('توجه', 'تاریخ را از تقویم انتخاب کنید.');
     if (!cfg.manual && unit === 'daily' && (!fromJ || !toJd)) return Alert.alert('توجه', 'بازهٔ تاریخ را از تقویم انتخاب کنید.');
+    if (needsSubstitute && subLoading) return Alert.alert('در حال بررسی جایگزین', 'پس از دریافت فهرست جایگزین‌های بازهٔ انتخابی، درخواست را ارسال کنید.');
     if (needsSubstitute && reqSub && !sub) return Alert.alert('توجه', 'برای این مرخصی، معرفی نیروی جایگزین الزامی است.');
     if (needsSubstitute && sub && sub.available === false) return Alert.alert('توجه', sub.reason || 'نیروی جایگزین انتخابی در این بازه در دسترس نیست.');
     submitInFlight.current=true;setBusy(true);
