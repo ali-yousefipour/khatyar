@@ -94,19 +94,29 @@ function AnnualLeaveStatus({ balance }) {
   );
   const hasUsage = [daily,hourly].some(x=>['used_month','used_year','pending_month','pending_year'].some(key=>Number(x[key])>0));
   const hasLimit = hasDailyLimit || hasHourlyLimit || hasUsage;
-  if (!hasLimit && !snapshot) return <Text style={s.muted}>گزارش رسمی مرخصی یا سهمیهٔ قابل دریافت برای این کاربر وجود ندارد.</Text>;
+  if (!hasLimit && !snapshot && !current) return <Text style={s.leaveHint}>گزارش رسمی مرخصی یا سهمیهٔ قابل دریافت برای این کاربر وجود ندارد.</Text>;
   return (
     <View>
       {current ? <View style={s.leaveUnit}>
-        <Text style={s.leaveUnitTitle}>مانده فعلی مرخصی استحقاقی</Text>
-        {[['مانده مبنا',current.base_balance_min],['استحقاق افزوده پس از مبنا',current.accrued_min],['مصرف قطعی سال جاری',current.used_current_year_min],['مصرف قطعی پس از مبنا',current.used_after_snapshot_min],['مرخصی تأییدشده آینده',current.approved_future_min],['در انتظار تأیید',current.pending_min],['مانده پس از مصرف قطعی',current.remaining_min],['مانده قابل درخواست با کسر رزروها',current.available_min]].map(([label,value])=><Text key={label} style={s.leaveLine}>{label}: <Text style={s.leaveValue}>{fmtDuration(value)}</Text></Text>)}
-        <Text style={s.modalHint}>استحقاق هر ماه: {fmtDuration(current.monthly_accrual_min)}؛ سهم کامل {Number(current.accrued_months).toLocaleString('fa-IR')} ماه پس از ماه گزارش، شامل ماه جاری. درخواست در انتظار، مصرف قطعی نیست و فقط از مانده قابل درخواست کسر شده است.</Text>
+        {[['مانده فعلی',current.remaining_min,'پس از کسر مصرف قطعی'],['قابل درخواست',current.available_min,'پس از کسر رزرو آینده و درخواست‌های در انتظار']].map(([label,value,hint]) => (
+          <View key={label} style={s.leaveMetric}>
+            <Text style={s.leaveMetricLabel}>{label}</Text>
+            <Text style={[s.leaveMetricNumber, Number(value)<0 && s.leaveNegative]}>{fmtDuration(value)}</Text>
+            <Text style={s.leaveHint}>{hint}</Text>
+          </View>
+        ))}
+        <Text style={s.leaveUnitTitle}>جزئیات استحقاق و مصرف</Text>
+        {[['مانده مبنا',current.base_balance_min],['استحقاق افزوده',current.accrued_min],['مصرف قطعی سال جاری',current.used_current_year_min],['مصرف قطعی پس از مبنا',current.used_after_snapshot_min],['مرخصی تأییدشده آینده',current.approved_future_min],['در انتظار تأیید',current.pending_min]].map(([label,value]) => (
+          <View key={label} style={s.leaveDetail}>
+            <Text style={s.leaveDetailLabel}>{label}</Text>
+            <Text style={s.leaveDetailValue}>{fmtDuration(value)}</Text>
+          </View>
+        ))}
+        <Text style={s.leaveHint}>استحقاق هر ماه: {fmtDuration(current.monthly_accrual_min)}؛ شامل سهم کامل ماه جاری. درخواست در انتظار، مصرف قطعی نیست.</Text>
       </View> : null}
       {snapshot ? (
         <View style={s.leaveUnit}>
           <Text style={s.leaveUnitTitle}>آخرین گزارش رسمی مرخصی</Text>
-          <Text style={s.leaveLine}>پوشش گزارش: تا {String(snapshot.through_jdate || '—').replace(/-/g, '/')}</Text>
-          <Text style={s.leaveLine}>ماه گزارش: {Number(snapshot.period_year).toLocaleString('fa-IR')}/{Number(snapshot.period_month).toLocaleString('fa-IR', { minimumIntegerDigits: 2, useGrouping: false })}</Text>
           <Text style={s.leaveLine}>ماه — مجاز: <Text style={s.leaveValue}>{fmtDuration(snapshot.monthly_allowed_min)}</Text></Text>
           <Text style={s.leaveLine}>ماه — مصرف‌شده: <Text style={s.leaveValue}>{fmtDuration(snapshot.monthly_used_min)}</Text></Text>
           <Text style={s.leaveLine}>ماه — باقی‌مانده: <Text style={s.leaveValue}>{fmtDuration(snapshot.monthly_balance_min)}</Text></Text>
@@ -117,9 +127,9 @@ function AnnualLeaveStatus({ balance }) {
       ) : null}
       {hasLimit ? (
         <View>
-          <Text style={s.modalHint}>محدودیت ثبت درخواست طبق سیاست کاری؛ این اعداد به مانده استحقاق بالا اضافه نمی‌شوند. هر روز مرخصی در محاسبات سامانه ۸ ساعت است.</Text>
+          <Text style={s.leaveHint}>محدودیت ثبت درخواست طبق سیاست کاری؛ این اعداد به مانده استحقاق اضافه نمی‌شوند. هر روز مرخصی در محاسبات سامانه ۸ ساعت است.</Text>
           {unitSummary('کنترل سقف مدت درخواست‌ها', hourly, 'ساعت')}
-          <Text style={s.modalHint}>مصرف قطعی فقط درخواست‌های تأییدشده است؛ درخواست‌های در انتظار جدا نمایش داده می‌شوند و در محاسبهٔ ماندهٔ سهمیهٔ سامانه لحاظ شده‌اند.</Text>
+          <Text style={s.leaveHint}>مصرف قطعی فقط درخواست‌های تأییدشده است؛ درخواست‌های در انتظار جدا نمایش داده می‌شوند و در محاسبهٔ ماندهٔ سهمیهٔ سامانه لحاظ شده‌اند.</Text>
         </View>
       ) : null}
     </View>
@@ -219,13 +229,26 @@ function NewRequest({ onDone, initialType, initialDate }) {
   const [leaveBalance, setLeaveBalance] = useState(null);
   const [leaveBalanceLoading, setLeaveBalanceLoading] = useState(false);
   const [leaveBalanceError, setLeaveBalanceError] = useState('');
+  const leaveLoadEpoch = React.useRef(0);
+  const closeLeaveStatus = () => {
+    ++leaveLoadEpoch.current;
+    setLeaveStatusOpen(false);
+  };
+  useEffect(() => () => { ++leaveLoadEpoch.current; }, [user?.id]);
   const openLeaveStatus = async () => {
+    const epoch = ++leaveLoadEpoch.current;
     setLeaveStatusOpen(true);
+    setLeaveBalance(null);
     setLeaveBalanceLoading(true);
     setLeaveBalanceError('');
-    try { setLeaveBalance(await request('/my/leave-balance', { noStore: true, forceNetwork: true, queueIfOffline: false })); }
-    catch (e) { setLeaveBalance(null); setLeaveBalanceError(e.message || 'دریافت وضعیت مرخصی ناموفق بود.'); }
-    finally { setLeaveBalanceLoading(false); }
+    try {
+      const result = await request('/my/leave-balance', { noStore: true, forceNetwork: true, queueIfOffline: false });
+      if (epoch === leaveLoadEpoch.current) setLeaveBalance(result);
+    } catch (e) {
+      if (epoch === leaveLoadEpoch.current) setLeaveBalanceError(e.message || 'دریافت وضعیت مرخصی ناموفق بود.');
+    } finally {
+      if (epoch === leaveLoadEpoch.current) setLeaveBalanceLoading(false);
+    }
   };
   const [subExempt,setSubExempt]=useState(null);
   const [reqSub, setReqSub] = useState(false);   // آیا جایگزین الزامی است
@@ -463,14 +486,17 @@ function NewRequest({ onDone, initialType, initialDate }) {
         <Text style={s.btnT}>{busy ? 'در حال ارسال…' : 'ارسال درخواست'}</Text>
       </TouchableOpacity>
 
-      <Modal visible={leaveStatusOpen} transparent animationType="slide" onRequestClose={() => setLeaveStatusOpen(false)}>
+      <Modal visible={leaveStatusOpen} transparent animationType="slide" onRequestClose={closeLeaveStatus}>
         <View style={s.modalWrap}>
-          <View style={s.modalCard}>
-            <Text style={s.modalTitle}>وضعیت استحقاق مرخصی</Text>
-            {leaveBalanceLoading ? <ActivityIndicator color={C.brand} /> :
-              leaveBalanceError ? <Text style={s.subWarn}>{leaveBalanceError}</Text> :
-              <AnnualLeaveStatus balance={leaveBalance} />}
-            <TouchableOpacity style={s.modalClose} onPress={() => setLeaveStatusOpen(false)}>
+          <View style={[s.modalCard,s.leaveModal]}>
+            <Text style={s.leaveModalTitle} accessibilityRole="header">وضعیت استحقاق مرخصی</Text>
+            <ScrollView style={s.leaveScroll} contentContainerStyle={s.leaveScrollContent} keyboardShouldPersistTaps="handled">
+              {leaveBalanceLoading ? <View><ActivityIndicator color={C.brand} /><Text style={s.leaveHint}>در حال دریافت وضعیت مرخصی…</Text></View> :
+                leaveBalanceError ? <View><Text style={s.leaveError}>{leaveBalanceError}</Text>
+                  <TouchableOpacity style={s.leaveRetry} onPress={openLeaveStatus}><Text style={s.leaveRetryText}>تلاش مجدد</Text></TouchableOpacity></View> :
+                <AnnualLeaveStatus balance={leaveBalance} />}
+            </ScrollView>
+            <TouchableOpacity style={s.modalClose} onPress={closeLeaveStatus}>
               <Text style={s.modalCloseT}>بستن</Text>
             </TouchableOpacity>
           </View>
@@ -709,8 +735,23 @@ const s = StyleSheet.create({
   balMetricUnit: { color: C.brand, fontFamily: FONT.regular, fontSize: 11 },
   balV: { fontFamily: FONT.regular, color: C.muted, fontSize: 12 },
   leaveUnit: { backgroundColor: '#f7fafc', borderColor: C.line, borderWidth: 1, borderRadius: 10, padding: 10, marginBottom: 9 },
-  leaveUnitTitle: { fontFamily: FONT.bold, color: C.brand, fontSize: 13, textAlign: 'right', marginBottom: 5 },
-  leaveLine: { fontFamily: FONT.regular, color: C.ink, fontSize: 14, lineHeight: 26, textAlign: 'right', paddingVertical: 4 },
+  leaveModal: { maxHeight: '90%' },
+  leaveModalTitle: { fontFamily: FONT.bold, color: C.ink, fontSize: 20, textAlign: 'right', marginBottom: 12 },
+  leaveScroll: { flexShrink: 1 },
+  leaveScrollContent: { paddingBottom: 8 },
+  leaveMetric: { backgroundColor: '#eaf5ef', borderRadius: 12, padding: 14, marginBottom: 12 },
+  leaveMetricLabel: { fontFamily: FONT.bold, color: '#074f42', fontSize: 18, textAlign: 'right' },
+  leaveMetricNumber: { fontFamily: FONT.bold, color: '#142033', fontSize: 26, textAlign: 'right', marginVertical: 6 },
+  leaveNegative: { color: '#a11e2d' },
+  leaveHint: { fontFamily: FONT.regular, color: '#314159', fontSize: 15, textAlign: 'right', marginBottom: 8 },
+  leaveDetail: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line, paddingVertical: 10 },
+  leaveDetailLabel: { fontFamily: FONT.regular, color: '#314159', fontSize: 16, textAlign: 'right' },
+  leaveDetailValue: { fontFamily: FONT.bold, color: C.ink, fontSize: 18, textAlign: 'right', marginTop: 3 },
+  leaveError: { fontFamily: FONT.regular, color: '#a11e2d', fontSize: 16, textAlign: 'right', marginVertical: 10 },
+  leaveRetry: { backgroundColor: '#074f42', borderRadius: 12, padding: 12, alignItems: 'center', marginBottom: 8 },
+  leaveRetryText: { fontFamily: FONT.bold, color: '#ffffff', fontSize: 16 },
+  leaveUnitTitle: { fontFamily: FONT.bold, color: C.brand, fontSize: 18, textAlign: 'right', marginBottom: 8 },
+  leaveLine: { fontFamily: FONT.regular, color: C.ink, fontSize: 16, textAlign: 'right', paddingVertical: 6 },
   leaveValue: { fontFamily: FONT.bold, color: C.ink },
   leavePending: { fontFamily: FONT.bold, color: '#875000' },
 });
