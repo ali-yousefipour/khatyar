@@ -46,6 +46,25 @@ const src=(version='1',id=7)=>({uri:'https://khat-yar.ir/api/media?path=uploads%
  const before=downloads.length;const results=await Promise.all([ctx.media.resolvePersistentImage(src('4')),ctx.media.resolvePersistentImage(src('4'))]);
  assert.equal(results[0].uri,results[1].uri);assert.equal(downloads.length,before+1,'parallel views coalesce downloads');
  await ctx.media.clearPrivateImageCache();assert.ok(!files.has(results[0].uri));assert.ok(![...storage.keys()].some(k=>k.startsWith('kh_viewed_media_v1:')));
+ // Protected endpoints share account isolation and revalidate permission on every view.
+ const station={uri:'https://khat-yar.ir/api/station-image.php?station_id=12&v=1',headers:src().headers};
+ const vehicle={uri:'https://khat-yar.ir/api/personnel-vehicle-asset-photo.php?asset_id=12&photo_key=car_front&v=1',headers:src().headers};
+ assert.ok(ctx.media.isPersistentImageSource(station));assert.ok(ctx.media.isPersistentImageSource(vehicle));
+ assert.equal(ctx.media.isPersistentImageSource({...station,uri:station.uri+'&access_token=secret'}),false);
+ assert.equal(ctx.media.isPersistentImageSource({...station,uri:station.uri+'&sign_id=2'}),false);
+ reply={status:200,body:png('station'),headers:{'Content-Type':'image/png',ETag:'"station"'}};
+ const saved=await ctx.media.resolvePersistentImage(station);assert.ok(saved?.uri);
+ let exposed=false;reply={status:403};assert.equal(await ctx.media.resolvePersistentImage(station,()=>{exposed=true;}),null);
+ assert.equal(exposed,false,'revoked station bytes are never published before authorization');assert.ok(!files.has(saved.uri));
+ reply={status:401};let renewals=0;const status=[];
+ const recovered=await ctx.media.resolvePersistentImage(vehicle,()=>{}, {renewSource:async()=>{renewals++;reply={status:200,body:png('vehicle'),headers:{'Content-Type':'image/png',ETag:'"vehicle"'}};return vehicle;},onStatus:s=>status.push(s)});
+ assert.ok(recovered?.uri);assert.equal(renewals,1);assert.deepEqual(status,[200]);
+ reply={status:304};assert.equal((await ctx.media.resolvePersistentImage(vehicle)).uri,recovered.uri);
+ reply={status:200,body:png('vehicle'),headers:{'Content-Type':'image/png',ETag:'"vehicle"'}};
+ const retry=await ctx.media.resolvePersistentImage(vehicle,()=>{},{force:true});
+ assert.notEqual(retry.uri,recovered.uri,'force retry replaces bytes even with identical checksum');assert.equal(downloads.at(-1).options.headers['If-None-Match'],undefined);
+ reply={status:401};assert.equal(await ctx.media.resolvePersistentImage(vehicle,()=>{}, {renewSource:async()=>null}),null);
+ assert.ok(!files.has(retry.uri));
  // Map tiles are independently cached, even with no active account.
  const m={FileSystem,AsyncStorage,Date:DateMock,Math,Promise,setTimeout};
  vm.createContext(m);vm.runInContext(strip(read('src/mapCache.js'))+'\nthis.tile=resolveVisibleOsmTile;',m);
