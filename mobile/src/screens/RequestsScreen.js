@@ -1,3 +1,4 @@
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import React, { useState, useEffect, useMemo } from 'react';
 import {useAuth} from '../auth';
 import {getAppConfig} from '../appconfig';
@@ -204,6 +205,7 @@ export default function RequestsScreen({ route }) {
 }
 
 function NewRequest({ onDone, initialType, initialDate }) {
+  const leaveInsets=useSafeAreaInsets();
   const {user}=useAuth();
   const submitInFlight=React.useRef(false);
   const [type, setType] = useState(['annual','sick','mission','overtime','manual'].includes(initialType) ? initialType : 'annual');
@@ -488,7 +490,7 @@ function NewRequest({ onDone, initialType, initialDate }) {
 
       <Modal visible={leaveStatusOpen} transparent animationType="slide" onRequestClose={closeLeaveStatus}>
         <View style={s.modalWrap}>
-          <View style={[s.modalCard,s.leaveModal]}>
+          <View style={[s.modalCard,s.leaveModal,{paddingBottom:16+leaveInsets.bottom}]}>
             <Text style={s.leaveModalTitle} accessibilityRole="header">وضعیت استحقاق مرخصی</Text>
             <ScrollView style={s.leaveScroll} contentContainerStyle={s.leaveScrollContent} keyboardShouldPersistTaps="handled">
               {leaveBalanceLoading ? <View><ActivityIndicator color={C.brand} /><Text style={s.leaveHint}>در حال دریافت وضعیت مرخصی…</Text></View> :
