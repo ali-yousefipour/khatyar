@@ -62,6 +62,7 @@ jobs:
           node mobile/scripts/test-notification-counts.cjs
           node mobile/scripts/test-notifications-lifecycle.cjs
           node mobile/scripts/test-handover-qr.cjs
+          node mobile/scripts/test-checkin-map-stability.cjs
           node mobile/scripts/test-shift-handover.cjs
           node php/tests/org_chart_deployment_test.cjs
       - name: Browser inactivity and manual dashboard refresh

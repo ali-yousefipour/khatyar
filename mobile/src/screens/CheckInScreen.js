@@ -114,6 +114,7 @@ function CheckInCore({ viewportHeight }) {
   const [appCfg, setAppCfg] = useState({ map_provider: 'osm' });
   const [mapRuntime,setMapRuntime]=useState({mode:'smart',provider:'osm',offline:false,tiles:{}});
   const mapWebRef=useRef(null);
+  const mapReady=useRef(false),mapEpoch=useRef(0),mapLive=useRef(null);
   const [pos, setPos] = useState(null);
   const [loading, setLoading] = useState(true);
   const [lineId, setLineId] = useState(null);
@@ -1286,7 +1287,16 @@ function CheckInCore({ viewportHeight }) {
 
   const handoverSource=useMemo(()=>handover?{html:handoverQrHtml(handover.qr)}:null,[handover]);
   const mapLine=useMemo(()=>({geofences:(cfg?.lines||[]).flatMap(l=>l.geofences||[])}),[cfg?.lines]);
-  const mapSource=useMemo(()=>({html:buildMapHtml(mapLine,pos,appCfg,mapRuntime)}),[mapLine,pos,appCfg,mapRuntime]);
+  const mapGeometryKey=useMemo(()=>JSON.stringify(mapLine.geofences),[mapLine]);
+  // GPS fixes and equivalent server snapshots must not replace the map document.
+  const mapSource=useMemo(()=>({html:buildMapHtml(mapLine,pos,appCfg,mapRuntime)}),[mapGeometryKey,mapRuntime.provider,mapRuntime.offline,appCfg.map_provider,appCfg.neshan_api_key]);
+  mapLive.current={pos,tiles:mapRuntime.tiles||{}};
+  const syncMap=()=>{
+    if(!screenActive||!mapReady.current)return;
+    const live=mapLive.current;
+    mapWebRef.current?.injectJavaScript('(function(){var tiles='+JSON.stringify(live.tiles)+';Object.keys(tiles).forEach(function(key){window.khApplyTile&&window.khApplyTile(key,tiles[key]);});window.khSetPosition&&window.khSetPosition('+JSON.stringify(live.pos)+');})();true;');
+  };
+  useEffect(()=>{if(!screenActive){mapReady.current=false;mapEpoch.current++;return;}syncMap();},[screenActive,pos,mapRuntime.tiles]);
 
   if (loading) return <View style={s.center}><ActivityIndicator color={C.brand} /></View>;
   if (loadError && !cfg) return <View style={s.center}>
@@ -1306,7 +1316,9 @@ function CheckInCore({ viewportHeight }) {
       const {z,x,y}=data;
       if(![z,x,y].every(Number.isInteger)||z<0||z>19||x<0||y<0||x>=2**z||y>=2**z)return;
       const key=z+'_'+x+'_'+y;
+      const epoch=mapEpoch.current;
       const tile=await resolveVisibleOsmTile(z,x,y,{offline:mapRuntime.offline});
+      if(epoch!==mapEpoch.current)return;
       mapWebRef.current?.injectJavaScript('window.khApplyTile&&window.khApplyTile('+JSON.stringify(key)+','+JSON.stringify(tile)+');true;');
     }catch{}
   };
@@ -1328,6 +1340,8 @@ function CheckInCore({ viewportHeight }) {
       {/* نقشه */}
       <View style={[s.mapBox,s.mapFullScreen,{height:viewportHeight > 0 ? viewportHeight : 420}]}>
         {screenActive?<WebView ref={mapWebRef} cacheEnabled={true} cacheMode="LOAD_DEFAULT" onMessage={onMapTileMessage} originWhitelist={['*', 'file://']} source={mapSource}
+          onLoadStart={()=>{mapReady.current=false;mapEpoch.current++;}}
+          onLoadEnd={()=>{mapReady.current=true;syncMap();}}
           style={{ flex: 1 }} scrollEnabled={false}
           javaScriptEnabled domStorageEnabled mixedContentMode="always"
           setSupportMultipleWindows={false}
@@ -1843,6 +1857,7 @@ var INIT_CENTER=${pos ? JSON.stringify([pos.lat,pos.lng]) : (fences[0] ? (fences
 
 // --- تبدیل geo به pixel ---
 var zoom=OFFLINE_MODE?15:16, cx=INIT_CENTER[1], cy=INIT_CENTER[0];
+var userMovedMap=false;
 var W=window.innerWidth, H=window.innerHeight;
 
 function lngToTileX(lng,z){ return (lng+180)/360*Math.pow(2,z); }
@@ -1857,8 +1872,9 @@ function geoToScreen(lat,lng){
 // --- رندر تایل‌های OSM ---
 var tileEls={};
 window.khApplyTile=function(key,value){
+  if(value)LOCAL_TILES[key]=value;
   var el=tileEls[key];if(!el)return;
-  if(value){LOCAL_TILES[key]=value;el.src=value;}
+  if(value){if(el.src!==value)el.src=value;}
   else{el.style.background='#d4dde6';}
 };
 function renderTiles(){
@@ -1935,6 +1951,14 @@ function renderMe(){
   document.getElementById('info').textContent=(OFFLINE_MODE?'نقشه آفلاین • ':'')+'دقت: '+Math.round(acc)+' متر';
 }
 
+window.khSetPosition=function(next){
+  if(next&&(!Number.isFinite(next.lat)||!Number.isFinite(next.lng)))return;
+  var moved=next&&(!POS||next.lat!==POS.lat||next.lng!==POS.lng);
+  POS=next;
+  if(moved&&!userMovedMap){var center=clampCenter(next.lat,next.lng);cy=center.lat;cx=center.lng;render();}
+  else renderMe();
+};
+
 function render(){ renderTiles(); renderFences(); renderMe(); }
 
 // --- تبدیل tile ↔ latLng ---
@@ -1946,6 +1970,7 @@ function clampCenter(lat,lng){ return {lat:Math.max(BOUNDS.minLat,Math.min(BOUND
 // --- pan با لمس (محاسبهٔ صحیح درجه/پیکسل از سیستم tile) ---
 var touch0=null, startTx, startTy;
 document.addEventListener('touchstart',function(e){ if(e.touches.length===1){
+  userMovedMap=true;
   touch0={x:e.touches[0].clientX,y:e.touches[0].clientY};
   startTx=lngToTileX(cx,zoom); startTy=latToTileY(cy,zoom);
 } },{passive:true});
@@ -1958,8 +1983,9 @@ document.addEventListener('touchmove',function(e){ if(e.touches.length===1&&touc
 } },{passive:true});
 
 // --- zoom ---
-function changeZoom(d){ zoom=Math.max(10,Math.min(19,zoom+d)); tileEls={}; document.getElementById('osm').innerHTML=''; render(); }
+function changeZoom(d){ userMovedMap=true;zoom=Math.max(10,Math.min(19,zoom+d)); tileEls={}; document.getElementById('osm').innerHTML=''; render(); }
 function fitAllFences(){
+  userMovedMap=true;
   var pts=[];
   FENCES.forEach(function(f){if(f.t==='p'&&Array.isArray(f.poly))f.poly.forEach(function(p){if(Number.isFinite(+p[0])&&Number.isFinite(+p[1]))pts.push([+p[0],+p[1]]);});
   else if(f.t==='c'&&Number.isFinite(f.lat)&&Number.isFinite(f.lng)){var dlat=(f.r||150)/111320,dlng=dlat/Math.max(.2,Math.cos(f.lat*Math.PI/180));pts.push([f.lat-dlat,f.lng-dlng],[f.lat+dlat,f.lng+dlng]);}});

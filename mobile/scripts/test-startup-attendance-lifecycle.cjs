@@ -79,14 +79,17 @@ function lazy(){
 }
 function mapMemo(){
   let slots=[],index=0,builds=0;
-  const code=source.slice(source.indexOf('  const mapLine=useMemo'),source.indexOf('  if (loading) return'));
+  const code=source.slice(source.indexOf('  const mapLine=useMemo'),source.indexOf('  mapLive.current='));
   const c={cfg:{lines:[{geofences:[]}]},pos:null,appCfg:{},mapRuntime:{},
     useMemo(fn,deps){const i=index++;if(!slots[i]||deps.some((d,j)=>d!==slots[i].deps[j]))slots[i]={deps,value:fn()};return slots[i].value;},
     buildMapHtml(){builds++;return 'map';}};
   vm.createContext(c);const run=()=>{index=0;return vm.runInContext('(function(){'+code+';return mapSource;})()',c);};
   const initial=run();for(let i=0;i<60;i++)assert.equal(run(),initial);
   assert.equal(builds,1,'sixty timer renders do not rebuild map HTML/source');
-  c.pos={lat:36,lng:59};assert.notEqual(run(),initial);assert.equal(builds,2);
+  c.pos={lat:36,lng:59};assert.equal(run(),initial,'GPS updates use the live bridge');
+  c.cfg=JSON.parse(JSON.stringify(c.cfg));c.appCfg={...c.appCfg};c.mapRuntime={...c.mapRuntime,tiles:{tile:'file://cached'}};
+  assert.equal(run(),initial,'equivalent config and tile cache refreshes preserve the document');assert.equal(builds,1);
+  c.cfg={lines:[{geofences:[{type:'circle',center_lat:36,center_lng:59}]}]};assert.notEqual(run(),initial,'changed allowed geometry still rebuilds');assert.equal(builds,2);
 }
 async function startupDeadline(){
   const src=read('src/StartupGate.js');const begin=src.indexOf('async function readMaintenanceStatus()');
