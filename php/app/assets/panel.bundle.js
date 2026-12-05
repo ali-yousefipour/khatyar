@@ -1347,10 +1347,28 @@ function Dashboard() {
     const [workersState, setWorkersState] = useState("idle");
     const [activeTab, setActiveTab] = useState('overview');
     const tabOperation = useRef(null);
+    const mounted = useRef(false), statsPending = useRef(false), workersPending = useRef(false);
+    const tabFrames = useRef([]), tabTimer = useRef(null);
+    const cancelTabTransition = () => {
+        var _a;
+        if (typeof window === 'undefined')
+            return;
+        tabFrames.current.forEach(id => window.cancelAnimationFrame(id));
+        tabFrames.current = [];
+        if (tabTimer.current !== null) {
+            window.clearTimeout(tabTimer.current);
+            tabTimer.current = null;
+        }
+        if (tabOperation.current) {
+            (_a = window.KhatyarLongOperation) === null || _a === void 0 ? void 0 : _a.end(tabOperation.current);
+            tabOperation.current = null;
+        }
+    };
     // Allow the browser to paint a real loader before mounting data-heavy tab
     // contents; keyboard and mouse use the same route. Keep zero-delay fallback
     // for non-browser render tests and older browsers.
     const switchDashboardTab = key => {
+        cancelTabTransition();
         if (key === activeTab)
             return;
         const progress = typeof window !== 'undefined' ? window.KhatyarLongOperation : null;
@@ -1358,34 +1376,47 @@ function Dashboard() {
             setActiveTab(key);
             return;
         }
-        if (tabOperation.current)
-            progress.end(tabOperation.current);
         const op = progress.begin('در حال آماده‌سازی تب داشبورد', { stage: 'در حال بارگذاری و آماده‌سازی اطلاعات تب انتخاب‌شده…', delay: 0 });
         tabOperation.current = op;
-        window.requestAnimationFrame(() => window.requestAnimationFrame(() => {
+        const frame = fn => tabFrames.current.push(window.requestAnimationFrame(() => { if (mounted.current && tabOperation.current === op)
+            fn(); }));
+        frame(() => frame(() => {
             setActiveTab(key);
             // API-bound loaders continue independently through the fetch tracker.
-            window.requestAnimationFrame(() => window.setTimeout(() => {
-                if (tabOperation.current === op) {
-                    progress.end(op);
-                    tabOperation.current = null;
-                }
-            }, 260));
+            frame(() => {
+                tabTimer.current = window.setTimeout(() => {
+                    if (tabOperation.current === op) {
+                        progress.end(op);
+                        tabOperation.current = null;
+                    }
+                    tabTimer.current = null;
+                }, 260);
+            });
         }));
     };
-    useEffect(() => () => { var _a; if (tabOperation.current && typeof window !== 'undefined')
-        (_a = window.KhatyarLongOperation) === null || _a === void 0 ? void 0 : _a.end(tabOperation.current); }, []);
+    useEffect(() => { mounted.current = true; return () => { mounted.current = false; cancelTabTransition(); }; }, []);
     const [bdays, setBdays] = useState(null);
     const [loadErr, setLoadErr] = useState("");
     const [loading, setLoading] = useState(true);
     const loadStats = () => {
+        if (statsPending.current)
+            return;
+        statsPending.current = true;
         setLoading(true);
         setLoadErr("");
-        db.stats().then(setS).catch(e => setLoadErr(e && e.message ? e.message : "خطا در دریافت اطلاعات داشبورد")).finally(() => setLoading(false));
+        db.stats().then(data => { if (mounted.current)
+            setS(data); }).catch(e => { if (mounted.current)
+            setLoadErr(e && e.message ? e.message : "خطا در دریافت اطلاعات داشبورد"); }).finally(() => { statsPending.current = false; if (mounted.current)
+            setLoading(false); });
     };
-    useEffect(() => { loadStats(); GET("/admin/birthdays-month").then(setBdays).catch(() => { }); }, []);
-    useEffect(() => { if (!['performance', 'insights'].includes(activeTab) || workersState !== 'idle')
-        return; setWorkersState('loading'); db.topWorkers().then(data => { setTw(data); setWorkersState('ready'); }).catch(() => setWorkersState('error')); }, [activeTab, workersState]);
+    useEffect(() => { loadStats(); GET("/admin/birthdays-month").then(data => { if (mounted.current)
+        setBdays(data); }).catch(() => { }); }, []);
+    useEffect(() => { if (!['performance', 'insights'].includes(activeTab) || workersState !== 'idle' || workersPending.current)
+        return; workersPending.current = true; setWorkersState('loading'); db.topWorkers().then(data => { if (mounted.current) {
+        setTw(data);
+        setWorkersState('ready');
+    } }).catch(() => { if (mounted.current)
+        setWorkersState('error'); }).finally(() => { workersPending.current = false; }); }, [activeTab, workersState]);
     if (loading && !s)
         return React.createElement("div", { className: "panel", style: { margin: "14px 0" } },
             React.createElement("div", { className: "row", style: { justifyContent: "space-between", alignItems: "center", gap: 10 } },

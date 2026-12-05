@@ -898,34 +898,46 @@ function Dashboard(){
   const [s,setS]=useState(null); const [tw,setTw]=useState({top:[],bottom:[]}); const [workersState,setWorkersState]=useState("idle");
   const [activeTab,setActiveTab]=useState('overview');
   const tabOperation=useRef(null);
+  const mounted=useRef(false),statsPending=useRef(false),workersPending=useRef(false);
+  const tabFrames=useRef([]),tabTimer=useRef(null);
+  const cancelTabTransition=()=>{
+    if(typeof window==='undefined')return;
+    tabFrames.current.forEach(id=>window.cancelAnimationFrame(id));tabFrames.current=[];
+    if(tabTimer.current!==null){window.clearTimeout(tabTimer.current);tabTimer.current=null;}
+    if(tabOperation.current){window.KhatyarLongOperation?.end(tabOperation.current);tabOperation.current=null;}
+  };
   // Allow the browser to paint a real loader before mounting data-heavy tab
   // contents; keyboard and mouse use the same route. Keep zero-delay fallback
   // for non-browser render tests and older browsers.
   const switchDashboardTab=key=>{
+    cancelTabTransition();
     if(key===activeTab)return;
     const progress=typeof window!=='undefined'?window.KhatyarLongOperation:null;
     if(!progress||typeof window.requestAnimationFrame!=='function'){setActiveTab(key);return;}
-    if(tabOperation.current)progress.end(tabOperation.current);
     const op=progress.begin('در حال آماده‌سازی تب داشبورد',{stage:'در حال بارگذاری و آماده‌سازی اطلاعات تب انتخاب‌شده…',delay:0});
     tabOperation.current=op;
-    window.requestAnimationFrame(()=>window.requestAnimationFrame(()=>{
+    const frame=fn=>tabFrames.current.push(window.requestAnimationFrame(()=>{if(mounted.current&&tabOperation.current===op)fn();}));
+    frame(()=>frame(()=>{
       setActiveTab(key);
       // API-bound loaders continue independently through the fetch tracker.
-      window.requestAnimationFrame(()=>window.setTimeout(()=>{
+      frame(()=>{tabTimer.current=window.setTimeout(()=>{
         if(tabOperation.current===op){progress.end(op);tabOperation.current=null;}
-      },260));
+        tabTimer.current=null;
+      },260);});
     }));
   };
-  useEffect(()=>()=>{if(tabOperation.current&&typeof window!=='undefined')window.KhatyarLongOperation?.end(tabOperation.current);},[]);
+  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;cancelTabTransition();};},[]);
   const [bdays,setBdays]=useState(null);
   const [loadErr,setLoadErr]=useState("");
   const [loading,setLoading]=useState(true);
   const loadStats=()=>{
+    if(statsPending.current)return;
+    statsPending.current=true;
     setLoading(true); setLoadErr("");
-    db.stats().then(setS).catch(e=>setLoadErr(e&&e.message?e.message:"خطا در دریافت اطلاعات داشبورد")).finally(()=>setLoading(false));
+    db.stats().then(data=>{if(mounted.current)setS(data);}).catch(e=>{if(mounted.current)setLoadErr(e&&e.message?e.message:"خطا در دریافت اطلاعات داشبورد");}).finally(()=>{statsPending.current=false;if(mounted.current)setLoading(false);});
   };
-  useEffect(()=>{loadStats(); GET("/admin/birthdays-month").then(setBdays).catch(()=>{});},[]);
-  useEffect(()=>{if(!['performance','insights'].includes(activeTab)||workersState!=='idle')return;setWorkersState('loading');db.topWorkers().then(data=>{setTw(data);setWorkersState('ready');}).catch(()=>setWorkersState('error'));},[activeTab,workersState]);
+  useEffect(()=>{loadStats(); GET("/admin/birthdays-month").then(data=>{if(mounted.current)setBdays(data);}).catch(()=>{});},[]);
+  useEffect(()=>{if(!['performance','insights'].includes(activeTab)||workersState!=='idle'||workersPending.current)return;workersPending.current=true;setWorkersState('loading');db.topWorkers().then(data=>{if(mounted.current){setTw(data);setWorkersState('ready');}}).catch(()=>{if(mounted.current)setWorkersState('error');}).finally(()=>{workersPending.current=false;});},[activeTab,workersState]);
   if(loading&&!s)return <div className="panel" style={{margin:"14px 0"}}><div className="row" style={{justifyContent:"space-between",alignItems:"center",gap:10}}><span>در حال دریافت اطلاعات داشبورد…</span><span className="muted" style={{fontSize:12}}>لطفاً چند لحظه صبر کنید</span></div></div>;
   if(loadErr&&!s)return <div className="panel" style={{margin:"14px 0",border:"1px solid #f0caca"}}><h3 style={{marginTop:0}}>اطلاعات داشبورد دریافت نشد</h3><p style={{color:"var(--danger)",fontSize:13,lineHeight:1.9}}>{loadErr}</p><button className="btn p" onClick={loadStats}>تلاش مجدد</button></div>;
   if(!s)return <div className="panel" style={{margin:"14px 0"}}>اطلاعات داشبورد در دسترس نیست.</div>;

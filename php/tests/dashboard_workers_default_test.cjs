@@ -9,7 +9,8 @@ const end=source.indexOf('\nconst GROUP_COLORS=',start);
 assert.ok(start>=0&&end>start,'Dashboard component must exist');
 const dashboard=source.slice(start,end);
 
-assert.match(dashboard,/db\.topWorkers\(\)\.then\(setTw\)/,'Worker efficiency loads without changing tabs');
+assert.match(dashboard,/\['performance','insights'\]\.includes\(activeTab\)/,'Worker efficiency stays lazy until a consuming tab opens');
+assert.match(dashboard,/db\.topWorkers\(\)/,'Worker efficiency uses the existing API');
 assert.match(dashboard,/کارایی نیروها/,'Worker efficiency heading remains visible');
 assert.match(dashboard,/tw\.groups\.map/,'Existing role-based worker cards remain rendered');
 for(const removed of ['روند حضور در ۷ روز گذشته','حضور به تفکیک خط (۳۰ روز)','گزارش‌های اخیر','<canvas','db.reports()','tab==="charts"']){
@@ -17,4 +18,4 @@ for(const removed of ['روند حضور در ۷ روز گذشته','حضور ب
 }
 assert.match(dashboard,/<PersonnelDistributionDashboard\/>/,'Personnel distribution remains intact');
 assert.match(dashboard,/<LiveStaffDashboard\/>/,'Live attendance remains intact');
-console.log('PASS dashboard shows worker efficiency by default without obsolete charts or recent reports');
+console.log('PASS dashboard retains lazy worker efficiency without obsolete charts or recent reports');
