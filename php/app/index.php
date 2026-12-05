@@ -66,11 +66,14 @@ if ($path === '/health' || $path === '/api/health') {
     if (method_exists('Db', 'capacityResponse')) Db::capacityResponse($e);
     error_log('health db unavailable type='.get_class($e).' driver_code='.(int)($e instanceof PDOException ? ($e->errorInfo[1] ?? 0) : 0));
   } finally { Db::releaseIdle(); }
-  $siteV = '2.0.39'; $appV = '2.0.39';
+  $siteV = '2.0.40'; $appV = '2.0.40';
   $releaseNotes = [
-    'version' => '2.0.39',
-    'title' => 'تغییرات نسخه ۲.۰.۳۹',
+    'version' => '2.0.40',
+    'title' => 'تغییرات نسخه ۲.۰.۴۰',
     'items' => [
+      'اصلاح شمارنده اعلان‌ها، وضعیت خوانده‌شدن و جلوگیری از پاسخ‌های دیررس',
+      'تولید محلی QR تحویل شیفت و ثبت اتمیک خروج و ورود با جلوگیری از تکرار',
+      'تکمیل اطلاعات خطوط موقت و اعتبار خودرو در مسیرهای جزئیات راننده',
       'انتقال تاریخ شمسی و آب‌وهوا به بخش چپ کارت مشخصات و حذف فضای اضافه داشبورد',
       'حذف عنوان و شمارنده ابزارها و دسته‌بندی‌های داشبورد با حفظ مجوزهای دسترسی',
       'نوار یکپارچه جست‌وجو، ستاره طلایی موارد دلخواه و آیکون تنظیم ترتیب',
@@ -164,7 +167,7 @@ if ($path === '/health' || $path === '/api/health') {
     'db' => $db_ok,
     'site_version' => $siteV,
     'app_version' => $appV,
-    'api_build' => '2026-12-01-v2.0.39-uiux',
+    'api_build' => '2026-12-05-v2.0.40-uiux',
     'release_notes' => $releaseNotes,
   ], $db_ok ? 200 : 503);
 }
