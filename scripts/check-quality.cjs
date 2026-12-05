@@ -22,7 +22,9 @@ if (js.length)
   );
 for (const file of files.filter((p) => p.endsWith('.php')))
   run(php(), ['-l', file], `php-lint-${path.basename(file)}`);
-const phpFiles = files.filter((p) => p.endsWith('.php'));
+// Isolated executable fixtures intentionally redefine Db/Http and evaluate source.
+// They are linted above and executed by test-changed, not production symbol analysis.
+const phpFiles = files.filter((p) => p.endsWith('.php') && !p.includes('/tests/'));
 if (phpFiles.length)
   run(
     php(),
@@ -31,12 +33,13 @@ if (phpFiles.length)
       'analyse',
       '--configuration=tools/dev/phpstan.neon',
       '--no-progress',
-      '--memory-limit=512M',
+      '--memory-limit=2G',
       '--error-format=table',
       '--',
       ...phpFiles,
     ],
     'phpstan',
+    { timeout: 900000 },
   );
 const skills = path.join(root, '.agents/skills');
 for (const name of fs.readdirSync(skills)) {

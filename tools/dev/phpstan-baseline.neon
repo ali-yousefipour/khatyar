@@ -1,0 +1,44 @@
+# Exact legacy diagnostics verified against unchanged source in 1cf6b8b7c.
+# No wildcard suppression: new diagnostics and unexpected count changes still fail.
+parameters:
+    ignoreErrors:
+        -
+            message: '#^Function attendance_report_owned_by_entry_date not found\.$#'
+            count: 3
+            path: ../../php/app/index.php
+        -
+            message: '#^Undefined variable: \$updates$#'
+            count: 2
+            path: ../../php/app/index.php
+        -
+            message: '#^Undefined variable: \$values$#'
+            count: 2
+            path: ../../php/app/index.php
+        -
+            message: '#^Undefined variable: \$eventAt$#'
+            count: 1
+            path: ../../php/lib/routes.php
+        -
+            message: '#^Call to an undefined static method WorkReportReadScope::active\(\)\.$#'
+            count: 1
+            path: ../../php/lib/routes.php
+        -
+            message: '#^Call to an undefined static method WorkReportReadScope::totals\(\)\.$#'
+            count: 2
+            path: ../../php/lib/routes.php
+        -
+            message: '#^Call to an undefined static method WorkReportReadScope::totalsOnly\(\)\.$#'
+            count: 2
+            path: ../../php/lib/routes.php
+        -
+            message: '#^Function attendance_report_owned_by_entry_date not found\.$#'
+            count: 5
+            path: ../../php/lib/routes.php
+        -
+            message: '#^Function col_exists not found\.$#'
+            count: 1
+            path: ../../php/lib/routes.php
+        -
+            message: '#^Function q not found\.$#'
+            count: 1
+            path: ../../php/lib/routes.php

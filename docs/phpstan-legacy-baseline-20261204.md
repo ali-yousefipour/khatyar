@@ -1,0 +1,7 @@
+# PHP static-analysis adoption
+
+The first production change through the focused quality tooling reached PHPStan's 512 MB ceiling on the large legacy router. Re-running the same analysis with 2 GB completed and reported 20 diagnostics. Every reported source line was compared with pre-task commit `1cf6b8b7c` and found unchanged. The local comparison evidence is `.dev-logs/phpstan-existing-diagnostics.json`.
+
+`tools/dev/phpstan-baseline.neon` records those exact messages, per-file counts and paths. It does not suppress all undefined variables, all methods, or entire files. New diagnostics still fail; removal/count changes require baseline maintenance. This is a debt baseline, not a claim that the diagnostics have been fixed. Runtime declarations loaded from the attendance API and the conditional compatibility `WorkReportReadScope` class contribute symbol-discovery diagnostics. Existing `$updates`, `$values`, `$eventAt`, `col_exists` and `q` diagnostics remain separately visible in this baseline for targeted investigation.
+
+`check-quality.cjs` uses a 2 GB PHPStan limit and a bounded 15-minute timeout for this analysis. Executable fixtures under `php/tests` deliberately redefine production globals and evaluate extracted code: they remain syntax-checked and run by the regression runner, but are excluded from production symbol analysis to avoid replacing real Db/Http declarations with fixture classes. Product behavior and dependencies are unchanged by this tooling adjustment.
