@@ -7,7 +7,7 @@ import {useCameraSession} from '../cameraSession';
 import { useNavigation, useFocusEffect, useIsFocused } from '@react-navigation/native';
 import { faNum } from '../num';
 import { tehranTimeToEpochMs } from '../jdate';
-import { View, StyleSheet, Alert, ScrollView, PanResponder, Animated, Modal, Platform, AppState, PermissionsAndroid, Linking, useWindowDimensions } from 'react-native';
+import { View, Text as NativeText, StyleSheet, Alert, ScrollView, PanResponder, Animated, Modal, Platform, AppState, PermissionsAndroid, Linking, useWindowDimensions } from 'react-native';
 import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import { WebView } from 'react-native-webview';
 import * as Location from 'expo-location';
@@ -1403,7 +1403,7 @@ function CheckInCore({ viewportHeight }) {
           javaScriptEnabled={false}
           source={handoverSource}
         />
-        <Text selectable style={s.qrCode}>{handover.qr || handover.token}</Text><Text style={s.hint}>اعتبار کد محدود است. تحویل‌گیرنده تصویر QR را اسکن کند.</Text></View> : null}
+        <NativeText selectable style={[s.qrCode,{writingDirection:'ltr'}]}>{handover.qr || handover.token}</NativeText><Text style={s.hint}>اعتبار کد محدود است. تحویل‌گیرنده تصویر QR را اسکن کند.</Text></View> : null}
 
       {/* اسکنر QR */}
       <Modal visible={scanOpen} animationType="slide" onRequestClose={() => setScanOpen(false)}>

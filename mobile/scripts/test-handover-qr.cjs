@@ -11,4 +11,7 @@ for(const [token,expected] of fixtures){
 }
 assert.throws(()=>context.qr.handoverQrSvg('<script>'),/معتبر/);
 assert.throws(()=>context.qr.handoverQrSvg('SHIFT_HANDOVER:'+'a'.repeat(49)),/معتبر/);
+const screen=fs.readFileSync(path.join(__dirname,'../src/screens/CheckInScreen.js'),'utf8');
+assert.match(screen,/Text as NativeText/,'opaque token bypasses numeric localization');
+assert.match(screen,/<NativeText selectable style=\{\[s\.qrCode,\{writingDirection:'ltr'\}\]\}>\{handover\.qr \|\| handover\.token\}<\/NativeText>/,'copyable handover credential retains original ASCII and LTR order');
 console.log('PASS local handover QR: three independent reference matrices, quiet zone, invalid tokens and network-free HTML');
