@@ -60,6 +60,7 @@ jobs:
           node mobile/scripts/test-network-response-contract.cjs
           node mobile/scripts/test-persistent-media-cache.cjs
           node mobile/scripts/test-notification-counts.cjs
+          node mobile/scripts/test-notifications-lifecycle.cjs
           node mobile/scripts/test-handover-qr.cjs
           node mobile/scripts/test-shift-handover.cjs
           node php/tests/org_chart_deployment_test.cjs

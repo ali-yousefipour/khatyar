@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useState, useCallback } from 'react';
+import React, { useEffect, useLayoutEffect, useState, useCallback, useRef } from 'react';
 import { faNum } from '../num';
 import { View, FlatList, StyleSheet } from 'react-native';
 import { Text, TouchableOpacity } from '../components/AppText';
@@ -23,31 +23,50 @@ export default function NotificationsScreen({ navigation }) {
   const [refreshing, setRefreshing] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [error, setError] = useState('');
+  const alive=useRef(false),epoch=useRef(0),loading=useRef(null),actionLock=useRef(false);
+  const current=version=>alive.current&&epoch.current===version;
+  const beginAction=()=>{
+    if(!alive.current||actionLock.current)return null;
+    actionLock.current=true;loading.current=null;setRefreshing(false);
+    return epoch.current;
+  };
 
   const load = useCallback(async () => {
+    if(!alive.current||actionLock.current||loading.current)return;
+    const version=epoch.current,ticket={};loading.current=ticket;
+    const fresh=()=>current(version)&&loading.current===ticket;
     setRefreshing(true);
     try {
       const prefs=await readExpiryPreferences(user?.id);
+      if(!fresh())return;
       setExpiryPrefs(prefs);
       const d = await request('/my/notifications', { queueIfOffline: false,noStore:true,forceNetwork:true });
+      if(!fresh())return;
+      if(!d||!Array.isArray(d.items))throw new Error('پاسخ اعلان‌ها معتبر نیست؛ دوباره تلاش کنید.');
       setData(d);
       setAllRead(false);
       setError('');
     } catch (e) {
-      setError(e?.message || 'دریافت اعلان‌ها ناموفق بود. اتصال اینترنت را بررسی کنید.');
+      if(fresh())setError(e?.message || 'دریافت اعلان‌ها ناموفق بود. اتصال اینترنت را بررسی کنید.');
     } finally {
-      setRefreshing(false);
+      if(fresh())setRefreshing(false);
+      if(loading.current===ticket)loading.current=null;
     }
   }, [user?.id]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    alive.current=true;epoch.current++;setData(null);setAllRead(false);setOpening(false);setActionBusy(false);load();
+    return()=>{alive.current=false;epoch.current++;loading.current=null;actionLock.current=false;};
+  }, [load]);
 
   async function markRead() {
+    const version=beginAction();if(version===null)return;
     setActionBusy(true);
     try {
       await request('/my/notifications/read', { method: 'POST', queueIfOffline: false });
-      setAllRead(true);
       refreshUnreadCounts({force:true});
+      if(!current(version))return;
+      setAllRead(true);
       setData(prev => prev ? {
         ...prev,
         unread: 0,
@@ -55,32 +74,36 @@ export default function NotificationsScreen({ navigation }) {
       } : prev);
       setError('');
     } catch (e) {
-      setError(e?.message || 'ثبت خوانده‌شدن اعلان‌ها ناموفق بود. دوباره تلاش کنید.');
+      if(current(version))setError(e?.message || 'ثبت خوانده‌شدن اعلان‌ها ناموفق بود. دوباره تلاش کنید.');
     } finally {
-      setActionBusy(false);
+      if(current(version)){actionLock.current=false;setActionBusy(false);}
     }
   }
 
   async function remove(n) {
+    const version=beginAction();if(version===null)return;
     setActionBusy(true);
     try {
       await request(`/my/notifications/${n.id}`, { method: 'DELETE', queueIfOffline: false });
       refreshUnreadCounts({force:true});
+      if(!current(version))return;
       setData(prev => prev ? { ...prev, items: (prev.items || []).filter(x => x.id !== n.id), unread: Math.max(0, (prev.unread || 0) - (n.is_read ? 0 : 1)) } : prev);
       setError('');
     } catch (e) {
-      setError(e?.message || 'حذف اعلان ناموفق بود.');
+      if(current(version))setError(e?.message || 'حذف اعلان ناموفق بود.');
     } finally {
-      setActionBusy(false);
+      if(current(version)){actionLock.current=false;setActionBusy(false);}
     }
   }
 
   async function open(n) {
+    const version=beginAction();if(version===null)return;
     setOpening(true);
     try {
       if (n.id && !n.is_read) {
         await request(`/my/notifications/${String(n.id)}/read`, { method: 'POST', queueIfOffline: false });
         refreshUnreadCounts({force:true});
+        if(!current(version))return;
         setData(prev => prev ? {
           ...prev,
           unread: Math.max(0, (prev.unread || 1) - 1),
@@ -89,12 +112,14 @@ export default function NotificationsScreen({ navigation }) {
       }
       const nid = n.data?.national_id;
       if (nid) {
-        const res = await request(`/search?national_id=${nid}`);
-        navigation.navigate('Driver', { driver: res.driver, vehicle: res.vehicle, warnings: res.warnings });
+        const res = await request(`/search?national_id=${encodeURIComponent(nid)}`);
+        if(!current(version))return;
+        if(!res?.driver||typeof res.driver!=='object'||!res.driver.id)throw new Error('اطلاعات راننده ناقص دریافت شد؛ دوباره تلاش کنید.');
+        navigation.navigate('Driver', {driver:res.driver,vehicle:res.vehicle||{},warnings:Array.isArray(res.warnings)?res.warnings:[],temp_lines:Array.isArray(res.temp_lines)?res.temp_lines:[]});
       }
       setError('');
-    } catch (e) { setError(e?.message || 'باز کردن اعلان ناموفق بود.'); }
-    finally { setOpening(false); }
+    } catch (e) { if(current(version))setError(e?.message || 'باز کردن اعلان ناموفق بود.'); }
+    finally { if(current(version)){actionLock.current=false;setOpening(false);} }
   }
 
   if (!data && refreshing) return <View style={s.center}><ActivityIndicator color={C.brand} /></View>;
