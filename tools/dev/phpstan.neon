@@ -7,6 +7,8 @@ parameters:
     tmpDir: ../../.dev-logs/phpstan
     scanDirectories:
         - ../../php/lib
+    scanFiles:
+        - ../../php/app/index.php
     earlyTerminatingMethodCalls:
         Http:
             - error

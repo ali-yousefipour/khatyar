@@ -49,6 +49,8 @@ jobs:
           php php/tests/station_geofence_atomicity_test.php
           php php/tests/inactive_report_users_test.php
           php php/tests/attendance_export_active_subjects_test.php
+          php php/tests/shift_handover_test.php
+          php php/tests/notification_count_parity_test.php
           php php/tests/mission_template_edit_test.php
           php php/tests/delivery_queue_retry_test.php
       - name: Mobile API, offline queue, images and shift scheduling
@@ -57,6 +59,9 @@ jobs:
           node mobile/scripts/test-mobile-traffic-budget.cjs
           node mobile/scripts/test-network-response-contract.cjs
           node mobile/scripts/test-persistent-media-cache.cjs
+          node mobile/scripts/test-notification-counts.cjs
+          node mobile/scripts/test-handover-qr.cjs
+          node mobile/scripts/test-shift-handover.cjs
           node php/tests/org_chart_deployment_test.cjs
       - name: Browser inactivity and manual dashboard refresh
         run: |

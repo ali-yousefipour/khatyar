@@ -1,0 +1,26 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const root=path.join(__dirname,'../src');
+const clean=s=>s.replace(/^import .*;\s*$/gm,'').replace(/^export /gm,'');
+const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
+const pending=[];let user={id:7};
+const context={console,Date,Promise,Set,Number,String,Math,Notifications:{setBadgeCountAsync:async()=>{}},Platform:{OS:'android'},readVerifiedUser:async()=>user,readExpiryPreferences:async()=>({types:{taxi_license:false}}),request:()=>{const d=deferred();pending.push(d);return d.promise;}};
+vm.createContext(context);
+vm.runInContext(clean(fs.readFileSync(path.join(root,'expiryDisplayPreferences.js'),'utf8'))+'\n'+clean(fs.readFileSync(path.join(root,'notificationCounts.js'),'utf8'))+'\n'+clean(fs.readFileSync(path.join(root,'unread.js'),'utf8'))+'\nthis.api={notificationUnreadCount,refreshUnreadCounts,getUnreadCounts,stopUnreadPolling,unreadCountsVersion,applyUnreadCounts};',context);
+const api=context.api;
+const data={unread:153,items:[{id:1,is_read:false},{id:2,is_read:'0',title:'پروانه تاکسیرانی'},{id:3,is_read:true}]};
+assert.equal(api.notificationUnreadCount(data,{types:{taxi_license:false}}),152,'hidden expiry excluded; all stored unread beyond the 100-item page retained');
+assert.equal(api.notificationUnreadCount({items:[{is_read:false},{is_read:true}]},null),1);
+const settle=async()=>{for(let i=0;i<12;i++)await Promise.resolve();};
+(async()=>{
+ const first=api.refreshUnreadCounts({force:true});await settle();
+ const oldVersion=api.unreadCountsVersion();
+ const second=api.refreshUnreadCounts({force:true});await settle();
+ pending[1].resolve({notifications:{unread:0,items:[]},unread_counts:{messages:2,reports:3,total:5}});await second;
+ pending[0].resolve({notifications:data,unread_counts:{messages:9}});await first;
+ assert.equal(api.getUnreadCounts().notifications,0,'older request cannot resurrect read notifications');
+ api.applyUnreadCounts({notifications:99},{version:oldVersion,userId:7});assert.equal(api.getUnreadCounts().notifications,0,'old background poll cannot overwrite mutation refresh');
+ const third=api.refreshUnreadCounts({force:true});await settle();user={id:8};pending[2].resolve({notifications:data,unread_counts:{}});await third;
+ assert.equal(api.getUnreadCounts().notifications,0,'old account response ignored');
+ api.stopUnreadPolling();assert.equal(api.getUnreadCounts().messages,0,'logout resets even without interval timer');
+ console.log('PASS notification counts: visible expiry policy, >100 unread, zero, stale focus/mutation poll, owner switch and logout');
+})().catch(e=>{console.error(e);process.exitCode=1;});

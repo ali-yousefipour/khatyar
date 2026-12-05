@@ -4,7 +4,8 @@ const vm=require('node:vm');
 const path=require('node:path');
 const read=p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8').replace(/\r\n/g,'\n');
 const source=read('src/screens/CheckInScreen.js');
-const loadSource=source.slice(source.indexOf('  const performLoad ='),source.indexOf('  useEffect(() => {\n    if(!screenActive)return;'));
+const loadStart=source.indexOf('  const performLoad =');
+const loadSource=source.slice(loadStart,source.indexOf('  useEffect(',loadStart));
 assert.ok(loadSource.length>1000,'real attendance loader extracted');
 const settle=()=>new Promise(r=>setImmediate(r));
 function fixture(){

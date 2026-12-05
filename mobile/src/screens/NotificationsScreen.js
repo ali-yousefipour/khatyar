@@ -10,6 +10,8 @@ import { fj } from '../jdate';
 import ActivityIndicator from '../components/PulseLoadingIndicator';
 import {MaterialCommunityIcons} from '@expo/vector-icons';
 import DetailPageHeader from '../components/DetailPageHeader';
+import {notificationUnreadCount} from '../notificationCounts';
+import {refreshUnreadCounts} from '../unread';
 
 export default function NotificationsScreen({ navigation }) {
   const {user}=useAuth();
@@ -27,7 +29,7 @@ export default function NotificationsScreen({ navigation }) {
     try {
       const prefs=await readExpiryPreferences(user?.id);
       setExpiryPrefs(prefs);
-      const d = await request('/my/notifications', { queueIfOffline: false });
+      const d = await request('/my/notifications', { queueIfOffline: false,noStore:true,forceNetwork:true });
       setData(d);
       setAllRead(false);
       setError('');
@@ -45,6 +47,7 @@ export default function NotificationsScreen({ navigation }) {
     try {
       await request('/my/notifications/read', { method: 'POST', queueIfOffline: false });
       setAllRead(true);
+      refreshUnreadCounts({force:true});
       setData(prev => prev ? {
         ...prev,
         unread: 0,
@@ -62,6 +65,7 @@ export default function NotificationsScreen({ navigation }) {
     setActionBusy(true);
     try {
       await request(`/my/notifications/${n.id}`, { method: 'DELETE', queueIfOffline: false });
+      refreshUnreadCounts({force:true});
       setData(prev => prev ? { ...prev, items: (prev.items || []).filter(x => x.id !== n.id), unread: Math.max(0, (prev.unread || 0) - (n.is_read ? 0 : 1)) } : prev);
       setError('');
     } catch (e) {
@@ -76,6 +80,7 @@ export default function NotificationsScreen({ navigation }) {
     try {
       if (n.id && !n.is_read) {
         await request(`/my/notifications/${String(n.id)}/read`, { method: 'POST', queueIfOffline: false });
+        refreshUnreadCounts({force:true});
         setData(prev => prev ? {
           ...prev,
           unread: Math.max(0, (prev.unread || 1) - 1),
@@ -95,7 +100,7 @@ export default function NotificationsScreen({ navigation }) {
   if (!data && refreshing) return <View style={s.center}><ActivityIndicator color={C.brand} /></View>;
 
   const items = (data?.items || []).filter(n=>expiryNoticeEnabled(n,expiryPrefs));
-  const unreadCount = allRead ? 0 : Math.min(items.filter(n => !n.is_read).length, 99);
+  const unreadCount = allRead ? 0 : notificationUnreadCount(data,expiryPrefs);
 
   return (
     <View style={{ flex:1, backgroundColor:'#edf8f5' }}>

@@ -1,10 +1,11 @@
 import * as Notifications from 'expo-notifications';
 import { request } from './api';
-import { applyUnreadCounts } from './unread';
+import { applyUnreadCounts,unreadCountsVersion } from './unread';
 import { captureAndSendScreenshot } from './covertScreenshot';
 import { playSound, soundKeyByNotification, notificationSoundNameByType } from './soundFx';
 import {readVerifiedUser} from './offlineSession';
 import {readExpiryPreferences,expiryNoticeEnabled} from './expiryDisplayPreferences';
+import {notificationUnreadCount} from './notificationCounts';
 
 let timer = null;
 let tickRunning=false, lastCommandCheckAt=0,lastInboxCheckAt=0,notifyOwner=null;
@@ -61,12 +62,14 @@ async function tick() {
   if(notifyOwner!==owner.id){notifyOwner=owner.id;lastCommandCheckAt=0;lastInboxCheckAt=0;primed=false;primedMsg=false;seenIds=new Set();seenAlerts=new Set();seenMsgs=new Set();}
   if(Date.now()-lastInboxCheckAt<120000){tickRunning=false;return;}lastInboxCheckAt=Date.now();
   try {
+    const unreadVersion=unreadCountsVersion();
     const inbox=await request('/my/inbox-sync',{noStore:true});
     if(String((await readVerifiedUser())?.id)!==String(owner.id)){tickRunning=false;return;}
-    applyUnreadCounts(inbox.unread_counts);
     const d=inbox.notifications;
     const items = (d && d.items) || [];
     const preferences=await readExpiryPreferences(owner.id);
+    if(String((await readVerifiedUser())?.id)!==String(owner.id))return;
+    applyUnreadCounts({...inbox.unread_counts,notifications:notificationUnreadCount(d,preferences)},{version:unreadVersion,userId:owner.id});
     const fresh = [];
     for (const n of items) {
       const key = n.id ? ('id:' + n.id) : ('al:' + (n.title || '') + '|' + (n.body || ''));

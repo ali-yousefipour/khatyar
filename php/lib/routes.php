@@ -3320,23 +3320,43 @@ route('POST', '/api/my/checkout', function($p,$b,$u){
 route('POST', '/api/my/shift-handover/start', function($p,$b,$u){
   _ensure_attendance_phase1_schema();
   _attendance_auto_close_stale((int)$u['id']);
+  $pdo=Db::pdo();$pdo->beginTransaction();
+  try{
+  Db::one('SELECT id FROM users WHERE id=? FOR UPDATE',[(int)$u['id']]);
   $open = Db::one("SELECT id,line_id,check_in FROM staff_attendance WHERE user_id=? AND check_out IS NULL ORDER BY id DESC LIMIT 1", [$u['id']]);
   if (!$open) Http::error('برای تحویل شیفت ابتدا باید حضور باز داشته باشید.', 400);
   $token = bin2hex(random_bytes(24));
   $ttl = max(1, min(15, (int)($b['ttl_min'] ?? 5)));
   Db::run("DELETE FROM shift_handovers WHERE from_user_id=? AND status='pending'", [$u['id']]);
   $id = Db::insert("INSERT INTO shift_handovers(token,from_user_id,line_id,attendance_id,expires_at) VALUES(?,?,?,?,DATE_ADD(NOW(), INTERVAL $ttl MINUTE))", [$token,$u['id'],$open['line_id'],$open['id']]);
-  return ['ok'=>true,'id'=>$id,'token'=>$token,'qr'=>'SHIFT_HANDOVER:'.$token,'expires_min'=>$ttl,'line_id'=>$open['line_id']];
+  $pdo->commit();
+  }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
+  return ['ok'=>true,'id'=>$id,'token'=>$token,'qr'=>'SHIFT_HANDOVER:'.$token,'expires_min'=>$ttl,'line_id'=>$open['line_id'],'attendance_id'=>(int)$open['id']];
 });
 route('POST', '/api/my/shift-handover/accept', function($p,$b,$u){
   _ensure_attendance_phase1_schema();
   _attendance_auto_close_stale((int)$u['id']);
   $token = trim((string)($b['token'] ?? ''));
   $token = preg_replace('/^SHIFT_HANDOVER:/','',$token);
-  if ($token==='') Http::error('کد تحویل شیفت نامعتبر است.', 422);
-  $h = Db::one("SELECT * FROM shift_handovers WHERE token=? AND status='pending' AND expires_at>=NOW()", [$token]);
+  if (!preg_match('/^[a-f0-9]{48}$/D',$token)) Http::error('کد تحویل شیفت نامعتبر است.', 422);
+  $h = Db::one("SELECT * FROM shift_handovers WHERE token=?", [$token]);
   if (!$h) Http::error('کد تحویل شیفت منقضی یا نامعتبر است.', 404);
   if ((int)$h['from_user_id'] === (int)$u['id']) Http::error('تحویل‌گیرنده نمی‌تواند همان تحویل‌دهنده باشد.', 422);
+  $pdo=Db::pdo();$pdo->beginTransaction();
+  try{
+  $userIds=[(int)$u['id'],(int)$h['from_user_id']];sort($userIds,SORT_NUMERIC);
+  foreach($userIds as $uid){
+    $person=Db::one('SELECT id,is_active FROM users WHERE id=? FOR UPDATE',[$uid]);
+    if(!$person||(int)$person['is_active']!==1)Http::error('حساب طرفین تحویل شیفت باید فعال باشد.',403);
+  }
+  $h=Db::one('SELECT *,expires_at>=NOW() AS valid_now FROM shift_handovers WHERE token=? FOR UPDATE',[$token]);
+  if(!$h)Http::error('کد تحویل شیفت منقضی یا نامعتبر است.',404);
+  if($h['status']==='accepted'&&(int)$h['to_user_id']===(int)$u['id']){
+    $saved=Db::one('SELECT id,check_in,check_out,line_id FROM staff_attendance WHERE handover_id=? AND user_id=? ORDER BY id DESC LIMIT 1',[$h['id'],$u['id']]);
+    if(!$saved)Http::error('نتیجه تحویل شیفت در دسترس نیست؛ با پشتیبانی تماس بگیرید.',409);
+    $pdo->commit();return ['ok'=>true,'checkin_id'=>(int)$saved['id'],'line_id'=>(int)$saved['line_id'],'check_in'=>$saved['check_in'],'replayed'=>true,'session_closed'=>!empty($saved['check_out'])];
+  }
+  if($h['status']!=='pending'||!(int)$h['valid_now'])Http::error('کد تحویل شیفت منقضی یا استفاده شده است.',409);
   $handoverLineId=(int)($h['line_id']??0);
   if($handoverLineId<=0) Http::error('خط حضور تحویل‌شده مشخص نیست؛ ثبت حضور عادی را انجام دهید.',422);
   $checkinLineIds=user_checkin_line_ids($u);
@@ -3344,12 +3364,20 @@ route('POST', '/api/my/shift-handover/accept', function($p,$b,$u){
     Http::error('برای ثبت حضور روی خط تحویل‌شده مجوز ثبت حضور ندارید.',403);
   $myOpen = Db::one("SELECT id FROM staff_attendance WHERE user_id=? AND check_out IS NULL ORDER BY id DESC LIMIT 1", [$u['id']]);
   if ($myOpen) Http::error('شما یک حضور باز دارید. ابتدا خروج خود را ثبت کنید.', 400);
+  $source=Db::one('SELECT id,user_id,line_id,check_in,check_out FROM staff_attendance WHERE id=? FOR UPDATE',[$h['attendance_id']]);
+  if(!$source||$source['check_out']!==null||(int)$source['user_id']!==(int)$h['from_user_id']||(int)$source['line_id']!==$handoverLineId)
+    Http::error('حضور تحویل‌دهنده بسته یا تغییر کرده است؛ کد تازه بسازید.',409);
   [$lat,$lng] = validGeo($b['lat'] ?? null, $b['lng'] ?? null);
   $station = _station_name_at($lat,$lng,$checkinLineIds);
-  Db::run("UPDATE staff_attendance SET check_out=NOW(), out_lat=?, out_lng=?, out_station=?, handover_id=? WHERE id=? AND check_out IS NULL", [$lat,$lng,$station,$h['id'],$h['attendance_id']]);
-  $newId = Db::insert("INSERT INTO staff_attendance(user_id,line_id,method,in_lat,in_lng,in_station,handover_id) VALUES(?,?,?,?,?,'تحویل شیفت',?)", [$u['id'],$handoverLineId,'handover_qr',$lat,$lng,$h['id']]);
-  Db::run("UPDATE shift_handovers SET status='accepted', to_user_id=?, accepted_at=NOW() WHERE id=?", [$u['id'],$h['id']]);
-  return ['ok'=>true,'checkin_id'=>$newId,'line_id'=>(int)$h['line_id']];
+  $eventAt=(string)Db::one('SELECT NOW() AS event_at')['event_at'];
+  if(strtotime($eventAt)<strtotime($source['check_in']))Http::error('زمان حضور تحویل‌دهنده معتبر نیست.',409);
+  $closed=Db::run("UPDATE staff_attendance SET check_out=?, out_lat=?, out_lng=?, out_station=?, handover_id=? WHERE id=? AND check_out IS NULL", [$eventAt,$lat,$lng,$station,$h['id'],$h['attendance_id']]);
+  if($closed->rowCount()!==1)Http::error('حضور تحویل‌دهنده تغییر کرده است؛ دوباره بررسی کنید.',409);
+  $newId = Db::insert("INSERT INTO staff_attendance(user_id,line_id,method,check_in,in_lat,in_lng,in_station,handover_id) VALUES(?,?,?,?,?,?,'تحویل شیفت',?)", [$u['id'],$handoverLineId,'handover_qr',$eventAt,$lat,$lng,$h['id']]);
+  Db::run("UPDATE shift_handovers SET status='accepted', to_user_id=?, accepted_at=? WHERE id=?", [$u['id'],$eventAt,$h['id']]);
+  $pdo->commit();
+  }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
+  return ['ok'=>true,'checkin_id'=>$newId,'line_id'=>(int)$h['line_id'],'check_in'=>$eventAt];
 });
 
 route('GET', '/api/my/work-timer', function($p,$b,$u){
@@ -10273,7 +10301,7 @@ route('GET', '/api/my/notifications', function($p, $b, $u) {
   // هشدار خوانده‌شده تا پایان دورهٔ تکرار تنظیم‌شده دوباره ساخته نمی‌شود.
   $alerts = expiry_alerts($u);
   $items = array_merge($alerts, $rows);
-  $unreadRows = count(array_filter($rows, fn($r)=>!$r['is_read']));
+  $unreadRows = (int)(Db::one('SELECT COUNT(*) n FROM notifications WHERE user_id=? AND is_read=0',[$u['id']])['n']??0);
   return ['unread'=>$unreadRows + count($alerts), 'items'=>$items, 'alerts'=>$alerts];
 });
 route('GET', '/api/my/expiry-notification-settings', function($p,$b,$u){
@@ -10565,20 +10593,14 @@ route('GET', '/api/my/dashboard', function($p, $b, $u) {
   $i = fn($sql) => (int)Db::one($sql, [$u['id']])['n'];
   // هشدارهای انقضا برای خطوط مجاز کاربر → به‌صورت اعلان شمرده می‌شوند
   $alerts = expiry_alerts($u);
-  // هشدارهای dismiss‌شده (تا ۲۴ ساعت) را از شمارش خارج کن
-  $dismissed = Db::one("SELECT value FROM app_settings WHERE `key`=?", ["dismissed_alerts_{$u['id']}"]);
   $alertCount = $alerts ? count($alerts) : 0;
-  if ($dismissed) {
-    $dis = json_decode($dismissed['value'], true);
-    if (isset($dis['at']) && (time() - $dis['at']) < 86400) $alertCount = 0;
-  }
   $faType = "JSON_UNQUOTE(JSON_EXTRACT(data,'$.type'))";
   return [
     'today'=>$i("SELECT COUNT(*) n FROM attendances WHERE user_id=? AND DATE(created_at)=CURDATE()"),
     'checklists'=>$i("SELECT COUNT(*) n FROM checklist_submissions WHERE user_id=? AND DATE_FORMAT(created_at,'%Y-%m')=DATE_FORMAT(NOW(),'%Y-%m')"),
     'notices'=>$i("SELECT COUNT(*) n FROM notices WHERE user_id=? AND DATE(created_at)=CURDATE()"),
     'reports'=>$i("SELECT COUNT(*) n FROM reports WHERE sender_id=?"),
-    'unread'=>$i("SELECT COUNT(*) n FROM notifications WHERE user_id=? AND is_read=0 AND ($faType IS NULL OR $faType NOT IN ('station_exit','station_enter','vpn_on','gps_off','attendance_checkin','attendance_checkout'))") + $alertCount,
+    'unread'=>$i("SELECT COUNT(*) n FROM notifications WHERE user_id=? AND is_read=0") + $alertCount,
     'unread_messages'=>$i("SELECT COUNT(*) n FROM message_recipients WHERE user_id=? AND read_at IS NULL"),
     'inbox_reports'=>(int)Db::one("SELECT COUNT(*) n FROM reports r JOIN (SELECT rr.report_id, rr.to_user_id FROM report_routes rr JOIN (SELECT report_id, MAX(id) mx FROM report_routes GROUP BY report_id) m ON m.report_id=rr.report_id AND m.mx=rr.id) lr ON lr.report_id=r.id WHERE lr.to_user_id=? AND (r.deleted_at IS NULL) AND NOT EXISTS (SELECT 1 FROM report_archives ra WHERE ra.report_id=r.id AND ra.user_id=?) AND NOT EXISTS (SELECT 1 FROM report_deletions rd WHERE rd.report_id=r.id AND rd.user_id=?)", [$u['id'],$u['id'],$u['id']])['n'],
     // «هشدارهای میدانی» (خروج از خط/VPN/GPS): شمارش جدا از پیام‌های عمومی تا

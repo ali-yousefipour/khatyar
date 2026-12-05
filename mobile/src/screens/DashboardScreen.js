@@ -225,9 +225,11 @@ export default function DashboardScreen({ navigation }) {
 
   useEffect(() => {
     const off = subscribeUnreadCounts(setUnreadCounts);
-    refreshUnreadCounts();
-    return off;
-  }, [user?.id]);
+    const refresh=()=>refreshUnreadCounts({force:true});
+    refresh();
+    const unfocus=navigation.addListener('focus',refresh);
+    return ()=>{off();unfocus();};
+  }, [user?.id,navigation]);
 
   useEffect(() => {
     let active = true;
@@ -483,7 +485,7 @@ export default function DashboardScreen({ navigation }) {
     <View style={s.quickActions}>
       {allowed.includes('InboxReports') && <DashboardQuickAction label="گزارشات" icon="message-text-outline" badge={unreadCounts.reports>0?unreadLabel(unreadCounts.reports):null} onPress={() => { navigateToItem(navigation,'InboxReports'); refreshUnreadCounts(); }} />}
       <DashboardQuickAction label="بروزرسانی کش" icon={syncing?'sync':'database-refresh'} disabled={syncing} onPress={manualSync} />
-      {allowed.includes('Notifications') && <DashboardQuickAction label="اعلان‌ها" icon="bell-outline" badge={stats.unread>0?(stats.unread>99?'۹۹+':faNum(stats.unread)):null} onPress={() => navigateToItem(navigation,'Notifications')} />}
+      {allowed.includes('Notifications') && <DashboardQuickAction label="اعلان‌ها" icon="bell-outline" badge={unreadCounts.notifications>0?unreadLabel(unreadCounts.notifications):null} onPress={() => navigateToItem(navigation,'Notifications')} />}
       {allowed.includes('Radio') && <RadioHeaderToggle navigation={navigation} />}
       {appLockEnabled && <DashboardQuickAction label="قفل" icon="lock-outline" onPress={lockAppNow} />}
       {allowed.includes('Messages') && <DashboardQuickAction label="پیام‌ها" icon="message-text-outline" badge={unreadCounts.messages>0?unreadLabel(unreadCounts.messages):null} onPress={() => { navigateToItem(navigation,'Messages'); refreshUnreadCounts(); }} />}

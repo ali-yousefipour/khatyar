@@ -1,5 +1,6 @@
 import {attendanceMutationEpoch,retainQueuedOpen,subscribeAttendanceChanges,publishAttendanceChange,acquireAttendanceAction,attendanceQueueState,attendanceActionMode} from '../attendanceState';
 import {mergePresenceRows} from '../presencePresentation';
+import {handoverQrHtml} from '../handoverQr';
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import {pending as pendingOfflineItems,subscribeOfflineQueueChanges,enqueue as enqueueOfflineItem} from '../offline';
 import {useCameraSession} from '../cameraSession';
@@ -103,6 +104,7 @@ function CheckInCore({ viewportHeight }) {
   const screenActive=screenFocused&&appState==='active';
   const loadGenerationRef=useRef(0);
   const loadInFlightRef=useRef(null);
+  const handoverScanLock=useRef(false);
   const [attendanceQueue,setAttendanceQueue]=useState(null);
   const queueStateRef=useRef(null);
   const queueReadEpoch=useRef(0);
@@ -537,6 +539,22 @@ function CheckInCore({ viewportHeight }) {
     loadInFlightRef.current={epoch,generation,promise};
     return promise;
   };
+  useEffect(()=>{
+    if(!handover||!screenActive)return;
+    let active=true,running=false;
+    const timer=setInterval(async()=>{
+      if(running)return;
+      if(Date.now()-handover.createdAt>=Number(handover.expires_min||5)*60000){setHandover(null);return;}
+      running=true;
+      try{
+        const fresh=await request('/my/checkin-config',{noStore:true,forceNetwork:true,queueIfOffline:false,timeoutMs:8000});
+        if(active&&(!fresh.open||Number(fresh.open.id)!==Number(handover.attendance_id))){
+          setHandover(null);await invalidateCachedValue('/my/checkin-config');publishAttendanceChange();
+        }
+      }catch(_){}finally{running=false;}
+    },5000);
+    return()=>{active=false;clearInterval(timer);};
+  },[handover,screenActive]);
   useEffect(() => {
     if(!screenActive)return;
     load({refreshLocation:!pos});
@@ -1216,24 +1234,38 @@ function CheckInCore({ viewportHeight }) {
 
   // خواندن خودکار BSSID شبکهٔ WiFi متصل (نیازمند مجوز موقعیت و روشن‌بودن GPS در اندروید)
   async function startHandover() {
+    const release=acquireAttendanceAction(user?.id);if(!release)return;
     setBusy(true);
     try {
-      const r = await request('/my/shift-handover/start', { method: 'POST', body: { ttl_min: 5 } });
-      setHandover(r);
+      const r = await request('/my/shift-handover/start', { method: 'POST', body: { ttl_min: 5 },queueIfOffline:false,forceNetwork:true });
+      const qr=String(r.qr||'SHIFT_HANDOVER:'+r.token);handoverQrHtml(qr);
+      setHandover({...r,qr,createdAt:Date.now()});
       Alert.alert('تحویل شیفت', 'کد تحویل شیفت ساخته شد. تحویل‌گیرنده باید این کد/QR را اسکن کند.');
     } catch (e) { Alert.alert('خطا', e.message || 'ساخت کد تحویل شیفت ناموفق بود'); }
-    finally { setBusy(false); }
+    finally { release();setBusy(false); }
   }
   async function acceptHandover(token) {
+    if(handoverScanLock.current)return;
+    const release=acquireAttendanceAction(user?.id);if(!release)return;
+    handoverScanLock.current=true;setScanOpen(false);
     setBusy(true);
     try {
       let lat, lng;
       try { const p = await getAccuratePosition({ samples: 3, timeoutMs: 9000, desiredAccuracy: 20 }); if (p) { lat = p.coords.latitude; lng = p.coords.longitude; } } catch {}
-      await request('/my/shift-handover/accept', { method: 'POST', body: { token, lat, lng } });
+      const result=await request('/my/shift-handover/accept', { method: 'POST', body: { token, lat, lng },queueIfOffline:false,forceNetwork:true });
+      if(result?.ok!==true||!Number(result.checkin_id))throw new Error('نتیجه تحویل شیفت از سرور تأیید نشد.');
+      if(result.session_closed){
+        publishAttendanceChange();await load({refreshLocation:false,refreshCache:true});
+        Alert.alert('تحویل قبلاً انجام شده','حضور مربوط به این کد قبلاً بسته شده است؛ ورود جدیدی ثبت نشد.');return;
+      }
+      const confirmed={id:Number(result.checkin_id),line_id:result.line_id,check_in:result.check_in,check_out:null};
+      openRef.current=confirmed;setOpen(confirmed);await persistLocalOpen(confirmed);
+      await Promise.all([invalidateCachedValue('/my/checkin-config'),invalidateCachedValue('/my/work-timer')]);
+      publishAttendanceChange();
       Alert.alert('ثبت شد', 'تحویل شیفت انجام شد؛ برای نفر قبلی خروج و برای شما ورود ثبت شد.');
       setScanOpen(false); await load();
     } catch (e) { Alert.alert('خطا', e.message || 'تحویل شیفت ناموفق بود'); }
-    finally { setBusy(false); }
+    finally { release();handoverScanLock.current=false;setBusy(false); }
   }
 
   // وقتی اسلایدر کامل کشیده شد
@@ -1252,6 +1284,7 @@ function CheckInCore({ viewportHeight }) {
     }
   };
 
+  const handoverSource=useMemo(()=>handover?{html:handoverQrHtml(handover.qr)}:null,[handover]);
   const mapLine=useMemo(()=>({geofences:(cfg?.lines||[]).flatMap(l=>l.geofences||[])}),[cfg?.lines]);
   const mapSource=useMemo(()=>({html:buildMapHtml(mapLine,pos,appCfg,mapRuntime)}),[mapLine,pos,appCfg,mapRuntime]);
 
@@ -1367,7 +1400,8 @@ function CheckInCore({ viewportHeight }) {
           originWhitelist={['*']}
           scrollEnabled={false}
           style={{ width: 240, height: 240, alignSelf: 'center', backgroundColor: '#fff' }}
-          source={{ html: `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;background:#fff;display:flex;align-items:center;justify-content:center;height:100%}img{width:220px;height:220px;image-rendering:pixelated}</style></head><body><img alt="QR" src="https://api.qrserver.com/v1/create-qr-code/?size=440x440&data=${encodeURIComponent(String(handover.qr || handover.token || ''))}"></body></html>` }}
+          javaScriptEnabled={false}
+          source={handoverSource}
         />
         <Text selectable style={s.qrCode}>{handover.qr || handover.token}</Text><Text style={s.hint}>اعتبار کد محدود است. تحویل‌گیرنده تصویر QR را اسکن کند.</Text></View> : null}
 
