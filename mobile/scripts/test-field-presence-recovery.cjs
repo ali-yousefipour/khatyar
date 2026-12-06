@@ -16,9 +16,14 @@ assert.match(official, /@khatyar:official-presence:reference:v1:/, 'Required vis
 assert.match(official, /setRequiredDataReady\(ready\)/, 'Partial reference data must not enable submission');
 assert.match(official, /h\.status==='fulfilled'/, 'Optional visit history must be handled independently');
 assert.match(official, /setUsingOfflineSnapshot\(cached\)/, 'Verified offline fallback must be identified in UI');
-assert.match(official, /disabled=\{busy\|\|!!loadError\}/, 'Submission must be disabled while required data is unverified');
-assert.match(official, /r\.assets\?\.\[0\]\?\.uri/, 'Camera cancellation or missing image must be handled');
+assert.match(official, /disabled=\{busy\|\|!!loadError\|\|!!photoPhase\}/, 'Submission must be disabled while required data is unverified or photo is pending');
+assert.match(official, /r\?\.assets\?\.\[0\]\?\.uri/, 'Camera cancellation or missing image must be handled');
 assert.match(official, /ثبت تصویر ناموفق بود/, 'Camera error must be explained');
+assert.match(official,/keyboardShouldPersistTaps="handled" persistentScrollbar/,'first tap opens camera even with keyboard visible');
+assert.match(official,/await waitForCameraRelease\(\)/,'camera handoff before native Intent');
+assert.match(official,/timeoutMs:180000/,'native camera wait is bounded');
+assert.match(official,/sourceWidth:asset.width,sourceHeight:asset.height/,'camera metadata prevents redundant native dimension lookup');
+assert.match(official,/onPress=\{\(\)=>takePhoto\(true\)\}/,'same image retry available');
 const complaints = read('ComplaintsScreen.js');
 assert.match(complaints, /if\(await save\(\)\)setFull\(false\)/, 'Full-screen signature must remain open after capture failure');
 assert.match(complaints, /onSave\(uri\);return true/, 'Signature save must report confirmed completion');

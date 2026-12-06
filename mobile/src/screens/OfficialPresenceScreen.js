@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { View, StyleSheet, ScrollView, Alert, Modal, FlatList } from 'react-native';
+import { View, StyleSheet, ScrollView, Alert, Modal, FlatList, Keyboard, Linking } from 'react-native';
 import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import Image from '../components/CachedImage';
 import * as Location from 'expo-location';
 import { getFastPosition } from '../location';
-import { launchCamera, launchLibrary, requestCameraAccess } from '../cameraLock';
+import { launchCamera, requestCameraAccess, ImagePicker } from '../cameraLock';
+import { waitForCameraRelease } from '../cameraSession';
 import { compressToDataUri } from '../img';
 import { request, postOrQueue, submitDurableOfficialVisit } from '../api';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -16,6 +17,11 @@ import { playSound } from '../soundFx';
 import ActivityIndicator from '../components/PulseLoadingIndicator';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { faNum } from '../num';
+
+function photoDeadline(task,ms,message){
+  let timer;
+  return Promise.race([Promise.resolve().then(task),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error(message)),ms);})]).finally(()=>clearTimeout(timer));
+}
 
 export default function OfficialPresenceScreen() {
   const { user } = useAuth();
@@ -42,7 +48,11 @@ export default function OfficialPresenceScreen() {
   const [syncWarning, setSyncWarning] = useState('');
   const [requiredDataReady, setRequiredDataReady] = useState(false);
   const cacheKey = user?.id ? `@khatyar:official-presence:reference:v1:${user.id}` : null;
-  const cameraBusyRef = useRef(false);
+  const cameraBusyRef = useRef(null);
+  const pendingPhotoRef=useRef(null);
+  const [photoPhase,setPhotoPhase]=useState('');
+  const [photoError,setPhotoError]=useState('');
+  const [cameraSettingsNeeded,setCameraSettingsNeeded]=useState(false);
   const submitBusyRef = useRef(false);
   const loadSequenceRef = useRef(0);
 
@@ -127,31 +137,50 @@ export default function OfficialPresenceScreen() {
     }
   };
   useEffect(() => {
+    cameraBusyRef.current=null;pendingPhotoRef.current=null;setPhotoPhase('');setPhotoError('');setCameraSettingsNeeded(false);
     setOfficials([]);setLines([]);setHistory([]);setPicked(null);setPhoto(null);
     setRequiredDataReady(false);setUsingOfflineSnapshot(false);setLoadError('');
     load();
-    return () => {loadSequenceRef.current++;};
+    return () => {loadSequenceRef.current++;cameraBusyRef.current=null;pendingPhotoRef.current=null;};
   }, [cacheKey]);
 
   const roles = useMemo(() => [...new Set(officials.map(o => o.role_title).filter(Boolean))], [officials]);
 
-  const takePhoto = async () => {
-    if(cameraBusyRef.current)return;
-    cameraBusyRef.current=true;
+  const takePhoto = async (retry=false) => {
+    if(cameraBusyRef.current||submitBusyRef.current)return;
+    const token={};cameraBusyRef.current=token;
+    const current=()=>cameraBusyRef.current===token;
+    setPhotoError('');setCameraSettingsNeeded(false);setPhotoPhase('opening');
+    Keyboard.dismiss();
     try {
-      const perm = await requestCameraAccess();
-      if (!perm.granted) { Alert.alert('دسترسی دوربین', 'برای ثبت تصویر حضور مسئول، دسترسی دوربین را فعال کنید.'); return; }
-      const r = await launchCamera({ quality: 1 });
-      if (r.canceled || !r.assets?.[0]?.uri) return;
-      const c = await compressToDataUri(r.assets[0].uri);
-      if (!c) throw new Error('تصویر دوربین قابل پردازش نبود.');
-      setPhoto(c);
-    } catch (e) { Alert.alert('ثبت تصویر ناموفق بود', e?.message || 'دوربین را ببندید و دوباره تلاش کنید.'); }
-    finally {cameraBusyRef.current=false;}
+      let asset=retry?pendingPhotoRef.current:null;
+      if(!asset){
+        const perm=await photoDeadline(requestCameraAccess,30000,'دریافت مجوز دوربین طول کشید؛ دوباره تلاش کنید.');
+        if(!current())return;
+        if(!perm?.granted){setCameraSettingsNeeded(perm?.canAskAgain===false);throw new Error('برای ثبت تصویر حضور مسئول، دسترسی دوربین را فعال کنید.');}
+        if(!(await waitForCameraRelease()))throw new Error('دوربین هنوز در حال استفاده است. دوباره تلاش کنید.');
+        if(!current())return;
+        setPhotoPhase('camera');
+        const r=await launchCamera({mediaTypes:['images'],cameraType:ImagePicker.CameraType?.back||'back',quality:0.8,allowsEditing:false,base64:false,exif:false},{timeoutMs:180000});
+        if(!current())return;
+        if(r?.canceled)return;
+        if(!r?.assets?.[0]?.uri)throw new Error('دوربین تصویری برنگرداند؛ دوباره عکس بگیرید.');
+        asset=r.assets[0];pendingPhotoRef.current=asset;
+      }
+      setPhotoPhase('processing');
+      const c=await photoDeadline(()=>compressToDataUri(asset.uri,{sourceWidth:asset.width,sourceHeight:asset.height}),30000,'پردازش تصویر طول کشید؛ همان تصویر را دوباره پردازش کنید یا عکس تازه بگیرید.');
+      if(!current())return;
+      if(!c?.startsWith('data:image/jpeg;base64,'))throw new Error('تصویر دوربین قابل پردازش نبود.');
+      setPhoto(c);pendingPhotoRef.current=null;
+    } catch (e) {
+      if(current())setPhotoError('ثبت تصویر ناموفق بود: '+(e?.message||'دوربین را ببندید و دوباره تلاش کنید.'));
+    } finally {
+      if(current()){cameraBusyRef.current=null;setPhotoPhase('');}
+    }
   };
 
   async function submit() {
-    if (submitBusyRef.current || busy) return;
+    if (submitBusyRef.current || busy || cameraBusyRef.current) return;
     if (!requiredDataReady || loadError) return Alert.alert('اطلاعات ناقص', 'ابتدا اطلاعات ضروری مسئولان و خطوط را دریافت کنید.');
     if (!picked) return Alert.alert('توجه', 'یک مسئول را انتخاب کنید.');
     if (!officials.some(o => String(o.id)===String(picked.id)))
@@ -185,7 +214,7 @@ export default function OfficialPresenceScreen() {
 
   return (
     <>
-    <ScrollView persistentScrollbar={true} style={{ backgroundColor: '#f3f8f6' }} contentContainerStyle={{ padding: 16, paddingBottom: 56 }}>
+    <ScrollView keyboardShouldPersistTaps="handled" persistentScrollbar={true} style={{ backgroundColor: '#f3f8f6' }} contentContainerStyle={{ padding: 16, paddingBottom: 56 }}>
       {usingOfflineSnapshot && <View style={s.offlineInfo}><MaterialCommunityIcons name="cloud-off-outline" size={19} color="#775600"/><Text style={s.offlineInfoText}>اطلاعات مسئولان و خطوط از ذخیره معتبر قبلی این حساب خوانده شده است. ثبت‌های جدید در حالت قطع ارتباط در صف ارسال می‌مانند و هنگام اتصال توسط سرور بازبینی می‌شوند.</Text></View>}
       {!!syncWarning && <Text style={s.syncWarning}>{syncWarning}</Text>}
       {!!loadError && <View style={s.loadErrorCard}><MaterialCommunityIcons name="alert-circle-outline" size={24} color="#9f2820"/><Text style={s.loadErrorText}>{loadError}</Text><TouchableOpacity accessibilityRole="button" onPress={load} style={s.retryLoad}><Text style={s.retryLoadText}>تلاش دوباره</Text></TouchableOpacity></View>}
@@ -252,15 +281,19 @@ export default function OfficialPresenceScreen() {
       </Modal>
 
       <View style={s.sectionRow}><MaterialCommunityIcons name="camera-outline" size={20} color={C.brand}/><Text style={s.label}>۴. عکس حضور مسئول {reqPhoto || usingOfflineSnapshot ? '(الزامی)' : '(اختیاری)'}</Text></View>
-      <TouchableOpacity accessibilityRole="button" accessibilityLabel={photo ? 'گرفتن دوباره عکس حضور مسئول' : 'گرفتن عکس حضور مسئول'} style={s.photoBtn} onPress={takePhoto}>
-        <Text style={s.photoBtnTxt}>{photo ? '✓ عکس گرفته شد (تعویض)' : 'گرفتن عکس'}</Text>
+      <TouchableOpacity accessibilityRole="button" accessibilityLabel={photo ? 'گرفتن دوباره عکس حضور مسئول' : 'گرفتن عکس حضور مسئول'} style={[s.photoBtn,(!!photoPhase||busy)&&{opacity:0.6}]} disabled={!!photoPhase||busy} onPress={()=>takePhoto(false)}>
+        <Text style={s.photoBtnTxt}>{photoPhase==='opening'?'در حال آماده‌سازی دوربین…':photoPhase==='camera'?'در انتظار دوربین گوشی…':photoPhase==='processing'?'در حال پردازش تصویر…':photo ? '✓ عکس گرفته شد (تعویض)' : 'الصاق تصویر با دوربین گوشی'}</Text>
       </TouchableOpacity>
+      {!!photoError&&<View style={s.photoErrorBox}><Text accessibilityRole="alert" style={s.loadErrorText}>{photoError}</Text>
+        {cameraSettingsNeeded&&<TouchableOpacity style={s.photoBtn} onPress={()=>Linking.openSettings().catch(()=>Alert.alert('دسترسی دوربین','مجوز دوربین را از تنظیمات گوشی فعال کنید.'))}><Text style={s.photoBtnTxt}>تنظیمات مجوز دوربین</Text></TouchableOpacity>}
+        {!!pendingPhotoRef.current&&<TouchableOpacity style={s.photoBtn} disabled={!!photoPhase||busy} onPress={()=>takePhoto(true)}><Text style={s.photoBtnTxt}>پردازش دوباره همین تصویر</Text></TouchableOpacity>}
+      </View>}
       {photo ? <Image source={{ uri: photo }} style={{ width: '100%', height: 170, borderRadius: 12, marginTop: 8 }} resizeMode="cover" /> : null}
 
       <View style={s.sectionRow}><MaterialCommunityIcons name="text-box-outline" size={20} color={C.brand}/><Text style={s.label}>۵. توضیحات (الزامی)</Text></View>
       <TextInput style={[s.input,s.noteInput]} multiline textAlignVertical="top" value={note} onChangeText={setNote} placeholder="مثلاً بازدید میدانی از خط ۵۰۰" placeholderTextColor={C.muted} />
 
-      <TouchableOpacity accessibilityRole="button" style={[s.btn, (busy||!!loadError) && { opacity: 0.6 }]} disabled={busy||!!loadError} onPress={submit}><MaterialCommunityIcons name="check-circle-outline" size={21} color="#fff"/><Text style={s.btnTxt}>{busy ? 'در حال ثبت…' : 'ثبت حضور مسئول'}</Text></TouchableOpacity>
+      <TouchableOpacity accessibilityRole="button" style={[s.btn, (busy||!!loadError||!!photoPhase) && { opacity: 0.6 }]} disabled={busy||!!loadError||!!photoPhase} onPress={submit}><MaterialCommunityIcons name="check-circle-outline" size={21} color="#fff"/><Text style={s.btnTxt}>{busy ? 'در حال ثبت…' : 'ثبت حضور مسئول'}</Text></TouchableOpacity>
       </View>
 
       <View style={s.historyHeader}><View style={s.sectionRow}><MaterialCommunityIcons name="history" size={21} color={C.brand}/><Text style={s.historyHeading}>آخرین ثبت‌های شما</Text></View><Text style={s.historyCount}>{faNum(history.length)} ثبت</Text></View>
@@ -333,6 +366,7 @@ const s = StyleSheet.create({
   modalCloseTxt: { color: '#fff', fontFamily: FONT.bold },
   photoBtn: { borderWidth: 1, borderColor: C.brand, borderRadius: 12, paddingVertical: 12, alignItems: 'center', backgroundColor: '#e7f3ee' },
   photoBtnTxt: { color: C.brand, fontFamily: FONT.bold, fontSize: 14 },
+  photoErrorBox:{marginTop:8,padding:10,borderRadius:12,backgroundColor:'#fff2f0',gap:8},
   btn: { backgroundColor: C.brand, borderRadius: 14, padding: 14, alignItems: 'center', justifyContent:'center',flexDirection:'row-reverse',gap:9,marginTop:18,minHeight:54 },
   btnTxt: { color: '#fff', fontFamily: FONT.bold, fontSize: 15 },
   overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', alignItems: 'center', justifyContent: 'center' },
