@@ -102,6 +102,15 @@ function tileFreshUntil(headers,now){
 }
 async function limitedTile(fn){if(activeTiles>=3)await new Promise(r=>tileWaiters.push(r));else activeTiles++;
   try{return await fn();}finally{const next=tileWaiters.shift();if(next)next();else activeTiles--;}}
+// A stalled tile must release one of the three download slots; discard late output.
+async function boundedTileDownload(url,tmp,options){
+  let timer,expired=false;
+  const native=typeof FileSystem.createDownloadResumable==='function'?FileSystem.createDownloadResumable(url,tmp,options):null;
+  const job=Promise.resolve().then(()=>native?native.downloadAsync():FileSystem.downloadAsync(url,tmp,options));
+  job.finally(()=>{if(expired)FileSystem.deleteAsync(tmp,{idempotent:true}).catch(()=>{});}).catch(()=>{});
+  try{return await Promise.race([job,new Promise((_,reject)=>{timer=setTimeout(()=>{expired=true;try{native?.pauseAsync()?.catch(()=>{});}catch{}reject(new Error('tile download timeout'));},12000);})]);}
+  finally{clearTimeout(timer);}
+}
 // Visible tiles use a separate opportunistically pruned cache; offline
 // explicitly downloaded tiles keep their existing 80 MB / 14-day policy.
 const VISIBLE_MAX_BYTES=40*1024*1024;
@@ -154,7 +163,7 @@ export async function resolveVisibleOsmTile(z,x,y,{offline=false}={}){
       const headers={'User-Agent':'Khatyar Android/2 (khat-yar.ir)'};
       if(old&&meta.etag)headers['If-None-Match']=meta.etag;
       if(old&&meta.modified)headers['If-Modified-Since']=meta.modified;
-      const response=await FileSystem.downloadAsync('https://tile.openstreetmap.org/'+z+'/'+x+'/'+y+'.png',tmp,{headers,md5:true});
+      const response=await boundedTileDownload('https://tile.openstreetmap.org/'+z+'/'+x+'/'+y+'.png',tmp,{headers,md5:true});
       const noStore=/no-store/i.test(String(tileHeader(response.headers,'cache-control')));
       const nextMeta={etag:tileHeader(response.headers,'etag')||meta.etag||'',modified:tileHeader(response.headers,'last-modified')||meta.modified||'',freshUntil:tileFreshUntil(response.headers,Date.now())};
       if(response.status===304&&old){await AsyncStorage.setItem(metaKey,JSON.stringify(nextMeta));return old;}

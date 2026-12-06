@@ -10,8 +10,8 @@ export function setImageConfig(cfg){
 }
 export function getImageConfig(){return {...IMG_CFG};}
 
-function bounds({maxW,maxH,quality,maxBytes,document=false}={}){
-  return {maxWidth:maxW,maxHeight:maxH,jpegQuality:quality,maxBytes,document};
+function bounds({maxW,maxH,quality,maxBytes,document=false,sourceWidth,sourceHeight}={}){
+  return {maxWidth:maxW,maxHeight:maxH,jpegQuality:quality,maxBytes,document,sourceWidth,sourceHeight};
 }
 
 // Existing screen state expects a data URI. Encode only the already compressed

@@ -64,7 +64,10 @@ export async function prepareJpegUpload(uri,mime,name,options={}){
   const minRatio=options.document===true ? 0.45 : 0.1;
   if(quality<minRatio)throw new Error('کیفیت تنظیم‌شده برای خوانایی مدارک کافی نیست.');
   const base=String(name||'image').replace(/\.[^.]+$/,'').replace(/[^a-zA-Z0-9_-]/g,'_')||'image';
-  const info=await dimensionsOf(uri);
+  // Native camera metadata avoids a second asynchronous image decode on devices
+  // where Image.getSize may hang for a recently captured content/file URI.
+  const sw=Number(options.sourceWidth),sh=Number(options.sourceHeight);
+  const info=Number.isFinite(sw)&&Number.isFinite(sh)&&sw>0&&sh>0?{width:sw,height:sh}:await dimensionsOf(uri);
   if(!(info.width>0&&info.height>0))throw new Error('ابعاد تصویر انتخاب‌شده معتبر نیست.');
   const initialScale=Math.min(1,maxWidth/info.width,maxHeight/info.height);
   if(options.document===true&&Math.max(info.width,info.height)*initialScale<800)throw new Error('ابعاد تنظیم‌شده برای خوانایی مدارک کافی نیست.');

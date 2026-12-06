@@ -114,7 +114,12 @@ function CheckInCore({ viewportHeight }) {
   const [appCfg, setAppCfg] = useState({ map_provider: 'osm' });
   const [mapRuntime,setMapRuntime]=useState({mode:'smart',provider:'osm',offline:false,tiles:{}});
   const mapWebRef=useRef(null);
-  const mapReady=useRef(false),mapEpoch=useRef(0),mapLive=useRef(null);
+  const mapReady=useRef(false),mapEpoch=useRef(0),mapLive=useRef(null),mapSynced=useRef(null),mapLoadFailed=useRef(false);
+  const mapFixEpoch=useRef(0),mapRefreshLock=useRef(null),mapDataRefresh=useRef(null);
+  const [mapNetworkOffline,setMapNetworkOffline]=useState(false);
+  const [mapSettingsRevision,setMapSettingsRevision]=useState(0);
+  useEffect(()=>NetInfo.addEventListener(n=>setMapNetworkOffline(n?.isConnected===false||n?.isInternetReachable===false)),[]);
+  useEffect(()=>()=>{mapEpoch.current++;mapReady.current=false;mapFixEpoch.current++;},[]);
   const [pos, setPos] = useState(null);
   const [loading, setLoading] = useState(true);
   const [lineId, setLineId] = useState(null);
@@ -513,16 +518,18 @@ function CheckInCore({ viewportHeight }) {
     setLoading(false); // صفحه را فوری نشان بده
     // تعیین خودکار محدوده: ابتدا موقعیت تقریبی شبکه/GSM و سپس جایگزینی با GPS دقیق.
     if (refreshLocation) try {
+      const fixEpoch=++mapFixEpoch.current;
+      const fixCurrent=()=>current()&&fixEpoch===mapFixEpoch.current;
       const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status === 'granted'&&current()) {
+      if (status === 'granted'&&fixCurrent()) {
         const gsm = await getGsmPosition({ timeoutMs: 4500 });
-        if (gsm?.coords&&current()) {
+        if (gsm?.coords&&fixCurrent()) {
           setPos({ lat: gsm.coords.latitude, lng: gsm.coords.longitude, acc: gsm.coords.accuracy, ts: gsm.timestamp, viaGsm: true });
         }
         // GPS دقیق بعد از نمایش سریع محدوده، بدون نیاز به دکمهٔ کاربر دریافت و جایگزین می‌شود.
-        if(!current())return;
+        if(!fixCurrent())return;
         const gps = await getAccuratePosition({ samples: 5, timeoutMs: 10000, desiredAccuracy: 12 });
-        if (gps?.coords&&current()) {
+        if (gps?.coords&&fixCurrent()) {
           setPos({ lat: gps.coords.latitude, lng: gps.coords.longitude, acc: gps.coords.accuracy, ts: gps.timestamp, viaGsm: false });
         }
       }
@@ -604,7 +611,24 @@ function CheckInCore({ viewportHeight }) {
     };
   }, [user?.id,screenActive]);
   useEffect(()=>()=>{if(exitReminderIdRef.current)Notifications.cancelScheduledNotificationAsync(exitReminderIdRef.current).catch(()=>{});},[user?.id]);
-  useEffect(()=>{ let alive=true; (async()=>{ const mode=await AsyncStorage.getItem('map_offline_mode')||'smart'; const provider=await AsyncStorage.getItem('map_offline_provider')||appCfg?.map_provider||'osm'; const net=await NetInfo.fetch(); const offline=mode==='offline'||(mode==='smart'&&net.isConnected===false); let tiles={}; if(offline){ const c=pos||{lat:36.297,lng:59.606}; tiles=await loadLocalTilesAround(c.lat,c.lng,15,3,provider); } if(alive)setMapRuntime({mode,provider,offline,tiles}); })().catch(()=>{}); return()=>{alive=false}; },[pos?.lat,pos?.lng,appCfg?.map_provider]);
+  // A connectivity event, not a GPS fix, drives online/offline mode.
+  // Read offline tiles only when the approximate area changes.
+  const mapCell=mapRuntime.offline&&pos ? Math.floor(pos.lat*250)+':'+Math.floor(pos.lng*250) : '';
+  useEffect(()=>{
+    let alive=true;
+    (async()=>{
+      const mode=await AsyncStorage.getItem('map_offline_mode')||'smart';
+      const provider=await AsyncStorage.getItem('map_offline_provider')||appCfg?.map_provider||'osm';
+      const offline=mode==='offline'||(mode==='smart'&&mapNetworkOffline);
+      if(!alive)return;
+      setMapRuntime(previous=>previous.mode===mode&&previous.provider===provider&&previous.offline===offline?previous:{mode,provider,offline,tiles:previous.provider===provider?previous.tiles:{}});
+      if(!offline)return;
+      const c=pos||{lat:36.297,lng:59.606};
+      const tiles=await loadLocalTilesAround(c.lat,c.lng,15,3,provider);
+      if(alive)setMapRuntime(previous=>previous.provider===provider&&previous.offline?{...previous,tiles}:previous);
+    })().catch(()=>{});
+    return()=>{alive=false;};
+  },[mapCell,mapNetworkOffline,appCfg?.map_provider,mapSettingsRevision,screenActive]);
 
 
   // تشخیص خودکار نزدیک‌ترین خط تعریف‌شده برای کاربر بر اساس موقعیت دقیق GPS؛ انتخاب دستی خط حذف شده است.
@@ -625,27 +649,46 @@ function CheckInCore({ viewportHeight }) {
   // بروزرسانی موقعیت من روی نقشه
   const [refreshingPos, setRefreshingPos] = useState(false);
   const refreshMyLocation = async () => {
-    if (refreshingPos) return;
-    setRefreshingPos(true);
-    try {
-      await Promise.allSettled([
-        (async () => {
-          const { status } = await Location.getForegroundPermissionsAsync();
-          if (status !== 'granted') return;
-          const gsm = await getGsmPosition({ timeoutMs: 4000 }).catch(() => null);
-          if (gsm?.coords) setPos({ lat: gsm.coords.latitude, lng: gsm.coords.longitude, acc: gsm.coords.accuracy, ts: gsm.timestamp, viaGsm: true });
-          const p = await getAccuratePosition({ samples: 3, timeoutMs: 12000, desiredAccuracy: 12 }).catch(() => null);
-          if (p?.coords) setPos({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy, ts: p.timestamp, viaGsm: false });
-        })(),
+    if(mapRefreshLock.current)return;
+    const token={},generation=loadGenerationRef.current,fixEpoch=++mapFixEpoch.current;
+    mapRefreshLock.current=token;setRefreshingPos(true);
+    const current=()=>generation===loadGenerationRef.current&&fixEpoch===mapFixEpoch.current;
+    const refreshMap=(fix,center)=>{
+      if(!current())return;
+      if(fix)setPos(fix);
+      if(!mapReady.current){mapWebRef.current?.reload();return;}
+      mapWebRef.current?.injectJavaScript('window.khRefreshMap&&window.khRefreshMap('+JSON.stringify(fix||null)+','+JSON.stringify(center)+');true;');
+    };
+    setMapSettingsRevision(v=>v+1);
+    // Retry missing tiles immediately; a GPS fix must not wait for unrelated APIs.
+    refreshMap(null,false);
+    if(!mapDataRefresh.current){
+      const task=Promise.allSettled([
         load({ refreshLocation: false, refreshCache: true }),
-        getAppConfig(true).then(c => { if (c) setAppCfg(c); }),
+        getAppConfig(true).then(c => { if (c&&current()) setAppCfg(c); }),
         request('/my/shift-schedule?scope=current-month', { forceNetwork: true, timeoutMs: 10000 }),
         refreshAccessCache(),
         loadSchoolServiceCache({ refresh: true }),
         ...(user?.id ? [refreshAllowedLines(user.id), refreshAppItems(user.id)] : []),
       ]);
-    } catch (_) { /* Silent refresh must never interrupt attendance. */ }
-    finally { setRefreshingPos(false); }
+      mapDataRefresh.current=task;
+      task.finally(()=>{if(mapDataRefresh.current===task)mapDataRefresh.current=null;});
+    }
+    try{
+      const { status } = await Location.getForegroundPermissionsAsync();
+      if(status!=='granted'||!current())return;
+      const makeFix=(p,viaGsm)=>p?.coords?{lat:p.coords.latitude,lng:p.coords.longitude,acc:p.coords.accuracy,ts:p.timestamp,viaGsm}:null;
+      const gsm=await getGsmPosition({timeoutMs:4000}).catch(()=>null);
+      const coarse=makeFix(gsm,true);
+      if(coarse&&current())refreshMap(coarse,true);
+      if(!current())return;
+      const gps=await getAccuratePosition({samples:2,timeoutMs:5000,desiredAccuracy:12}).catch(()=>null);
+      const precise=makeFix(gps,false);
+      if(precise&&current())refreshMap(precise,true);
+      else if(!coarse&&current())refreshMap(null,true);
+    }catch(_){}finally{
+      if(mapRefreshLock.current===token){mapRefreshLock.current=null;setRefreshingPos(false);}
+    }
   };
 
   const cancelExitReminder = async () => {
@@ -1287,16 +1330,22 @@ function CheckInCore({ viewportHeight }) {
 
   const handoverSource=useMemo(()=>handover?{html:handoverQrHtml(handover.qr)}:null,[handover]);
   const mapLine=useMemo(()=>({geofences:(cfg?.lines||[]).flatMap(l=>l.geofences||[])}),[cfg?.lines]);
-  const mapGeometryKey=useMemo(()=>JSON.stringify(mapLine.geofences),[mapLine]);
-  // GPS fixes and equivalent server snapshots must not replace the map document.
-  const mapSource=useMemo(()=>({html:buildMapHtml(mapLine,pos,appCfg,mapRuntime)}),[mapGeometryKey,mapRuntime.provider,mapRuntime.offline,appCfg.map_provider,appCfg.neshan_api_key]);
-  mapLive.current={pos,tiles:mapRuntime.tiles||{}};
+  const mapGeometryKey=useMemo(()=>JSON.stringify(normalizeMapFences(mapLine)),[mapLine]);
+  // Keep the document mounted across GPS, timer, connectivity and geometry changes.
+  // Only an actual provider/account change needs a different document.
+  const mapSource=useMemo(()=>({html:buildMapHtml(mapLine,pos,appCfg,mapRuntime)}),[user?.id,mapRuntime.provider,appCfg.neshan_api_key]);
+  mapLive.current={pos,tiles:mapRuntime.tiles,geometry:mapGeometryKey,offline:mapRuntime.offline};
   const syncMap=()=>{
     if(!screenActive||!mapReady.current)return;
-    const live=mapLive.current;
-    mapWebRef.current?.injectJavaScript('(function(){var tiles='+JSON.stringify(live.tiles)+';Object.keys(tiles).forEach(function(key){window.khApplyTile&&window.khApplyTile(key,tiles[key]);});window.khSetPosition&&window.khSetPosition('+JSON.stringify(live.pos)+');})();true;');
+    const live=mapLive.current,previous=mapSynced.current;
+    const js=[];
+    if(!previous||previous.geometry!==live.geometry)js.push('window.khSetFences&&window.khSetFences('+live.geometry+');');
+    if(!previous||previous.tiles!==live.tiles)js.push('var tiles='+JSON.stringify(live.tiles||{})+';Object.keys(tiles).forEach(function(key){window.khApplyTile&&window.khApplyTile(key,tiles[key]);});');
+    if(!previous||previous.offline!==live.offline)js.push('window.khSetOffline&&window.khSetOffline('+JSON.stringify(live.offline)+');');
+    if(!previous||previous.pos!==live.pos)js.push('window.khSetPosition&&window.khSetPosition('+JSON.stringify(live.pos)+');');
+    if(js.length&&mapWebRef.current){mapWebRef.current.injectJavaScript('(function(){'+js.join('')+'})();true;');mapSynced.current=live;}
   };
-  useEffect(()=>{if(!screenActive){mapReady.current=false;mapEpoch.current++;return;}syncMap();},[screenActive,pos,mapRuntime.tiles]);
+  useEffect(()=>{syncMap();},[screenActive,pos,mapRuntime.tiles,mapRuntime.offline,mapGeometryKey,mapSource]);
 
   if (loading) return <View style={s.center}><ActivityIndicator color={C.brand} /></View>;
   if (loadError && !cfg) return <View style={s.center}>
@@ -1339,14 +1388,14 @@ function CheckInCore({ viewportHeight }) {
       </View>}
       {/* نقشه */}
       <View style={[s.mapBox,s.mapFullScreen,{height:viewportHeight > 0 ? viewportHeight : 420}]}>
-        {screenActive?<WebView ref={mapWebRef} cacheEnabled={true} cacheMode="LOAD_DEFAULT" onMessage={onMapTileMessage} originWhitelist={['*', 'file://']} source={mapSource}
-          onLoadStart={()=>{mapReady.current=false;mapEpoch.current++;}}
-          onLoadEnd={()=>{mapReady.current=true;syncMap();}}
+        <WebView ref={mapWebRef} cacheEnabled={true} cacheMode="LOAD_DEFAULT" onMessage={onMapTileMessage} originWhitelist={['*', 'file://']} source={mapSource}
+          onLoadStart={()=>{mapReady.current=false;mapLoadFailed.current=false;mapSynced.current=null;mapEpoch.current++;}}
+          onLoadEnd={()=>{if(!mapLoadFailed.current){mapReady.current=true;syncMap();}}}
           style={{ flex: 1 }} scrollEnabled={false}
           javaScriptEnabled domStorageEnabled mixedContentMode="always"
           setSupportMultipleWindows={false}
           allowFileAccess allowUniversalAccessFromFileURLs allowFileAccessFromFileURLs
-          onError={() => {}} />:null}
+          onError={()=>{mapLoadFailed.current=true;mapReady.current=false;mapEpoch.current++;}} />
         <View pointerEvents="box-none" style={s.mapOverlayTop}>
           <View pointerEvents="box-none" style={s.mapInfoColumn}>
           <View style={s.mapLineGlass}><MaterialCommunityIcons name="bus-marker" size={18} color={C.brand}/><Text numberOfLines={1} style={s.mapLineGlassText}>{open ? `خط ورود: ${faNum(String(cfg?.lines?.find(l=>Number(l.id)===Number(open.line_id))?.code||open.line_id||'نامشخص'))}` : line ? `خط ${faNum(line.code||line.id)}` : 'در حال تشخیص خط...'}</Text>{open?<MaterialCommunityIcons name="check-circle" size={18} color={C.ok}/>:null}</View>
@@ -1810,11 +1859,7 @@ function SlideButton({ mode, onComplete, disabled }) {
 function buildMapHtml(line, pos, appCfg, mapRuntime={}) {
   const provider = mapRuntime.provider || (appCfg && appCfg.map_provider) || 'osm';
   const neshanKey = (appCfg && appCfg.neshan_api_key) || '';
-  const fences = (line?.geofences || []).map((g) => {
-    if (g.type === 'circle' && g.center_lat != null) return { t: 'c', lat: +g.center_lat, lng: +g.center_lng, r: +g.radius_m || 150, c: g.color || '#0d7a5f' };
-    if (g.type === 'polygon' && g.polygon) { let p = g.polygon; try { if (typeof p === 'string') p = JSON.parse(p); } catch { p = []; } return { t: 'p', poly: p, c: g.color || '#0d7a5f' }; }
-    return null;
-  }).filter(Boolean);
+  const fences = normalizeMapFences(line);
   const center = pos ? [pos.lat, pos.lng] : (fences[0] ? (fences[0].t === 'c' ? [fences[0].lat, fences[0].lng] : fences[0].poly[0]) : [36.297, 59.606]);
   let sources;
   if (provider === 'google') sources = ['https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}'];
@@ -1874,9 +1919,27 @@ var tileEls={};
 window.khApplyTile=function(key,value){
   if(value)LOCAL_TILES[key]=value;
   var el=tileEls[key];if(!el)return;
-  if(value){if(el.src!==value)el.src=value;}
-  else{el.style.background='#d4dde6';}
+  el.khPending=false;
+  if(value){el.khFailed=false;if(el.src!==value)el.src=value;}
+  else{el.khFailed=true;el.style.background='#d4dde6';}
 };
+function requestMapTile(el){
+  if(el.khPending)return;
+  var t=el.khTile;if(!t)return;
+  if(MAP_PROVIDER==='osm'&&window.ReactNativeWebView){
+    el.khPending=true;el.khFailed=false;
+    window.ReactNativeWebView.postMessage(JSON.stringify({kind:'kh_map_tile',z:t.z,x:t.x,y:t.y}));
+  }else if(!OFFLINE_MODE){
+    el.khFailed=false;
+    el.src=TILE_SOURCES[0].replace('{s}',t.s).replace('{z}',t.z).replace('{x}',t.x).replace('{y}',t.y);
+  }
+}
+function retryMissingTiles(){
+  Object.keys(tileEls).forEach(function(key){
+    var el=tileEls[key];
+    if(!el.khPending&&(el.khFailed||!el.src))requestMapTile(el);
+  });
+}
 function renderTiles(){
   var dom=document.getElementById('osm');
   var used={};
@@ -1895,15 +1958,12 @@ function renderTiles(){
         el.width=256; el.height=256;
         var local=LOCAL_TILES[key];
         var s=['a','b','c'][Math.abs(tx+ty)%3];
-        if(local)el.src=local;
-        else if(MAP_PROVIDER==='osm'&&window.ReactNativeWebView){
-          window.ReactNativeWebView.postMessage(JSON.stringify({kind:'kh_map_tile',z:zoom,x:tx,y:ty}));
-        }else if(!OFFLINE_MODE){
-          el.src=TILE_SOURCES[0].replace('{s}',s).replace('{z}',zoom).replace('{x}',tx).replace('{y}',ty);
-        }
-        el.onerror=function(){ this.style.background='#d4dde6'; this.onerror=null; };
+        el.khTile={z:zoom,x:tx,y:ty,s:s};el.khPending=false;el.khFailed=false;
+        el.onerror=function(){this.khPending=false;this.khFailed=true;this.style.background='#d4dde6';};
+        el.onload=function(){this.khPending=false;this.khFailed=false;this.style.background='';};
         el.style.position='absolute'; el.crossOrigin='anonymous';
         dom.appendChild(el); tileEls[key]=el;
+        if(local)el.src=local;else requestMapTile(el);
       }
       el.style.left=Math.round(sx)+'px'; el.style.top=Math.round(sy)+'px';
     }
@@ -1959,6 +2019,25 @@ window.khSetPosition=function(next){
   else renderMe();
 };
 
+window.khSetFences=function(next){
+  if(!Array.isArray(next)||JSON.stringify(next)===JSON.stringify(FENCES))return;
+  FENCES=next;
+  if(!POS&&!userMovedMap&&next.length){
+    var f=next[0],p=f.t==='c'?[f.lat,f.lng]:f.poly&&f.poly[0];
+    if(p){var c=clampCenter(+p[0],+p[1]);cx=c.lng;cy=c.lat;render();return;}
+  }
+  renderFences();
+};
+window.khSetOffline=function(next){
+  if(OFFLINE_MODE===!!next)return;
+  OFFLINE_MODE=!!next;renderMe();retryMissingTiles();
+};
+window.khRefreshMap=function(next,recenter){
+  if(next&&Number.isFinite(next.lat)&&Number.isFinite(next.lng))POS=next;
+  if(recenter&&POS){userMovedMap=false;var c=clampCenter(POS.lat,POS.lng);cx=c.lng;cy=c.lat;render();}
+  else renderMe();
+  retryMissingTiles();
+};
 function render(){ renderTiles(); renderFences(); renderMe(); }
 
 // --- تبدیل tile ↔ latLng ---
@@ -2002,6 +2081,14 @@ function fitAllFences(){
 var initClamped=clampCenter(cy,cx); cy=initClamped.lat; cx=initClamped.lng;
 render();
 </script></body></html>`;
+}
+
+function normalizeMapFences(line){
+  return (line?.geofences || []).map((g) => {
+    if (g.type === 'circle' && g.center_lat != null) return { t: 'c', lat: +g.center_lat, lng: +g.center_lng, r: +g.radius_m || 150, c: g.color || '#0d7a5f' };
+    if (g.type === 'polygon' && g.polygon) { let p = g.polygon; try { if (typeof p === 'string') p = JSON.parse(p); } catch { p = []; } return { t: 'p', poly: p, c: g.color || '#0d7a5f' }; }
+    return null;
+  }).filter(Boolean);
 }
 
 const s = StyleSheet.create({

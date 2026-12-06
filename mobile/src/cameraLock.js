@@ -25,22 +25,26 @@ function endSuppress(delay = 1200) {
   }, delay);
 }
 
-async function safeLaunch(method, options = {}) {
+async function safeLaunch(method, options = {}, lifecycle = {}) {
   if(cameraLaunchInProgress)throw new Error('دوربین در حال استفاده است. لطفاً چند لحظه صبر کنید.');
   cameraLaunchInProgress = true;
   beginSuppress();
+  let timer;
   try {
     const fn = ImagePicker?.[method];
     if (typeof fn !== 'function') {
       throw new Error(`image_picker_method_unavailable:${method}`);
     }
-    const result = await fn(options || {});
+    const operation=fn(options || {});
+    const deadline=Number(lifecycle.timeoutMs)||0;
+    const result = await (deadline>0?Promise.race([operation,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('دوربین گوشی پاسخ نداد؛ دوباره تلاش کنید.')),deadline);})]):operation);
     // خروجی لغوشده را نیز همیشه با ساختار قابل پیش‌بینی برمی‌گردانیم.
     return result || { canceled: true, assets: null };
   } catch (error) {
     console.warn(`[cameraLock] ${method} failed`, error?.message || error);
     throw error;
   } finally {
+    if(timer)clearTimeout(timer);
     cameraLaunchInProgress = false;
     endSuppress();
   }
@@ -52,8 +56,8 @@ export async function requestCameraAccess() {
   finally { endSuppress(); }
 }
 
-export function launchCamera(options = {}) {
-  return safeLaunch('launchCameraAsync', options);
+export function launchCamera(options = {}, lifecycle = {}) {
+  return safeLaunch('launchCameraAsync', options, lifecycle);
 }
 
 export function launchLibrary(options = {}) {

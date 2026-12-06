@@ -28,6 +28,8 @@ const run=async(config,sizeSequence,sourceMime='image/png',options={})=>{
   return {result:await ctx.prepare('file:///camera.png',sourceMime,'camera.png',options),conversions,removed,prepare:ctx.prepare,ctx};
 };
 (async()=>{
+  const direct=await run({image_max_width:1024,image_max_height:1920},[100000],'image/jpeg',{sourceWidth:4000,sourceHeight:3000});
+  assert.equal(direct.conversions[0].actions[0].resize.width,1024);assert.equal(direct.conversions[0].actions[0].resize.height,768,'camera metadata controls dimensions without Image.getSize');
   const regular=await run({image_quality:64,image_max_width:1280,image_max_height:1920},[100000]);
   assert.equal(regular.result.mime,'image/jpeg');
   assert.equal(regular.result.name,'camera.jpg');

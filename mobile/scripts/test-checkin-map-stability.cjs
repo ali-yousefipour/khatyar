@@ -21,6 +21,13 @@ const key=Object.keys(tiles)[0];context.window.khApplyTile(key,'file:///cached-t
 for(let i=0;i<30;i++)context.window.khApplyTile(key,'file:///cached-tile.png');assert.equal(srcWrites,cachedWrites,'identical local cache refresh cannot reload images');
 context.window.khApplyTile('15_0_0','file:///offscreen.png');assert.equal(context.LOCAL_TILES['15_0_0'],'file:///offscreen.png','retain offscreen prefetch for later panning');
 const pos=context.POS;context.window.khSetPosition({lat:NaN,lng:59});assert.equal(context.POS,pos);
+const failedKey=Object.keys(context.tileEls).find(k=>k!==key);context.window.khApplyTile(failedKey,null);
+const beforeRetry=messages.length;context.window.khRefreshMap(null,false);assert(messages.length>beforeRetry,'manual refresh retries missing tile');
+const afterRetry=messages.length;context.window.khRefreshMap(null,false);assert.equal(messages.length,afterRetry,'pending tiles are deduplicated');
+const zoomBefore=context.zoom;context.window.khRefreshMap({lat:36.33,lng:59.63,acc:8},true);assert.equal(context.cx,59.63);assert.equal(context.cy,36.33);assert.equal(context.zoom,zoomBefore,'manual recenter preserves zoom');
+const tileGrid=context.tileEls;context.window.khSetFences([{t:'c',lat:36.33,lng:59.63,r:100,c:'#000'}]);assert.equal(context.tileEls,tileGrid,'geometry refresh does not replace tile grid');
+assert.match(source,/const mapSource=useMemo[^\n]+\[user\?\.id,mapRuntime\.provider,appCfg\.neshan_api_key\]/,'no GPS, connectivity or geometry document rebuild');
+assert.doesNotMatch(source,/screenActive\?<WebView ref=\{mapWebRef\}/,'background transition retains map WebView');
 const start=source.indexOf('  const onMapTileMessage=async event=>'),end=source.indexOf('  const availableMethods',start);assert(start>0&&end>start);
 let resolve;const injected=[];const bridge={mapRuntime:{provider:'osm',offline:false},mapEpoch:{current:1},mapWebRef:{current:{injectJavaScript:s=>injected.push(s)}},resolveVisibleOsmTile:()=>new Promise(r=>resolve=r)};
 vm.createContext(bridge);vm.runInContext(source.slice(start,end)+'\nthis.receive=onMapTileMessage;',bridge);
