@@ -32,7 +32,9 @@ const CachedImage=forwardRef(function CachedImage({source,onError,forceMediaRelo
     return()=>{alive=false;};
   },[identity,eligible,forceMediaReload]);
   const display=eligible?(resolved?.identity===identity?resolved.value:undefined):source;
-  return <Image {...props} ref={ref} source={display||undefined} onError={onError}/>;
+  // While the authenticated download is pending, an empty native source is
+  // not a failed image. Only the resolver reports a terminal HTTP failure.
+  return <Image {...props} ref={ref} source={display||undefined} onError={eligible&&!display?undefined:onError}/>;
 });
 // Preserve React Native static helpers used by crop and camera screens.
 for(const method of ['getSize','getSizeWithHeaders','prefetch','abortPrefetch','queryCache','resolveAssetSource']){

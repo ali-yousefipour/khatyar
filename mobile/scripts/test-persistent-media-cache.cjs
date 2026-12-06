@@ -65,6 +65,16 @@ const src=(version='1',id=7)=>({uri:'https://khat-yar.ir/api/media?path=uploads%
  assert.notEqual(retry.uri,recovered.uri,'force retry replaces bytes even with identical checksum');assert.equal(downloads.at(-1).options.headers['If-None-Match'],undefined);
  reply={status:401};assert.equal(await ctx.media.resolvePersistentImage(vehicle,()=>{}, {renewSource:async()=>null}),null);
  assert.ok(!files.has(retry.uri));
+ // Report originals and thumbnails use the same authenticated, renewing cache.
+ const report={uri:'https://khat-yar.ir/api/media?path=uploads%2Freports%2F2026%2F12%2Fabc.jpg',headers:src().headers};
+ const thumb={uri:'https://khat-yar.ir/api/media?path=uploads%2Freport_thumbs%2F2026%2F12%2Fabc_thumb.jpg',headers:src().headers};
+ assert.ok(ctx.media.isPersistentImageSource(report));assert.ok(ctx.media.isPersistentImageSource(thumb));
+ reply={status:401};let reportRenewals=0;
+ const reportLocal=await ctx.media.resolvePersistentImage(report,()=>{},{renewSource:async()=>{reportRenewals++;reply={status:200,body:png('report'),headers:{'Content-Type':'image/png'}};return report;}});
+ assert.ok(reportLocal?.uri);assert.equal(reportRenewals,1);
+ reply={status:404};assert.equal(await ctx.media.resolvePersistentImage(thumb),null,'missing thumbnail must not poison original');
+ assert.equal((await ctx.media.resolvePersistentImage(report)).uri,reportLocal.uri);
+ assert.equal(await ctx.media.resolvePersistentImage({...report,headers:src('1',8).headers}),null,'report cache is account isolated');
  // Map tiles are independently cached, even with no active account.
  const m={FileSystem,AsyncStorage,Date:DateMock,Math,Promise,setTimeout,clearTimeout};
  vm.createContext(m);vm.runInContext(strip(read('src/mapCache.js'))+'\nthis.tile=resolveVisibleOsmTile;',m);

@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Modal, View, Image, StyleSheet, FlatList, useWindowDimensions } from 'react-native';
+import { Modal, View, StyleSheet, FlatList, useWindowDimensions } from 'react-native';
 import { Text, TouchableOpacity } from './AppText';
-import { imageSource } from '../api';
 import HistoricalMediaImage from './HistoricalMediaImage';
+import Image from './CachedImage';
+import { imageSource } from '../api';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 // پشتیبانی از دو حالت:
@@ -28,7 +29,7 @@ export default function ImageViewer({ uri, images, initialIndex = 0, visible, on
         {list.length > 1 && (
           <View style={[s.counter,{top:topSafe+7}]}><Text allowFontScaling style={s.counterTxt}>{safeIndex + 1} / {list.length}</Text></View>
         )}
-        {!!current?.uri && <HistoricalMediaImage uri={current.uri} style={[s.img,{width,height:height*.72}]} resizeMode="contain" />}
+        {!!current?.uri && <HistoricalMediaImage key={current.uri} uri={current.uri} style={[s.img,{width,height:height*.72}]} resizeMode="contain" />}
         {!!current?.label && <Text allowFontScaling style={s.label}>{current.label}</Text>}
         {list.length > 1 && (
           <>

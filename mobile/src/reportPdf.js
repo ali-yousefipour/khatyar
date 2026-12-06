@@ -1,7 +1,8 @@
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system/legacy';
-import { request, imageSource } from './api';
+import { request, imageSource,renewImageSource } from './api';
+import {isPersistentImageSource,resolvePersistentImage} from './mediaCache';
 import { fj } from './jdate';
 import { reportMedia } from './reportMedia';
 import { apiBase } from './config';
@@ -20,6 +21,14 @@ async function inlineImage(uri, index) {
   if (!url || !/^https?:\/\//i.test(url)) return '';
   const file = `${FileSystem.cacheDirectory || FileSystem.documentDirectory}report-pdf-${Date.now()}-${index}.img`;
   try {
+    if(isPersistentImageSource(source)){
+      const resolved=await resolvePersistentImage(source,()=>{},{renewSource:renewImageSource});
+      if(!resolved?.uri)return '';
+      const bytes=await FileSystem.readAsStringAsync(resolved.uri,{encoding:FileSystem.EncodingType.Base64});
+      const ext=resolved.uri.split('.').pop().toLowerCase();
+      const mime=({jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp',gif:'image/gif'})[ext];
+      return mime&&bytes?`data:${mime};base64,${bytes}`:'';
+    }
     const result = await FileSystem.downloadAsync(url,file,{headers:source.headers||{}});
     if (result.status !== 200) return '';
     const bytes = await FileSystem.readAsStringAsync(file,{encoding:FileSystem.EncodingType.Base64});

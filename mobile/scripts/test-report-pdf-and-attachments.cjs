@@ -18,6 +18,16 @@ assert.equal(duplicated.images.length,1,'Legacy image duplicated in attachment t
 const pdf = sandbox.reportMedia({attachment_data:'data:application/pdf;base64,abcd',attachment_name:'report.pdf'});
 assert.equal(pdf.files.length,1,'Legacy PDF remains downloadable');
 
+const legacyPath=sandbox.reportMedia({attachments:[{file_path:'uploads/reports/2026/12/a.jpg',thumbnail_path:'uploads/report_thumbs/2026/12/a_thumb.jpg',mime_type:'image/jpeg'}]});
+assert.equal(legacyPath.images[0].uri,'/api/media?path=uploads%2Freports%2F2026%2F12%2Fa.jpg');
+assert.equal(legacyPath.images[0].thumbnailUri,'/api/media?path=uploads%2Freport_thumbs%2F2026%2F12%2Fa_thumb.jpg');
+const thumbnail=fs.readFileSync(path.join(root,'components/ReportImageThumbnail.js'),'utf8');
+const viewer=fs.readFileSync(path.join(root,'components/ImageViewer.js'),'utf8');
+assert.match(thumbnail,/import Image from '\.\/CachedImage'/);
+assert.match(thumbnail,/forceMediaReload=\{attempt>0\}/);
+assert.doesNotMatch(thumbnail,/disabled=\{failed\}/);
+assert.match(thumbnail,/active !== item\.uri\) setUseOriginal\(true\)/);
+assert.match(viewer,/import Image from '\.\/CachedImage'/);
 const screen = fs.readFileSync(path.join(root,'screens/InboxScreen.js'),'utf8');
 const print = fs.readFileSync(path.join(root,'reportPdf.js'),'utf8');
 const routes = fs.readFileSync(path.resolve(root,'../../php/lib/routes.php'),'utf8');
@@ -30,5 +40,6 @@ assert.match(print,/r\.history_hidden_for_sender/);
 assert.match(print,/x\.a_signature/);
 assert.match(print,/x\.note/);
 assert.match(print,/source.headers\|\|\{\}/);
+assert.match(print,/resolvePersistentImage\(source,\(\)=>\{\},\{renewSource:renewImageSource\}\)/);
 assert.match(routes,/route\('GET', '\/api\/reports\/print-config'/);
 console.log('PASS report PDF and attachments: one/multiple/duplicate, modal, template, signatures, and notes');
