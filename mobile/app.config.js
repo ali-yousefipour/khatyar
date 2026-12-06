@@ -2,7 +2,7 @@
 try { require('dotenv').config(); } catch (e) {}
 let hasLocalAuth = false;
 try { require.resolve('expo-local-authentication'); hasLocalAuth = true; } catch (e) { hasLocalAuth = false; }
-// Android 2.0.41 release: keep Myket signing unchanged; offline identity/bank validation is structural only.
+// Android 2.0.41 rebuild: include server-controlled personal/custom profile edit lock; preserve Myket signing and version code.
 const APP_VERSION = '2.0.41';
 const APP_VERSION_CODE = 20041;
 // R8 previously caused startup crashes in release builds. Only enable in a
