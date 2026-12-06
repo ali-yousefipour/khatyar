@@ -208,6 +208,10 @@ function NewRequest({ onDone, initialType, initialDate }) {
   const leaveInsets=useSafeAreaInsets();
   const {user}=useAuth();
   const submitInFlight=React.useRef(false);
+  const requestUserId=React.useRef(user?.id);
+  requestUserId.current=user?.id;
+  const [manualSelfiePolicy,setManualSelfiePolicy]=useState(null);
+  const manualSelfieRequired=manualSelfiePolicy?.userId===user?.id ? manualSelfiePolicy?.required ?? null : null;
   const [type, setType] = useState(['annual','sick','mission','overtime','manual'].includes(initialType) ? initialType : 'annual');
   const [unit, setUnit] = useState('daily');
   const [fromJ, setFromJ] = useState(() => initialDate || todayJ());
@@ -268,10 +272,19 @@ function NewRequest({ onDone, initialType, initialDate }) {
   // بارگذاری تنظیم الزام جایگزین
   useEffect(() => {
     let active = true;
-    setReqSub(false);setSubExempt(null);
-    request('/my/app-config', { noStore: true, forceNetwork: true, queueIfOffline: false })
-      .then((c) => {if(active){setReqSub(!!c.leave_require_substitute);setSubExempt(!!c.leave_substitute_exempt);}})
-      .catch(() => {if(active)setReqSub(false);}); // Server still enforces required coverage.
+    setReqSub(false);setSubExempt(null);setManualSelfiePolicy(null);setSelfie(null);
+    const applyManualPolicy = (c) => {
+      if(active && typeof c?.manual_attendance_selfie === 'boolean')
+        setManualSelfiePolicy({userId:user?.id,required:c.manual_attendance_selfie});
+    };
+    // Force a fresh policy read and retain the account-scoped API cache for offline requests.
+    request('/my/app-config', { forceNetwork: true, queueIfOffline: false })
+      .then((c) => {if(active){setReqSub(!!c.leave_require_substitute);setSubExempt(!!c.leave_substitute_exempt);applyManualPolicy(c);}})
+      .catch(async (e) => {
+        if(active)setReqSub(false); // Server still enforces required coverage.
+        if(Number(e?.status)===401||Number(e?.status)===403||!active)return;
+        applyManualPolicy(await cachedValue('/my/app-config').catch(()=>null));
+      });
     return () => { active = false; };
   }, [user?.id]);
 
@@ -363,7 +376,6 @@ function NewRequest({ onDone, initialType, initialDate }) {
   const submit = async () => {
     if(submitInFlight.current)return;
     if (cfg.manual && !theDate) return Alert.alert('توجه', 'تاریخ را از تقویم انتخاب کنید.');
-    if (cfg.manual && !selfie) return Alert.alert('تصویر سلفی لازم است', 'ابتدا با دوربین اصلی گوشی یک عکس سلفی بگیرید، سپس درخواست تردد دستی را ثبت کنید.');
     if (cfg.manual && (manualKind === 'in' || manualKind === 'both') && !inTime) return Alert.alert('توجه', 'ساعت ورود را انتخاب کنید.');
     if (cfg.manual && (manualKind === 'out' || manualKind === 'both') && !outTime) return Alert.alert('توجه', 'ساعت خروج را انتخاب کنید.');
     if (!cfg.manual && unit === 'hourly' && !theDate) return Alert.alert('توجه', 'تاریخ را از تقویم انتخاب کنید.');
@@ -373,6 +385,27 @@ function NewRequest({ onDone, initialType, initialDate }) {
     if (needsSubstitute && sub && sub.available === false) return Alert.alert('توجه', sub.reason || 'نیروی جایگزین انتخابی در این بازه در دسترس نیست.');
     submitInFlight.current=true;setBusy(true);
     try {
+      let selfieRequired=cfg.manual ? manualSelfieRequired : null;
+      if(cfg.manual){
+        // Recheck at submission: an administrator may have changed the policy
+        // after this form was opened. A cached rule is only an offline fallback.
+        try{
+          const policy=await request('/my/app-config',{forceNetwork:true,queueIfOffline:false,timeoutMs:5000});
+          if(requestUserId.current!==user?.id)throw new Error('نشست تغییر کرده است');
+          if(typeof policy?.manual_attendance_selfie==='boolean'){
+            selfieRequired=policy.manual_attendance_selfie;
+            setManualSelfiePolicy({userId:user?.id,required:selfieRequired});
+          }
+        }catch(error){
+          if(requestUserId.current!==user?.id||Number(error?.status)===401||Number(error?.status)===403||error?.message==='نشست تغییر کرده است')throw error;
+          if(selfieRequired===null){
+            const cached=await cachedValue('/my/app-config').catch(()=>null);
+            if(typeof cached?.manual_attendance_selfie==='boolean')selfieRequired=cached.manual_attendance_selfie;
+          }
+        }
+        if(requestUserId.current!==user?.id)throw new Error('نشست تغییر کرده است');
+        if(selfieRequired===true&&!selfie)return Alert.alert('تصویر سلفی لازم است','ابتدا با دوربین اصلی گوشی یک عکس سلفی بگیرید، سپس درخواست تردد دستی را ثبت کنید.');
+      }
       const clientUuid='manual_request_'+String(user?.id||'')+'_'+Date.now()+'_'+Math.random().toString(36).slice(2,8);
       const body = { type, reason, ...(cfg.manual?{client_uuid:clientUuid,client_time:Date.now()}:null) };
       if (cfg.manual) {
@@ -388,7 +421,9 @@ function NewRequest({ onDone, initialType, initialDate }) {
         if (cfg.attach && attach) { body.attachment_name = attach.name; body.attachment_data = attach.data; }
       }
       if (needsSubstitute && sub) body.substitute_user_id = sub.id;
-      const result=await request('/my/requests', { method:'POST',body,timeoutMs:60000,queueIfOffline:true });
+      // Unknown policy must not create an offline provisional request without proof.
+      // Online, the server always enforces the active policy independently.
+      const result=await request('/my/requests', { method:'POST',body,timeoutMs:60000,queueIfOffline:!cfg.manual||selfieRequired!==null||!!selfie });
       let provisionalFailed=false;
       const recordProvisional=async(queued,id)=>{try{await applyManualRequestLocally(Number(user?.id),body,clientUuid,queued,id);}catch(_){provisionalFailed=true;}};
       const provisionalHint=()=>provisionalFailed?'\nبه‌روزرسانی کارکرد موقت روی گوشی انجام نشد. درخواست را دوباره ثبت نکنید؛ وضعیت را در درخواست‌های من بررسی کنید.':'';
@@ -448,7 +483,7 @@ function NewRequest({ onDone, initialType, initialDate }) {
           </View>
           {manualKind==='out'&&<Text style={s.subWarn}>درخواست فقط خروج، پس از تأیید به ورود باز همان روز متصل می‌شود.</Text>}
           <TouchableOpacity style={s.attachBtn} disabled={busy} onPress={takeSelfie}>
-            <Text style={s.attachT}>{busy ? 'در حال پردازش تصویر…' : selfie ? '✓ عکس سلفی دریافت شد · گرفتن دوباره' : '📷 گرفتن سلفی با دوربین گوشی'}</Text>
+            <Text style={s.attachT}>{busy ? 'در حال پردازش تصویر…' : selfie ? '✓ عکس سلفی دریافت شد · گرفتن دوباره' : manualSelfieRequired===false ? '📷 گرفتن سلفی با دوربین گوشی (اختیاری)' : manualSelfieRequired===true ? '📷 گرفتن سلفی با دوربین گوشی (الزامی)' : '📷 گرفتن سلفی با دوربین گوشی'}</Text>
           </TouchableOpacity>
           {selfie ? <Image source={{uri:selfie}} resizeMode="contain" accessibilityLabel="تصویر سلفی ثبت‌شده برای درخواست تردد دستی"
             style={{width:116,height:145,borderRadius:12,alignSelf:'flex-end',backgroundColor:'#e8eff2',marginTop:7}}/> : null}
