@@ -23,5 +23,10 @@ const input=nodes(tree).find(n=>n.type==='input'&&n.props.value==='');assert.ok(
 const radioButton=nodes(tree).find(n=>n.type==='button'&&text(n).includes('تنظیمات بی‌سیم'));assert.ok(radioButton);radioButton.props.onClick();
 tree=render();assert.equal(states[1],'radio');assert.ok(states[2].includes('general')&&states[2].includes('radio'),'visited panes stay mounted');
 for(const tab of new Set(index.map(x=>x.tab))){states[1]=tab;states[2]=[tab];tree=render();const cards=nodes(tree).filter(n=>sectionIds.has(n.props.id));assert.equal(cards.length,index.filter(x=>x.tab===tab).length,'all cards reachable in '+tab);}
+states[1]='fields';states[2]=['fields'];states[3]='';tree=render();
+const lock=()=>nodes(tree).find(n=>n.type==='label'&&text(n).includes('ممنوعیت ویرایش اطلاعات شخصی'))?.children.flat(Infinity).find(n=>n?.type==='input');
+assert.equal(lock().props.checked,false,'default permits editing');lock().props.onChange({target:{checked:true}});
+assert.equal(states[0].allow_android_profile_edit,false);tree=render();assert.equal(lock().props.checked,true);
+lock().props.onChange({target:{checked:false}});assert.equal(states[0].allow_android_profile_edit,true);
 states[3]='موقعیت';tree=render();assert.ok(nodes(tree).some(n=>n.type==='button'&&text(n).includes('تنظیمات موقعیت‌یابی')),'section search reaches relocated card');
 console.log('PASS settings: 51 unique reachable sections, retired global request editor, corrected categories, deferred mounting and visited state retention');

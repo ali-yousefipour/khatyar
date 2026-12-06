@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useRef } from 'react';
+import { useIsFocused } from '@react-navigation/native';
 import { View, StyleSheet, ScrollView, Switch, Alert, Modal, KeyboardAvoidingView, Platform } from 'react-native';
 import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
@@ -216,21 +217,25 @@ export default function CustomFieldsScreen({ navigation }) {
   const [formSchema,setFormSchema] = useState(null);
   const [formVersion,setFormVersion] = useState(0);
   const [profile,setProfile] = useState({});
-  const [editingAllowed,setEditingAllowed] = useState(true);
+  const [editingAllowed,setEditingAllowed] = useState(false);
+  const focused=useIsFocused();
+  const loadEpoch=useRef(0);
 
   const load = async () => {
-    setLoading(true);setAttachmentPresence({});
+    const epoch=++loadEpoch.current;
+    setEditingAllowed(false);setLoading(true);setAttachmentPresence({});
     try {
       const [fs,profileResponse,formResponse] = await Promise.all([
         request('/my/custom-fields', { noStore: true }),
         request('/me/full-profile', {noStore:true}).catch(()=>({})),
         request('/my/user-profile-form',{noStore:true}).catch(()=>null)
       ]);
+      if(epoch!==loadEpoch.current)return;
       if (!Array.isArray(fs)) throw new Error('پاسخ فیلدهای سفارشی معتبر نیست.');
       setProfile(profileResponse||{});
       setFormSchema(formResponse?.schema||null);
       setFormVersion(Number(formResponse?.version)||0);
-      setEditingAllowed(formResponse?.profile_edit_allowed!==false&&profileResponse?.profile_edit_allowed!==false);
+      setEditingAllowed(profileResponse?.profile_edit_allowed===true&&formResponse?.profile_edit_allowed!==false);
       const configured=profileSchemaCustomFields(formResponse?.schema),byId=new Map(fs.map(f=>[Number(f.id),f]));
       const ordered=configured.filter(f=>byId.has(Number(f.custom_field_id))).map(f=>({...byId.get(Number(f.custom_field_id)),
         label:f.label||byId.get(Number(f.custom_field_id)).label,
@@ -245,10 +250,10 @@ export default function CustomFieldsScreen({ navigation }) {
       setVals(m);
       setOriginalVals(m);
       setLoadError('');
-    } catch (e) { setLoadError(e?.message || 'دریافت اطلاعات تکمیلی ناموفق بود.'); }
-    finally { setLoading(false); }
+    } catch (e) { if(epoch===loadEpoch.current)setLoadError(e?.message || 'دریافت اطلاعات تکمیلی ناموفق بود.'); }
+    finally { if(epoch===loadEpoch.current)setLoading(false); }
   };
-  useEffect(() => { load(); }, []);
+  useEffect(() => { if(focused)load();return()=>{loadEpoch.current++;}; }, [focused]);
 
   const save = async () => {
     if(!editingAllowed){Alert.alert('فقط مشاهده','مدیر سامانه امکان ویرایش اطلاعات تکمیلی را غیرفعال کرده است.');return;}

@@ -19,6 +19,13 @@ assert.match(profile,/allow_android_profile_edit/,'profile write checks live ser
 assert.match(profile,/Http::error\([^;]+403\)/,'profile write denied as HTTP 403');
 assert.match(fields,/allow_android_profile_edit/,'custom values write checks live server policy');
 assert.match(fields,/Http::error\([^;]+403\)/,'custom values write denied as HTTP 403');
+for(const [method,endpoint] of [['PUT','/api/me/complete-profile'],['POST','/api/me/profile-attachment/{field_id}'],['POST','/api/me/photo'],['POST','/api/me/zone-select']]){
+ const route=routeBlock(method,endpoint);assert.match(route,/allow_android_profile_edit/);assert.match(route,/Http::error\([^;]+403\)/);
+}
+assert.match(panel,/checked=\{v\.allow_android_profile_edit===false\} onChange=\{e=>set\("allow_android_profile_edit",!e\.target\.checked\)\}/,'checked means lock, existing stored setting preserved');
+assert.match(account,/if\(!photoEditAllowed\)/,'profile photo action enforces permission');
+assert.match(account,/profileReadOnly=!liveEditAllowed/,'unknown permission is read-only');
+assert.match(custom,/useState\(false\);\n  const focused=useIsFocused/,'custom edit defaults to read-only');
 const full=routeBlock('GET','/api/me/full-profile');
 assert.match(full,/profile_edit_allowed/,'profile GET carries view-only flag');
 const customGet=routeBlock('GET','/api/my/custom-fields');

@@ -10,6 +10,7 @@ import Image from '../components/CachedImage';
 import * as Application from 'expo-application';
 import { request, imageSource } from '../api';
 import { useAuth } from '../auth';
+import { useIsFocused } from '@react-navigation/native';
 import { faNum } from '../num';
 import ImageViewer from '../components/ImageViewer';
 import PersonalPhotoCapture from '../PersonalPhotoCapture';
@@ -224,6 +225,15 @@ export function EditProfileScreen({ navigation, vehicleAction }) {
   const [extraError,setExtraError] = useState('');
   const [profileError,setProfileError]=useState('');
   const [loadAttempt,setLoadAttempt]=useState(0);
+  const focused=useIsFocused();
+  const [liveEditAllowed,setLiveEditAllowed]=useState(false);
+  useEffect(()=>{
+    let active=true;setLiveEditAllowed(false);
+    if(focused)request('/me/full-profile',{noStore:true,forceNetwork:true,queueIfOffline:false}).then(profile=>{
+      if(active)setLiveEditAllowed(profile?.profile_edit_allowed===true);
+    }).catch(()=>{});
+    return()=>{active=false;};
+  },[focused,loadAttempt]);
   useEffect(() => {
     setProfileError('');setExtraError('');
     request('/me/full-profile', { noStore: true }).then(profile=>{if(!profile||typeof profile!=='object'||Array.isArray(profile))throw new Error('اطلاعات حساب معتبر نیست');setP(profile);setOriginalProfile(profile);}).catch(e=>setProfileError(e.message||'دریافت اطلاعات ناموفق بود'));
@@ -259,8 +269,8 @@ export function EditProfileScreen({ navigation, vehicleAction }) {
     }).catch(() => { setZoneChief(null); setZoneInspectors([]); }).finally(() => setLoadingZ(false));
   }, [zoneId]);
   if (!p) return <View style={s.center}><Text style={s.muted}>{profileError||'در حال بارگذاری اطلاعات…'}</Text>{!!profileError&&<TouchableOpacity accessibilityRole="button" style={s.btn} onPress={()=>setLoadAttempt(n=>n+1)}><Text style={s.btnTxt}>تلاش مجدد</Text></TouchableOpacity>}</View>;
-  const set = (k, v) => { if(p.profile_edit_allowed===false||formInfo?.profile_edit_allowed===false)return; setP(prev=>({ ...prev, [k]: v })); };
-  const profileReadOnly=p.profile_edit_allowed===false||formInfo?.profile_edit_allowed===false;
+  const set = (k, v) => { if(profileReadOnly)return; setP(prev=>({ ...prev, [k]: v })); };
+  const profileReadOnly=!liveEditAllowed||p.profile_edit_allowed!==true||formInfo?.profile_edit_allowed===false;
   const valuesForRules={...p,...Object.fromEntries(Object.entries(extraValues).map(([id,value])=>['cf_'+id,value])),
     ...Object.fromEntries(Object.entries(attachmentPresence).map(([id,exists])=>['cf_'+id,exists?'1':null]))};
   const systemDefinitions=(formInfo?.schema?.sections||[]).flatMap(section=>section.fields||[]);
@@ -415,6 +425,7 @@ export function EditProfileScreen({ navigation, vehicleAction }) {
         </View>
       )}
       {!profileReadOnly&&<SignaturePad value={p.signature_data || null} onChange={(v) => set('signature_data', v)} />}
+      {profileReadOnly&&p.signature_data?<View style={s.signatureBox}><Text style={s.muted}>امضای ثبت‌شده</Text><Image source={{uri:p.signature_data}} style={s.signaturePreview} resizeMode="contain"/></View>:null}
     </ScrollView>{!profileReadOnly&&<View style={s.saveFooter}><TouchableOpacity accessibilityRole="button" style={[s.btn,s.saveButton,busy&&{opacity:.6}]} disabled={busy} onPress={save}><MaterialCommunityIcons name="check-circle-outline" size={22} color="#fff"/><Text style={s.btnTxt}>{busy ? 'در حال ذخیره…' : 'ذخیرهٔ اطلاعات'}</Text></TouchableOpacity></View>}</View>
   );
 }
@@ -425,12 +436,15 @@ export function ProfileScreen({ navigation }) {
   const [busy, setBusy] = useState(false);
   const [photoCaptureOpen, setPhotoCaptureOpen] = useState(false);
   const [viewPhoto, setViewPhoto] = useState(false);
+  const [photoEditAllowed,setPhotoEditAllowed]=useState(false);
+  const focused=useIsFocused();
 
-  useEffect(()=>{let active=true;(async()=>{const saved=await readProfilePhotoCache(user?.id);if(active&&saved?.uri)setPhoto(saved.uri);
-    try{const profile=await request('/me/full-profile',{noStore:true,timeoutMs:10000});if(profile?.photo){const uri=await cacheProfilePhoto(user?.id,profile.photo);if(active&&uri)setPhoto(uri)}}catch{}
-  })();return()=>{active=false}},[user?.id]);
+  useEffect(()=>{let active=true;setPhotoEditAllowed(false);if(!focused)return()=>{active=false;};(async()=>{const saved=await readProfilePhotoCache(user?.id);if(active&&saved?.uri)setPhoto(saved.uri);
+    try{const profile=await request('/me/full-profile',{noStore:true,forceNetwork:true,timeoutMs:10000});if(active)setPhotoEditAllowed(profile?.profile_edit_allowed===true);if(profile?.photo){const uri=await cacheProfilePhoto(user?.id,profile.photo);if(active&&uri)setPhoto(uri)}}catch{}
+  })();return()=>{active=false}},[user?.id,focused]);
 
   async function saveProfilePhoto(dataUri) {
+    if(!photoEditAllowed){setPhotoCaptureOpen(false);Alert.alert('فقط مشاهده','ویرایش عکس پرسنلی توسط مدیر سامانه غیرفعال شده است.');return;}
     if (!dataUri || typeof dataUri !== 'string' || !dataUri.startsWith('data:image/')) {
       Alert.alert('خطا', 'تصویر گرفته‌شده معتبر نیست. دوباره تلاش کنید.');
       return;
@@ -457,7 +471,7 @@ export function ProfileScreen({ navigation }) {
     }
   }
 
-  if (photoCaptureOpen) {
+  if (photoCaptureOpen&&photoEditAllowed) {
     return <PersonalPhotoCapture facing="front" systemCameraFirst compressOnConfirm title="تغییر عکس پرسنلی" instruction="لطفاً تصویر سلفی خود را بگیرید" uniformNotice={false} onCapture={saveProfilePhoto} onCancel={() => setPhotoCaptureOpen(false)} />;
   }
 
@@ -471,14 +485,14 @@ export function ProfileScreen({ navigation }) {
           </TouchableOpacity>
           <View style={{flex:1,minWidth:0}}><Text accessibilityRole="header" style={s.name}>{user?.name}</Text><Text style={s.role}>{user?.role}</Text></View>
         </View>
-        <TouchableOpacity style={s.photoBtn} onPress={() => {playSound('presenceSelfie').catch(()=>{});setPhotoCaptureOpen(true);}} disabled={busy}>
+        {photoEditAllowed&&<TouchableOpacity style={s.photoBtn} onPress={() => {playSound('presenceSelfie').catch(()=>{});setPhotoCaptureOpen(true);}} disabled={busy}>
           <Text style={s.photoBtnTxt}>گرفتن عکس پرسنلی (سلفی)</Text>
-        </TouchableOpacity>
+        </TouchableOpacity>}
       </View>
 
       <View style={s.accountSection}>
         <Text style={s.accountSectionTitle}>مدیریت حساب و امنیت</Text>
-        <AccountAction icon="account-edit-outline" title="ویرایش اطلاعات من" description="اطلاعات شخصی و سازمانی خود را ویرایش کنید" onPress={() => navigation.navigate('EditProfile')} />
+        <AccountAction icon={photoEditAllowed?"account-edit-outline":"account-eye-outline"} title={photoEditAllowed?"ویرایش اطلاعات من":"مشاهده اطلاعات من"} description={photoEditAllowed?"اطلاعات شخصی و سازمانی خود را ویرایش کنید":"اطلاعات شخصی و سازمانی خود را مشاهده کنید"} onPress={() => navigation.navigate('EditProfile')} />
         <AccountAction icon="lock-reset" title="تغییر رمز عبور" description="رمز ورود حساب خود را تغییر دهید" onPress={() => navigation.navigate('ChangePassword')} />
       </View>
 

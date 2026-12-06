@@ -13856,7 +13856,7 @@ route('GET', '/api/me/zone-inspectors', function($p,$b,$u){
 });
 
 route('GET', '/api/me/zone-options', function($p,$b,$u){
-  $enabled = (bool)_req_setting('allow_self_zone_select', false);
+  $enabled = _req_setting('allow_android_profile_edit',true) === true && (bool)_req_setting('allow_self_zone_select', false);
   $zones = Db::all("SELECT id, name, parent_id FROM zones ORDER BY name");
   // فهرست بازرس‌ها و سربازرس‌ها بر اساس نقش (نقش‌هایی که سطحشان بالاتر از راننده است)
   // اینجا همهٔ کاربرانِ دارای نقش غیر-راننده را به‌عنوان بازرس قابل‌انتخاب می‌آوریم
@@ -13885,6 +13885,7 @@ route('GET', '/api/me/zone-options', function($p,$b,$u){
 
 // ذخیرهٔ انتخاب منطقه/بازرس‌ها/سربازرس توسط خود کاربر
 route('POST', '/api/me/zone-select', function($p,$b,$u){
+  if (_req_setting('allow_android_profile_edit',true) !== true) Http::error('ویرایش اطلاعات پرسنلی در اپ توسط مدیر غیرفعال شده است',403);
   if (!(bool)_req_setting('allow_self_zone_select', false)) Http::error('این قابلیت فعال نیست', 403);
   $zoneId = isset($b['zone_id']) && $b['zone_id'] ? (int)$b['zone_id'] : null;
   $inspectors = is_array($b['inspector_ids'] ?? null) ? array_values(array_unique(array_map('intval', $b['inspector_ids']))) : [];
@@ -13912,6 +13913,7 @@ route('POST', '/api/me/zone-select', function($p,$b,$u){
   return ['ok'=>true];
 });
 route('POST', '/api/me/photo', function($p,$b,$u){
+  if (_req_setting('allow_android_profile_edit',true) !== true) Http::error('ویرایش اطلاعات پرسنلی در اپ توسط مدیر غیرفعال شده است',403);
   // پشتیبانی از multipart (فایل) و base64
   $path = null;
   if (!empty($_FILES['photo']) && ($_FILES['photo']['error'] ?? 1) === 0) {
