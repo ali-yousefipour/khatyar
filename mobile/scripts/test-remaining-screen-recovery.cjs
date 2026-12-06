@@ -12,8 +12,9 @@ assert.match(request, /driver_id:Number\(selectedDriver\.id\)/, 'Company request
 const checklist = read('ChecklistScreen.js');
 assert.match(checklist, /const loadTemplate=/, 'Checklist must support retry');
 assert.match(checklist, /loadError\?/, 'Checklist must distinguish a failed template fetch from loading');
-assert.match(checklist, /if\(!compressed\)throw new Error\('پردازش تصویر ناموفق بود/, 'Checklist photo compression failure must be reported');
-assert.match(checklist, /catch\(e\)\{Alert\.alert\('خطای دوربین'/, 'Checklist camera and compression errors must show an alert');
+assert.match(checklist, /if\(!compressed\?\.startsWith\('data:image\/jpeg;base64,'\)\)throw Error\('پردازش تصویر ناموفق بود/, 'Checklist photo compression failure must be reported');
+assert.match(checklist, /catch\(e\)\{if\(current\(\)\)setPhotoError/, 'Checklist camera and compression errors must be reported');
+assert.match(checklist, /accessibilityRole="alert"[\s\S]*?\{photoError\}/, 'Checklist errors are visible and accessible');
 
 const station = read('StationCaptureV5Screen.js');
 assert.doesNotMatch(station, /permItems==null\?true/, 'Missing station permissions cannot be treated as all-access');

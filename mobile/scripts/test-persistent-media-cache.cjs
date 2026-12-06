@@ -66,7 +66,7 @@ const src=(version='1',id=7)=>({uri:'https://khat-yar.ir/api/media?path=uploads%
  reply={status:401};assert.equal(await ctx.media.resolvePersistentImage(vehicle,()=>{}, {renewSource:async()=>null}),null);
  assert.ok(!files.has(retry.uri));
  // Map tiles are independently cached, even with no active account.
- const m={FileSystem,AsyncStorage,Date:DateMock,Math,Promise,setTimeout};
+ const m={FileSystem,AsyncStorage,Date:DateMock,Math,Promise,setTimeout,clearTimeout};
  vm.createContext(m);vm.runInContext(strip(read('src/mapCache.js'))+'\nthis.tile=resolveVisibleOsmTile;',m);
  reply={status:200,body:png('map-a'),headers:{ETag:'"map-a"','Cache-Control':'max-age=600'}};
  const start=downloads.length;const tile=await m.tile(15,21804,12835);

@@ -7,7 +7,7 @@ const routes = fs.readFileSync(path.resolve(__dirname, '../../php/lib/routes.php
 const panel = fs.readFileSync(path.resolve(__dirname, '../../php/tools/panel_source.jsx'), 'utf8');
 
 const camera = fs.readFileSync(path.resolve(__dirname, '../src/cameraLock.js'), 'utf8');
-assert.match(camera, /safeLaunch\('launchCameraAsync', options\)/);
+assert.match(camera, /safeLaunch\('launchCameraAsync', options, lifecycle\)/);
 assert.match(camera, /requestCameraPermissionsAsync\(/);
 assert.match(camera, /finally\s*\{[\s\S]*?endSuppress\(/);
 for (const pattern of [

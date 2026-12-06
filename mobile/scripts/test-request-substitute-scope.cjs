@@ -10,7 +10,7 @@ const flush=()=>new Promise(resolve=>setImmediate(resolve));
 (async()=>{
  let cleanup,resolveConfig;
  const values=[];
- const config={user:{id:7},useEffect:fn=>{cleanup=fn();},request:()=>new Promise(resolve=>resolveConfig=resolve),setReqSub:v=>values.push(['required',v]),setSubExempt:v=>values.push(['exempt',v])};
+ const config={user:{id:7},useEffect:fn=>{cleanup=fn();},request:()=>new Promise(resolve=>resolveConfig=resolve),setReqSub:v=>values.push(['required',v]),setSubExempt:v=>values.push(['exempt',v]),setManualSelfiePolicy:v=>values.push(['policy',v]),setSelfie:v=>values.push(['selfie',v])};
  new Function('ctx','with(ctx){'+source.slice(configStart,configEnd)+'}')(config);
  const initial=values.length;cleanup();resolveConfig({leave_require_substitute:true,leave_substitute_exempt:false});await flush();
  assert.equal(values.length,initial,'old account config cannot update unmounted form');

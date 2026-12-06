@@ -376,6 +376,7 @@ function CheckInCore({ viewportHeight }) {
   const performLoad = async ({ refreshLocation = true, refreshCache = false } = {}) => {
     const loadEpoch = attendanceStateEpochRef.current;
     const generation=loadGenerationRef.current;
+    const fixEpoch=refreshLocation?++mapFixEpoch.current:mapFixEpoch.current;
     const current=()=>generation===loadGenerationRef.current&&loadEpoch===attendanceStateEpochRef.current;
     setLoadError(null);
     // اول کش محلی را بخوان؛ ثبت حضور باید حتی بدون اینترنت بتواند از آخرین
@@ -518,8 +519,8 @@ function CheckInCore({ viewportHeight }) {
     setLoading(false); // صفحه را فوری نشان بده
     // تعیین خودکار محدوده: ابتدا موقعیت تقریبی شبکه/GSM و سپس جایگزینی با GPS دقیق.
     if (refreshLocation) try {
-      const fixEpoch=++mapFixEpoch.current;
       const fixCurrent=()=>current()&&fixEpoch===mapFixEpoch.current;
+      if(!fixCurrent())return;
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status === 'granted'&&fixCurrent()) {
         const gsm = await getGsmPosition({ timeoutMs: 4500 });
@@ -659,6 +660,7 @@ function CheckInCore({ viewportHeight }) {
       if(!mapReady.current){mapWebRef.current?.reload();return;}
       mapWebRef.current?.injectJavaScript('window.khRefreshMap&&window.khRefreshMap('+JSON.stringify(fix||null)+','+JSON.stringify(center)+');true;');
     };
+    try{
     setMapSettingsRevision(v=>v+1);
     // Retry missing tiles immediately; a GPS fix must not wait for unrelated APIs.
     refreshMap(null,false);
@@ -674,7 +676,6 @@ function CheckInCore({ viewportHeight }) {
       mapDataRefresh.current=task;
       task.finally(()=>{if(mapDataRefresh.current===task)mapDataRefresh.current=null;});
     }
-    try{
       const { status } = await Location.getForegroundPermissionsAsync();
       if(status!=='granted'||!current())return;
       const makeFix=(p,viaGsm)=>p?.coords?{lat:p.coords.latitude,lng:p.coords.longitude,acc:p.coords.accuracy,ts:p.timestamp,viaGsm}:null;
