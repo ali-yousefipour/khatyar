@@ -52,7 +52,7 @@ const mod=context.manual;
  assert.match(screen,/ImagePicker\.CameraType\?\.front/);
  assert.match(screen,/compressToDataUri\(uri\)/);
  assert.doesNotMatch(screen,/data:image\/jpeg;base64,' \+ \(r\.assets\[0\]\.base64/);
- assert.match(screen,/queueIfOffline:true/);
+ assert.match(screen,/queueIfOffline:!cfg\.manual\|\|selfieRequired!==null\|\|!!selfie/,'Known policy or supplied selfie permits offline queue; unknown policy without proof stays online-only');
  assert.match(screen,/applyManualRequestLocally/);
  assert.match(checkin,/markManualOrdinaryCheckout/);
  assert.match(checkin,/provisionalOpen\(currentManual\)/);
