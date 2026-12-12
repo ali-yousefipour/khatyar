@@ -12887,6 +12887,7 @@ route('PUT', '/api/admin/settings', function($p,$b,$u){
   if(array_key_exists('presence_check',$b)){
     if(!is_array($b['presence_check']))Http::error('تنظیمات صحت‌سنجی معتبر نیست.',422);
     $presence=$b['presence_check'];
+    if(array_key_exists('bot_notifications',$presence)&&!is_bool($presence['bot_notifications']))Http::error('وضعیت ارسال اعلان صحت‌سنجی به ربات‌ها معتبر نیست.',422);
     $counts=$presence['role_counts']??[];
     if(!is_array($counts))Http::error('تعداد صحت‌سنجی سمت‌ها معتبر نیست.',422);
     foreach($counts as $role=>$count){

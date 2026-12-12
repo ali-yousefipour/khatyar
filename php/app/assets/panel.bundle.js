@@ -12806,13 +12806,13 @@ function RolesManager() {
 }
 // تنظیمات صحت‌سنجی حضور
 function PresenceSettings() {
-    const [cfg, setCfg] = useState({ enabled: false, slots: [], window_minutes: 1, grace_minutes: 15, alarm: true, audience: 'all_required', server_push: true, random_enabled: false, default_count: 6, role_counts: {} });
+    const [cfg, setCfg] = useState({ enabled: false, slots: [], window_minutes: 1, grace_minutes: 15, alarm: true, audience: 'all_required', server_push: true, bot_notifications: true, random_enabled: false, default_count: 6, role_counts: {} });
     const [nt, setNt] = useState("");
     const [saved, setSaved] = useState(false);
     const [roles, setRoles] = useState([]), [error, setError] = useState(""), [saving, setSaving] = useState(false);
     useEffect(() => { db.roles().then(rs => setRoles(rs || [])).catch(() => setError("دریافت سمت‌ها ناموفق بود؛ صفحه را دوباره بارگذاری کنید.")); }, []);
     useEffect(() => { db.settings().then(s => { var _a; if (s.presence_check)
-        setCfg({ enabled: !!s.presence_check.enabled, slots: s.presence_check.slots || [], window_minutes: s.presence_check.window_minutes || 1, grace_minutes: s.presence_check.grace_minutes || 15, alarm: s.presence_check.alarm !== false, audience: s.presence_check.audience || 'all_required', server_push: s.presence_check.server_push !== false, random_enabled: !!s.presence_check.random_enabled, default_count: (_a = s.presence_check.default_count) !== null && _a !== void 0 ? _a : 6, role_counts: s.presence_check.role_counts || {} }); }).catch(() => { }); }, []);
+        setCfg({ enabled: !!s.presence_check.enabled, slots: s.presence_check.slots || [], window_minutes: s.presence_check.window_minutes || 1, grace_minutes: s.presence_check.grace_minutes || 15, alarm: s.presence_check.alarm !== false, audience: s.presence_check.audience || 'all_required', server_push: s.presence_check.server_push !== false, bot_notifications: s.presence_check.bot_notifications !== false, random_enabled: !!s.presence_check.random_enabled, default_count: (_a = s.presence_check.default_count) !== null && _a !== void 0 ? _a : 6, role_counts: s.presence_check.role_counts || {} }); }).catch(() => { }); }, []);
     const addSlot = () => { if (!/^\d{2}:\d{2}$/.test(nt)) {
         alert("ساعت را به شکل HH:MM وارد کنید، مثل 08:30");
         return;
@@ -12831,6 +12831,10 @@ function PresenceSettings() {
         setSaving(false);
     } };
     return (React.createElement("div", null,
+        React.createElement("label", { className: "row", style: { gap: 8, marginBottom: 8 } },
+            React.createElement("input", { type: "checkbox", checked: cfg.bot_notifications !== false, onChange: e => { setCfg({ ...cfg, bot_notifications: e.target.checked }); setSaved(false); } }),
+            React.createElement("b", null, "\u0627\u0631\u0633\u0627\u0644 \u0627\u0639\u0644\u0627\u0646 \u0635\u062D\u062A\u200C\u0633\u0646\u062C\u06CC \u0628\u0647 \u0631\u0628\u0627\u062A\u200C\u0647\u0627")),
+        React.createElement("p", { className: "muted", style: { fontSize: 12, marginBottom: 12 } }, "\u0627\u0631\u0633\u0627\u0644 \u0628\u0647 \u0631\u0628\u0627\u062A\u200C\u0647\u0627\u06CC \u0641\u0639\u0627\u0644 \u0648 \u062D\u0633\u0627\u0628\u200C\u0647\u0627\u06CC \u0645\u062A\u0635\u0644\u060C \u0645\u0637\u0627\u0628\u0642 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0647\u0631 \u0631\u0628\u0627\u062A \u0627\u0646\u062C\u0627\u0645 \u0645\u06CC\u200C\u0634\u0648\u062F. \u062E\u0627\u0645\u0648\u0634\u200C\u06A9\u0631\u062F\u0646 \u0627\u06CC\u0646 \u06AF\u0632\u06CC\u0646\u0647\u060C \u0627\u0639\u0644\u0627\u0646 \u0627\u0646\u062F\u0631\u0648\u06CC\u062F \u06CC\u0627 \u062B\u0628\u062A \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0635\u062D\u062A\u200C\u0633\u0646\u062C\u06CC \u0631\u0627 \u063A\u06CC\u0631\u0641\u0639\u0627\u0644 \u0646\u0645\u06CC\u200C\u06A9\u0646\u062F."),
         React.createElement("label", { className: "row", style: { gap: 8, marginBottom: 12 } },
             React.createElement("input", { type: "checkbox", checked: cfg.enabled, onChange: e => { setCfg({ ...cfg, enabled: e.target.checked }); setSaved(false); } }),
             React.createElement("b", null, "\u0641\u0639\u0627\u0644\u200C\u0633\u0627\u0632\u06CC \u0635\u062D\u062A\u200C\u0633\u0646\u062C\u06CC \u062D\u0636\u0648\u0631")),

@@ -7267,15 +7267,17 @@ function RolesManager(){
 
 // تنظیمات صحت‌سنجی حضور
 function PresenceSettings(){
-  const [cfg,setCfg]=useState({enabled:false,slots:[],window_minutes:1,grace_minutes:15,alarm:true,audience:'all_required',server_push:true,random_enabled:false,default_count:6,role_counts:{}});
+  const [cfg,setCfg]=useState({enabled:false,slots:[],window_minutes:1,grace_minutes:15,alarm:true,audience:'all_required',server_push:true,bot_notifications:true,random_enabled:false,default_count:6,role_counts:{}});
   const [nt,setNt]=useState(""); const [saved,setSaved]=useState(false);
   const [roles,setRoles]=useState([]),[error,setError]=useState(""),[saving,setSaving]=useState(false);
   useEffect(()=>{db.roles().then(rs=>setRoles(rs||[])).catch(()=>setError("دریافت سمت‌ها ناموفق بود؛ صفحه را دوباره بارگذاری کنید."));},[]);
-  useEffect(()=>{ db.settings().then(s=>{ if(s.presence_check) setCfg({enabled:!!s.presence_check.enabled,slots:s.presence_check.slots||[],window_minutes:s.presence_check.window_minutes||1,grace_minutes:s.presence_check.grace_minutes||15,alarm:s.presence_check.alarm!==false,audience:s.presence_check.audience||'all_required',server_push:s.presence_check.server_push!==false,random_enabled:!!s.presence_check.random_enabled,default_count:s.presence_check.default_count??6,role_counts:s.presence_check.role_counts||{}}); }).catch(()=>{}); },[]);
+  useEffect(()=>{ db.settings().then(s=>{ if(s.presence_check) setCfg({enabled:!!s.presence_check.enabled,slots:s.presence_check.slots||[],window_minutes:s.presence_check.window_minutes||1,grace_minutes:s.presence_check.grace_minutes||15,alarm:s.presence_check.alarm!==false,audience:s.presence_check.audience||'all_required',server_push:s.presence_check.server_push!==false,bot_notifications:s.presence_check.bot_notifications!==false,random_enabled:!!s.presence_check.random_enabled,default_count:s.presence_check.default_count??6,role_counts:s.presence_check.role_counts||{}}); }).catch(()=>{}); },[]);
   const addSlot=()=>{ if(!/^\d{2}:\d{2}$/.test(nt)){alert("ساعت را به شکل HH:MM وارد کنید، مثل 08:30");return;} if(cfg.slots.includes(nt))return; setCfg({...cfg,slots:[...cfg.slots,nt].sort()}); setNt(""); setSaved(false); };
   const delSlot=(s)=>{ setCfg({...cfg,slots:cfg.slots.filter(x=>x!==s)}); setSaved(false); };
   const save=async()=>{if(saving)return;setSaving(true);setError("");try{await db.saveSettings({presence_check:cfg});setSaved(true);}catch(e){setError(e.message||"ذخیره تنظیمات ناموفق بود.");}finally{setSaving(false);}};
   return(<div>
+    <label className="row" style={{gap:8,marginBottom:8}}><input type="checkbox" checked={cfg.bot_notifications!==false} onChange={e=>{setCfg({...cfg,bot_notifications:e.target.checked});setSaved(false);}}/><b>ارسال اعلان صحت‌سنجی به ربات‌ها</b></label>
+    <p className="muted" style={{fontSize:12,marginBottom:12}}>ارسال به ربات‌های فعال و حساب‌های متصل، مطابق تنظیمات هر ربات انجام می‌شود. خاموش‌کردن این گزینه، اعلان اندروید یا ثبت درخواست صحت‌سنجی را غیرفعال نمی‌کند.</p>
     <label className="row" style={{gap:8,marginBottom:12}}><input type="checkbox" checked={cfg.enabled} onChange={e=>{setCfg({...cfg,enabled:e.target.checked});setSaved(false);}}/><b>فعال‌سازی صحت‌سنجی حضور</b></label>
     <p style={{fontSize:13,color:"var(--muted)",marginBottom:10}}>{cfg.random_enabled?'نوبت‌های صحت‌سنجی با تعداد تعیین‌شده برای سمت فرد، در زمان‌های تصادفی داخل شیفت کاری او پخش می‌شوند.':'در هر بازهٔ ساعتی تعریف‌شده، برای کاربرانِ «مشمول صحت‌سنجی» پنجره‌ای در اپ باز می‌شود تا سلفی و عکس خودروهای خط ارسال کنند.'}</p>
     <label className="row" style={{gap:8,marginBottom:12}}>

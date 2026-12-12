@@ -36,6 +36,11 @@ class Push {
       $type = (string)($data['type'] ?? '');
       // اعلان‌های انقضای مدارک فقط اعلان درون‌برنامه‌ای/Push هستند و نباید به ربات شخصی کاربر ارسال شوند.
       $noBotTypes = ['expiry','license_expiry','taxi_lic_expiry','op_lic_expiry','inspection_expiry','insurance_expiry'];
+      if ($type === 'presence_check') {
+        $row = Db::one("SELECT value FROM app_settings WHERE `key`='presence_check'");
+        $policy = $row ? json_decode($row['value'], true) : [];
+        if (is_array($policy) && ($policy['bot_notifications'] ?? true) === false) $noBotTypes[] = 'presence_check';
+      }
       if (!in_array($type, $noBotTypes, true)) {
         $item = ($type === 'birthday') ? 'birthday'
           : ((($type === 'presence_check') || ($type === 'attendance')) ? 'attendance'
