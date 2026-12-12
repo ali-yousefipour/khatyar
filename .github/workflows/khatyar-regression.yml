@@ -43,6 +43,7 @@ jobs:
           php php/tests/bale_management_test.php
           php php/tests/bale_management_runtime_test.php
           php php/tests/bale_management_routes_test.php
+          php php/tests/bale_active_webhook_test.php
           node php/tests/bale_management_ui_test.cjs
           php php/tests/my_line_members_test.php
           php php/tests/leave_snapshot_period_test.php
