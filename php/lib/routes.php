@@ -13275,7 +13275,7 @@ route('POST', '/api/bale/webhook/{secret}', function($p,$b,$u){
     return ['ok'=>true,'pre_checkout_answered'=>true,'accepted'=>(bool)$ok];
   }
   $msg = $b['message'] ?? $b['edited_message'] ?? null;
-  if (!$msg) return ['ok'=>true,'ignored'=>true];
+  if (!$msg) return BaleBot::processUpdate($b);
   $text=trim((string)($msg['text']??''));
   if(preg_match('/^\/start\s+pay_(\d+)_([a-f0-9]{12})$/i',$text,$m)){
     $payment=_company_payment_full((int)$m[1]);
@@ -13305,7 +13305,7 @@ route('POST', '/api/bale/webhook/{secret}', function($p,$b,$u){
 درخواست شما برای بررسی شرکت ارسال شد.",['target_type'=>'company_request_payment','target_id'=>$payment['request_id']]);
     return ['ok'=>true,'payment_recorded'=>true,'idempotent'=>true];
   }
-  return BaleBot::processMessage($msg);
+  return BaleBot::processUpdate($b);
 }, true);
 
 route('GET', '/api/admin/bale/subscribers', function($p,$b,$u){
