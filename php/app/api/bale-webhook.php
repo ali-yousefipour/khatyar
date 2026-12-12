@@ -16,16 +16,16 @@ $c=BaleBot::config();
 $secret=trim((string)($c['webhook_secret']??''));
 $key=trim((string)($_GET['key']??''));
 $header=trim((string)($_SERVER['HTTP_X_BALE_BOT_API_SECRET_TOKEN']??''));
-if($secret!=='' && !hash_equals($secret,$key!==''?$key:$header)) bw_out(['ok'=>false,'error'=>'forbidden'],403);
+if($secret==='' || !hash_equals($secret,$key!==''?$key:$header)) bw_out(['ok'=>false,'error'=>'forbidden'],403);
 
 $raw=file_get_contents('php://input');
 if(trim($raw)==='') bw_out(['ok'=>true,'ignored'=>true]);
 $msg=json_decode($raw,true);
 if(!is_array($msg)) bw_out(['ok'=>false,'error'=>'invalid_json'],400);
 try{
-  $result=BaleBot::processMessage($msg);
+  $result=BaleBot::processUpdate($msg);
   bw_out(['ok'=>true,'processed'=>true,'result'=>$result]);
 }catch(Throwable $e){
-  try{Db::run("INSERT INTO bale_bot_events(chat_id,event_type,input_text,payload_json,created_at) VALUES(?,?,?,?,NOW())",[$msg['message']['chat']['id']??null,'webhook_error',$msg['message']['text']??null,json_encode(['error'=>$e->getMessage(),'update'=>$msg],JSON_UNESCAPED_UNICODE)]);}catch(Throwable $_){}
+  error_log('Bale webhook processing failed');
   bw_out(['ok'=>false,'error'=>'processing_failed'],500);
 }

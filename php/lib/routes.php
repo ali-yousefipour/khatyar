@@ -12872,7 +12872,7 @@ route('PUT', '/api/admin/report-subjects/{id}', function($p,$b,$u){ _ensure_repo
 route('DELETE', '/api/admin/report-subjects/{id}', function($p,$b,$u){ _ensure_report_subjects_table(); Db::run("UPDATE report_subjects SET is_active=0 WHERE id=?",[(int)$p['id']]); return ['ok'=>true]; }, false, ADMIN);
 
 route('GET', '/api/admin/settings', function($p,$b,$u){
-  $out=[]; foreach (Db::all("SELECT `key`,value FROM app_settings") as $r) $out[$r['key']] = json_decode($r['value'], true);
+  $out=[]; foreach (Db::all("SELECT `key`,value FROM app_settings") as $r) { if(in_array($r['key'],['bale_management_state','bale_management_published'],true))continue; $out[$r['key']] = json_decode($r['value'], true); }
   if (!isset($out['android_sms_app_hash']) || trim((string)$out['android_sms_app_hash']) === '')
     $out['android_sms_app_hash'] = KHATYAR_MYKET_SMS_APP_HASH;
   $out['staff_auto_close_minutes']=_attendance_timing_minutes('staff_auto_close_minutes',840,1);
@@ -12880,6 +12880,8 @@ route('GET', '/api/admin/settings', function($p,$b,$u){
   return $out;
 },false,ADMIN);
 route('PUT', '/api/admin/settings', function($p,$b,$u){
+  foreach(['bale_management_state','bale_management_published'] as $protectedKey)
+    if(array_key_exists($protectedKey,$b))Http::error('انتشار تنظیمات ربات فقط از مرکز مدیریت مجاز است.',422);
   require_once __DIR__.'/BalePresentation.php';
   try { BalePresentation::validate($b); } catch (InvalidArgumentException $e) { Http::error($e->getMessage(),422); }
   if(array_key_exists('presence_check',$b)){
@@ -13351,6 +13353,38 @@ route('POST', '/api/admin/bale/send', function($p,$b,$u){
 }, false, ADMIN);
 
 
+// Versioned content management: existing ADMIN guard remains the authority.
+function _bale_management_call(callable $fn){
+  require_once __DIR__.'/BaleManagement.php';
+  try{return $fn();}
+  catch(InvalidArgumentException $e){Http::error($e->getMessage(),422);}
+  catch(RuntimeException $e){Http::error('تنظیمات قابل ثبت نیست؛ صفحه را تازه‌سازی و دوباره تلاش کنید.',409);}
+}
+route('GET','/api/admin/bale/management',function($p,$b,$u){BaleBot::ensureProTables();return _bale_management_call(fn()=>BaleManagement::state());},false,ADMIN);
+route('PUT','/api/admin/bale/management/draft',function($p,$b,$u){
+  if(!is_array($b['config']??null)||!is_int($b['base_revision']??null)||!is_int($b['draft_revision']??null))Http::error('پیش‌نویس معتبر نیست.',422);
+  return _bale_management_call(fn()=>BaleManagement::saveDraft($b['config'],(int)$u['id'],$b['base_revision'],isset($b['draft_revision'])?(int)$b['draft_revision']:null));
+},false,ADMIN);
+route('POST','/api/admin/bale/management/publish',function($p,$b,$u){
+  if(!is_int($b['base_revision']??null)||!is_int($b['draft_revision']??null))Http::error('نسخه مبنا معتبر نیست.',422);
+  return _bale_management_call(fn()=>BaleManagement::publish((int)$u['id'],$b['base_revision'],isset($b['draft_revision'])?(int)$b['draft_revision']:null));
+},false,ADMIN);
+route('POST','/api/admin/bale/management/rollback',function($p,$b,$u){
+  if(!is_int($b['base_revision']??null)||!is_int($b['revision']??null))Http::error('نسخه معتبر نیست.',422);
+  return _bale_management_call(fn()=>BaleManagement::rollback($b['revision'],(int)$u['id'],$b['base_revision']));
+},false,ADMIN);
+route('POST','/api/admin/bale/management/preview',function($p,$b,$u){
+  if(!is_array($b['config']??null)||!is_array($b['data']??[])||!is_string($b['event']??''))Http::error('پیش‌نمایش معتبر نیست.',422);
+  return _bale_management_call(fn()=>BaleManagement::preview($b['config'],$b['event']??'messages',$b['data']??[]));
+},false,ADMIN);
+route('POST','/api/admin/bale/management/test',function($p,$b,$u){
+  if(!is_array($b['config']??null)||!is_array($b['data']??[])||!is_string($b['event']??''))Http::error('پیام آزمایشی معتبر نیست.',422);
+  $preview=_bale_management_call(fn()=>BaleManagement::preview($b['config'],$b['event']??'messages',$b['data']??[]));
+  $subscriber=Db::one('SELECT chat_id FROM bale_subscribers WHERE user_id=? AND is_active=1 ORDER BY id DESC LIMIT 1',[(int)$u['id']]);
+  if(empty($subscriber['chat_id']))Http::error('ابتدا حساب بلهٔ خود را به حساب مدیریتی متصل کنید.',422);
+  if(($preview['text']??null)===null)return ['ok'=>true,'skipped'=>true];
+  return BaleBot::sendMessage($subscriber['chat_id'],$preview['text'],['target_type'=>'bale_management_test','target_id'=>(int)$u['id'],'bale_rendered'=>true]);
+},false,ADMIN);
 route('GET', '/api/admin/bale/menu-items', function($p,$b,$u){
   BaleBot::ensureProTables();
   return Db::all("SELECT * FROM bale_menu_items ORDER BY sort_order,id");

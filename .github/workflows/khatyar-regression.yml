@@ -40,6 +40,10 @@ jobs:
           php php/tests/presence_photo_storage_test.php
           php php/tests/attendance_replay_receipts_test.php
           php php/tests/bale_presentation_test.php
+          php php/tests/bale_management_test.php
+          php php/tests/bale_management_runtime_test.php
+          php php/tests/bale_management_routes_test.php
+          node php/tests/bale_management_ui_test.cjs
           php php/tests/my_line_members_test.php
           php php/tests/leave_snapshot_period_test.php
           php php/tests/leave_snapshot_current_balance_test.php

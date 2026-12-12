@@ -10,13 +10,110 @@ class BaleBot {
     $j = json_decode((string)$v, true);
     return is_array($j) ? $j : $default;
   }
+  private static ?array $managementCache=null;
+  public static function resetManagementCache(): void {self::$managementCache=null;}
+  public static function managementConfig(): array {
+    if(self::$managementCache!==null)return self::$managementCache;
+    $published=self::setting('bale_management_published',[]);
+    return self::$managementCache=is_array($published) ? (is_array($published['config']??null)?$published['config']:$published) : [];
+  }
+  private static function managedText(string $key,string $fallback): string {
+    $value=self::managementConfig()['messages'][$key]??self::managementConfig()['settings'][$key]??null;
+    return is_string($value)&&trim($value)!=='' ? $value : $fallback;
+  }
+  private static function allowedMenu(array $item,$chatId,array $seen=[]): bool {
+    $id=(string)($item['id']??'');
+    if($id!==''){if(isset($seen[$id]))return false;$seen[$id]=true;}
+    if(!empty($item['parent_id'])){
+      $parent=null;foreach(self::managedMenus()??[] as $candidate)if((string)$candidate['id']===(string)$item['parent_id']){$parent=$candidate;break;}
+      if(!$parent||!self::allowedMenu($parent,$chatId,$seen))return false;
+    }
+    if(($item['enabled']??true)!==true)return false;
+    $roles=$item['roles']??[];
+    if(!$roles)return true;
+    if(!$chatId)return false;
+    $sub=self::subscriber($chatId);
+    if(empty($sub['user_id']))return false;
+    $user=Db::one("SELECT role_id FROM users WHERE id=? AND is_active=1",[(int)$sub['user_id']]);
+    return $user&&in_array((int)$user['role_id'],array_map('intval',$roles),true);
+  }
+  private static function managedMenus(): ?array {
+    $config=self::managementConfig();
+    return isset($config['menus'])&&is_array($config['menus'])?$config['menus']:null;
+  }
+  private static function menuLabel(array $item): string {return trim(($item['emoji']??'').' '.$item['title']);}
+  private static function managedKeyboard($chatId,$parent=null): array {
+    $items=self::managedMenus()??[];
+    usort($items,static fn($a,$b)=>(($a['sort_order']??0)<=>($b['sort_order']??0))?:strcmp((string)$a['id'],(string)$b['id']));
+    $rows=[];$inline=[];$hasInline=false;$reply=[];
+    $columns=max(1,min(3,(int)(self::managementConfig()['settings']['columns']??2)));
+    foreach($items as $item){
+      if((string)($item['parent_id']??'')!==(string)($parent??'')||!self::allowedMenu($item,$chatId))continue;
+      $inline[]=[['text'=>self::menuLabel($item),'callback_data'=>'km:'.$item['id']]];
+      if(($item['keyboard']??'reply')==='inline')$hasInline=true;
+      $reply[]=self::menuLabel($item);
+    }
+    $rows=array_chunk($reply,$columns);
+    if($parent!==null){$rows[]=['بازگشت'];$inline[]=[['text'=>'بازگشت','callback_data'=>'km:root']];}
+    // A reply markup cannot combine reply and inline keyboards. If one option
+    // requests inline layout, every option in this level uses safe callbacks.
+    return $hasInline&&$inline?['inline_keyboard'=>$inline]:self::keyboard($rows?:[['راهنما']]);
+  }
+  private static function managedAction($chatId,array $item): void {
+    if(!self::allowedMenu($item,$chatId)){self::sendMessage($chatId,'این گزینه برای حساب شما در دسترس نیست.');return;}
+    $type=$item['action_type']??'message';
+    if($type==='submenu'){self::sendMessage($chatId,self::menuLabel($item),['target_type'=>'bale_menu'],self::managedKeyboard($chatId,$item['id']));return;}
+    if($type==='form'){self::startForm($chatId,(int)($item['form_id']??0));return;}
+    if($type==='forms'){self::listForms($chatId);return;}
+    if($type==='disconnect'){self::processMessage(['chat'=>['id'=>$chatId,'type'=>'private'],'text'=>'/stop']);return;}
+    if($type==='profile')$text=self::profileText(self::subscriber($chatId));
+    elseif($type==='help')$text=self::helpText();
+    else $text=(string)($item['action_payload']??'');
+    self::sendMessage($chatId,$text?:'گزینه انتخاب شد.',['target_type'=>'bale_menu_item','target_id'=>$item['id']],self::mainKeyboard($chatId));
+  }
+  public static function processUpdate(array $update): array {
+    self::resetManagementCache();
+    $id=$update['update_id']??null;
+    if($id!==null){
+      self::ensureProTables();
+      if(!is_int($id)||$id<0)throw new InvalidArgumentException('invalid_update_id');
+      $claimed=Db::run("INSERT IGNORE INTO bale_webhook_updates(update_id,status,created_at) VALUES(?,'processing',NOW())",[$id])->rowCount();
+      if(!$claimed)return ['ok'=>true,'duplicate'=>true];
+    }
+    try{
+      $result=self::handleUpdate($update);
+      if($id!==null)Db::run("UPDATE bale_webhook_updates SET status='completed',completed_at=NOW() WHERE update_id=?",[$id]);
+      return $result;
+    }catch(Throwable $e){
+      // A transport timeout can occur after Bale accepted a message. Never replay
+      // an ambiguously delivered operation automatically; preserve it for review.
+      if($id!==null)try{Db::run("UPDATE bale_webhook_updates SET status='failed',completed_at=NOW() WHERE update_id=?",[$id]);}catch(Throwable $ignored){}
+      throw $e;
+    }
+  }
+  private static function handleUpdate(array $update): array {
+    if(isset($update['callback_query'])){
+      $q=$update['callback_query'];$chatId=$q['message']['chat']['id']??null;
+      if(!$chatId||($q['message']['chat']['type']??'private')!=='private'||(string)($q['from']['id']??'')!==(string)$chatId)return ['ok'=>true,'ignored'=>true];
+      $data=(string)($q['data']??'');
+      if(!preg_match('/^km:([a-zA-Z0-9_-]{1,48})$/D',$data,$m))return ['ok'=>true,'ignored'=>true];
+      if(!empty($q['id']))self::request('answerCallbackQuery',['callback_query_id'=>(string)$q['id']]);
+      if($m[1]==='root'){self::sendMenu($chatId);return ['ok'=>true,'action'=>'menu'];}
+      foreach(self::managedMenus()??[] as $item)if((string)$item['id']===$m[1]){self::managedAction($chatId,$item);return ['ok'=>true,'action'=>'managed_callback'];}
+      return ['ok'=>true,'ignored'=>true];
+    }
+    $message=$update['message']??$update;
+    if(($message['chat']['type']??'private')!=='private')return ['ok'=>true,'ignored'=>true];
+    if(isset($message['from']['id'],$message['chat']['id'])&&(string)$message['from']['id']!==(string)$message['chat']['id'])return ['ok'=>true,'ignored'=>true];
+    return self::processMessage($message);
+  }
   public static function config() {
     return [
       'enabled' => (bool)self::setting('bale_enabled', false),
       'token' => (string)self::setting('bale_bot_token', ''),
       'api_base' => rtrim((string)self::setting('bale_api_base', 'https://tapi.bale.ai'), '/'),
       'webhook_secret' => (string)self::setting('bale_webhook_secret', ''),
-      'welcome' => (string)self::setting('bale_welcome_text', "سلام. به ربات سامانه تاکسیرانی خوش آمدید.\nاز منوی پایین استفاده کنید یا شماره همراه/کد ملی ثبت‌شده در سامانه را ارسال نمایید."),
+      'welcome' => self::managedText('welcome',(string)self::setting('bale_welcome_text', "سلام. به ربات سامانه تاکسیرانی خوش آمدید.\nاز منوی پایین استفاده کنید یا شماره همراه/کد ملی ثبت‌شده در سامانه را ارسال نمایید.")),
       'items' => self::setting('bale_enabled_items', ['messages'=>true,'birthday'=>true,'attendance'=>true,'bills'=>true,'warnings'=>true,'bot_forms'=>true,'custom_replies'=>true]),
     ];
   }
@@ -25,8 +122,18 @@ class BaleBot {
   public static function hasToken() { $c = self::config(); return trim((string)($c['token'] ?? '')) !== ''; }
   private static function url($method) { $c = self::config(); return $c['api_base'].'/bot'.$c['token'].'/'.$method; }
 
+  private static bool $tablesEnsured=false;
   public static function ensureProTables() {
+    if(self::$tablesEnsured)return;
+    self::$tablesEnsured=true;
     try {
+      Db::run("CREATE TABLE IF NOT EXISTS bale_webhook_updates (
+        update_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+        status VARCHAR(16) NOT NULL,
+        created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        completed_at DATETIME NULL,
+        INDEX idx_bale_webhook_created(created_at)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
       Db::run("CREATE TABLE IF NOT EXISTS bale_menu_items (
         id BIGINT AUTO_INCREMENT PRIMARY KEY,
         title VARCHAR(120) NOT NULL,
@@ -216,13 +323,14 @@ class BaleBot {
   public static function sendMessage($chatId, $text, $data=[], $replyMarkup=null) {
     $chatId = trim((string)$chatId); $text = trim((string)$text);
     if ($chatId === '' || $text === '') return ['ok'=>false,'error'=>'empty_chat_or_text'];
-    $text=BalePresentation::render($text,(array)$data,(array)self::setting('bale_notification_rules',[]));
+    $rules=self::managementConfig()['templates']??self::setting('bale_notification_rules',[]);
+    $text=BalePresentation::render($text,(array)$data,(array)$rules);
     if ($text===null) return ['ok'=>true,'skipped'=>true,'reason'=>'notification_disabled'];
     $data['bale_rendered']=true;
     $payload = ['chat_id'=>$chatId, 'text'=>$text];
     if (is_array($replyMarkup)) $payload['reply_markup'] = $replyMarkup;
     $res = self::request('sendMessage', $payload);
-    try { Db::run("INSERT INTO bale_message_log(target_type,target_id,chat_id,body,status,response,created_at) VALUES(?,?,?,?,?,?,?,NOW())", [
+    try { Db::run("INSERT INTO bale_message_log(target_type,target_id,chat_id,body,status,response,created_at) VALUES(?,?,?,?,?,?,NOW())", [
       $data['target_type'] ?? null, $data['target_id'] ?? null, $chatId, $text,
       !empty($res['ok']) ? 'sent' : 'failed', json_encode($res, JSON_UNESCAPED_UNICODE)
     ]); } catch (Throwable $e) {}
@@ -240,7 +348,8 @@ class BaleBot {
     }
     return ['keyboard'=>$rows, 'resize_keyboard'=>true, 'one_time_keyboard'=>false];
   }
-  public static function mainKeyboard() {
+  public static function mainKeyboard($chatId=null) {
+    if(self::managedMenus()!==null)return self::managedKeyboard($chatId);
     self::ensureProTables();
     $builtins=(array)self::setting('bale_builtin_menu',[]);$rows=[];
     foreach([['register'=>'ثبت‌نام','profile'=>'اطلاعات من'],['help'=>'راهنما','disconnect'=>'قطع اتصال']] as $group){
@@ -257,7 +366,7 @@ class BaleBot {
     return self::keyboard($rows?:[['راهنما']]);
   }
   public static function sendMenu($chatId, $text='منوی ربات سامانه تاکسیرانی') {
-    return self::sendMessage($chatId, $text, ['target_type'=>'bale_menu'], self::mainKeyboard());
+    return self::sendMessage($chatId, self::managedText('menu',$text), ['target_type'=>'bale_menu'], self::mainKeyboard($chatId));
   }
   public static function sendToMobile($mobile, $text, $targetType=null, $targetId=null, $data=[]) {
     $mobile = self::normalizeMobile($mobile);
@@ -439,7 +548,7 @@ class BaleBot {
     self::clearSession($chatId);
     $msg = trim((string)($form['success_message'] ?? ''));
     if ($msg === '') $msg = "فرم شما ثبت شد.\nکد پیگیری: ".$sid;
-    return self::sendMessage($chatId, $msg, ['target_type'=>'bale_form_submission','target_id'=>$sid], self::mainKeyboard());
+    return self::sendMessage($chatId, $msg, ['target_type'=>'bale_form_submission','target_id'=>$sid], self::mainKeyboard($chatId));
   }
   public static function startForm($chatId, $formId) {
     self::ensureProTables();
@@ -513,23 +622,27 @@ class BaleBot {
       if ($r['match_type'] === 'contains') $ok = mb_strpos($norm, $t, 0, 'UTF-8') !== false;
       elseif ($r['match_type'] === 'starts_with') $ok = mb_substr($norm, 0, mb_strlen($t, 'UTF-8'), 'UTF-8') === $t;
       else $ok = $norm === $t;
-      if ($ok) { self::sendMessage($chatId, $r['response_text'], ['target_type'=>'bale_custom_reply','target_id'=>$r['id']], self::mainKeyboard()); return true; }
+      if ($ok) { self::sendMessage($chatId, $r['response_text'], ['target_type'=>'bale_custom_reply','target_id'=>$r['id']], self::mainKeyboard($chatId)); return true; }
     }
     return false;
   }
   private static function menuItem($chatId, $text) {
+    if(self::managedMenus()!==null){
+      foreach(self::managedMenus() as $item)if(self::menuLabel($item)===$text){self::managedAction($chatId,$item);return true;}
+      return false;
+    }
     self::ensureProTables();
     $it = Db::one("SELECT * FROM bale_menu_items WHERE platform='bale' AND is_active=1 AND title=? LIMIT 1", [$text]);
     if (!$it) return false;
     if ($it['action_type'] === 'form' && !empty($it['form_id'])) { self::startForm($chatId, (int)$it['form_id']); return true; }
-    if ($it['action_type'] === 'profile') { self::sendMessage($chatId, self::profileText(self::subscriber($chatId)), ['target_type'=>'bale_profile'], self::mainKeyboard()); return true; }
+    if ($it['action_type'] === 'profile') { self::sendMessage($chatId, self::profileText(self::subscriber($chatId)), ['target_type'=>'bale_profile'], self::mainKeyboard($chatId)); return true; }
     if ($it['action_type'] === 'forms') { self::listForms($chatId); return true; }
-    if ($it['action_type'] === 'help') { self::sendMessage($chatId, self::helpText(), ['target_type'=>'bale_help'], self::mainKeyboard()); return true; }
-    self::sendMessage($chatId, trim((string)$it['action_payload']) ?: 'گزینه انتخاب شد.', ['target_type'=>'bale_menu_item','target_id'=>$it['id']], self::mainKeyboard());
+    if ($it['action_type'] === 'help') { self::sendMessage($chatId, self::helpText(), ['target_type'=>'bale_help'], self::mainKeyboard($chatId)); return true; }
+    self::sendMessage($chatId, trim((string)$it['action_payload']) ?: 'گزینه انتخاب شد.', ['target_type'=>'bale_menu_item','target_id'=>$it['id']], self::mainKeyboard($chatId));
     return true;
   }
   private static function helpText() {
-    return "دستورهای ربات:\n/start شروع و نمایش منو\n/menu نمایش منو\nثبت‌نام نمایش فرم‌ها\nاطلاعات من نمایش اتصال حساب\n/stop قطع اتصال\n/cancel لغو فرایند جاری\nبرای اتصال حساب، شماره همراه یا کد ملی ثبت‌شده را ارسال کنید.";
+    return self::managedText('help',"دستورهای ربات:\n/start شروع و نمایش منو\n/menu نمایش منو\nثبت‌نام نمایش فرم‌ها\nاطلاعات من نمایش اتصال حساب\n/stop قطع اتصال\n/cancel لغو فرایند جاری\nبرای اتصال حساب، شماره همراه یا کد ملی ثبت‌شده را ارسال کنید.");
   }
   public static function processMessage($msg) {
     self::ensureProTables();
@@ -543,18 +656,30 @@ class BaleBot {
     if ($text === '') { self::sendMenu($chatId, 'پیام متنی دریافت نشد.'); return ['ok'=>true,'action'=>'empty']; }
     $session = self::currentSession($chatId);
     if ($session && ($session['action'] ?? '') === 'form') { self::handleFormSession($chatId, $text, $session); return ['ok'=>true,'action'=>'form_session']; }
-    if (in_array($text, ['/start','start','شروع'], true)) { self::sendMessage($chatId, self::config()['welcome'], ['target_type'=>'bale_welcome'], self::mainKeyboard()); return ['ok'=>true,'action'=>'welcome']; }
-    if (in_array($text, ['/help','راهنما','کمک'], true)) { self::sendMessage($chatId, self::helpText(), ['target_type'=>'bale_help'], self::mainKeyboard()); return ['ok'=>true,'action'=>'help']; }
+    foreach(self::managementConfig()['commands']??[] as $command){
+      if(($command['command']??'')===$text&&self::allowedMenu($command,$chatId)){
+        self::sendMessage($chatId,(string)$command['response'],['target_type'=>'bale_command'],self::mainKeyboard($chatId));
+        return ['ok'=>true,'action'=>'managed_command'];
+      }
+    }
+    if (in_array($text, ['/start','start','شروع'], true)) { self::sendMessage($chatId, self::config()['welcome'], ['target_type'=>'bale_welcome'], self::mainKeyboard($chatId)); return ['ok'=>true,'action'=>'welcome']; }
+    if (in_array($text, ['/help','راهنما','کمک'], true)) { self::sendMessage($chatId, self::helpText(), ['target_type'=>'bale_help'], self::mainKeyboard($chatId)); return ['ok'=>true,'action'=>'help']; }
     if (in_array($text, ['/menu','منو','بازگشت'], true)) { self::sendMenu($chatId); return ['ok'=>true,'action'=>'menu']; }
     if (in_array($text, ['/stop','قطع','قطع اتصال'], true)) { Db::run("UPDATE bale_subscribers SET is_active=0 WHERE chat_id=?", [$chatId]); self::sendMessage($chatId, 'ارسال پیام‌های سامانه برای این حساب بله غیرفعال شد.'); return ['ok'=>true,'action'=>'stop']; }
     if (in_array($text, ['ثبت نام','ثبت‌نام','فرم','فرم‌ها'], true)) { self::listForms($chatId); return ['ok'=>true,'action'=>'forms']; }
-    if ($text === 'اطلاعات من') { self::sendMessage($chatId, self::profileText(self::subscriber($chatId)), ['target_type'=>'bale_profile'], self::mainKeyboard()); return ['ok'=>true,'action'=>'profile']; }
+    if(in_array($text,['آخرین گزارش دریافتی','آخرین گزارش','گزارش آخر','آخرین گزارش من'],true)){
+      require_once __DIR__.'/BaleReportTools.php';
+      BaleReportTools::ensureTables();
+      self::sendMessage($chatId,BaleReportTools::text($chatId),['target_type'=>'bale_latest_report'],self::mainKeyboard($chatId));
+      return ['ok'=>true,'action'=>'latest_report'];
+    }
+    if ($text === 'اطلاعات من') { self::sendMessage($chatId, self::profileText(self::subscriber($chatId)), ['target_type'=>'bale_profile'], self::mainKeyboard($chatId)); return ['ok'=>true,'action'=>'profile']; }
     $form = Db::one("SELECT id FROM bale_forms WHERE platform='bale' AND is_active=1 AND title=? LIMIT 1", [$text]);
     if ($form) { self::startForm($chatId, (int)$form['id']); return ['ok'=>true,'action'=>'form_start']; }
     if (self::menuItem($chatId, $text)) return ['ok'=>true,'action'=>'menu_item'];
-    if (preg_match('/^[\d۰-۹٠-٩\s+\-]{8,}$/u', $text)) { $bind = self::bindChat($chatId, $text, $fromId, $name); self::sendMessage($chatId, $bind['message'] ?? 'درخواست دریافت شد.', ['target_type'=>'bale_bind'], self::mainKeyboard()); return ['ok'=>true,'action'=>'bind','bound'=>!empty($bind['ok'])]; }
+    if (preg_match('/^[\d۰-۹٠-٩\s+\-]{8,}$/u', $text)) { $bind = self::bindChat($chatId, $text, $fromId, $name); self::sendMessage($chatId, $bind['message'] ?? 'درخواست دریافت شد.', ['target_type'=>'bale_bind'], self::mainKeyboard($chatId)); return ['ok'=>true,'action'=>'bind','bound'=>!empty($bind['ok'])]; }
     if (self::customReply($chatId, $text)) return ['ok'=>true,'action'=>'custom_reply'];
-    self::sendMenu($chatId, 'دستور شناخته نشد. از منوی ربات استفاده کنید.');
+    self::sendMessage($chatId,self::managedText('unknown','دستور شناخته نشد. از منوی ربات استفاده کنید.'),['target_type'=>'bale_unknown'],self::mainKeyboard($chatId));
     return ['ok'=>true,'action'=>'fallback'];
   }
 }

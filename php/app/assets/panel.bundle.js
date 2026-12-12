@@ -8397,6 +8397,264 @@ function BaleNotificationEditor({ v, set, save }) {
                 React.createElement("div", { role: "status", style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', lineHeight: 2, padding: 20, borderRadius: 16, background: '#edf8f4', color: '#142033', border: '1px solid #b9daca' } }, rule.enabled === false ? 'ارسال این بخش غیرفعال است.' : preview),
                 React.createElement("p", { className: "muted" }, "\u06AF\u06CC\u0631\u0646\u062F\u06AF\u0627\u0646\u060C \u0633\u0637\u062D \u062F\u0633\u062A\u0631\u0633\u06CC \u0648 \u0645\u062D\u062A\u0648\u0627\u06CC \u0627\u0635\u0644\u06CC \u0631\u0648\u06CC\u062F\u0627\u062F \u0628\u0627 \u062A\u063A\u06CC\u06CC\u0631 \u0642\u0627\u0644\u0628 \u0639\u0648\u0636 \u0646\u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u067E\u06CC\u0627\u0645\u200C\u0647\u0627\u06CC \u067E\u0631\u062F\u0627\u062E\u062A \u0648 \u0627\u062A\u0635\u0627\u0644 \u062D\u0633\u0627\u0628 \u0627\u0632 \u0642\u0627\u0644\u0628\u200C\u0647\u0627\u06CC \u0639\u0645\u0648\u0645\u06CC \u0645\u0633\u062A\u0642\u0644\u200C\u0627\u0646\u062F."))));
 }
+function baleMoveMenu(items, sourceId, targetId) {
+    const from = items.findIndex(x => String(x.id) === String(sourceId)), to = items.findIndex(x => String(x.id) === String(targetId));
+    if (from < 0 || to < 0 || from === to)
+        return items;
+    const moved = [...items];
+    moved.splice(to, 0, moved.splice(from, 1)[0]);
+    return moved.map((x, i) => ({ ...x, sort_order: i }));
+}
+function balePreviewText(template, data) {
+    return String(template || '').replace(/\{\{([a-z_]+)\}\}|\{([a-z_]+)\}/g, (token, a, b) => { var _a; return Object.prototype.hasOwnProperty.call(data, a || b) ? String((_a = data[a || b]) !== null && _a !== void 0 ? _a : '') : token; });
+}
+function BaleManagementCenter() {
+    var _a, _b, _c;
+    const [state, setState] = useState(null), [config, setConfig] = useState(null), [pane, setPane] = useState('status'), [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState(''), [dirty, setDirty] = useState(false), [search, setSearch] = useState(''), [selected, setSelected] = useState(''), [previewParent, setPreviewParent] = useState(null), [roles, setRoles] = useState([]);
+    const alive = useRef(true), lock = useRef(false), dragId = useRef(null), templateRef = useRef(null);
+    const accept = data => { var _a, _b; if (!alive.current)
+        return; setState(data); setConfig(((_a = data.draft) === null || _a === void 0 ? void 0 : _a.config) || ((_b = data.published) === null || _b === void 0 ? void 0 : _b.config) || {}); setDirty(false); };
+    const load = async () => { if (lock.current)
+        return; lock.current = true; setBusy(true); setError(''); try {
+        accept(await GET('/admin/bale/management', { ttl: 0 }));
+    }
+    catch (e) {
+        if (alive.current)
+            setError(e.message || 'دریافت مرکز مدیریت ناموفق بود.');
+    }
+    finally {
+        lock.current = false;
+        if (alive.current)
+            setBusy(false);
+    } };
+    useEffect(() => { alive.current = true; load(); db.roles().then(r => { if (alive.current)
+        setRoles(Array.isArray(r) ? r : []); }).catch(() => { }); return () => { alive.current = false; }; }, []);
+    const update = patch => { setConfig(old => ({ ...old, ...patch })); setDirty(true); setNotice(''); };
+    const revision = ((_a = state === null || state === void 0 ? void 0 : state.published) === null || _a === void 0 ? void 0 : _a.revision) || 0;
+    const mutate = async (action, body) => { if (lock.current)
+        return; lock.current = true; setBusy(true); setError(''); setNotice(''); try {
+        const data = await SEND(action === 'draft' ? 'PUT' : 'POST', '/admin/bale/management/' + action, { ...body, base_revision: revision, draft_revision: (state === null || state === void 0 ? void 0 : state.draft_revision) || 0 });
+        if (alive.current) {
+            accept(data);
+            setNotice(action === 'draft' ? 'پیش‌نویس ذخیره شد؛ رفتار ربات هنوز تغییر نکرده است.' : action === 'publish' ? 'تنظیمات منتشر شد و برای پیام‌های بعدی ربات اعمال می‌شود.' : 'نسخه انتخابی بازیابی و منتشر شد.');
+        }
+    }
+    catch (e) {
+        if (alive.current)
+            setError(e.message || 'عملیات انجام نشد.');
+    }
+    finally {
+        lock.current = false;
+        if (alive.current)
+            setBusy(false);
+    } };
+    const menus = Array.isArray(config === null || config === void 0 ? void 0 : config.menus) ? config.menus : [], commands = Array.isArray(config === null || config === void 0 ? void 0 : config.commands) ? config.commands : [], templates = (config === null || config === void 0 ? void 0 : config.templates) || {}, messages = (config === null || config === void 0 ? void 0 : config.messages) || {};
+    const setMenus = value => update({ menus: value }), setCommands = value => update({ commands: value });
+    const editMenu = (id, patch) => setMenus(menus.map(x => String(x.id) === String(id) ? { ...x, ...patch } : x));
+    const catalog = Array.isArray((_b = state === null || state === void 0 ? void 0 : state.catalog) === null || _b === void 0 ? void 0 : _b.templates) ? state.catalog.templates : [];
+    const templateTitles = { attendance: 'ورود، خروج و تردد', presence_check: 'صحت‌سنجی حضور', leave: 'مرخصی', request: 'درخواست‌ها', warnings: 'هشدارها و تذکرها', birthday: 'تولد', messages: 'پیام‌های عمومی', bale_welcome: 'خوش‌آمدگویی', bale_help: 'راهنما', bale_menu: 'پیام منو', bale_profile: 'اطلاعات حساب', bale_bind: 'اتصال حساب', report: 'گزارش‌ها', inbox_report: 'گزارش دریافتی', driver: 'پیام راننده', user: 'پیام پرسنل', bills: 'قبوض و بدهی', bale_form_submission: 'نتیجه فرم' };
+    const options = [...catalog, ...Object.keys(templates).filter(key => !catalog.some(x => x.key === key)).map(key => { var _a; return ({ key, variables: ((_a = state === null || state === void 0 ? void 0 : state.catalog) === null || _a === void 0 ? void 0 : _a.variables) || ['text', 'title', 'body', 'reference'], default_template: '{text}' }); })].map(x => ({ ...x, title: templateTitles[x.key] || x.title || x.key }));
+    const entry = options.find(x => x.key === selected) || options[0], rule = entry ? (templates[entry.key] || { enabled: true, template: entry.default_template || '{text}' }) : null;
+    const editRule = patch => update({ templates: { ...templates, [entry.key]: { ...rule, ...patch } } });
+    const validatePreview = async () => { if (lock.current || !entry)
+        return; lock.current = true; setBusy(true); setError(''); try {
+        const r = await SEND('POST', '/admin/bale/management/preview', { config, event: entry.key, data: sample });
+        if (alive.current)
+            setNotice(r.text === null ? 'ارسال این دسته غیرفعال است.' : r.text);
+    }
+    catch (e) {
+        if (alive.current)
+            setError(e.message || 'قالب معتبر نیست.');
+    }
+    finally {
+        lock.current = false;
+        if (alive.current)
+            setBusy(false);
+    } };
+    const sendOwnTest = async () => { if (lock.current || !entry || !confirm('این پیام نمونه فقط به حساب بلهٔ متصل به حساب مدیریتی خود شما ارسال شود؟'))
+        return; lock.current = true; setBusy(true); setError(''); setNotice(''); try {
+        const r = await SEND('POST', '/admin/bale/management/test', { config, event: entry.key, data: sample });
+        if (alive.current)
+            setNotice(r.skipped ? 'ارسال این دسته غیرفعال است؛ پیامی ارسال نشد.' : 'پیام آزمایشی به حساب بلهٔ متصل به حساب مدیریتی شما ارسال شد.');
+    }
+    catch (e) {
+        if (alive.current)
+            setError(e.message || 'ارسال آزمایشی انجام نشد.');
+    }
+    finally {
+        lock.current = false;
+        if (alive.current)
+            setBusy(false);
+    } };
+    const sample = { text: 'ثبت حضور نمونه\nورود پرسنل با موفقیت ثبت شد.', title: 'ثبت حضور نمونه', body: 'ورود پرسنل با موفقیت ثبت شد.', reference: '۱۲۳۴', user_name: 'کاربر نمونه', personnel_code: '۱۰۰۱', date: '۱۴۰۵/۰۹/۲۱', time: '۰۸:۰۰', station_name: 'ایستگاه نمونه', shift_name: 'شیفت صبح', entry_time: '۰۸:۰۰', exit_time: '۱۶:۰۰', delay_minutes: '۰', request_status: 'تأیید شده', manager_name: 'مدیر نمونه', description: 'توضیحات نمونه' };
+    const rolePicker = (value, onChange, label) => React.createElement("fieldset", { style: { border: '1px solid var(--line)', borderRadius: 8, padding: 10 } },
+        React.createElement("legend", null, label),
+        React.createElement("p", { className: "muted" }, "\u0628\u062F\u0648\u0646 \u0627\u0646\u062A\u062E\u0627\u0628: \u0647\u0645\u0647 \u06A9\u0627\u0631\u0628\u0631\u0627\u0646 \u0645\u062C\u0627\u0632. \u0627\u06CC\u0646 \u0645\u062D\u062F\u0648\u062F\u06CC\u062A \u062C\u0627\u06CC\u06AF\u0632\u06CC\u0646 \u0645\u062C\u0648\u0632 \u0639\u0645\u0644\u06A9\u0631\u062F \u0646\u06CC\u0633\u062A."),
+        React.createElement("div", { className: "row", style: { flexWrap: 'wrap', gap: 12 } }, roles.map(r => React.createElement("label", { key: r.id },
+            React.createElement("input", { type: "checkbox", checked: (value || []).map(Number).includes(Number(r.id)), onChange: e => onChange(e.target.checked ? [...(value || []), Number(r.id)] : (value || []).filter(id => Number(id) !== Number(r.id))) }),
+            " ",
+            r.title))));
+    const filteredMenus = menus.filter(x => !search || String(x.title).includes(search)), filteredCommands = commands.filter(x => !search || String(x.command).includes(search));
+    return React.createElement("section", { dir: "rtl", "aria-label": "\u0645\u0631\u06A9\u0632 \u0645\u062F\u06CC\u0631\u06CC\u062A \u0631\u0628\u0627\u062A \u0628\u0644\u0647" },
+        React.createElement("div", { className: "row", style: { justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' } },
+            React.createElement("div", null,
+                React.createElement("h3", null, "\u0645\u0631\u06A9\u0632 \u0645\u062F\u06CC\u0631\u06CC\u062A \u0631\u0628\u0627\u062A \u0628\u0644\u0647"),
+                React.createElement("p", { className: "muted" }, "\u0648\u06CC\u0631\u0627\u06CC\u0634 \u2190 \u0630\u062E\u06CC\u0631\u0647 \u067E\u06CC\u0634\u200C\u0646\u0648\u06CC\u0633 \u2190 \u0627\u0646\u062A\u0634\u0627\u0631. \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0647\u06CC\u0686 \u067E\u06CC\u0627\u0645\u06CC \u0627\u0631\u0633\u0627\u0644 \u0646\u0645\u06CC\u200C\u06A9\u0646\u062F.")),
+            React.createElement("button", { className: "btn", disabled: busy, onClick: () => { if (!dirty || confirm('تغییرات ذخیره‌نشده کنار گذاشته شوند؟'))
+                    load(); } }, "\u0628\u0627\u0632\u062E\u0648\u0627\u0646\u06CC")),
+        busy && React.createElement("p", { role: "status" }, "\u062F\u0631 \u062D\u0627\u0644 \u067E\u0631\u062F\u0627\u0632\u0634\u2026"),
+        error && React.createElement("div", { role: "alert", className: "notice err" },
+            error,
+            React.createElement("button", { className: "btn", disabled: busy, onClick: load }, "\u062A\u0644\u0627\u0634 \u0645\u062C\u062F\u062F")),
+        notice && React.createElement("div", { role: "status", className: "notice ok" }, notice),
+        !config && !busy && !error && React.createElement("p", null, "\u0647\u0646\u0648\u0632 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A\u06CC \u062F\u0631\u06CC\u0627\u0641\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A."),
+        config && React.createElement(React.Fragment, null,
+            React.createElement("div", { className: "tabbar", role: "group", "aria-label": "\u0628\u062E\u0634\u200C\u0647\u0627\u06CC \u0645\u0631\u06A9\u0632 \u0631\u0628\u0627\u062A" }, [['status', 'وضعیت و انتشار'], ['menus', 'منوها و دکمه‌ها'], ['commands', 'دستورات و پاسخ‌ها'], ['templates', 'قالب پیام‌ها'], ['preview', 'آزمایش و پیش‌نمایش'], ['history', 'تاریخچه و بازیابی']].map(([key, title]) => React.createElement("button", { key: key, className: 'tabbtn' + (pane === key ? ' on' : ''), "aria-pressed": pane === key, onClick: () => setPane(key) }, title))),
+            ['menus', 'commands', 'templates'].includes(pane) && React.createElement("label", { className: "label" },
+                "\u062C\u0633\u062A\u062C\u0648 \u062F\u0631 \u0627\u06CC\u0646 \u0628\u062E\u0634",
+                React.createElement("input", { className: "input", value: search, onChange: e => setSearch(e.target.value) })),
+            pane === 'status' && React.createElement("div", { className: "panel" },
+                React.createElement("h4", null, "\u0648\u0636\u0639\u06CC\u062A \u062A\u0646\u0638\u06CC\u0645\u0627\u062A"),
+                React.createElement("label", { className: "label" },
+                    "\u0633\u062A\u0648\u0646\u200C\u0647\u0627\u06CC \u0645\u0646\u0648\u06CC \u0645\u0639\u0645\u0648\u0644\u06CC",
+                    React.createElement("select", { className: "input", value: ((_c = config.settings) === null || _c === void 0 ? void 0 : _c.columns) || 2, onChange: e => update({ settings: { ...config.settings, columns: Number(e.target.value) } }) }, [1, 2, 3].map(n => React.createElement("option", { key: n, value: n },
+                        fa(n),
+                        " \u0633\u062A\u0648\u0646")))),
+                React.createElement("p", null,
+                    "\u0646\u0633\u062E\u0647 \u0645\u0646\u062A\u0634\u0631\u0634\u062F\u0647: ",
+                    React.createElement("b", null, fa(revision)),
+                    " \u2014 ",
+                    dirty ? 'تغییرات ذخیره‌نشده' : state.draft ? 'پیش‌نویس ذخیره‌شده' : 'هماهنگ با نسخه منتشرشده'),
+                React.createElement("p", null,
+                    "\u062A\u0639\u062F\u0627\u062F \u0645\u0646\u0648\u0647\u0627: ",
+                    fa(menus.length),
+                    " | \u062F\u0633\u062A\u0648\u0631\u0627\u062A: ",
+                    fa(commands.length),
+                    " | \u0642\u0627\u0644\u0628\u200C\u0647\u0627: ",
+                    fa(Object.keys(templates).length)),
+                React.createElement("p", { className: "muted" }, "\u062A\u0648\u06A9\u0646\u060C \u0627\u062A\u0635\u0627\u0644 \u062D\u0633\u0627\u0628\u060C \u062F\u0631\u06CC\u0627\u0641\u062A\u200C\u06A9\u0646\u0646\u062F\u06AF\u0627\u0646 \u0639\u0645\u0644\u06CC\u0627\u062A\u06CC \u0648 \u0645\u062C\u0648\u0632\u0647\u0627\u06CC \u0633\u0627\u0645\u0627\u0646\u0647 \u0627\u0632 \u0627\u06CC\u0646 \u0645\u0631\u06A9\u0632 \u062A\u063A\u06CC\u06CC\u0631 \u0646\u0645\u06CC\u200C\u06A9\u0646\u0646\u062F. \u0648\u0636\u0639\u06CC\u062A \u0627\u062A\u0635\u0627\u0644 \u0648 \u06AF\u0632\u0627\u0631\u0634 \u0627\u0631\u0633\u0627\u0644 \u062F\u0631 \u062A\u0628 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0648 \u0644\u0627\u06AF \u0642\u0627\u0628\u0644 \u0628\u0631\u0631\u0633\u06CC \u0627\u0633\u062A.")),
+            pane === 'menus' && React.createElement("div", null,
+                React.createElement("div", { className: "row", style: { gap: 8, flexWrap: 'wrap' } },
+                    React.createElement("button", { className: "btn g", disabled: busy || menus.length >= 60, onClick: () => setMenus([...menus, { id: 'menu_' + Date.now().toString(36), title: 'منوی جدید', emoji: '', parent_id: null, action_type: 'message', action_payload: '', form_id: null, roles: [], enabled: true, sort_order: menus.length, keyboard: 'reply' }]) }, "\u0627\u0641\u0632\u0648\u062F\u0646 \u0645\u0646\u0648"),
+                    React.createElement("span", { className: "muted" }, "\u0628\u0631\u0627\u06CC \u062A\u063A\u06CC\u06CC\u0631 \u062A\u0631\u062A\u06CC\u0628\u060C \u06A9\u0627\u0631\u062A \u0631\u0627 \u0628\u06A9\u0634\u06CC\u062F \u06CC\u0627 \u0627\u0632 \u062F\u06A9\u0645\u0647\u200C\u0647\u0627\u06CC \u0628\u0627\u0644\u0627 \u0648 \u067E\u0627\u06CC\u06CC\u0646 \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u06A9\u0646\u06CC\u062F. \u062F\u0631 \u0647\u0631 \u0633\u0637\u062D\u060C \u0648\u062C\u0648\u062F \u062F\u06A9\u0645\u0647\u0654 \u0632\u06CC\u0631 \u067E\u06CC\u0627\u0645 \u0628\u0627\u0639\u062B \u0646\u0645\u0627\u06CC\u0634 \u062A\u0645\u0627\u0645 \u062F\u06A9\u0645\u0647\u200C\u0647\u0627\u06CC \u0647\u0645\u0627\u0646 \u0633\u0637\u062D \u0628\u0647\u200C\u0635\u0648\u0631\u062A Inline \u0645\u06CC\u200C\u0634\u0648\u062F.")),
+                !filteredMenus.length && React.createElement("p", null, "\u0645\u0646\u0648\u06CC\u06CC \u0628\u0627 \u0627\u06CC\u0646 \u062C\u0633\u062A\u062C\u0648 \u0648\u062C\u0648\u062F \u0646\u062F\u0627\u0631\u062F."),
+                filteredMenus.map(x => React.createElement("article", { key: x.id, className: "panel", style: { marginTop: 12 }, draggable: !busy, onDragStart: () => { dragId.current = x.id; }, onDragOver: e => e.preventDefault(), onDrop: e => { e.preventDefault(); setMenus(baleMoveMenu(menus, dragId.current, x.id)); dragId.current = null; } },
+                    React.createElement("div", { className: "row", style: { gap: 8, flexWrap: 'wrap' } },
+                        React.createElement("b", null,
+                            x.emoji,
+                            " ",
+                            x.title),
+                        React.createElement("button", { className: "btn", "aria-label": 'انتقال ' + x.title + ' به بالا', disabled: busy || menus.indexOf(x) === 0, onClick: () => { var _a; return setMenus(baleMoveMenu(menus, x.id, (_a = menus[menus.indexOf(x) - 1]) === null || _a === void 0 ? void 0 : _a.id)); } }, "\u2191"),
+                        React.createElement("button", { className: "btn", "aria-label": 'انتقال ' + x.title + ' به پایین', disabled: busy || menus.indexOf(x) === menus.length - 1, onClick: () => { var _a; return setMenus(baleMoveMenu(menus, x.id, (_a = menus[menus.indexOf(x) + 1]) === null || _a === void 0 ? void 0 : _a.id)); } }, "\u2193"),
+                        React.createElement("button", { className: "btn d", disabled: busy, onClick: () => { if (confirm('منو حذف شود؟ زیرمنوها به سطح اصلی منتقل می‌شوند.'))
+                                setMenus(menus.filter(a => a.id !== x.id).map(a => a.parent_id === x.id ? { ...a, parent_id: null } : a)); } }, "\u062D\u0630\u0641")),
+                    React.createElement("div", { className: "grid2" },
+                        React.createElement("label", { className: "label" },
+                            "\u0639\u0646\u0648\u0627\u0646",
+                            React.createElement("input", { className: "input", maxLength: 100, value: x.title || '', onChange: e => editMenu(x.id, { title: e.target.value }) })),
+                        React.createElement("label", { className: "label" },
+                            "\u0627\u06CC\u0645\u0648\u062C\u06CC",
+                            React.createElement("input", { className: "input", maxLength: 16, value: x.emoji || '', onChange: e => editMenu(x.id, { emoji: e.target.value }) })),
+                        React.createElement("label", { className: "label" },
+                            "\u0645\u0646\u0648\u06CC \u0648\u0627\u0644\u062F",
+                            React.createElement("select", { className: "input", value: x.parent_id || '', onChange: e => editMenu(x.id, { parent_id: e.target.value || null }) },
+                                React.createElement("option", { value: "" }, "\u0633\u0637\u062D \u0627\u0635\u0644\u06CC"),
+                                menus.filter(a => a.id !== x.id && a.action_type === 'submenu').map(a => React.createElement("option", { key: a.id, value: a.id }, a.title)))),
+                        React.createElement("label", { className: "label" },
+                            "\u0646\u0648\u0639 \u062F\u06A9\u0645\u0647",
+                            React.createElement("select", { className: "input", value: x.keyboard || 'reply', onChange: e => editMenu(x.id, { keyboard: e.target.value }) },
+                                React.createElement("option", { value: "reply" }, "\u06A9\u06CC\u0628\u0648\u0631\u062F \u0645\u0639\u0645\u0648\u0644\u06CC"),
+                                React.createElement("option", { value: "inline" }, "\u062F\u06A9\u0645\u0647 \u0632\u06CC\u0631 \u067E\u06CC\u0627\u0645"))),
+                        React.createElement("label", { className: "label" },
+                            "\u0639\u0645\u0644\u06A9\u0631\u062F",
+                            React.createElement("select", { className: "input", value: x.action_type || 'message', onChange: e => editMenu(x.id, { action_type: e.target.value }) }, [['message', 'ارسال متن'], ['submenu', 'نمایش زیرمنو'], ['form', 'شروع فرم'], ['forms', 'فرم‌های فعال'], ['profile', 'اطلاعات من'], ['help', 'راهنما']].map(([key, title]) => React.createElement("option", { key: key, value: key }, title)))),
+                        x.action_type === 'form' && React.createElement("label", { className: "label" },
+                            "\u0634\u0646\u0627\u0633\u0647 \u0641\u0631\u0645 \u0641\u0639\u0627\u0644",
+                            React.createElement("input", { className: "input", type: "number", min: "1", value: x.form_id || '', onChange: e => editMenu(x.id, { form_id: Number(e.target.value) || null }) }))),
+                    x.action_type === 'message' && React.createElement("label", { className: "label" },
+                        "\u0645\u062A\u0646 \u067E\u0627\u0633\u062E",
+                        React.createElement("textarea", { className: "input", rows: 3, maxLength: 3000, value: x.action_payload || '', onChange: e => editMenu(x.id, { action_payload: e.target.value }) })),
+                    React.createElement("label", { className: "row" },
+                        React.createElement("input", { type: "checkbox", checked: x.enabled !== false, onChange: e => editMenu(x.id, { enabled: e.target.checked }) }),
+                        "\u0641\u0639\u0627\u0644"),
+                    rolePicker(x.roles, value => editMenu(x.id, { roles: value }), 'سمت‌های مجاز منو')))),
+            pane === 'commands' && React.createElement("div", null,
+                React.createElement("button", { className: "btn g", disabled: busy || commands.length >= 60, onClick: () => setCommands([...commands, { command: '', response: '', roles: [], enabled: true }]) }, "\u0627\u0641\u0632\u0648\u062F\u0646 \u062F\u0633\u062A\u0648\u0631"),
+                !filteredCommands.length && React.createElement("p", null, "\u062F\u0633\u062A\u0648\u0631\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u06CC\u0627 \u0628\u0627 \u062C\u0633\u062A\u062C\u0648 \u0645\u0637\u0627\u0628\u0642\u062A \u0646\u062F\u0627\u0631\u062F."),
+                filteredCommands.map(x => { const i = commands.indexOf(x), edit = patch => setCommands(commands.map((a, j) => j === i ? { ...a, ...patch } : a)); return React.createElement("div", { className: "panel", key: i, style: { marginTop: 10 } },
+                    React.createElement("label", { className: "label" },
+                        "\u062F\u0633\u062A\u0648\u0631",
+                        React.createElement("input", { className: "input", dir: "ltr", placeholder: "/status", maxLength: 64, value: x.command || '', onChange: e => edit({ command: e.target.value }) })),
+                    React.createElement("label", { className: "label" },
+                        "\u067E\u0627\u0633\u062E",
+                        React.createElement("textarea", { className: "input", rows: 3, maxLength: 3000, value: x.response || '', onChange: e => edit({ response: e.target.value }) })),
+                    React.createElement("label", null,
+                        React.createElement("input", { type: "checkbox", checked: x.enabled !== false, onChange: e => edit({ enabled: e.target.checked }) }),
+                        " \u0641\u0639\u0627\u0644"),
+                    rolePicker(x.roles, value => edit({ roles: value }), 'سمت‌های مجاز دستور'),
+                    React.createElement("button", { className: "btn d", disabled: busy, onClick: () => { if (confirm('دستور حذف شود؟'))
+                            setCommands(commands.filter((_, j) => j !== i)); } }, "\u062D\u0630\u0641")); }),
+                React.createElement("h4", null, "\u067E\u0627\u0633\u062E\u200C\u0647\u0627\u06CC \u0633\u06CC\u0633\u062A\u0645\u06CC"),
+                [['welcome', 'خوش‌آمدگویی'], ['help', 'راهنما'], ['unknown', 'دستور نامعتبر'], ['menu', 'عنوان منو']].map(([key, title]) => React.createElement("label", { className: "label", key: key },
+                    title,
+                    React.createElement("textarea", { className: "input", rows: 3, maxLength: 3000, value: messages[key] || '', onChange: e => update({ messages: { ...messages, [key]: e.target.value } }) })))),
+            pane === 'templates' && React.createElement("div", null, !options.length ? React.createElement("p", null, "\u0642\u0627\u0644\u0628\u06CC \u062F\u0631 \u06A9\u0627\u062A\u0627\u0644\u0648\u06AF \u062F\u0631\u06CC\u0627\u0641\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.") : React.createElement("div", { className: "grid2" },
+                React.createElement("div", { className: "panel" },
+                    React.createElement("label", { className: "label" },
+                        "\u0646\u0648\u0639 \u067E\u06CC\u0627\u0645",
+                        React.createElement("select", { className: "input", value: entry.key, onChange: e => setSelected(e.target.value) }, options.filter(x => !search || String(x.title || x.key).includes(search)).map(x => React.createElement("option", { key: x.key, value: x.key }, x.title || x.key)))),
+                    React.createElement("label", null,
+                        React.createElement("input", { type: "checkbox", checked: rule.enabled !== false, onChange: e => editRule({ enabled: e.target.checked }) }),
+                        "\u0627\u0631\u0633\u0627\u0644 \u0627\u06CC\u0646 \u062F\u0633\u062A\u0647 \u0641\u0639\u0627\u0644 \u0628\u0627\u0634\u062F"),
+                    React.createElement("label", { className: "label" },
+                        "\u0645\u062A\u0646 \u0642\u0627\u0644\u0628",
+                        React.createElement("textarea", { ref: templateRef, className: "input", rows: 10, maxLength: 3000, value: rule.template || '', onChange: e => editRule({ template: e.target.value }) })),
+                    React.createElement("div", { className: "row", style: { flexWrap: 'wrap', gap: 6 } }, (entry.variables || []).map(variable => { const key = typeof variable === 'string' ? variable : variable.key, token = key.includes('{') ? key : '{{' + key + '}}'; return React.createElement("button", { className: "btn", key: key, onClick: () => { var _a, _b; const input = templateRef.current, start = (_a = input === null || input === void 0 ? void 0 : input.selectionStart) !== null && _a !== void 0 ? _a : String(rule.template || '').length, end = (_b = input === null || input === void 0 ? void 0 : input.selectionEnd) !== null && _b !== void 0 ? _b : start; editRule({ template: String(rule.template || '').slice(0, start) + token + String(rule.template || '').slice(end) }); input === null || input === void 0 ? void 0 : input.focus(); } },
+                        React.createElement("code", { dir: "ltr" }, token)); })),
+                    React.createElement("button", { className: "btn", onClick: () => editRule({ enabled: true, template: entry.default_template || '{text}' }) }, "\u0628\u0627\u0632\u06CC\u0627\u0628\u06CC \u0642\u0627\u0644\u0628 \u067E\u06CC\u0634\u200C\u0641\u0631\u0636")),
+                React.createElement("div", { className: "panel" },
+                    React.createElement("h4", null, "\u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0632\u0646\u062F\u0647"),
+                    React.createElement("div", { role: "status", style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', lineHeight: 2, padding: 18, borderRadius: 16, background: '#edf8f4', color: '#142033', border: '1px solid #b9daca' } }, rule.enabled === false ? 'ارسال این دسته غیرفعال است.' : balePreviewText(rule.template, sample)),
+                    React.createElement("p", { className: "muted" }, "\u0645\u0642\u0627\u062F\u06CC\u0631 \u0646\u0645\u0627\u06CC\u0634\u06CC \u0646\u0645\u0648\u0646\u0647 \u0647\u0633\u062A\u0646\u062F. \u0645\u062A\u063A\u06CC\u0631\u0647\u0627\u06CC \u0645\u062C\u0627\u0632 \u0647\u0646\u06AF\u0627\u0645 \u0630\u062E\u06CC\u0631\u0647 \u0648 \u0627\u0646\u062A\u0634\u0627\u0631 \u062F\u0631 \u0633\u0631\u0648\u0631 \u06A9\u0646\u062A\u0631\u0644 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F."),
+                    React.createElement("button", { className: "btn", disabled: busy, onClick: validatePreview }, "\u0627\u0639\u062A\u0628\u0627\u0631\u0633\u0646\u062C\u06CC \u0648 \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0633\u0631\u0648\u0631"),
+                    React.createElement("button", { className: "btn g", disabled: busy, onClick: sendOwnTest }, "\u0627\u0631\u0633\u0627\u0644 \u0622\u0632\u0645\u0627\u06CC\u0634\u06CC \u0628\u0647 \u0628\u0644\u0647\u0654 \u062E\u0648\u062F\u0645"),
+                    React.createElement("p", { className: "muted" }, "\u0641\u0642\u0637 \u062D\u0633\u0627\u0628 \u0628\u0644\u0647\u0654 \u0645\u062A\u0635\u0644 \u0628\u0647 \u06A9\u0627\u0631\u0628\u0631 \u0645\u062F\u06CC\u0631\u06CC\u062A\u06CC \u0641\u0639\u0644\u06CC \u062F\u0631\u06CC\u0627\u0641\u062A\u200C\u06A9\u0646\u0646\u062F\u0647 \u0627\u0633\u062A\u061B \u0627\u0646\u062A\u062E\u0627\u0628 \u0645\u0642\u0635\u062F \u062F\u06CC\u06AF\u0631 \u0627\u0645\u06A9\u0627\u0646\u200C\u067E\u0630\u06CC\u0631 \u0646\u06CC\u0633\u062A.")))),
+            pane === 'preview' && React.createElement("div", { className: "panel" },
+                React.createElement("h4", null, "\u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0645\u0633\u06CC\u0631 \u0645\u0646\u0648"),
+                React.createElement("p", { className: "muted" }, "\u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u0628\u062F\u0648\u0646 \u0627\u0631\u0633\u0627\u0644 \u067E\u06CC\u0627\u0645\u061B \u0645\u062C\u0648\u0632 \u0648\u0627\u0642\u0639\u06CC \u0648 \u0648\u0636\u0639\u06CC\u062A \u06A9\u0627\u0631\u0628\u0631 \u062F\u0631 \u0645\u0648\u062A\u0648\u0631 \u0631\u0628\u0627\u062A \u06A9\u0646\u062A\u0631\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F."),
+                React.createElement("div", { className: "row", style: { gap: 8, flexWrap: 'wrap' } },
+                    React.createElement("button", { className: "btn", onClick: () => setPreviewParent(null) }, "\u0645\u0646\u0648\u06CC \u0627\u0635\u0644\u06CC"),
+                    menus.filter(x => x.enabled !== false && String(x.parent_id || '') === String(previewParent || '')).map(x => React.createElement("button", { className: "btn g", key: x.id, onClick: () => { if (x.action_type === 'submenu') {
+                            setPreviewParent(x.id);
+                            setNotice('');
+                        }
+                        else
+                            setNotice(x.action_type === 'message' ? x.action_payload : 'عملکرد: ' + x.action_type); } },
+                        x.emoji,
+                        " ",
+                        x.title))),
+                React.createElement("h4", null, "\u067E\u06CC\u0627\u0645 \u0645\u0646\u0648"),
+                React.createElement("p", { style: { whiteSpace: 'pre-wrap' } }, messages.menu || 'منوی ربات')),
+            pane === 'history' && React.createElement("div", { className: "panel", style: { overflowX: 'auto' } },
+                React.createElement("h4", null, "\u062A\u0627\u0631\u06CC\u062E\u0686\u0647 \u0627\u0646\u062A\u0634\u0627\u0631"),
+                !(state.history || []).length ? React.createElement("p", null, "\u0647\u0646\u0648\u0632 \u0646\u0633\u062E\u0647 \u0642\u0628\u0644\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.") : React.createElement("table", null,
+                    React.createElement("thead", null,
+                        React.createElement("tr", null,
+                            React.createElement("th", null, "\u0646\u0633\u062E\u0647"),
+                            React.createElement("th", null, "\u0632\u0645\u0627\u0646"),
+                            React.createElement("th", null, "\u0639\u0645\u0644\u06CC\u0627\u062A"))),
+                    React.createElement("tbody", null, [...(state.history || [])].reverse().map(x => React.createElement("tr", { key: x.revision },
+                        React.createElement("td", null, fa(x.revision)),
+                        React.createElement("td", null, x.created_at || x.at ? fj(x.created_at || x.at) : '—'),
+                        React.createElement("td", null,
+                            React.createElement("button", { className: "btn", disabled: busy || dirty, onClick: () => { if (confirm('نسخه ' + fa(x.revision) + ' بازیابی و منتشر شود؟'))
+                                    mutate('rollback', { revision: x.revision }); } }, "\u0628\u0627\u0632\u06CC\u0627\u0628\u06CC \u0648 \u0627\u0646\u062A\u0634\u0627\u0631"))))))),
+            React.createElement("div", { className: "row", style: { gap: 8, flexWrap: 'wrap', marginTop: 16, paddingTop: 12, borderTop: '1px solid var(--line)' } },
+                React.createElement("button", { className: "btn", disabled: busy || !dirty, onClick: () => mutate('draft', { config }) }, "\u0630\u062E\u06CC\u0631\u0647 \u067E\u06CC\u0634\u200C\u0646\u0648\u06CC\u0633"),
+                React.createElement("button", { className: "btn p", disabled: busy || dirty || !state.draft, onClick: () => { if (confirm('تنظیمات پیش‌نویس برای کاربران ربات منتشر شود؟'))
+                        mutate('publish', {}); } }, "\u0627\u0646\u062A\u0634\u0627\u0631 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A"),
+                dirty && React.createElement("span", { className: "muted" }, "\u0627\u0628\u062A\u062F\u0627 \u062A\u063A\u06CC\u06CC\u0631\u0627\u062A \u0631\u0627 \u062F\u0631 \u067E\u06CC\u0634\u200C\u0646\u0648\u06CC\u0633 \u0630\u062E\u06CC\u0631\u0647 \u06A9\u0646\u06CC\u062F."))));
+}
 function BaleSettings({ v, setV, set, save }) {
     const [tab, setTab] = useState('basic');
     const [platform, setPlatform] = useState('bale');
@@ -8498,7 +8756,7 @@ function BaleSettings({ v, setV, set, save }) {
     } };
     const editForm = (f) => setFormEdit({ ...f, fields: (f.fields || []).map(x => ({ ...x, options: [] })) });
     const review = async (id, status) => { const note = prompt('یادداشت مدیر:', '') || ''; await db.messengerSubmissionReview(platform, id, { status, review_note: note }); load(); };
-    const tabs = [['basic', 'تنظیمات'], ...(platform === 'bale' ? [['notifications', 'قالب اعلان‌ها']] : []), ['menu', 'منوی ربات'], ['replies', 'پاسخ سفارشی'], ['forms', 'فرم‌ها'], ['submissions', 'ثبت‌نام‌ها'], ['logs', 'لاگ']];
+    const tabs = [['basic', 'وضعیت و اتصال'], ...(platform === 'bale' ? [['management', 'مرکز مدیریت و انتشار'], ['replies', 'پاسخ‌های تطبیقی قبلی']] : [['menu', 'منوی ربات'], ['replies', 'پاسخ سفارشی']]), ['forms', 'فرم‌ها'], ['submissions', 'ثبت‌نام‌ها'], ['logs', 'گزارش ارسال و خطاها']];
     return React.createElement("div", null,
         loading && React.createElement("div", { className: "notice" },
             "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0627\u0637\u0644\u0627\u0639\u0627\u062A \u0631\u0628\u0627\u062A ",
@@ -8509,8 +8767,9 @@ function BaleSettings({ v, setV, set, save }) {
             " ",
             React.createElement("button", { className: "btn", onClick: load }, "\u062A\u0644\u0627\u0634 \u0645\u062C\u062F\u062F")),
         notice && React.createElement("div", { className: "notice ok" }, notice),
-        React.createElement("div", { className: "tabbar", style: { marginBottom: 10 } }, [['bale', 'بله'], ['telegram', 'تلگرام'], ['eitaa', 'ایتا']].map(([k, l]) => React.createElement("button", { key: k, className: 'tabbtn' + (platform === k ? ' on' : ''), onClick: () => setPlatform(k) }, l))),
+        React.createElement("div", { className: "tabbar", style: { marginBottom: 10 } }, [['bale', 'بله'], ['telegram', 'تلگرام'], ['eitaa', 'ایتا']].map(([k, l]) => React.createElement("button", { key: k, className: 'tabbtn' + (platform === k ? ' on' : ''), onClick: () => { setPlatform(k); setTab('basic'); } }, l))),
         React.createElement("div", { className: "tabbar", style: { marginBottom: 10 } }, tabs.map(([k, l]) => React.createElement("button", { key: k, className: 'tabbtn' + (tab === k ? ' on' : ''), onClick: () => setTab(k) }, l))),
+        tab === 'management' && platform === 'bale' && React.createElement(BaleManagementCenter, null),
         tab === 'notifications' && platform === 'bale' && React.createElement(BaleNotificationEditor, { v: v, set: set, save: save }),
         tab === 'basic' && React.createElement("div", null,
             React.createElement("label", { className: "row", style: { gap: 8, marginBottom: 10 } },
@@ -8541,8 +8800,9 @@ function BaleSettings({ v, setV, set, save }) {
                 "\u067E\u0633 \u0627\u0632 \u0630\u062E\u06CC\u0631\u0647\u0654 \u062A\u0648\u06A9\u0646\u060C \u0627\u06CC\u0646 \u062F\u06A9\u0645\u0647 \u0622\u062F\u0631\u0633 \u0628\u0627\u0644\u0627 \u0631\u0627 \u0645\u0633\u062A\u0642\u06CC\u0645\u0627\u064B \u0646\u0632\u062F \u0633\u0631\u0648\u06CC\u0633 ",
                 platformTitle,
                 " \u062B\u0628\u062A \u0645\u06CC\u200C\u06A9\u0646\u062F (\u0645\u0639\u0627\u062F\u0644 \u0641\u0631\u0627\u062E\u0648\u0627\u0646\u06CC \u062F\u0633\u062A\u06CC setWebhook)."),
-            React.createElement("label", { className: "label" }, "\u0645\u062A\u0646 \u062E\u0648\u0634\u200C\u0622\u0645\u062F \u0648 \u0631\u0627\u0647\u0646\u0645\u0627\u06CC \u0627\u062A\u0635\u0627\u0644"),
-            React.createElement("textarea", { className: "input", rows: "3", value: getP('welcome_text'), onChange: e => setP('welcome_text', e.target.value) }),
+            platform === 'bale' ? React.createElement("p", { className: "muted" }, "\u0645\u062A\u0646 \u062E\u0648\u0634\u200C\u0622\u0645\u062F\u060C \u0631\u0627\u0647\u0646\u0645\u0627\u060C \u0645\u0646\u0648\u0647\u0627 \u0648 \u0642\u0627\u0644\u0628 \u067E\u06CC\u0627\u0645\u200C\u0647\u0627 \u0627\u0632 \u062A\u0628 \u00AB\u0645\u0631\u06A9\u0632 \u0645\u062F\u06CC\u0631\u06CC\u062A \u0648 \u0627\u0646\u062A\u0634\u0627\u0631\u00BB \u062A\u0646\u0638\u06CC\u0645 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.") : React.createElement(React.Fragment, null,
+                React.createElement("label", { className: "label" }, "\u0645\u062A\u0646 \u062E\u0648\u0634\u200C\u0622\u0645\u062F \u0648 \u0631\u0627\u0647\u0646\u0645\u0627\u06CC \u0627\u062A\u0635\u0627\u0644"),
+                React.createElement("textarea", { className: "input", rows: "3", value: getP('welcome_text'), onChange: e => setP('welcome_text', e.target.value) })),
             React.createElement("div", { className: "panel", style: { marginTop: 10, background: 'rgba(0,0,0,.02)' } },
                 React.createElement("h4", null, "\u0622\u06CC\u062A\u0645\u200C\u0647\u0627\u06CC \u0641\u0639\u0627\u0644 \u0631\u0628\u0627\u062A"),
                 item('messages', 'پیام‌های عمومی سامانه'),
