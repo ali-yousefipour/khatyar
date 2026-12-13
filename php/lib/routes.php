@@ -9697,6 +9697,8 @@ route('GET', '/api/admin/station-exits', function($p,$b,$u){
 route('GET', '/api/media', function($p,$b,$u){
   $rel = $_GET['path'] ?? '';
   if (!$rel) Http::error('مسیر تصویر مشخص نیست', 400);
+  // Authentication is complete; file hashing and slow clients must not hold a MySQL slot.
+  Db::releaseIdle();
   Media::serve($rel); // خروجی مستقیم فایل + exit
 });
 

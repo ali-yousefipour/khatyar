@@ -6,7 +6,7 @@ export const VIEWED_MEDIA_DIR='kh-viewed-media-v1';
 const PREFIX='kh_viewed_media_v1:';
 const FRESH_MS=5*60*1000,MAX_AGE=30*24*60*60*1000,MAX_BYTES=192*1024*1024,MAX_FILES=1200;
 const ROOT=FileSystem.cacheDirectory?FileSystem.cacheDirectory+VIEWED_MEDIA_DIR+'/':null;
-let generation=0,writeTail=Promise.resolve(),active=0,clearing=false;
+let generation=0,writeTail=Promise.resolve(),active=0,clearing=false,mediaPauseUntil=0;
 const inflight=new Map(),listeners=new Set(),waiting=[];
 const header=(headers,name)=>Object.entries(headers||{}).find(([key])=>key.toLowerCase()===name)?.[1]||'';
 function serial(fn){const next=writeTail.catch(()=>{}).then(fn);writeTail=next;return next;}
@@ -67,6 +67,13 @@ async function prune(uid,data,keep){
     else{count++;bytes+=size;}
   }
 }
+function observeMediaCapacity(response){
+  const status=Number(response?.status);if(status!==429&&status!==503)return;
+  const raw=String(header(response.headers,'retry-after')).trim();
+  const advertised=/^\d+$/.test(raw)?Number(raw)*1000:Date.parse(raw)-Date.now();
+  const delay=Math.max(status===503?3000:1000,Number.isFinite(advertised)?Math.min(advertised,120000):0);
+  mediaPauseUntil=Math.max(mediaPauseUntil,Date.now()+delay+Math.floor(Math.random()*1000));
+}
 async function withDownload(fn){
   if(active>=2)await new Promise(resolve=>waiting.push(resolve));else active++;
   try{return await fn();}finally{const next=waiting.shift();if(next)next();else active--;}
@@ -119,6 +126,7 @@ export async function resolvePersistentImage(source,onLocal=()=>{},options={}){
   const flight={version:source.uri,status:0,task:null};
   const task=withDownload(async()=>{
     if(!await stillCurrent())return null;
+    if(Date.now()<mediaPauseUntil){flight.status=503;onStatus(503);return old&&!strict&&!force?{uri:old.uri}:null;}
     const dir=ROOT+uid+'/';
     await FileSystem.makeDirectoryAsync(dir,{intermediates:true});
     const stamp=Date.now().toString(36)+'_'+Math.random().toString(36).slice(2);
@@ -138,6 +146,7 @@ export async function resolvePersistentImage(source,onLocal=()=>{},options={}){
         }
       }
       if(!await stillCurrent())return null;
+      observeMediaCapacity(response);
       const status=Number(response?.status);
       flight.status=status;onStatus(status);
       if([401,403,404,410].includes(status)){

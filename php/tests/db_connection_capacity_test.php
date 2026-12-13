@@ -29,4 +29,8 @@ assertCapacity(Db::requestAuditId()===Db::requestAuditId(),'same request correla
 assertCapacity(Db::auditOperation('/api/checklist/durable?token=secret')==='checklist','fixed route label');
 $diag=file_get_contents(__DIR__.'/../../.github/workflows/diagnose-production-api.yml');
 foreach(['Threads_connected','Threads_running','Max_used_connections','Aborted_connects','Slow_queries','Innodb_row_lock_time'] as $metric)assertCapacity(str_contains($diag,$metric),'missing diagnostic '.$metric);
+$routes=file_get_contents(__DIR__.'/../lib/routes.php');
+$mediaStart=strpos($routes,"route('GET', '/api/media'");
+$mediaBlock=substr($routes,$mediaStart,800);
+assertCapacity(strpos($mediaBlock,'Db::releaseIdle();')!==false && strpos($mediaBlock,'Db::releaseIdle();')<strpos($mediaBlock,'Media::serve($rel);'),'media releases connection before streaming');
 echo "PASS capacity classification, retry bounds and API entry points\n";

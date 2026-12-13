@@ -75,6 +75,14 @@ const src=(version='1',id=7)=>({uri:'https://khat-yar.ir/api/media?path=uploads%
  reply={status:404};assert.equal(await ctx.media.resolvePersistentImage(thumb),null,'missing thumbnail must not poison original');
  assert.equal((await ctx.media.resolvePersistentImage(report)).uri,reportLocal.uri);
  assert.equal(await ctx.media.resolvePersistentImage({...report,headers:src('1',8).headers}),null,'report cache is account isolated');
+ // A server capacity response stops queued image requests from amplifying the burst.
+ now+=600001;reply={status:503,headers:{'Retry-After':'5'}};
+ const pausedStart=downloads.length;
+ assert.equal(await ctx.media.resolvePersistentImage(report,()=>{},{force:true}),null);
+ assert.equal(await ctx.media.resolvePersistentImage(thumb),null);
+ assert.equal(downloads.length,pausedStart+1,'media circuit prevents second download during server overload');
+ now+=7000;reply={status:200,body:png('recovered'),headers:{'Content-Type':'image/png'}};
+ assert.ok(await ctx.media.resolvePersistentImage(thumb),'media retries after cooldown');
  // Map tiles are independently cached, even with no active account.
  const m={FileSystem,AsyncStorage,Date:DateMock,Math,Promise,setTimeout,clearTimeout};
  vm.createContext(m);vm.runInContext(strip(read('src/mapCache.js'))+'\nthis.tile=resolveVisibleOsmTile;',m);
