@@ -16,11 +16,14 @@
     // Visual method tabs mirror the method enforced by the server.
     // Inactive choices are informational, not fake working login controls.
     const method=card.querySelector('.login-method');
+    const existingTabs=card.querySelector('.khatyar-method-tabs');
+    const activeLabel=(method?.querySelector('strong')?.textContent||'').trim();
+    if(existingTabs && (!method || existingTabs.dataset.methodLabel!==activeLabel))existingTabs.remove();
     if(method && !card.querySelector('.khatyar-method-tabs')){
-      const activeLabel=(method.querySelector('strong')?.textContent||'').trim();
       const isPassword=activeLabel.includes('کلمه عبور')||activeLabel.includes('رمز عبور');
       const tabs=document.createElement('div');
       tabs.className='khatyar-method-tabs';
+      tabs.dataset.methodLabel=activeLabel;
       tabs.setAttribute('role','group');
       tabs.setAttribute('aria-label','روش ورود تنظیم‌شده توسط سامانه');
       const options=[
