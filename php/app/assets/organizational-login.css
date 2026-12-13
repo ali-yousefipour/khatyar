@@ -60,19 +60,99 @@ body:has(.login-page){background:#f1f7f3!important}
 }
 
 
-/* Cohesive emerald dusk taxi image: original React sign-in form unaffected. */
-.login-page:before{
-  background-image:linear-gradient(115deg,rgba(5,61,48,.14),rgba(5,91,77,.09)),
-    url('/assets/khatyar-login-emerald-v3.webp')!important;
-  background-repeat:no-repeat!important;
-  background-size:cover!important;
-  background-position:47% center!important;
-  background-color:#075b4d!important;
+/* RAZAVI-LOGIN-20261213: artwork and form occupy independent grid tracks.
+   Use document scrolling rather than a fixed-height card; supports OTP/errors and zoom. */
+body:has(.login-page){overflow-x:hidden!important;overflow-y:auto!important}
+.login-page{
+  box-sizing:border-box!important;
+  grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important;
+  grid-template-rows:minmax(0,1fr) auto auto minmax(0,1fr)!important;
+  height:auto!important;min-height:100vh!important;min-height:100dvh!important;
+  overflow:visible!important;padding:0!important;
 }
-@media(max-width:740px){
- .login-page:before{
-  background-image:linear-gradient(115deg,rgba(5,61,48,.2),rgba(5,91,77,.08)),
-    url('/assets/khatyar-login-emerald-v3.webp')!important;
-  background-position:center 45%!important;
+.login-page:before{
+  position:relative!important;inset:auto!important;
+  grid-column:2!important;grid-row:1/-1!important;align-self:stretch!important;
+  height:auto!important;min-height:100%!important;width:100%!important;
+  background:url('/assets/khatyar-login-emerald-v3.webp?v=20261213.razavi1') 38% center / cover no-repeat!important;
+  background-color:#075b4d!important;box-shadow:none!important;
+  -webkit-mask-image:none!important;mask-image:none!important;
+}
+.login-page:after{
+  left:calc(50% - 1px)!important;width:2px!important;height:100%!important;
+  background:#d6e8df!important;
+}
+.login-page .kh-login-intro{
+  grid-column:1!important;grid-row:2!important;align-self:end!important;
+  width:min(calc(100% - 40px),550px)!important;
+  min-width:0!important;box-sizing:border-box!important;
+  margin:24px auto 16px!important;padding:0!important;
+}
+.login-page .kh-login-intro-logo{margin:0 0 8px!important}
+.login-page .kh-login-intro-logo img{
+  width:clamp(100px,10vw,138px)!important;height:auto!important;max-height:160px!important;
+  aspect-ratio:165/215;object-fit:contain!important;background:transparent!important;
+}
+.login-page .kh-login-intro h1{
+  margin:0 0 6px!important;font-size:clamp(21px,2vw,29px)!important;line-height:1.55!important;
+}
+.login-page .kh-login-intro>p{
+  font-size:12px!important;line-height:1.85!important;margin:0!important;
+  max-width:100%!important;overflow-wrap:anywhere!important;
+}
+.login-page .login-card{
+  grid-column:1!important;grid-row:3!important;align-self:start!important;
+  box-sizing:border-box!important;
+  width:min(calc(100% - 40px),550px)!important;min-width:0!important;
+  height:auto!important;max-height:none!important;
+  overflow:visible!important;
+  margin:0 auto 28px!important;padding:clamp(20px,2.4vw,36px)!important;
+  border-radius:24px!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important;
+}
+.login-page:not(:has(.kh-login-intro)) .login-card{grid-row:2/4!important}
+.login-page:not(:has(.kh-login-intro)) .login-brand{display:block!important}
+.login-page .login-card .input{box-sizing:border-box!important;max-width:100%!important;min-width:0!important;font-size:16px!important}
+.login-page .login-password-wrap>.input{padding-inline-start:78px!important}
+.login-page .khatyar-method-tabs{min-height:48px!important;margin-bottom:16px!important}
+.login-page .khatyar-auth-tab{min-height:44px!important;white-space:normal!important;overflow-wrap:anywhere!important}
+.login-page .login-card .btn.p{min-height:48px!important}
+.login-page .login-support-label{font-size:11px!important;line-height:1.8!important}
+.login-page :is(a,button,input):focus-visible{outline:2px solid #087f67!important;outline-offset:2px!important}
+@media(min-width:901px) and (max-height:760px){
+ .login-page .kh-login-intro{margin:12px auto 10px!important}
+ .login-page .kh-login-intro-logo img{max-height:104px!important;width:auto!important}
+ .login-page .login-card{padding:20px 24px!important;margin-bottom:22px!important}
+}
+@media(max-width:900px){
+ .login-page{
+  display:grid!important;grid-template-columns:minmax(0,1fr)!important;
+  grid-template-rows:auto auto auto!important;align-content:start!important;
+  justify-items:center!important;align-items:start!important;gap:0!important;
+  padding:0 0 max(30px,env(safe-area-inset-bottom))!important;
  }
+ .login-page:before{
+  grid-column:1!important;grid-row:1!important;
+  height:clamp(132px,30vw,230px)!important;min-height:0!important;
+  background-position:center 48%!important;opacity:1!important;
+ }
+ .login-page:after{display:none!important}
+ .login-page .kh-login-intro{
+  grid-column:1!important;grid-row:2!important;align-self:start!important;
+  margin:18px auto 14px!important;width:min(calc(100% - 32px),530px)!important;
+ }
+ .login-page .kh-login-intro-logo img{width:90px!important;max-height:108px!important;padding:0!important;filter:none!important}
+ .login-page .kh-login-intro h1{font-size:22px!important}
+ .login-page .kh-login-intro>p{font-size:12px!important}
+ .login-page .login-card{
+  grid-column:1!important;grid-row:3!important;
+  width:min(calc(100% - 28px),530px)!important;padding:20px!important;
+  margin:0 auto 20px!important;border-radius:20px!important;
+ }
+ .login-page:not(:has(.kh-login-intro)) .login-card{grid-row:2/4!important;margin-top:16px!important}
+ .login-page .login-support{justify-content:space-between!important}
+}
+@media(max-width:370px){
+ .login-page .login-card{width:calc(100% - 20px)!important;padding:16px 13px!important}
+ .login-page .kh-login-intro h1{font-size:20px!important}
+ .login-page .khatyar-auth-tab{font-size:10px!important;padding:6px 4px!important}
 }

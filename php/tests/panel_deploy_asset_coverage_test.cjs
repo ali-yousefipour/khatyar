@@ -8,6 +8,9 @@ const workflow = fs.readFileSync(path.join(root, '.github/workflows/deploy-php.y
 const html = fs.readFileSync(path.join(root, 'php/app/panel.html'), 'utf8');
 const mustReconcile = [
   'app/panel.html',
+  'app/assets/khatyar-login-emerald-v3.webp',
+  'app/assets/organizational-login.css',
+  'app/assets/login-premium.js',
   'app/assets/panel.bundle.js',
   'app/assets/khatyar-emerald-system.css',
   'app/assets/panel-long-operation-progress.js',
@@ -42,4 +45,14 @@ assert.ok(workflow.includes('node tests/panel_visual_design_system_test.cjs'),
   'deployment gate must check design system before upload');
 assert.ok(workflow.includes('node tests/panel_shared_modal_focus_test.cjs'),
   'deployment gate must check modal keyboard behavior before upload');
-console.log('PASS panel shared UI assets, versioned entrypoints and deploy reconciliation');
+const scene=fs.readFileSync(path.join(root,'php/app/assets/khatyar-login-emerald-v3.webp'));
+assert.equal(scene.toString('ascii',0,4),'RIFF');
+assert.equal(scene.toString('ascii',8,12),'WEBP');
+assert.ok(scene.length<250000,'optimized login image must remain below 250 KB');
+const loginCss=fs.readFileSync(path.join(root,'php/app/assets/organizational-login.css'),'utf8');
+assert.ok(loginCss.includes('khatyar-login-emerald-v3.webp'));
+assert.match(loginCss,/grid-row:2!important;align-self:end/);
+assert.match(loginCss,/grid-row:3!important;align-self:start/);
+assert.match(loginCss,/max-height:none!important;\s*overflow:visible/);
+assert.match(html,/organizational-login\.css\?v=20261114\.emerald2-razavi1/);
+console.log('PASS panel shared UI assets, versioned entrypoints, login image budget and deploy reconciliation');

@@ -43,7 +43,7 @@
       const intro=document.createElement('div');
       intro.className='kh-login-intro';
       intro.innerHTML='<a href="/" class="kh-login-intro-logo" aria-label="صفحه نخست خطیار"><img src="/khatyar-transparent.png" width="165" height="215" alt="خطیار؛ سامانه مدیریت هوشمند تاکسیرانی"></a><h1>ورود به سامانه خطیار</h1><p>پلتفرم هوشمند مدیریت ناوگان تاکسیرانی برای سازمان‌ها، شرکت‌ها و مراکز عملیات شهری</p>';
-      page.append(intro);
+      page.insertBefore(intro,card);
     }
     if(!card.querySelector('.login-support')){
       const links=document.createElement('nav');
