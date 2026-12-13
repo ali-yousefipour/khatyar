@@ -31,7 +31,7 @@ class BalePresentation {
   public static function render(string $text,array $data,array $rules): ?string {
     // Retry bodies are already rendered and must never acquire a second header/footer.
     if (!empty($data['bale_rendered']) || ($data['target_type']??'')==='bale_cron_retry') return $text;
-    $keys=[$data['type']??null,$data['item']??null,$data['target_type']??null];
+    $keys=[$data['bale_event']??null,$data['type']??null,$data['item']??null,$data['target_type']??null];
     $rule=null;
     foreach ($keys as $key) if ($key!==null && isset($rules[$key])) {$rule=$rules[$key];break;}
     if (!$rule) return $text;
@@ -39,7 +39,7 @@ class BalePresentation {
     $template=$rule['template']??'{text}';
     if (!is_string($template) || !self::validTemplate($template)) return $text;
     $parts=explode("\n",$text,2);
-    $values=['{text}'=>$text,'{title}'=>(string)($data['title']??$parts[0]),'{body}'=>(string)($data['body']??($parts[1]??'')),'{reference}'=>(string)($data['target_id']??'')];
+    $values=['{text}'=>$text,'{title}'=>(string)($data['title']??$parts[0]),'{body}'=>(string)($data['body']??($parts[1]??'')),'{reference}'=>(string)($data['report_id']??$data['request_id']??$data['target_id']??'')];
     $replacements=[];foreach(self::variables() as $key){$value=$values['{'.$key.'}']??$data[$key]??'';if(!is_scalar($value))$value='';$replacements['{{'.$key.'}}']=(string)$value;$replacements['{'.$key.'}']=(string)$value;}
     $result=strtr($template,$replacements);return mb_strlen($result)>4096?$text:$result;
   }

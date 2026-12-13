@@ -12,3 +12,10 @@ verify(BalePresentation::render('{body}',['item'=>'attendance'],$rules)==="خط�
 foreach ([['bale_menu_columns'=>4],['bale_notification_rules'=>['attendance'=>['template'=>'بدون متن اصلی']]],['bale_notification_rules'=>['attendance'=>['template'=>'{text}{secret}']]],['bale_notification_rules'=>['attendance'=>['enabled'=>'false']]]] as $bad){
   try{BalePresentation::validate($bad);throw new RuntimeException('invalid settings accepted');}catch(InvalidArgumentException $expected){echo "PASS invalid settings rejected\n";}
 }
+
+$eventRules=['report'=>['template'=>'عمومی {text}'],'report_forward'=>['template'=>'ارجاع {text}']];
+verify(BalePresentation::render('نمونه',['type'=>'report','bale_event'=>'report_forward'],$eventRules)==='ارجاع نمونه','robot event overrides shared mobile report type');
+verify(BalePresentation::render('نمونه',['type'=>'report','bale_event'=>'report_reply'],$eventRules)==='عمومی نمونه','missing specialized template preserves general report fallback');
+verify(BalePresentation::render('نمونه',['type'=>'report','bale_event'=>'report_forward','bale_rendered'=>true],$eventRules)==='نمونه','event templates are not reapplied on retry');
+
+verify(BalePresentation::render('نمونه',['type'=>'report','target_id'=>7,'report_id'=>42],['report'=>['template'=>'{text} #{reference}']])==='نمونه #42','report reference is report id rather than recipient id');

@@ -11241,7 +11241,7 @@ function _submit_durable_report(array $b,array $u): array {
   try{
     if($targets)Push::send($targets,'گزارش جدید برای بررسی',$b['subject'],['type'=>'report','report_id'=>$id]);
     if($targets&&class_exists('MessengerHub'))MessengerHub::sendToUserIds($targets,'گزارش جدید برای بررسی',(string)$b['subject']."\n".mb_substr((string)$b['body'],0,300),'report_notify',['type'=>'report','report_id'=>$id]);
-    foreach($ccTargets as $ccId)Push::send([$ccId],'رونوشت گزارش',$b['subject'],['type'=>'report','report_id'=>$id]);
+    foreach($ccTargets as $ccId)Push::send([$ccId],'رونوشت گزارش',$b['subject'],['type'=>'report','bale_event'=>'report_cc','report_id'=>$id]);
   }catch(Throwable $ignored){}
   return $reply;
 }
@@ -11328,7 +11328,7 @@ route('POST', '/api/reports', function($p,$b,$u){
       if (!Db::one("SELECT id FROM users WHERE id=? AND is_active=1", [$ccId])) continue;
       try {
         Db::run("INSERT INTO report_cc(report_id,to_user_id,added_by) VALUES(?,?,?)", [$id, $ccId, (int)$u['id']]);
-        Push::send([$ccId], 'رونوشت گزارش', $b['subject'], ['type'=>'report','report_id'=>$id]);
+        Push::send([$ccId], 'رونوشت گزارش', $b['subject'], ['type'=>'report','bale_event'=>'report_cc','report_id'=>$id]);
       } catch (\Throwable $e) { /* نادیده */ }
     }
   }
@@ -11451,7 +11451,7 @@ route('POST', '/api/reports/{id}/reject', function($p,$b,$u){
   Db::run("INSERT INTO report_routes(report_id,to_user_id,action,note,actor_id) VALUES(?,?,?,?,?)",[$id,$r['sender_id'],'reject',$reason,$u['id']]);
   Db::run("INSERT INTO report_deletions(report_id,user_id,reason) VALUES(?,?,?) ON DUPLICATE KEY UPDATE reason=VALUES(reason), created_at=NOW()",[$id,$u['id'],$reason]);
   _report_audit($id,$u['id'],'reject',$reason);
-  Push::send([(int)$r['sender_id']], 'گزارش شما رد شد', $r['subject'] ?? 'گزارش', ['type'=>'report','report_id'=>$id]);
+  Push::send([(int)$r['sender_id']], 'گزارش شما رد شد', $r['subject'] ?? 'گزارش', ['type'=>'report','bale_event'=>'report_rejected','report_id'=>$id]);
   return ['ok'=>true];
 });
 
@@ -11551,12 +11551,12 @@ route('POST', '/api/reports/{id}/action', function($p,$b,$u){
     $confidentialHistory = !empty($b['confidential_history']) ? 1 : 0;
     Db::run("UPDATE reports SET status='forwarded', confidential_history=? WHERE id=?", [$confidentialHistory, $p['id']]);
     _report_audit((int)$p['id'], (int)$u['id'], 'forward', $b['note'] ?? null, ['targets'=>$targets,'confidential_history'=>$confidentialHistory]);
-    Push::send($targets, 'گزارش جدید برای بررسی', $rep['subject'] ?? 'گزارش', ['type'=>'report','report_id'=>$p['id']]);
+    Push::send($targets, 'گزارش جدید برای بررسی', $rep['subject'] ?? 'گزارش', ['type'=>'report','bale_event'=>'report_forward','report_id'=>$p['id']]);
     try {
       if (class_exists('MessengerHub')) {
         $bodyPreview = mb_substr((string)($b['note'] ?? ''), 0, 300);
         $msgText = "📩 گزارشی برای شما ارجاع شد\n\nموضوع: ".($rep['subject'] ?? 'گزارش').($bodyPreview!=='' ? "\n\nیادداشت ارجاع: {$bodyPreview}" : '');
-        MessengerHub::sendToUserIds($targets, '📩 گزارش جدید برای بررسی', $msgText, 'report_notify', ['type'=>'report','report_id'=>$p['id']]);
+        MessengerHub::sendToUserIds($targets, '📩 گزارش جدید برای بررسی', $msgText, 'report_notify', ['type'=>'report','bale_event'=>'report_forward','report_id'=>$p['id']]);
       }
     } catch (\Throwable $e) { /* اعلان پیام‌رسان اختیاری است؛ نبود اتصال نباید ارجاع را مختل کند */ }
     return ['ok'=>true, 'forwarded_to'=>count($targets)];
@@ -11593,7 +11593,7 @@ route('POST', '/api/reports/{id}/action', function($p,$b,$u){
       Http::error('ثبت و ارجاع پاسخ گزارش انجام نشد. دوباره تلاش کنید.',500);
     }
     // Notification failures must never change an already committed result.
-    try{Push::send([$senderId], 'پاسخ به گزارش شما', $subject, ['type'=>'report','report_id'=>$reportId]);}
+    try{Push::send([$senderId], 'پاسخ به گزارش شما', $subject, ['type'=>'report','bale_event'=>'report_reply','report_id'=>$reportId]);}
     catch(Throwable $e){error_log('report reply push failed: '.get_class($e));}
     return ['ok'=>true,'action'=>'reply','to_user_id'=>$senderId,'routed'=>true];
   }
@@ -11606,7 +11606,7 @@ route('POST', '/api/reports/{id}/action', function($p,$b,$u){
   Db::run("UPDATE reports SET status=? WHERE id=?", [$st, $p['id']]);
   _report_audit((int)$p['id'], (int)$u['id'], $action, $b['note'] ?? null);
   $rep = Db::one("SELECT subject, sender_id FROM reports WHERE id=?", [$p['id']]);
-  if ($action === 'reply' && $rep) Push::send([$rep['sender_id']], 'پاسخ به گزارش شما', $rep['subject'] ?? 'گزارش', ['type'=>'report','report_id'=>$p['id']]);
+  if ($action === 'reply' && $rep) Push::send([$rep['sender_id']], 'پاسخ به گزارش شما', $rep['subject'] ?? 'گزارش', ['type'=>'report','bale_event'=>'report_reply','report_id'=>$p['id']]);
   return ['ok'=>true];
 });
 

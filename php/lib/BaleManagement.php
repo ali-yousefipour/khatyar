@@ -3,7 +3,7 @@ require_once __DIR__.'/BalePresentation.php';
 /** Secret-free configuration. Routes must enforce ADMIN; writes serialize on one settings row. */
 final class BaleManagement {
   public static function catalog(): array {
-    $keys=['attendance','presence_check','leave','request','warnings','birthday','messages','bale_welcome','bale_help','bale_menu','bale_profile','bale_bind','report','inbox_report','bills','driver','user','bale_form_submission','shift','late','absence','early_exit','checklist'];
+    $keys=['attendance','presence_check','leave','request','warnings','birthday','messages','bale_welcome','bale_help','bale_menu','bale_profile','bale_bind','report','report_forward','report_reply','report_cc','report_rejected','inbox_report','bills','driver','user','bale_form_submission','shift','late','absence','early_exit','checklist'];
     return ['actions'=>array_map(static fn($k)=>['key'=>$k,'title'=>$k],['message','form','profile','forms','help','submenu','disconnect']), 'variables'=>BalePresentation::variables(), 'templates'=>array_map(static fn($k)=>['key'=>$k,'title'=>$k,'variables'=>BalePresentation::variables(),'default_template'=>'{text}'],$keys)];
   }
   public static function validate(array $c): array {
