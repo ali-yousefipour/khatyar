@@ -112,7 +112,8 @@ body:has(.login-page){overflow-x:hidden!important;overflow-y:auto!important}
 .login-page:not(:has(.kh-login-intro)) .login-card{grid-row:2/4!important}
 .login-page:not(:has(.kh-login-intro)) .login-brand{display:block!important}
 .login-page .login-card .input{box-sizing:border-box!important;max-width:100%!important;min-width:0!important;font-size:16px!important}
-.login-page .login-password-wrap>.input{padding-inline-start:78px!important}
+.login-page .login-password-wrap>.input{padding-left:15px!important;padding-right:78px!important}
+.login-page .login-password-toggle{min-width:60px!important;min-height:40px!important}
 .login-page .khatyar-method-tabs{min-height:48px!important;margin-bottom:16px!important}
 .login-page .khatyar-auth-tab{min-height:44px!important;white-space:normal!important;overflow-wrap:anywhere!important}
 .login-page .login-card .btn.p{min-height:48px!important}
