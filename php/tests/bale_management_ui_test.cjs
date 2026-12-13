@@ -28,3 +28,5 @@ const button=(tree,label)=>nodes(tree).find(n=>n.type==='button'&&text(n)===labe
  assert(!source.slice(begin,end).includes('dangerouslySetInnerHTML'));assert(source.includes("['replies','پاسخ‌های تطبیقی قبلی']"),'legacy replies remain reachable');
  console.log('PASS Bale management UI: immutable accessible reorder, literal preview, draft/publish lifecycle, revision conflict payload, repeated mutation lock and unmount guard');
 })().catch(e=>{console.error(e);process.exitCode=1;});
+
+assert(!source.slice(begin,end).includes('className: \"panel\"'),'nested management cards must not use globally hidden settings panel class');
