@@ -76,11 +76,16 @@ body:has(.login-page){overflow-x:hidden!important;overflow-y:auto!important}
   height:auto!important;min-height:100%!important;width:100%!important;
   background:url('/assets/khatyar-login-razavi.webp') 30% center / cover no-repeat!important;
   background-color:#075b4d!important;box-shadow:none!important;
-  -webkit-mask-image:none!important;mask-image:none!important;
+  /* Feather the physical right edge of the artwork into the shared page background.
+     The grid tracks, image crop and interactive form remain unchanged. */
+  -webkit-mask-image:linear-gradient(to right,#000 0%,#000 calc(100% - clamp(96px,11vw,200px)),rgba(0,0,0,.92) calc(100% - clamp(72px,8.25vw,150px)),rgba(0,0,0,.5) calc(100% - clamp(48px,5.5vw,100px)),rgba(0,0,0,.08) calc(100% - clamp(24px,2.75vw,50px)),transparent 100%)!important;
+  mask-image:linear-gradient(to right,#000 0%,#000 calc(100% - clamp(96px,11vw,200px)),rgba(0,0,0,.92) calc(100% - clamp(72px,8.25vw,150px)),rgba(0,0,0,.5) calc(100% - clamp(48px,5.5vw,100px)),rgba(0,0,0,.08) calc(100% - clamp(24px,2.75vw,50px)),transparent 100%)!important;
+  -webkit-mask-repeat:no-repeat!important;mask-repeat:no-repeat!important;
+  -webkit-mask-size:100% 100%!important;mask-size:100% 100%!important;
 }
 .login-page:after{
-  left:calc(50% - 1px)!important;width:2px!important;height:100%!important;
-  background:#d6e8df!important;
+  /* No hard separator, overlay, or event interception at the grid boundary. */
+  display:none!important;
 }
 .login-page .kh-login-intro{
   grid-column:1!important;grid-row:2!important;align-self:end!important;
@@ -135,6 +140,9 @@ body:has(.login-page){overflow-x:hidden!important;overflow-y:auto!important}
   grid-column:1!important;grid-row:1!important;
   height:clamp(132px,30vw,230px)!important;min-height:0!important;
   background-position:center 45%!important;opacity:1!important;
+  border-radius:0!important;
+  -webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 calc(100% - clamp(44px,9vw,88px)),rgba(0,0,0,.65) calc(100% - clamp(24px,5vw,48px)),transparent 100%)!important;
+  mask-image:linear-gradient(to bottom,#000 0%,#000 calc(100% - clamp(44px,9vw,88px)),rgba(0,0,0,.65) calc(100% - clamp(24px,5vw,48px)),transparent 100%)!important;
  }
  .login-page:after{display:none!important}
  .login-page .kh-login-intro{
