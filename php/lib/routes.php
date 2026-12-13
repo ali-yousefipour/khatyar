@@ -19411,7 +19411,7 @@ route('GET','/api/school-service/schools-page',function($p,$b,$u){
   $rows=Db::all("SELECT s.id,s.code,s.name,s.educational_district,s.gender,s.address,s.latitude,s.longitude,s.location_registered_at,s.is_active,GROUP_CONCAT(DISTINCT c.name ORDER BY c.name SEPARATOR ', ') company_names FROM school_service_schools s LEFT JOIN school_service_school_companies sc ON sc.school_id=s.id LEFT JOIN school_service_companies c ON c.id=sc.company_id WHERE $w GROUP BY s.id ORDER BY $sortExpr $dir,s.id DESC LIMIT $size OFFSET ".(($page-1)*$size),$args);
   return ['items'=>$rows,'page'=>$page,'page_size'=>$size,'total'=>$total,'pages'=>max(1,(int)ceil($total/$size))];
 });
-route('GET','/api/school-service/inspections-page',function($p,$b,$u){
+$ssvInspectionPage=function($p,$b,$u){
   _ssv_need($u,'view');_ssv_tables();
   $page=max(1,(int)($_GET['page']??1));$size=max(10,min(100,(int)($_GET['page_size']??25)));
   $q=_ssv_norm($_GET['search']??'');
@@ -19452,6 +19452,36 @@ route('GET','/api/school-service/inspections-page',function($p,$b,$u){
   $sortBy=(string)($_GET['sort_by']??'date');$sortExpr=$sortColumns[$sortBy]??$sortColumns['date'];
   $sortDir=strtolower((string)($_GET['sort_dir']??'desc'))==='asc'?'ASC':'DESC';
   $w=implode(' AND ',$where);
+  if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
+    _ssv_need($u,'report');
+    foreach(['date_from','date_to'] as $key){
+      $value=_ssv_en(_ssv_norm($_GET[$key]??''));
+      if($value!==''&&!preg_match('/^1[34]\d{2}\/(?:0[1-9]|1[0-2])\/(?:0[1-9]|[12]\d|3[01])$/',$value))Http::error('تاریخ شمسی نامعتبر است.',422);
+    }
+    $from=_ssv_en(_ssv_norm($_GET['date_from']??''));$to=_ssv_en(_ssv_norm($_GET['date_to']??''));
+    if($from!==''&&$to!==''&&strcmp($from,$to)>0)Http::error('بازه تاریخ نامعتبر است.',422);
+    // Exact approved template only; the original DOCX is supplied by the browser.
+    require_once __DIR__.'/SchoolInspectionDocx.php';
+    $encoded=$b['template_base64']??null;
+    if(!is_string($encoded)||strlen($encoded)>370000)Http::error('قالب رسمی فرم را انتخاب کنید.',422);
+    $template=base64_decode($encoded,true);
+    if(!is_string($template)||!SchoolInspectionDocx::validTemplate($template))Http::error('فایل باید دقیقاً قالب اصلی FR-059-297.docx باشد.',422);
+    // One bounded query; never export only the currently displayed plate groups.
+    $rows=Db::all("SELECT i.*,s.name school_name,c.name company_name,TRIM(CONCAT(COALESCE(u.first_name,''),' ',COALESCE(u.last_name,''))) inspector_name FROM school_service_inspections i $joins WHERE $w ORDER BY $sortExpr $sortDir,i.id DESC LIMIT 2001",$args);
+    if(count($rows)>2000)Http::error('بیش از ۲۰۰۰ بازدید مطابق فیلتر است؛ بازه را محدود کنید. هیچ خروجی ناقصی ایجاد نشد.',422);
+    if(!$rows)Http::error('بازدیدی مطابق فیلتر یافت نشد.',422);
+    $violations=[];
+    foreach(array_chunk(array_column($rows,'id'),250) as $ids){
+      $marks=implode(',',array_fill(0,count($ids),'?'));
+      foreach(Db::all("SELECT x.inspection_id,v.title FROM school_service_inspection_violations x JOIN school_service_violation_types v ON v.id=x.violation_type_id WHERE x.inspection_id IN ($marks)",$ids) as $v)$violations[(string)$v['inspection_id']][]=$v['title'];
+    }
+    foreach($rows as &$row)$row['violations']=$violations[(string)$row['id']]??[];unset($row);
+    try{$output=SchoolInspectionDocx::build($template,$rows);}catch(Throwable $e){error_log('school inspection DOCX: '.$e->getMessage());Http::error('ساخت فایل Word ناموفق بود.',500);}
+    header('Content-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    header('Content-Disposition: attachment; filename="FR-059-297.docx"');
+    header('Cache-Control: private, no-store');header('X-Content-Type-Options: nosniff');
+    header('Content-Length: '.strlen($output));echo $output;exit;
+  }
   if(($_GET['group_by_plate']??'')==='1'){
     // Unknown/incomplete plates stay separate; never merge unrelated visits.
     $plateKey="CASE WHEN TRIM(COALESCE(i.plate_two,''))='' OR TRIM(COALESCE(i.plate_three,''))='' OR TRIM(COALESCE(i.plate_region_code,''))='' THEN CONCAT('unknown:',i.id) ELSE CONCAT_WS('|',TRIM(i.plate_two),TRIM(COALESCE(i.plate_letter,'')),TRIM(i.plate_three),TRIM(i.plate_region_code)) END";
@@ -19471,7 +19501,9 @@ route('GET','/api/school-service/inspections-page',function($p,$b,$u){
     $rr['violations']=array_column(Db::all("SELECT v.title FROM school_service_inspection_violations x JOIN school_service_violation_types v ON v.id=x.violation_type_id WHERE x.inspection_id=?",[(int)$rr['id']]),'title');
   }unset($rr);
   return ['items'=>$rows,'page'=>$page,'page_size'=>$size,'total'=>$total,'pages'=>max(1,(int)ceil($total/$size))];
-});
+};
+route('GET','/api/school-service/inspections-page',$ssvInspectionPage);
+route('POST','/api/school-service/inspections-docx',$ssvInspectionPage);
 route('GET','/api/school-service/inspections-plate-history',function($p,$b,$u){
   _ssv_need($u,'view');_ssv_tables();
   $page=max(1,(int)($_GET['page']??1));$size=max(5,min(100,(int)($_GET['page_size']??20)));

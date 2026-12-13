@@ -453,7 +453,7 @@ const q=isIns?
  '<label>از تاریخ<input id="ssv-from" class="ssv-input" inputmode="numeric" placeholder="۱۴۰۵/۰۷/۰۱"></label>'+
  '<label>تا تاریخ<input id="ssv-to" class="ssv-input" inputmode="numeric" placeholder="۱۴۰۵/۰۷/۳۰"></label>'+
  '<label>تصویر بازدید<select id="ssv-photo-filter" class="ssv-input"><option value="">همه تصاویر</option><option value="yes">دارای تصویر</option><option value="no">بدون تصویر</option></select></label>'+
- '</div><div class="ssv-actions"><button id="ssv-filter-apply" type="button">اعمال فیلترها</button><button id="ssv-filter-clear" type="button" class="alt">حذف فیلترها</button></div><p class="ssv-filter-note">فیلترها روی تمام سوابق ثبت‌شده اعمال می‌شوند.</p></div>'+
+ '</div><div class="ssv-actions"><button id="ssv-filter-apply" type="button">اعمال فیلترها</button><button id="ssv-filter-clear" type="button" class="alt">حذف فیلترها</button><button id="ssv-docx-export" type="button" class="alt" hidden>دریافت گزارش Word (فرم رسمی)</button><input id="ssv-docx-template" type="file" accept=".docx" hidden><span id="ssv-docx-status" role="status" aria-live="polite"></span></div><p class="ssv-filter-note">فیلترها روی تمام سوابق ثبت‌شده اعمال می‌شوند.</p></div>'+
  '<div id="ssv-list" class="ssv-card ssv-inspection-results">در حال دریافت…</div>'
  :
  '<div class="ssv-filter-panel ssv-entity-filters"><div class="ssv-entity-title"><h3>'+(t==='companies'?'شرکت‌های سرویس مدارس':'مدارس سرویس مدارس')+'</h3><button type="button" id="ssv-add" class="ssv-row-btn primary">'+(t==='companies'?'افزودن شرکت':'افزودن مدرسه')+'</button></div><div class="ssv-filter-grid"><label>جست‌وجو در '+(t==='companies'?'شرکت‌ها و مدیران':'مدارس و کد مدرسه')+'<input id="ssv-search" type="search" class="ssv-input" placeholder="'+(t==='companies'?'نام شرکت، مدیر یا موبایل':'نام یا کد مدرسه')+'"></label>'+(t==='schools'?'<label>ناحیه آموزشی<select id="ssv-entity-district" class="ssv-input"><option value="">همه نواحی</option>'+['۱','۲','۳','۴','۵','۶','۷','تبادکان'].map(z=>'<option value="'+z+'">'+z+'</option>').join('')+'</select></label>':'<label>تکمیل پروفایل<select id="ssv-entity-profile" class="ssv-input"><option value="">همه شرکت‌ها</option><option value="1">تکمیل</option><option value="0">ناقص</option></select></label>')+'<label>تعداد در صفحه<select id="ssv-entity-size" class="ssv-input"><option value="10">۱۰</option><option value="25" selected>۲۵</option><option value="50">۵۰</option><option value="100">۱۰۰</option></select></label><button id="ssv-entity-clear" type="button" class="ssv-row-btn">پاک‌کردن فیلترها</button></div></div><div id="ssv-list" class="ssv-card">در حال دریافت…</div>';
@@ -464,15 +464,16 @@ let page=1;
 const entitySort={key:'name',dir:'asc'};
 const inspectionParts=isIns?['inspection-p2','inspection-pl','inspection-p3','inspection-pr'].map(id=>b.querySelector('#'+id)):[];
 const inspectionSort={key:'date',dir:'desc'};
-const load=async()=>{
- const ep=t==='companies'?'companies-page':t==='schools'?'schools-page':'inspections-page';
- const filters=isIns?new URLSearchParams({
+const inspectionFilters=()=>new URLSearchParams({
    search:input.value.trim(),search_field:b.querySelector('#ssv-search-field').value,
    district:b.querySelector('#ssv-district').value,
    date_from:b.querySelector('#ssv-from').value.trim().replace(/[۰-۹]/g,d=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))),
    date_to:b.querySelector('#ssv-to').value.trim().replace(/[۰-۹]/g,d=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))),
    photo_filter:b.querySelector('#ssv-photo-filter').value,...ssvPlateSearchParams(inspectionParts),sort_by:inspectionSort.key,sort_dir:inspectionSort.dir,page:String(page),page_size:'25',group_by_plate:'1'
- }):new URLSearchParams({search:input.value.trim(),page:String(page),page_size:b.querySelector('#ssv-entity-size')?.value||'25',sort_by:entitySort.key,sort_dir:entitySort.dir,...(t==='schools'?{district:b.querySelector('#ssv-entity-district')?.value||''}:{profile:b.querySelector('#ssv-entity-profile')?.value||''})});
+ });
+ const load=async()=>{
+ const ep=t==='companies'?'companies-page':t==='schools'?'schools-page':'inspections-page';
+ const filters=isIns?inspectionFilters():new URLSearchParams({search:input.value.trim(),page:String(page),page_size:b.querySelector('#ssv-entity-size')?.value||'25',sort_by:entitySort.key,sort_dir:entitySort.dir,...(t==='schools'?{district:b.querySelector('#ssv-entity-district')?.value||''}:{profile:b.querySelector('#ssv-entity-profile')?.value||''})});
  if(isIns){const from=filters.get('date_from'),to=filters.get('date_to'),valid=d=>!d||/^1[34]\d{2}\/(0[1-9]|1[0-2])\/(0[1-9]|[12]\d|3[01])$/.test(d);
   if(!valid(from)||!valid(to)||(from&&to&&from>to)){b.querySelector('#ssv-list').innerHTML='<div class="ssv-msg">بازه تاریخ شمسی معتبر نیست.</div>';return;}
  }
@@ -616,6 +617,32 @@ b.querySelectorAll('[data-del-s]').forEach(x=>x.onclick=()=>ssvConfirm('غیرف
 b.querySelectorAll('[data-edit-c]').forEach(x=>x.onclick=async()=>{const rows2=(await api('/api/school-service/companies?search=')).items||[];const r=rows2.find(z=>Number(z.id)===Number(x.dataset.editC));if(r)ssvEntityForm('companies',r,load)});
 b.querySelectorAll('[data-edit-s]').forEach(x=>x.onclick=async()=>{const rows2=(await api('/api/school-service/schools?search=')).items||[];const r=rows2.find(z=>Number(z.id)===Number(x.dataset.editS));if(r)ssvEntityForm('schools',r,load)});
 };if(isIns){
+ const exportButton=b.querySelector('#ssv-docx-export'),templateInput=b.querySelector('#ssv-docx-template'),exportStatus=b.querySelector('#ssv-docx-status');
+ const templateKey='ssv.form.FR-059-297.06cd3b2b';
+ let cachedTemplate='';try{cachedTemplate=localStorage.getItem(templateKey)||''}catch(_){}
+ const downloadDocx=async()=>{
+  if(exportButton.disabled)return;
+  if(!cachedTemplate){exportStatus.textContent='برای اولین بار فایل اصلی FR-059-297.docx را انتخاب کنید.';templateInput.click();return}
+  exportButton.disabled=true;exportStatus.textContent='در حال ساخت فایل Word…';
+  try{
+   const filters=inspectionFilters();filters.delete('page');filters.delete('page_size');filters.delete('group_by_plate');
+   bootstrapAuthToken();
+   const response=await fetch('/api/school-service/inspections-docx?'+filters.toString(),{method:'POST',headers:{'Content-Type':'application/json',...(S.token?{Authorization:S.token}:{})},credentials:'include',cache:'no-store',body:JSON.stringify({template_base64:cachedTemplate})});
+   if(!response.ok){let error={};try{error=await response.json()}catch(_){}throw Error(error.error||'دریافت فایل ناموفق بود.')}
+   if(!(response.headers.get('content-type')||'').includes('wordprocessingml.document'))throw Error('پاسخ فایل Word معتبر نیست.');
+   const blob=await response.blob();if(!blob.size)throw Error('فایل خالی است.');
+   const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='FR-059-297.docx';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);exportStatus.textContent='فایل Word آماده شد.';
+  }catch(e){exportStatus.textContent=e.message||'دریافت گزارش ناموفق بود.';if(String(e.message).includes('قالب')){cachedTemplate='';try{localStorage.removeItem(templateKey)}catch(_){}}}
+  finally{exportButton.disabled=false}
+ };
+ if(S.access?.can_report){exportButton.hidden=false;exportButton.onclick=downloadDocx;
+ templateInput.onchange=async()=>{const file=templateInput.files?.[0];templateInput.value='';if(!file)return;
+  if(file.size!==271028){exportStatus.textContent='فایل باید همان قالب اصلی FR-059-297.docx باشد.';return}
+  try{const buffer=await file.arrayBuffer();const digest=await crypto.subtle.digest('SHA-256',buffer);const hex=Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('');if(hex!=='06cd3b2bb917ca25ae264904bcaff48cb37c1a3e74201cd48914b065596c2615')throw Error('قالب انتخاب‌شده با فرم اصلی مطابقت ندارد.');
+   const bytes=new Uint8Array(buffer);let binary='';for(let off=0;off<bytes.length;off+=8192)binary+=String.fromCharCode(...bytes.subarray(off,off+8192));cachedTemplate=btoa(binary);try{localStorage.setItem(templateKey,cachedTemplate)}catch(_){}await downloadDocx();
+  }catch(e){exportStatus.textContent=e.message||'خواندن قالب ناموفق بود.'}
+ };
+ }
  const refresh=()=>{clearTimeout(input._t);input._t=setTimeout(()=>{page=1;load()},250)};
  inspectionParts.forEach((el,index)=>el.addEventListener(index===1?'change':'input',()=>{
   if(index!==1)el.value=ssvPlateSearchParams(inspectionParts)[['plate_two','plate_letter','plate_three','plate_region_code'][index]].replace(/\D/g,'').slice(0,index===2?3:2);
