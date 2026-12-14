@@ -96,6 +96,7 @@ export async function clearTokens(){revocationReported=false;accessToken=null;co
 // Server-wide capacity backpressure for this API origin. Do not let independent
 // monitors, queue workers and screen reads immediately retry an overloaded host.
 let capacityPauseUntil=0,capacityPauseStatus=503;
+let capacityFailures=0,capacityLastFailure=0;
 let connectionObservation=null;
 const connectionListeners=new Set();
 function notifyConnectionObservation(){
@@ -115,11 +116,19 @@ function observeConnection(status,startedAt,epoch,now=Date.now()){
     failure_count:reachable?0:continuing?previous.failure_count+1:1};
   notifyConnectionObservation();
 }
-function observeCapacity(response,now=Date.now()){
-  if(response.status!==429&&response.status!==503)return;
+function observeCapacity(response,now=Date.now(),startedAt=now){
+  if(!isCapacityStatus(response.status)){
+    if(response.status>=200&&response.status<500&&response.status!==408&&startedAt>=capacityLastFailure&&now>=capacityPauseUntil){
+      capacityFailures=0;capacityPauseUntil=0;
+    }
+    return;
+  }
+  // Escalate only a new recovery attempt, not a burst of in-flight responses.
+  if(!capacityFailures||startedAt>=capacityPauseUntil)capacityFailures=Math.min(5,capacityFailures+1);
+  capacityLastFailure=now;
   const advertised=retryAfterMilliseconds(response,now);
-  // 503 from the shared host may lack Retry-After (proxy HTML).
-  const pause=Math.max(advertised,response.status===503?3000:1000);
+  const base=response.status===429?1500:3000;
+  const pause=Math.max(advertised,Math.min(30000,base*2**(capacityFailures-1)));
   const until=now+pause+Math.floor(Math.random()*1000);
   if(until>capacityPauseUntil){capacityPauseUntil=until;capacityPauseStatus=response.status;}
 }
@@ -176,7 +185,7 @@ async function fetchTimeout(url,opts={},ms=25000,transport=null){
       const response=await (transport?transport(ctrl.signal):fetch(url,{...opts,signal:ctrl.signal}));
       httpStatus=response.status;
       // Observe capacity even if the error body is malformed or stalls.
-      observeCapacity(response);
+      observeCapacity(response,Date.now(),transportStartedAt);
       const body=await response.text();
       if(!ctrl.signal.aborted)observeConnection(httpStatus,transportStartedAt,epoch);
       return {ok:response.ok,status:response.status,headers:response.headers,
@@ -204,8 +213,9 @@ function retryAfterMilliseconds(response,now=Date.now()){
   const date=Date.parse(v);
   return Number.isFinite(date)?Math.max(0,date-now):0;
 }
+function isCapacityStatus(status){return [429,502,503,504].includes(status);}
 function responseError(response,message,status=response.status){
-  const pause=(response.status===429||response.status===503)?capacityError():null;
+  const pause=isCapacityStatus(response.status)?capacityError():null;
   return Object.assign(new Error(message),{status,httpStatus:response.status,retryAfterMs:Math.max(retryAfterMilliseconds(response),pause?.retryAfterMs||0)});
 }
 async function decodeApiResponse(response,{write=false}={}){
