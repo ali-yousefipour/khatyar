@@ -3,6 +3,7 @@ $handlers=[];
 function route($method,$path,$callback){$GLOBALS['handlers'][$path]=$callback;}
 function _ensure_reports_index(){}
 function expiry_alerts($u){return Db::$alerts;}
+function expiry_notification_settings($uid){return ['types'=>[]];}
 class Db {
     static $count=153,$alerts=[['id'=>'expiry:fixture','is_read'=>false]],$queries=[];
     static function all($sql,$args){return [['id'=>1,'title'=>'fixture','body'=>'','data'=>'{}','is_read'=>0,'created_at'=>'2026-12-05 00:00:00']];}
@@ -13,6 +14,9 @@ class Db {
     }
 }
 $source=file_get_contents(__DIR__.'/../lib/routes.php');
+$helperStart=strpos($source,'function _notification_visibility_scope(');
+$helperEnd=strpos($source,"route('GET', '/api/my/notifications'",$helperStart);
+eval(substr($source,$helperStart,$helperEnd-$helperStart));
 foreach([['/api/my/notifications','/api/my/expiry-notification-settings'],['/api/my/dashboard','/api/admin/attendance']] as [$path,$next]){
     $a=strpos($source,"route('GET', '$path'");$b=strpos($source,"\nroute(",$a+1);eval(substr($source,$a,$b-$a));
 }

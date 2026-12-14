@@ -10296,14 +10296,44 @@ route('POST', '/api/devices/push-token', function($p, $b, $u) {
   Db::run("INSERT INTO push_tokens(user_id,token,platform) VALUES(?,?,?) ON DUPLICATE KEY UPDATE updated_at=NOW()",
     [$u['id'], $b['token'] ?? '', $b['platform'] ?? null]); return ['ok'=>true];
 });
+function _notification_visibility_scope($u){
+  $types=expiry_notification_settings((int)$u['id'])['types']??[];
+  $disabled=[];
+  foreach(['taxi_license','operation_license','technical_inspection','third_party_insurance'] as $key){
+    if(($types[$key]??true)===false)$disabled[]=$key;
+  }
+  if(!$disabled)return ['user_id=?',[(int)$u['id']]];
+  if(count($disabled)===4)$disabled[]='generic_expiry';
+  $json="CASE WHEN JSON_VALID(data) THEN data ELSE '{}' END";
+  $fields=[];
+  foreach(['expiry_type','document_type','subtype'] as $field)$fields[]="NULLIF(NULLIF(JSON_UNQUOTE(JSON_EXTRACT($json,'$.$field')),''),'null')";
+  $type='LOWER(COALESCE('.implode(',',$fields).",''))";
+  $text="LOWER(CONCAT(COALESCE(title,''),' ',COALESCE(body,'')))";
+  // Same category precedence as mobile expiryNoticeEnabled; filter before LIMIT
+  // so disabled recent notices cannot hide older enabled ones or inflate badges.
+  $category="CASE
+    WHEN $type LIKE '%taxi_license%' OR $text LIKE '%پروانه تاکسیرانی%' THEN 'taxi_license'
+    WHEN $type LIKE '%operation_license%' OR $text REGEXP 'بهره.?برداری' THEN 'operation_license'
+    WHEN $type LIKE '%technical_inspection%' OR $text LIKE '%معاینه فنی%' THEN 'technical_inspection'
+    WHEN $type LIKE '%third_party_insurance%' OR $text LIKE '%بیمه شخص ثالث%' THEN 'third_party_insurance'
+    WHEN CONCAT($type,' ',$text) REGEXP 'expir|انقضا|پایان اعتبار' THEN 'generic_expiry'
+    ELSE '' END";
+  $q=implode(',',array_fill(0,count($disabled),'?'));
+  return ["user_id=? AND ($category) NOT IN ($q)",array_merge([(int)$u['id']],$disabled)];
+}
+function _notification_visible_unread_count($u,$scope=null){
+  [$where,$args]=$scope??_notification_visibility_scope($u);
+  return (int)(Db::one("SELECT COUNT(*) n FROM notifications WHERE $where AND is_read=0",$args)['n']??0);
+}
 route('GET', '/api/my/notifications', function($p, $b, $u) {
-  $rows = Db::all("SELECT id,title,body,data,is_read,created_at FROM notifications WHERE user_id=? ORDER BY created_at DESC LIMIT 100", [$u['id']]);
+  $scope=_notification_visibility_scope($u);[$where,$args]=$scope;
+  $rows = Db::all("SELECT id,title,body,data,is_read,created_at FROM notifications WHERE $where ORDER BY created_at DESC LIMIT 100", $args);
   foreach ($rows as &$r) { $r['data'] = $r['data'] ? json_decode($r['data'], true) : null; $r['is_read'] = (bool)$r['is_read']; }
   // هشدارهای زندهٔ انقضا فقط برای رانندگان/خودروهای خطوط مجاز کاربر.
   // هشدار خوانده‌شده تا پایان دورهٔ تکرار تنظیم‌شده دوباره ساخته نمی‌شود.
   $alerts = expiry_alerts($u);
   $items = array_merge($alerts, $rows);
-  $unreadRows = (int)(Db::one('SELECT COUNT(*) n FROM notifications WHERE user_id=? AND is_read=0',[$u['id']])['n']??0);
+  $unreadRows = _notification_visible_unread_count($u,$scope);
   return ['unread'=>$unreadRows + count($alerts), 'items'=>$items, 'alerts'=>$alerts];
 });
 route('GET', '/api/my/expiry-notification-settings', function($p,$b,$u){
@@ -10602,7 +10632,7 @@ route('GET', '/api/my/dashboard', function($p, $b, $u) {
     'checklists'=>$i("SELECT COUNT(*) n FROM checklist_submissions WHERE user_id=? AND DATE_FORMAT(created_at,'%Y-%m')=DATE_FORMAT(NOW(),'%Y-%m')"),
     'notices'=>$i("SELECT COUNT(*) n FROM notices WHERE user_id=? AND DATE(created_at)=CURDATE()"),
     'reports'=>$i("SELECT COUNT(*) n FROM reports WHERE sender_id=?"),
-    'unread'=>$i("SELECT COUNT(*) n FROM notifications WHERE user_id=? AND is_read=0") + $alertCount,
+    'unread'=>_notification_visible_unread_count($u) + $alertCount,
     'unread_messages'=>$i("SELECT COUNT(*) n FROM message_recipients WHERE user_id=? AND read_at IS NULL"),
     'inbox_reports'=>(int)Db::one("SELECT COUNT(*) n FROM reports r JOIN (SELECT rr.report_id, rr.to_user_id FROM report_routes rr JOIN (SELECT report_id, MAX(id) mx FROM report_routes GROUP BY report_id) m ON m.report_id=rr.report_id AND m.mx=rr.id) lr ON lr.report_id=r.id WHERE lr.to_user_id=? AND (r.deleted_at IS NULL) AND NOT EXISTS (SELECT 1 FROM report_archives ra WHERE ra.report_id=r.id AND ra.user_id=?) AND NOT EXISTS (SELECT 1 FROM report_deletions rd WHERE rd.report_id=r.id AND rd.user_id=?)", [$u['id'],$u['id'],$u['id']])['n'],
     // «هشدارهای میدانی» (خروج از خط/VPN/GPS): شمارش جدا از پیام‌های عمومی تا
