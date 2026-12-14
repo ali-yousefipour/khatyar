@@ -17411,18 +17411,42 @@ function _v191_subordinate_ids($uid){
 }
 function _v191_subordinate_count($uid){ return count(_v191_subordinate_ids($uid)); }
 
+// Fetch only the counters consumed by mission progress, once for all assigned lines.
+// The full visit snapshot also loads notices, supervisors and line metadata that
+// this calculation does not use; calling it per line made large assignments slow.
+function _v191_mission_line_counters(array $lineIds){
+  $ids=array_values(array_unique(array_map('intval',$lineIds)));
+  if(!$ids)return [];
+  $q=implode(',',array_fill(0,count($ids),'?'));
+  $out=[];
+  foreach($ids as $id)$out[$id]=['current_present_count'=>0,'total_line_vehicles'=>0,'expired_present_count'=>0,'debt_count'=>0];
+  $queries=[
+    'total_line_vehicles'=>"SELECT line_id,COUNT(*) n FROM vehicles WHERE line_id IN ($q) GROUP BY line_id",
+    'current_present_count'=>"SELECT a.line_id,COUNT(DISTINCT a.driver_id) n FROM attendances a WHERE a.line_id IN ($q) AND a.created_at>=CURDATE() AND a.created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY) GROUP BY a.line_id",
+    'expired_present_count'=>"SELECT a.line_id,COUNT(DISTINCT a.driver_id) n FROM attendances a JOIN drivers d ON d.id=a.driver_id LEFT JOIN vehicle_drivers vd ON vd.driver_id=d.id LEFT JOIN vehicles v ON v.id=vd.vehicle_id
+      WHERE a.line_id IN ($q) AND a.created_at>=CURDATE() AND a.created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY) AND (COALESCE(d.taxi_lic_status,'') LIKE '%منقض%' OR COALESCE(d.op_lic_status,'') LIKE '%منقض%' OR COALESCE(v.tech_inspection_expire,'')<>'' AND v.tech_inspection_expire<DATE_FORMAT(CURDATE(),'%Y/%m/%d') OR COALESCE(v.insurance_expire,'')<>'' AND v.insurance_expire<DATE_FORMAT(CURDATE(),'%Y/%m/%d')) GROUP BY a.line_id",
+    'debt_count'=>"SELECT a.line_id,COUNT(DISTINCT a.driver_id) n FROM attendances a JOIN drivers d ON d.id=a.driver_id WHERE a.line_id IN ($q) AND a.created_at>=CURDATE() AND a.created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY)
+      AND EXISTS(SELECT 1 FROM bills b WHERE (b.driver_id=d.id OR b.national_id=d.national_id) AND (b.status IS NULL OR b.status NOT LIKE '%پرداخت%')) GROUP BY a.line_id"
+  ];
+  foreach($queries as $key=>$sql){
+    foreach(Db::all($sql,$ids) as $row){
+      $id=(int)$row['line_id'];
+      if(isset($out[$id]))$out[$id][$key]=(int)$row['n'];
+    }
+  }
+  return $out;
+}
 function _v191_actual_metrics($u){
   $uid=(int)$u['id'];
   $lineIds = array_map('intval', array_column(Db::all("SELECT line_id FROM user_lines WHERE user_id=?", [$uid]), 'line_id'));
+  $lineCounters=_v191_mission_line_counters($lineIds);
   $presentTotal=0; $totalVehicles=0; $expiredTotal=0; $debtTotal=0;
   foreach ($lineIds as $lid) {
-    $snap = _v183_line_snapshot($lid);
+    $snap = $lineCounters[$lid];
     $presentTotal += (int)$snap['current_present_count'];
     $totalVehicles += (int)$snap['total_line_vehicles'];
     $expiredTotal += (int)$snap['expired_present_count'];
-    $debtTotal += (int)(Db::one("SELECT COUNT(DISTINCT a.driver_id) n FROM attendances a JOIN drivers d ON d.id=a.driver_id
-      WHERE a.line_id=? AND DATE(a.created_at)=CURDATE() AND EXISTS(SELECT 1 FROM bills b WHERE (b.driver_id=d.id OR b.national_id=d.national_id)
-      AND (b.status IS NULL OR b.status NOT LIKE '%پرداخت%'))", [$lid])['n'] ?? 0);
+    $debtTotal += (int)$snap['debt_count'];
   }
   $att = (int)(Db::one("SELECT COUNT(DISTINCT driver_id) n FROM attendances WHERE user_id=? AND DATE(created_at)=CURDATE()", [$uid])['n'] ?? 0);
   $checks = (int)(Db::one("SELECT COUNT(DISTINCT COALESCE(vehicle_id,driver_id)) n FROM checklist_submissions WHERE user_id=? AND DATE(created_at)=CURDATE()", [$uid])['n'] ?? 0);
