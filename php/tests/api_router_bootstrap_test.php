@@ -1,0 +1,47 @@
+<?php
+// Compare the optimized matcher with the old dispatcher for actual routes
+// and representative overlapping literal/dynamic routes.
+$src=file_get_contents(__DIR__.'/../app/index.php');
+$a=strpos($src,'function kh_route_params(');
+$b=strpos($src,'foreach ($routes as $r)', $a);
+if($a===false||$b===false)throw new RuntimeException('Missing router matcher');
+eval(substr($src,$a,$b-$a));
+function legacyParams($pattern,$path){
+  $regex='#^'.preg_replace('#\\{(\\w+)\\}#','(?P<$1>[^/]+)',$pattern).'$#';
+  return preg_match($regex,$path,$m)?array_filter($m,'is_string',ARRAY_FILTER_USE_KEY):null;
+}
+function check($ok,$label){if(!$ok)throw new RuntimeException($label);}
+$patterns=[];
+foreach(['app/index.php','lib/routes.php','lib/school_service_routes_extra.php','lib/school_service_sepand.php','lib/school_complaints_routes.php','lib/complaints_routes_extra.php','lib/subscription_invoice_routes.php'] as $file){
+  $raw=file_get_contents(__DIR__.'/../'.$file);
+  preg_match_all("~route\\(\\s*['\"]([A-Z]+)['\"]\\s*,\\s*['\"](/api/[^'\"]+)['\"]~",$raw,$m,PREG_SET_ORDER);
+  foreach($m as $entry)$patterns[]=[$entry[1],$entry[2]];
+}
+check(count($patterns)>700,'Actual API route inventory');
+$cases=0;
+foreach($patterns as [$method,$pattern]){
+  $path=preg_replace('/\\{\\w+\\}/','sample-123',$pattern);
+  foreach([$path,$path.'/extra','/api/unrelated',$path."\n"] as $candidate){
+    check(kh_route_params($pattern,$candidate)===legacyParams($pattern,$candidate),'Match parity '.$method.' '.$pattern);
+    $cases++;
+  }
+}
+foreach(['/api/a/{id}','/api/a/fixed','/api/a/{id}/part','/api/a/file.php','/api/a/regex[0-9]'] as $pattern){
+ foreach(['/api/a/fixed','/api/a/1/part','/api/a/fileXphp','/api/a/regex7','/api/a/fixed'.chr(10)] as $path)
+   check(kh_route_params($pattern,$path)===legacyParams($pattern,$path),'Synthetic pattern parity');
+}
+// Critical fast paths must precede the optional class loader and route registration.
+$autoload=strpos($src,'spl_autoload_register(');
+foreach(["if (\$path === '/api/live'", "if (\$path === '/health'", "if (\$path === '/api/session/web-activity'", "if (strpos(\$path, '/api') !== 0)"] as $marker)
+ check(strpos($src,$marker)!==false&&strpos($src,$marker)<$autoload,'Early fast path '.$marker);
+check(strpos($src,'require "$ROOT/lib/routes.php"')>$autoload,'Core route bootstrap order');
+check(str_contains($src,"'school_complaints_routes.php'=>['/api/school-complaints']"),'Scoped school complaints module');
+check(str_contains($src,'presence_reverse_geocode.php'),'Shared presence helper retained');
+$routes=file_get_contents(__DIR__.'/../lib/routes.php');
+check(str_contains($routes,"$". "GLOBALS['KHATYAR_HTTP_ROUTE_PATH']??null"),'CLI full route registration preserved');
+$deploy=file_get_contents(__DIR__.'/../../.github/workflows/deploy-php.yml');
+check(str_contains($deploy,"'OperationalQueryIndexes.php' => 'OperationalQueryIndexes.php',"),'Protected installer mapping');
+check(str_contains($deploy,'lib/OperationalQueryIndexes.php lib/WorkReportReadScope.php'),'Mandatory payload reconciliation');
+check(str_contains($deploy,'DashboardDiscipline.php OperationalQueryIndexes.php WorkReportReadScope.php'),'Protected module staging and verification');
+check(!str_contains($deploy,'response="$(curl --silent --show-error --max-time 45 --retry 2'),'One-use migration cannot be replayed');
+echo "PASS router parity: ".count($patterns)." registered patterns, $cases comparisons, bootstrap isolation and deploy protection\n";
