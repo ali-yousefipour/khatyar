@@ -214,9 +214,13 @@ function retryAfterMilliseconds(response,now=Date.now()){
   return Number.isFinite(date)?Math.max(0,date-now):0;
 }
 function isCapacityStatus(status){return [429,502,503,504].includes(status);}
-function responseError(response,message,status=response.status){
+function responseError(response,message,status=response.status,data=null){
   const pause=isCapacityStatus(response.status)?capacityError():null;
-  return Object.assign(new Error(message),{status,httpStatus:response.status,retryAfterMs:Math.max(retryAfterMilliseconds(response),pause?.retryAfterMs||0)});
+  const errorCode=typeof data?.error_code==='string'?data.error_code:null;
+  const requestId=typeof data?.request_id==='string'?data.request_id:response.headers?.get?.('x-request-id')||null;
+  // Server retryable is diagnostic advice only. Existing durable delivery
+  // and account-epoch rules still decide whether a write can be retried.
+  return Object.assign(new Error(message),{status,httpStatus:response.status,retryAfterMs:Math.max(retryAfterMilliseconds(response),pause?.retryAfterMs||0),errorCode,requestId,serverRetryable:data?.retryable===true});
 }
 async function decodeApiResponse(response,{write=false}={}){
   const raw=await response.text();
@@ -224,14 +228,14 @@ async function decodeApiResponse(response,{write=false}={}){
   try{data=JSON.parse(raw)}catch(_){
     throw responseError(response,response.ok?'پاسخ معتبر JSON از سرور دریافت نشد.':'خطای داخلی سرور؛ پاسخ JSON دریافت نشد.',response.ok?502:response.status);
   }
-  if(!response.ok)throw responseError(response,data?.error||data?.message||'خطای سرور');
+  if(!response.ok)throw responseError(response,data?.error||data?.message||'خطای سرور',response.status,data);
   const contentType=response.headers?.get?.('content-type');
   if(contentType&&!/^(?:application\/(?:json|[a-z0-9.+-]+\+json))(?:\s*;|$)/i.test(contentType.trim()))
     throw responseError(response,'نوع پاسخ سرور نامعتبر است.',502);
   if(!data||typeof data!=='object'||(write&&(Array.isArray(data)||Object.keys(data).length===0)))
     throw responseError(response,'رسید معتبر عملیات از سرور دریافت نشد.',502);
   if(data.ok===false||data.success===false)
-    throw responseError(response,data.error||data.message||'سرور عملیات را تأیید نکرد.',422);
+    throw responseError(response,data.error||data.message||'سرور عملیات را تأیید نکرد.',422,data);
   return data;
 }
 // Multiple polling requests often observe the same expired access token.
