@@ -560,6 +560,28 @@ class Http {
     self::$currentToken=$token;
     return $user;
   }
+  // Standalone station APIs must never perform DDL or seed writes.
+  public static function requireStationCaptureSchema(): void {
+    $row=Db::one("SELECT value FROM app_settings WHERE ".chr(96)."key".chr(96)."=? LIMIT 1",['operational_schema_station_capture_v1']);
+    if($row!==null&&json_decode((string)$row['value'],true)===true)return;
+    // Existing installations can remain available during rolling deployment.
+    $tables=[
+      'line_station_locations'=>'id,line_id,station_code,station_status,station_name,latitude,longitude,accuracy_m,physical_address,street,location_photo_path,captured_by,captured_at,updated_at',
+      'line_station_signs'=>'id,station_location_id,sign_type_id,photo_path,created_at',
+      'station_sign_types'=>'id,title,code,is_active,sort_order,created_at,updated_at',
+      'lines'=>'id,latitude,longitude,location_accuracy_m,station_name,location_photo_path,location_updated_by,location_updated_at,station_location_id,station_physical_address,station_street',
+      'geofences'=>'id,station_location_id,station_code,purpose,base_radius_m,edge_tolerance_m',
+    ];
+    try{
+      foreach($tables as $table=>$cols){
+        $projection=implode(',',array_map(static fn($c)=>chr(96).$c.chr(96),explode(',',$cols)));
+        Db::run('SELECT '.$projection.' FROM '.chr(96).$table.chr(96).' LIMIT 0');
+      }
+    }catch(PDOException $e){
+      if(!in_array((int)($e->errorInfo[1]??0),[1054,1146],true))throw $e;
+      self::error('ساختار ثبت ایستگاه هنوز آماده نیست؛ کمی بعد دوباره تلاش کنید.',503);
+    }
+  }
   public static function bearer() {
     $h = $_SERVER['HTTP_AUTHORIZATION'] ?? ($_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '');
     if (!$h && function_exists('apache_request_headers')) { $hdrs = apache_request_headers(); $h = $hdrs['Authorization'] ?? ($hdrs['authorization'] ?? ''); }
