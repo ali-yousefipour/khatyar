@@ -32,7 +32,7 @@ parameters:
             path: ../../php/lib/routes.php
         -
             message: '#^Function attendance_report_owned_by_entry_date not found\.$#'
-            count: 5
+            count: 4
             path: ../../php/lib/routes.php
         -
             message: '#^Function col_exists not found\.$#'

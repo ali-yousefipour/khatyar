@@ -16,6 +16,12 @@ for(const section of ['برنامه‌ریزی','کنترل و پایش','تقو
   assert(manager.includes(section),'Missing navigation group '+section);
 }
 assert(manager.includes('sm-nav-btn')&&manager.includes('sm-content-head'),'Grouped tab interface missing');
+const shiftEdit=block('ShiftEdit');
+assert(shiftEdit.includes('setS(current=>({...current,...patch}))'),'Shift edits must merge against current state');
+assert(shiftEdit.includes('Number(saved.id)!==Number(s.id)')&&shiftEdit.includes('setS(current=>({...current,...saved}))'),'Shift settings save must verify and hydrate the persisted definition');
+assert(shiftEdit.includes('role="alert"')&&shiftEdit.includes('role="status"'),'Shift settings save must expose failure and success states');
+assert(shiftEdit.includes('nullableNumber(s.daily_ot_cap)'),'Zero-valued overtime caps must be preserved');
+assert(block('SimpleWeekly').includes('!Array.isArray(s.weekly)'),'Weekly schedule must consume a decoded object');
 const assign=block('ShiftAssign');
 assert(assign.includes('toLocaleLowerCase')&&assign.includes('u.username'),'Personnel search needs username and ID');
 assert(assign.includes('sm-scroll-table'),'Assignments need scroll container');

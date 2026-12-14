@@ -11366,6 +11366,8 @@ function Messages() {
     const [title, setTitle] = useState("");
     const [body, setBody] = useState("");
     const [receipts, setReceipts] = useState(null);
+    const [messageDetail, setMessageDetail] = useState(null);
+    const [sendResult, setSendResult] = useState(null);
     const [sending, setSending] = useState(false);
     const [att, setAtt] = useState(null);
     const [alsoSms, setAlsoSms] = useState(false);
@@ -11386,14 +11388,16 @@ function Messages() {
         setDataError(e.message || 'دریافت اطلاعات ناموفق بود'); }).finally(() => { if (live)
         setDataBusy(false); }); return () => { live = false; }; }, [tab, target, dataRetry]);
     const send = async () => {
+        var _a, _b;
         if (!body.trim())
             return alert("متن پیام را وارد کنید.");
         if (target === 'zone' && !zoneId || target === 'selected' && !sel.length)
             return alert('گیرندگان را انتخاب کنید.');
         setSending(true);
+        setSendResult(null);
         try {
             const r = await db.sendMessage({ title, body, target_type: target, zone_id: zoneId ? +zoneId : null, user_ids: sel, attachment_name: att === null || att === void 0 ? void 0 : att.name, attachment_data: att === null || att === void 0 ? void 0 : att.data, also_sms: alsoSms, also_bale: alsoBale, also_messengers: alsoBale });
-            alert(`پیام به ${fa(r.recipients || 0)} نفر ارسال شد.` + (alsoSms ? ` پیامک به ${fa(r.sms_sent || 0)} شماره ارسال شد.` : "") + (alsoBale ? ` ربات‌ها: ${fa(r.messenger_sent || r.bale_sent || 0)} ارسال، ${fa(r.messenger_not_connected || r.bale_not_connected || 0)} متصل‌نشده.` : ""));
+            setSendResult({ recipients: Number(r.recipients) || 0, smsEnabled: alsoSms, baleEnabled: alsoBale, smsSent: Number(r.sms_sent) || 0, messengerSent: Number((_a = r.messenger_sent) !== null && _a !== void 0 ? _a : r.bale_sent) || 0, messengerNotConnected: Number((_b = r.messenger_not_connected) !== null && _b !== void 0 ? _b : r.bale_not_connected) || 0 });
             setTitle("");
             setBody("");
             setSel([]);
@@ -11406,7 +11410,9 @@ function Messages() {
         catch (e) {
             alert(e.message);
         }
-        setSending(false);
+        finally {
+            setSending(false);
+        }
     };
     const showReceipts = async (m) => { setReceipts({ m, rows: null }); try {
         const rows = await db.receipts(m.id);
@@ -11428,6 +11434,15 @@ function Messages() {
             " ",
             React.createElement("button", { className: "btn g", onClick: reload }, "\u062A\u0644\u0627\u0634 \u0645\u062C\u062F\u062F")),
         tab === "compose" ? React.createElement("div", null,
+            sending && React.createElement("div", { role: "status", "aria-live": "polite", style: { display: 'flex', alignItems: 'center', gap: 12, margin: '12px 0', padding: '12px 14px', border: '1px solid #9ed5c4', borderRadius: 12, background: '#effaf5', color: '#075c49' } },
+                React.createElement("span", { "aria-hidden": "true", style: { width: 22, height: 22, border: '3px solid #b7dfd2', borderTopColor: '#08795e', borderRadius: '50%', display: 'inline-block', animation: 'khatyarMessageSpin .8s linear infinite', flex: '0 0 auto' } }),
+                React.createElement("span", null,
+                    React.createElement("strong", null, "\u062F\u0631 \u062D\u0627\u0644 \u062B\u0628\u062A \u0648 \u067E\u0631\u062F\u0627\u0632\u0634 \u0627\u0631\u0633\u0627\u0644 \u067E\u06CC\u0627\u0645"),
+                    React.createElement("br", null),
+                    React.createElement("small", null,
+                        target === 'selected' ? `گیرندگان انتخاب‌شده: ${fa(sel.length)} نفر` : target === 'zone' ? 'گیرندگان منطقه پس از پاسخ سرور مشخص می‌شوند' : 'گیرندگان فعال پس از پاسخ سرور مشخص می‌شوند',
+                        "\u061B \u0646\u062A\u06CC\u062C\u0647\u0654 \u062F\u0642\u06CC\u0642 \u0627\u0631\u0633\u0627\u0644 \u0628\u0644\u0627\u0641\u0627\u0635\u0644\u0647 \u067E\u0633 \u0627\u0632 \u062A\u06A9\u0645\u06CC\u0644 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F.")),
+                React.createElement("style", null, '@keyframes khatyarMessageSpin{to{transform:rotate(360deg)}}')),
             React.createElement("label", { className: "label" }, "\u06AF\u06CC\u0631\u0646\u062F\u06AF\u0627\u0646"),
             React.createElement("div", { className: "row", style: { gap: 8 } }, [["all", "همهٔ نیروها"], ["zone", "یک منطقه"], ["selected", "انتخاب نیروها"]].map(([v, t]) => React.createElement("span", { key: v, className: "chip" + (target === v ? " on" : ""), style: { cursor: "pointer" }, onClick: () => setTarget(v) }, t))),
             target === "zone" && React.createElement("select", { className: "input", style: { marginTop: 10 }, value: zoneId, onChange: e => setZoneId(e.target.value) },
@@ -11463,7 +11478,25 @@ function Messages() {
             React.createElement("label", { className: "row", style: { gap: 8, marginTop: 8 } },
                 React.createElement("input", { type: "checkbox", checked: alsoBale, onChange: e => setAlsoBale(e.target.checked) }),
                 "\u0647\u0645\u06CC\u0646 \u0645\u062A\u0646 \u0627\u0632 \u0637\u0631\u06CC\u0642 \u0631\u0628\u0627\u062A\u200C\u0647\u0627\u06CC \u0628\u0644\u0647\u060C \u062A\u0644\u06AF\u0631\u0627\u0645 \u0648 \u0627\u06CC\u062A\u0627 \u0628\u0631\u0627\u06CC \u06A9\u0627\u0631\u0628\u0631\u0627\u0646 \u0645\u062A\u0635\u0644 \u0627\u0631\u0633\u0627\u0644 \u0634\u0648\u062F"),
-            React.createElement("button", { className: "btn p", style: { marginTop: 14 }, onClick: send, disabled: sending || (target !== 'all' && (dataBusy || !!dataError)) }, sending ? "در حال ارسال…" : "ارسال پیام")) : React.createElement("div", null,
+            React.createElement("button", { className: "btn p", style: { marginTop: 14 }, onClick: send, disabled: sending || (target !== 'all' && (dataBusy || !!dataError)) }, sending ? React.createElement(React.Fragment, null,
+                React.createElement("span", { "aria-hidden": "true", style: { display: 'inline-block', width: 13, height: 13, marginInlineEnd: 7, verticalAlign: '-2px', border: '2px solid rgba(255,255,255,.55)', borderTopColor: '#fff', borderRadius: '50%', animation: 'khatyarMessageSpin .8s linear infinite' } }),
+                "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0631\u0633\u0627\u0644\u2026") : "ارسال پیام")) : React.createElement("div", null,
+            sendResult && React.createElement("div", { role: "status", "aria-live": "polite", className: "card-p", style: { marginBottom: 12, border: '1px solid #9ed5c4', background: '#effaf5' } },
+                React.createElement("strong", null, "\u0627\u0631\u0633\u0627\u0644 \u062A\u06A9\u0645\u06CC\u0644 \u0634\u062F"),
+                React.createElement("div", null,
+                    "\u067E\u06CC\u0627\u0645 \u0628\u0631\u0627\u06CC ",
+                    fa(sendResult.recipients),
+                    " \u06AF\u06CC\u0631\u0646\u062F\u0647 \u062B\u0628\u062A \u0634\u062F."),
+                sendResult.smsEnabled && React.createElement("div", null,
+                    "\u067E\u06CC\u0627\u0645\u06A9 \u0627\u0631\u0633\u0627\u0644\u200C\u0634\u062F\u0647: ",
+                    fa(sendResult.smsSent),
+                    " \u0634\u0645\u0627\u0631\u0647"),
+                sendResult.baleEnabled && React.createElement("div", null,
+                    "\u067E\u06CC\u0627\u0645\u200C\u0631\u0633\u0627\u0646\u200C\u0647\u0627: ",
+                    fa(sendResult.messengerSent),
+                    " \u0627\u0631\u0633\u0627\u0644 \u0645\u0648\u0641\u0642\u060C ",
+                    fa(sendResult.messengerNotConnected),
+                    " \u06A9\u0627\u0631\u0628\u0631 \u0645\u062A\u0635\u0644\u200C\u0646\u0634\u062F\u0647")),
             React.createElement("table", null,
                 React.createElement("thead", null,
                     React.createElement("tr", null,
@@ -11473,7 +11506,8 @@ function Messages() {
                         React.createElement("th", null, "\u062E\u0648\u0627\u0646\u062F\u0647\u200C\u0634\u062F\u0647"),
                         React.createElement("th", null))),
                 React.createElement("tbody", null, list.map(m => React.createElement("tr", { key: m.id },
-                    React.createElement("td", null, m.title || m.body.slice(0, 40)),
+                    React.createElement("td", null,
+                        React.createElement("button", { type: "button", className: "btn g", onClick: () => setMessageDetail(m) }, m.title || String(m.body || '').slice(0, 40) || 'مشاهدهٔ پیام')),
                     React.createElement("td", null, m.sender),
                     React.createElement("td", null, fj(m.created_at)),
                     React.createElement("td", null,
@@ -11506,7 +11540,21 @@ function Messages() {
                     React.createElement("td", null, r.name),
                     React.createElement("td", null, r.role),
                     React.createElement("td", null,
-                        React.createElement("span", { className: "badge " + (r.read_at ? "b-ok" : "b-no") }, r.read_at ? ("خوانده — " + fj(r.read_at)) : "خوانده‌نشده"))))))))));
+                        React.createElement("span", { className: "badge " + (r.read_at ? "b-ok" : "b-no") }, r.read_at ? ("خوانده — " + fj(r.read_at)) : "خوانده‌نشده")))))))),
+        messageDetail && React.createElement(Modal, { title: messageDetail.title || 'متن پیام ارسالی', onClose: () => setMessageDetail(null) },
+            React.createElement("div", { className: "card-p", style: { display: 'grid', gap: 10 } },
+                React.createElement("div", { className: "muted" },
+                    "\u0641\u0631\u0633\u062A\u0646\u062F\u0647: ",
+                    messageDetail.sender || '—',
+                    " \u00B7 \u0632\u0645\u0627\u0646 \u0627\u0631\u0633\u0627\u0644: ",
+                    fj(messageDetail.created_at)),
+                React.createElement("div", { style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', lineHeight: 2, padding: 12, border: '1px solid var(--line)', borderRadius: 10 } }, messageDetail.body || 'متنی برای این پیام ثبت نشده است.'),
+                React.createElement("div", { className: "muted" },
+                    "\u0648\u0636\u0639\u06CC\u062A \u062E\u0648\u0627\u0646\u062F\u0646: ",
+                    fa(messageDetail.read_count || 0),
+                    " \u0627\u0632 ",
+                    fa(messageDetail.total || 0),
+                    " \u06AF\u06CC\u0631\u0646\u062F\u0647")))));
 }
 // تعیین روش‌های مجاز ثبت حضور برای یک خط
 function LineMethods({ line, onClose }) {
@@ -14682,8 +14730,33 @@ function ShiftList() {
 }
 function ShiftEdit({ shift, onClose }) {
     const [s, setS] = useState(shift);
-    const set = (patch) => setS({ ...s, ...patch });
-    const saveMeta = async () => { await db.updateShift(s.id, { title: s.title, float_minutes: s.float_minutes, allow_offday: s.allow_offday ? 1 : 0, daily_ot_cap: s.daily_ot_cap || null, monthly_ot_cap: s.monthly_ot_cap || null, night_calc: s.night_calc ? 1 : 0, friday_calc: s.friday_calc ? 1 : 0, holiday_calc: s.holiday_calc ? 1 : 0, weekly: s.type === "simple" ? (s.weekly || {}) : undefined, advanced: s.type === "rotating" ? (s.advanced || {}) : undefined }); alert("ذخیره شد."); };
+    const [saving, setSaving] = useState(false), [saveError, setSaveError] = useState(''), [saveStatus, setSaveStatus] = useState('');
+    const set = (patch) => setS(current => ({ ...current, ...patch }));
+    const saveMeta = async () => {
+        if (saving)
+            return;
+        setSaving(true);
+        setSaveError('');
+        setSaveStatus('');
+        const nullableNumber = value => value === '' || value === null || value === undefined ? null : Number(value);
+        const payload = { title: s.title, float_minutes: nullableNumber(s.float_minutes), allow_offday: s.allow_offday ? 1 : 0,
+            daily_ot_cap: nullableNumber(s.daily_ot_cap), monthly_ot_cap: nullableNumber(s.monthly_ot_cap),
+            night_calc: s.night_calc ? 1 : 0, friday_calc: s.friday_calc ? 1 : 0, holiday_calc: s.holiday_calc ? 1 : 0,
+            weekly: s.type === "simple" ? (s.weekly || {}) : undefined, advanced: s.type === "rotating" ? (s.advanced || {}) : undefined };
+        try {
+            const saved = await db.updateShift(s.id, payload);
+            if (!saved || Number(saved.id) !== Number(s.id))
+                throw new Error('پاسخ ذخیره‌سازی با شیفت ویرایش‌شده تطبیق ندارد.');
+            setS(current => ({ ...current, ...saved }));
+            setSaveStatus('تنظیمات ذخیره و از سرور بازخوانی شد.');
+        }
+        catch (error) {
+            setSaveError(error.message || 'ذخیرهٔ تنظیمات شیفت ناموفق بود.');
+        }
+        finally {
+            setSaving(false);
+        }
+    };
     return (React.createElement("div", null,
         React.createElement("button", { className: "btn g", style: { marginBottom: 12 }, onClick: onClose }, "\u2039 \u0628\u0627\u0632\u06AF\u0634\u062A \u0628\u0647 \u0641\u0647\u0631\u0633\u062A"),
         React.createElement("div", { className: "card-p", style: { marginBottom: 14 } },
@@ -14723,7 +14796,9 @@ function ShiftEdit({ shift, onClose }) {
                 React.createElement("div", null,
                     React.createElement("label", { className: "label" }, "\u0633\u0642\u0641 \u0627\u0636\u0627\u0641\u0647\u200C\u06A9\u0627\u0631 \u0645\u0627\u0647\u0627\u0646\u0647 (\u062F\u0642\u06CC\u0642\u0647)"),
                     React.createElement("input", { className: "input", type: "number", style: { maxWidth: 130 }, value: s.monthly_ot_cap || "", onChange: e => set({ monthly_ot_cap: +e.target.value || null }) }))),
-            React.createElement("button", { className: "btn p", style: { marginTop: 12 }, onClick: saveMeta }, "\u0630\u062E\u06CC\u0631\u0647\u0654 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0634\u06CC\u0641\u062A")),
+            saveError && React.createElement("p", { role: "alert", className: "sm-status-error", style: { marginTop: 10 } }, saveError),
+            saveStatus && React.createElement("p", { role: "status", style: { marginTop: 10, color: 'var(--ok)', fontWeight: 700 } }, saveStatus),
+            React.createElement("button", { className: "btn p", style: { marginTop: 12 }, disabled: saving, onClick: saveMeta }, saving ? 'در حال ذخیره و بررسی…' : 'ذخیرهٔ تنظیمات شیفت')),
         s.type === "simple" && React.createElement(SimpleWeekly, { s: s, set: set }),
         s.type === "advanced" && React.createElement(AdvancedCalendar, { shift: s }),
         s.type === "floating" && React.createElement("p", { className: "muted" }, "\u0628\u0631\u0627\u06CC \u0634\u06CC\u0641\u062A \u0634\u0646\u0627\u0648\u0631 \u0641\u0642\u0637 \u0645\u062F\u062A \u062D\u0636\u0648\u0631 \u0631\u0648\u0632\u0627\u0646\u0647 \u0644\u0627\u0632\u0645 \u0627\u0633\u062A\u061B \u0622\u0633\u062A\u0627\u0646\u0647\u0654 \u0633\u0627\u0639\u062A\u06CC \u0627\u0639\u0645\u0627\u0644 \u0646\u0645\u06CC\u200C\u0634\u0648\u062F."),
@@ -17781,14 +17856,150 @@ function VehicleDutyReport() {
                             cols.map(([key]) => React.createElement("th", { key: key }, fa(data.totals[key]))),
                             React.createElement("td", null)))))));
 }
+function AttendanceFindingsReport({ kind }) {
+    const today = todayJ(), yesterdayDate = new Date(today[0], today[1] - 1, today[2] - 1), yesterday = gregToJalali(yesterdayDate.getFullYear(), yesterdayDate.getMonth() + 1, yesterdayDate.getDate());
+    const end = `${yesterday[0]}/${String(yesterday[1]).padStart(2, '0')}/${String(yesterday[2]).padStart(2, '0')}`;
+    const start = `${yesterday[0]}/${String(yesterday[1]).padStart(2, '0')}/01`;
+    const [from, setFrom] = useState(start), [to, setTo] = useState(end), [zone, setZone] = useState(''), [role, setRole] = useState('');
+    const [zones, setZones] = useState([]), [roles, setRoles] = useState([]), [rows, setRows] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState(''), [applied, setApplied] = useState(null), [detail, setDetail] = useState(null);
+    const req = useRef(0), matches = applied && applied.from === from && applied.to === to && applied.zone === zone && applied.role === role;
+    useEffect(() => { let active = true; Promise.all([db.zones(), db.roles()]).then(([z, r]) => { if (active) {
+        setZones(Array.isArray(z) ? z : []);
+        setRoles(Array.isArray(r) ? r : []);
+    } }).catch(() => { if (active)
+        setError('دریافت فهرست مناطق و سمت‌ها ناموفق بود.'); }); return () => { active = false; req.current++; }; }, []);
+    const load = async () => {
+        const valid = v => /^\d{4}\/\d{2}\/\d{2}$/.test(v) && Boolean(jalaliToGreg(...v.split('/').map(Number)));
+        if (!valid(from) || !valid(to) || from > to) {
+            setRows(null);
+            setError('بازهٔ شروع و پایان را با تقویم شمسی بررسی کنید.');
+            return;
+        }
+        if (to > end) {
+            setRows(null);
+            setError('برای جلوگیری از ثبت غیبت پیش از پایان شیفت، تاریخ پایان باید حداکثر تا دیروز باشد.');
+            return;
+        }
+        const generation = ++req.current;
+        setBusy(true);
+        setError('');
+        setRows(null);
+        setApplied(null);
+        const q = new URLSearchParams({ from, to, include_attendance_details: '1', ...(zone ? { zone_id: zone } : {}), ...(role ? { role_id: role } : {}) });
+        try {
+            const data = await GET('/admin/shift-report/range?' + q.toString());
+            if (generation === req.current) {
+                setRows(Array.isArray(data.rows) ? data.rows : []);
+                setApplied({ from, to, zone, role });
+            }
+        }
+        catch (e) {
+            if (generation === req.current)
+                setError(e.message || 'دریافت گزارش ناموفق بود.');
+        }
+        finally {
+            if (generation === req.current)
+                setBusy(false);
+        }
+    };
+    const findings = [];
+    if (matches && rows)
+        rows.forEach(person => (person.attendance_details || []).forEach(day => {
+            const punches = Array.isArray(day.punches) ? day.punches : [];
+            if (kind === 'absent' && Number(day.absent) > 0)
+                findings.push({ person, day, type: 'absent' });
+            if (kind === 'incomplete' && punches.some(p => !p.out_full))
+                findings.push({ person, day, type: 'incomplete' });
+        }));
+    const fmtTime = v => v ? faPlain(String(v).slice(11, 16)) : 'ثبت نشده';
+    const applyRange = (mode) => {
+        const [gy, gm, gd] = jalaliToGreg(...today.map(Number));
+        const endDate = new Date(gy, gm - 1, gd - 1);
+        const startDate = new Date(endDate);
+        if (mode === 'week')
+            startDate.setDate(startDate.getDate() - 6);
+        else if (mode === 'month')
+            startDate.setDate(1);
+        else if (mode === 'previous') {
+            startDate.setDate(1);
+            startDate.setMonth(startDate.getMonth() - 1);
+            endDate.setDate(0);
+        }
+        const startJ = gregToJalali(startDate.getFullYear(), startDate.getMonth() + 1, startDate.getDate());
+        setFrom(`${startJ[0]}/${String(startJ[1]).padStart(2, '0')}/${String(startJ[2]).padStart(2, '0')}`);
+        const actualEnd = mode === 'previous' ? endDate : new Date(gy, gm - 1, gd - 1), actualEndJ = gregToJalali(actualEnd.getFullYear(), actualEnd.getMonth() + 1, actualEnd.getDate());
+        setTo(`${actualEndJ[0]}/${String(actualEndJ[1]).padStart(2, '0')}/${String(actualEndJ[2]).padStart(2, '0')}`);
+    };
+    return React.createElement("section", { className: "card-p", style: { marginTop: 8 } },
+        React.createElement("h3", { style: { marginTop: 0 } }, kind === 'absent' ? 'گزارش‌گیری غایبین' : 'ترددهای ناقص'),
+        React.createElement("p", { className: "muted" }, kind === 'absent' ? 'غیبت فقط از خروجی مرجع شیفت همان روز و پس از پایان روز محاسبه می‌شود؛ جمعه، تعطیل، مرخصی تأییدشده و روز بدون موظفی غیبت محسوب نمی‌شوند.' : 'جلسهٔ ورودِ بدون خروج نمایش داده می‌شود؛ خروج خودکار سامانه چون زمان خروج معتبر دارد ناقص علامت نمی‌خورد.'),
+        React.createElement("div", { className: "row", style: { gap: 8, flexWrap: 'wrap', marginBottom: 10 } }, [['week', '۷ روز گذشته'], ['month', 'ماه جاری تا دیروز'], ['previous', 'ماه قبل']].map(([m, label]) => React.createElement("button", { type: "button", className: "btn g", key: m, onClick: () => applyRange(m) }, label))),
+        React.createElement("div", { className: "row", style: { gap: 10, flexWrap: 'wrap', alignItems: 'end' } },
+            React.createElement("label", { className: "label" },
+                "\u0645\u0646\u0637\u0642\u0647",
+                React.createElement("select", { className: "input", value: zone, onChange: e => setZone(e.target.value) },
+                    React.createElement("option", { value: "" }, "\u0647\u0645\u0647\u0654 \u0645\u0646\u0627\u0637\u0642"),
+                    zones.map(z => React.createElement("option", { key: z.id, value: z.id }, z.name)))),
+            React.createElement("label", { className: "label" },
+                "\u0633\u0645\u062A",
+                React.createElement("select", { className: "input", value: role, onChange: e => setRole(e.target.value) },
+                    React.createElement("option", { value: "" }, "\u0647\u0645\u0647\u0654 \u0633\u0645\u062A\u200C\u0647\u0627"),
+                    roles.map(r => React.createElement("option", { key: r.id, value: r.id }, r.title || r.name)))),
+            React.createElement("label", { className: "label" },
+                "\u0627\u0632 \u062A\u0627\u0631\u06CC\u062E",
+                React.createElement(JDate, { value: from, onChange: setFrom, jalali: true })),
+            React.createElement("label", { className: "label" },
+                "\u062A\u0627 \u062A\u0627\u0631\u06CC\u062E",
+                React.createElement(JDate, { value: to, onChange: setTo, jalali: true })),
+            React.createElement("button", { className: "btn p", type: "button", disabled: busy, onClick: load }, busy ? 'در حال بررسی شیفت‌ها…' : 'تهیهٔ گزارش')),
+        busy && React.createElement("div", { role: "status", className: "card-p", style: { marginTop: 12 } }, "\u062F\u0631 \u062D\u0627\u0644 \u062A\u0637\u0628\u06CC\u0642 \u062A\u0631\u062F\u062F\u0647\u0627 \u0628\u0627 \u0634\u06CC\u0641\u062A \u0645\u0624\u062B\u0631\u060C \u062A\u0642\u0648\u06CC\u0645 \u0648 \u0645\u0631\u062E\u0635\u06CC\u200C\u0647\u0627\u06CC \u062A\u0623\u06CC\u06CC\u062F\u0634\u062F\u0647\u2026"),
+        !busy && error && React.createElement("div", { role: "alert", className: "card-p", style: { marginTop: 12, color: 'var(--danger)' } },
+            error,
+            " ",
+            React.createElement("button", { type: "button", className: "btn g", onClick: load }, "\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647")),
+        !busy && rows && !matches && React.createElement("p", { role: "status", className: "muted" }, "\u0641\u06CC\u0644\u062A\u0631\u0647\u0627 \u062A\u063A\u06CC\u06CC\u0631 \u06A9\u0631\u062F\u0647\u200C\u0627\u0646\u062F\u061B \u0628\u0631\u0627\u06CC \u062F\u0631\u06CC\u0627\u0641\u062A \u0646\u062A\u06CC\u062C\u0647\u0654 \u062A\u0627\u0632\u0647 \u06AF\u0632\u0627\u0631\u0634 \u0631\u0627 \u062A\u0647\u06CC\u0647 \u06A9\u0646\u06CC\u062F."),
+        !busy && matches && rows && React.createElement(React.Fragment, null,
+            React.createElement("p", { role: "status" },
+                kind === 'absent' ? 'روزهای غیبت' : 'جلسه‌های ناقص',
+                ": ",
+                fa(findings.length),
+                " \u00B7 \u0627\u0641\u0631\u0627\u062F: ",
+                fa(new Set(findings.map(x => x.person.user_id)).size)),
+            !findings.length ? React.createElement("p", { className: "muted" }, "\u0645\u0648\u0631\u062F\u06CC \u062F\u0631 \u0628\u0627\u0632\u0647\u0654 \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F.") : React.createElement("div", { style: { overflowX: 'auto', maxHeight: '65vh' } },
+                React.createElement("table", { style: { minWidth: 900, width: '100%' } },
+                    React.createElement("thead", null,
+                        React.createElement("tr", null,
+                            React.createElement("th", null, "\u067E\u0631\u0633\u0646\u0644"),
+                            React.createElement("th", null, "\u062A\u0627\u0631\u06CC\u062E"),
+                            React.createElement("th", null, "\u0634\u06CC\u0641\u062A"),
+                            React.createElement("th", null, "\u0645\u0648\u0638\u0641\u06CC"),
+                            React.createElement("th", null, "\u0648\u0631\u0648\u062F / \u062E\u0631\u0648\u062C"),
+                            React.createElement("th", null, "\u062C\u0632\u0626\u06CC\u0627\u062A"))),
+                    React.createElement("tbody", null, findings.map(({ person, day }, i) => React.createElement("tr", { key: `${person.user_id}-${day.jdate}-${i}` },
+                        React.createElement("td", null,
+                            React.createElement("button", { className: "btn g", type: "button", onClick: () => setDetail({ id: person.user_id, name: person.name }) }, person.name),
+                            React.createElement("div", { className: "muted" }, person.role || '—')),
+                        React.createElement("td", null, faPlain(day.jdate)),
+                        React.createElement("td", null, person.shift || '—'),
+                        React.createElement("td", null, day.expected || '00:00'),
+                        React.createElement("td", null, (day.punches || []).map((p, n) => React.createElement("div", { key: n, dir: "ltr" },
+                            fmtTime(p.in_full),
+                            " \u2014 ",
+                            p.out_full ? fmtTime(p.out_full) : 'خروج ثبت نشده'))),
+                        React.createElement("td", null, kind === 'absent' ? 'موظفی انجام نشده' : 'جلسه هنوز خروج معتبر ندارد'))))))),
+        detail && React.createElement("div", { role: "dialog", "aria-modal": "true", "aria-label": 'گزارش تردد ' + detail.name, style: { position: 'fixed', inset: 0, zIndex: 9900, background: 'rgba(0,0,0,.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 12 } },
+            React.createElement("div", { className: "card-p", style: { width: 'min(98vw,1500px)', maxHeight: '94vh', overflow: 'auto' } },
+                React.createElement("div", { className: "row", style: { justifyContent: 'space-between' } },
+                    React.createElement("strong", null, detail.name),
+                    React.createElement("button", { className: "btn g", type: "button", onClick: () => setDetail(null) }, "\u0628\u0633\u062A\u0646 \u00D7")),
+                React.createElement(AttendanceDailyReport, { initialUserId: detail.id, initialName: detail.name, initialFrom: (applied === null || applied === void 0 ? void 0 : applied.from) || from, initialTo: (applied === null || applied === void 0 ? void 0 : applied.to) || to }))));
+}
 function AttendanceReport(props) {
     const [tab, setTab] = useState('daily');
+    const tabs = [['daily', 'گزارش تردد'], ['work', 'بررسی کارکرد'], ['incomplete', 'ترددهای ناقص'], ['absent', 'گزارش‌گیری غایبین'], ['vehicle', 'گزارش محاسبه خودرویی و موتوری']];
     return React.createElement("div", null,
-        React.createElement("div", { className: "tabbar", role: "tablist", "aria-label": "\u0628\u062E\u0634\u200C\u0647\u0627\u06CC \u06AF\u0632\u0627\u0631\u0634 \u062A\u0631\u062F\u062F", style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 } },
-            React.createElement("button", { type: "button", role: "tab", "aria-selected": tab === 'daily', className: 'tabbtn' + (tab === 'daily' ? ' on' : ''), onClick: () => setTab('daily') }, "\u06AF\u0632\u0627\u0631\u0634 \u062A\u0631\u062F\u062F"),
-            React.createElement("button", { type: "button", role: "tab", "aria-selected": tab === 'work', className: 'tabbtn' + (tab === 'work' ? ' on' : ''), onClick: () => setTab('work') }, "\u0628\u0631\u0631\u0633\u06CC \u06A9\u0627\u0631\u06A9\u0631\u062F"),
-            React.createElement("button", { type: "button", role: "tab", "aria-selected": tab === 'vehicle', className: 'tabbtn' + (tab === 'vehicle' ? ' on' : ''), onClick: () => setTab('vehicle') }, "\u06AF\u0632\u0627\u0631\u0634 \u0645\u062D\u0627\u0633\u0628\u0647 \u062E\u0648\u062F\u0631\u0648\u06CC\u06CC \u0648 \u0645\u0648\u062A\u0648\u0631\u06CC")),
-        tab === 'daily' ? React.createElement(AttendanceDailyReport, { ...props }) : tab === 'vehicle' ? React.createElement(VehicleDutyReport, null) : React.createElement(WorkReviewReport, null));
+        React.createElement("div", { className: "tabbar", role: "tablist", "aria-label": "\u0628\u062E\u0634\u200C\u0647\u0627\u06CC \u06AF\u0632\u0627\u0631\u0634 \u062A\u0631\u062F\u062F", style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 } }, tabs.map(([key, label]) => React.createElement("button", { key: key, type: "button", role: "tab", "aria-selected": tab === key, className: 'tabbtn' + (tab === key ? ' on' : ''), onClick: () => setTab(key) }, label))),
+        tab === 'daily' ? React.createElement(AttendanceDailyReport, { ...props }) : tab === 'vehicle' ? React.createElement(VehicleDutyReport, null) : tab === 'work' ? React.createElement(WorkReviewReport, null) : React.createElement(AttendanceFindingsReport, { key: tab, kind: tab }));
 }
 function MonthlyMetricDetails({ detail, onClose }) {
     var _a;
@@ -24611,7 +24822,7 @@ function ComplaintsLauncher() {
     return React.createElement("div", { ref: hostRef, className: "khc-page-host admin-workspace-page", style: { minHeight: "calc(100vh - 100px)" } }, error ? React.createElement("div", { className: "ssv-msg" }, error) : null);
 }
 function PersonnelLeaveReport() {
-    var _a;
+    var _a, _b, _c;
     const [data, setData] = useState({ rows: [], periods: [], requests: [] });
     const [period, setPeriod] = useState("");
     const [tab, setTab] = useState("all");
@@ -24660,9 +24871,12 @@ function PersonnelLeaveReport() {
     const selected = data.selected || rows.find(x => +x.snapshot_id === selectedId) || null;
     const filtered = rows.filter(r => `${r.name || r.personnel_name} ${r.personnel_code} ${r.role_title || ""}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
     const mins = v => { const n = Number(v || 0), sign = n < 0 ? "−" : "", a = Math.abs(n); return sign + String(Math.floor(a / 60)).padStart(2, "0") + ":" + String(a % 60).padStart(2, "0"); };
+    const optionalMins = v => v == null ? "—" : mins(v);
     const count = v => fa(Number(v || 0));
-    const exportAll = () => { try {
-        exportXlsx(filtered.map(r => ({ "نام و نام خانوادگی": r.name || r.personnel_name, "کد پرسنلی": r.personnel_code, "سمت": r.role_title || "", "مجاز ماهانه (ساعت:دقیقه)": mins(r.monthly_allowed_min), "مصرف ماهانه (ساعت:دقیقه)": mins(r.monthly_used_min), "تعداد مرخصی ماهانه": Number(r.monthly_used_count || 0), "مانده ماهانه (ساعت:دقیقه)": mins(r.monthly_balance_min), "مجاز سالانه (ساعت:دقیقه)": mins(r.yearly_allowed_min), "مصرف سالانه (ساعت:دقیقه)": mins(r.yearly_used_min), "تعداد مرخصی سالانه": Number(r.yearly_used_count || 0), "مانده سالانه (ساعت:دقیقه)": mins(r.yearly_balance_min) })), "گزارش کلی", `گزارش_مرخصی_${data.year}_${data.month}.xlsx`);
+    const currentStatus = r => ({ ready: "محاسبه تا امروز", missing_employment_start: "تاریخ شروع ثبت نشده؛ اعتبار جدید محاسبه نشد", missing_work_policy: "سیاست کاری فعال موجود نیست", unlinked: "اتصال به حساب کاربری ندارد", no_current_snapshot: "snapshot جاری موجود نیست", ambiguous_current_snapshot: "چند snapshot جاری؛ محاسبه متوقف شد", invalid_employment_or_snapshot_date: "تاریخ استخدام یا مبنا نامعتبر است", not_started: "شروع همکاری در آینده است", current_balance_unavailable: "محاسبه جاری در دسترس نیست" }[r.current_annual_status] || "—");
+    const serviceLabel = r => r.current_annual_service_months == null ? "—" : `${fa(Math.floor(Number(r.current_annual_service_months) / 12))} سال و ${fa(Number(r.current_annual_service_months) % 12)} ماه`;
+    const exportAll = () => { var _a; try {
+        exportXlsx(filtered.map(r => ({ "نام و نام خانوادگی": r.name || r.personnel_name, "کد پرسنلی": r.personnel_code, "سمت": r.role_title || "", "مجاز ماهانهٔ مبنا (ساعت:دقیقه)": mins(r.monthly_allowed_min), "مصرف ماهانهٔ مبنا (ساعت:دقیقه)": mins(r.monthly_used_min), "تعداد مرخصی ماهانهٔ مبنا": Number(r.monthly_used_count || 0), "مانده ماهانهٔ مبنا (ساعت:دقیقه)": mins(r.monthly_balance_min), "مجاز سالانهٔ مبنا (ساعت:دقیقه)": mins(r.yearly_allowed_min), "مصرف سالانهٔ مبنا (ساعت:دقیقه)": mins(r.yearly_used_min), "تعداد مرخصی سالانهٔ مبنا": Number(r.yearly_used_count || 0), "مانده سالانهٔ مبنا (ساعت:دقیقه)": mins(r.yearly_balance_min), "تاریخ شروع سنوات": r.current_annual_employment_start_date || "", "سابقهٔ محاسباتی": serviceLabel(r), "نرخ اعتبار ماهانهٔ سیاست": optionalMins(r.current_annual_monthly_accrual_min), "ماه‌های اعتبار پس از مبنا": r.current_annual_accrued_months == null ? "—" : Number(r.current_annual_accrued_months), "اعتبار پس از مبنا (ساعت:دقیقه)": optionalMins(r.current_annual_accrued_min), "مجاز تا امروز (ساعت:دقیقه)": optionalMins(r.current_annual_allowed_min), "مصرف سال جاری تا امروز (ساعت:دقیقه)": optionalMins(r.current_annual_used_min), "مانده تا امروز (ساعت:دقیقه)": optionalMins(r.current_annual_remaining_min), "قابل استفاده (ساعت:دقیقه)": optionalMins(r.current_annual_available_min), "وضعیت محاسبه": currentStatus(r) })), "گزارش کلی", `گزارش_مرخصی_${data.year}_${data.month}_تا_${((_a = rows[0]) === null || _a === void 0 ? void 0 : _a.current_annual_as_of) || "امروز"}.xlsx`);
     }
     catch (e) {
         setError(e.message);
@@ -24671,11 +24885,13 @@ function PersonnelLeaveReport() {
         if (!selected)
             return;
         try {
-            const overview = { "نام و نام خانوادگی": selected.name || selected.personnel_name, "کد پرسنلی": selected.personnel_code, "مجاز ماهانه": mins(selected.monthly_allowed_min), "مصرف ماهانه": mins(selected.monthly_used_min), "تعداد مرخصی ماهانه": Number(selected.monthly_used_count || 0), "مانده ماهانه": mins(selected.monthly_balance_min), "مجاز سالانه": mins(selected.yearly_allowed_min), "مصرف سالانه": mins(selected.yearly_used_min), "تعداد مرخصی سالانه": Number(selected.yearly_used_count || 0), "مانده سالانه": mins(selected.yearly_balance_min) };
+            const overview = { "نام و نام خانوادگی": selected.name || selected.personnel_name, "کد پرسنلی": selected.personnel_code, "تاریخ شروع سنوات": selected.current_annual_employment_start_date || "", "سابقهٔ محاسباتی": serviceLabel(selected), "نرخ اعتبار ماهانهٔ سیاست": optionalMins(selected.current_annual_monthly_accrual_min), "ماه‌های اعتبار پس از مبنا": selected.current_annual_accrued_months == null ? "—" : Number(selected.current_annual_accrued_months), "اعتبار پس از مبنا": optionalMins(selected.current_annual_accrued_min), "مبنای آخرین محاسبه": selected.current_annual_snapshot_through || "", "محاسبه تا": selected.current_annual_as_of || "", "مجاز ماهانهٔ مبنا": mins(selected.monthly_allowed_min), "مصرف ماهانهٔ مبنا": mins(selected.monthly_used_min), "تعداد مرخصی ماهانهٔ مبنا": Number(selected.monthly_used_count || 0), "مانده ماهانهٔ مبنا": mins(selected.monthly_balance_min), "مجاز سالانهٔ مبنا": mins(selected.yearly_allowed_min), "مصرف سالانهٔ مبنا": mins(selected.yearly_used_min), "تعداد مرخصی سالانهٔ مبنا": Number(selected.yearly_used_count || 0), "مانده سالانهٔ مبنا": mins(selected.yearly_balance_min), "مجاز تا امروز": optionalMins(selected.current_annual_allowed_min), "مصرف سال جاری تا امروز": optionalMins(selected.current_annual_used_min), "مانده تا امروز": optionalMins(selected.current_annual_remaining_min), "قابل استفاده": optionalMins(selected.current_annual_available_min), "وضعیت محاسبه": currentStatus(selected) };
             const req = (data.requests || []).map(x => ({ "نوع": ({ annual: "استحقاقی", sick: "استعلاجی", unpaid: "بدون حقوق" })[x.type] || x.type, "از تاریخ": x.from_jdate || x.the_date || "", "تا تاریخ": x.to_jdate || x.the_date || "", "از ساعت": x.from_time || "", "تا ساعت": x.to_time || "", "مدت (دقیقه)": Number(x.minutes || 0), "وضعیت": x.status || "", "دلیل": x.reason || "", "یادداشت تأیید": x.approver_note || "", "ثبت": x.created_at || "" }));
+            const currentReq = (data.current_requests || []).map(x => ({ "از تاریخ": x.from_jdate || x.the_date || "", "تا تاریخ": x.to_jdate || x.the_date || "", "از ساعت": x.from_time || "", "تا ساعت": x.to_time || "", "مدت (دقیقه)": Number(x.minutes || 0), "وضعیت": x.status || "", "دلیل": x.reason || "" }));
             const wb = XLSX.utils.book_new();
             XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([overview]), "خلاصه");
-            XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(req), "درخواست‌ها");
+            XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(req), "درخواست‌های مبنا");
+            XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(currentReq), "درخواست‌های جاری");
             XLSX.writeFile(wb, `جزئیات_مرخصی_${selected.personnel_code}_${data.year}_${data.month}.xlsx`);
         }
         catch (e) {
@@ -24684,17 +24900,19 @@ function PersonnelLeaveReport() {
     };
     const th = { padding: "9px 8px", borderBottom: "2px solid var(--line)", whiteSpace: "nowrap", fontSize: 12, textAlign: "right" };
     const td = { padding: "8px", borderBottom: "1px solid var(--line)", fontSize: 12, whiteSpace: "nowrap" };
-    const headers = ["نام و نام خانوادگی", "کد پرسنلی", "سمت", "مجاز ماهانه", "مصرف ماهانه", "تعداد ماهانه", "مانده ماهانه", "مجاز سالانه", "مصرف سالانه", "تعداد سالانه", "مانده سالانه"];
-    const valueRow = r => [r.name || r.personnel_name, r.personnel_code, r.role_title || "—", mins(r.monthly_allowed_min), mins(r.monthly_used_min), count(r.monthly_used_count), mins(r.monthly_balance_min), mins(r.yearly_allowed_min), mins(r.yearly_used_min), count(r.yearly_used_count), mins(r.yearly_balance_min)];
+    const headers = ["نام و نام خانوادگی", "کد پرسنلی", "سمت", "مجاز ماهانهٔ مبنا", "مصرف ماهانهٔ مبنا", "تعداد ماهانهٔ مبنا", "مانده ماهانهٔ مبنا", "مجاز سالانهٔ مبنا", "مصرف سالانهٔ مبنا", "تعداد سالانهٔ مبنا", "مانده سالانهٔ مبنا", "مجاز تا امروز", "مصرف سال جاری تا امروز", "مانده تا امروز", "قابل استفاده", "وضعیت محاسبه"];
+    const valueRow = r => [r.name || r.personnel_name, r.personnel_code, r.role_title || "—", mins(r.monthly_allowed_min), mins(r.monthly_used_min), count(r.monthly_used_count), mins(r.monthly_balance_min), mins(r.yearly_allowed_min), mins(r.yearly_used_min), count(r.yearly_used_count), mins(r.yearly_balance_min), optionalMins(r.current_annual_allowed_min), optionalMins(r.current_annual_used_min), optionalMins(r.current_annual_remaining_min), optionalMins(r.current_annual_available_min), currentStatus(r)];
     return React.createElement("div", { className: "panel admin-workspace-page personnel-leave-page" },
         React.createElement("div", { className: "workspace-section-heading" },
             React.createElement("div", null,
                 React.createElement("span", null, "\u0645\u0646\u0627\u0628\u0639 \u0627\u0646\u0633\u0627\u0646\u06CC"),
                 React.createElement("h3", null, "\u06AF\u0632\u0627\u0631\u0634 \u0645\u0631\u062E\u0635\u06CC \u067E\u0631\u0633\u0646\u0644"),
                 React.createElement("p", null,
-                    "\u0622\u0645\u0627\u0631 \u062A\u0627 ",
+                    "\u0645\u0628\u0646\u0627\u06CC \u062A\u0627\u0631\u06CC\u062E\u06CC: ",
                     data.through_jdate || "—",
-                    "\u061B \u0647\u0645\u0647 \u0645\u062F\u062A\u200C\u0647\u0627 \u0628\u0647\u200C\u0635\u0648\u0631\u062A \u0633\u0627\u0639\u062A:\u062F\u0642\u06CC\u0642\u0647")),
+                    " \u00B7 \u0645\u0627\u0646\u062F\u0647\u0654 \u062C\u0627\u0631\u06CC \u062A\u0627 ",
+                    ((_a = rows[0]) === null || _a === void 0 ? void 0 : _a.current_annual_as_of) || "—",
+                    "\u061B \u0645\u062F\u062A\u200C\u0647\u0627 \u0628\u0647\u200C\u0635\u0648\u0631\u062A \u0633\u0627\u0639\u062A:\u062F\u0642\u06CC\u0642\u0647")),
             React.createElement("div", { className: "row", style: { gap: 8, flexWrap: "wrap" } },
                 React.createElement("select", { className: "input", "aria-label": "\u0627\u0646\u062A\u062E\u0627\u0628 \u062F\u0648\u0631\u0647 \u06AF\u0632\u0627\u0631\u0634 \u0645\u0631\u062E\u0635\u06CC", value: period, onChange: e => selectPeriod(e.target.value), style: { minWidth: 190 } }, data.periods.map(p => { const v = `year=${p.year}&month=${p.month}`; return React.createElement("option", { key: v, value: v },
                     fa(p.year),
@@ -24742,8 +24960,31 @@ function PersonnelLeaveReport() {
                     React.createElement("thead", { style: { position: "sticky", top: 0, background: "var(--paper)" } },
                         React.createElement("tr", null, ["نوع", "از تاریخ", "تا تاریخ", "ساعت", "مدت (دقیقه)", "وضعیت", "دلیل"].map(h => React.createElement("th", { key: h, style: th }, h)))),
                     React.createElement("tbody", null, (data.requests || []).map(x => React.createElement("tr", { key: x.id }, [({ annual: "استحقاقی", sick: "استعلاجی", unpaid: "بدون حقوق" })[x.type] || x.type, x.from_jdate || x.the_date || "—", x.to_jdate || x.the_date || "—", [x.from_time, x.to_time].filter(Boolean).join(" تا ") || "—", count(x.minutes), x.status || "—", x.reason || "—"].map((v, i) => React.createElement("td", { key: i, style: td }, v)))))),
-                !((_a = data.requests) === null || _a === void 0 ? void 0 : _a.length) && React.createElement("p", { className: "muted", style: { padding: 12 } }, "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0645\u0631\u062E\u0635\u06CC \u062B\u0628\u062A\u200C\u0634\u062F\u0647\u200C\u0627\u06CC \u062F\u0631 \u0633\u0627\u0645\u0627\u0646\u0647 \u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u0628\u0627\u0632\u0647 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F.")))),
-        React.createElement("p", { className: "muted", style: { fontSize: 11, marginTop: 12 } }, "\u00AB\u0645\u062C\u0627\u0632\u00BB \u0627\u0632 \u062C\u0645\u0639 \u0645\u0635\u0631\u0641 \u0648 \u0645\u0627\u0646\u062F\u0647 \u062F\u0631 \u0641\u0627\u06CC\u0644 \u0645\u0628\u0646\u0627 \u0645\u062D\u0627\u0633\u0628\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u0633\u0648\u0627\u0628\u0642 \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0641\u0642\u0637 \u0627\u0632 \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627\u06CC \u062B\u0628\u062A\u200C\u0634\u062F\u0647 \u0648 \u0645\u0631\u062A\u0628\u0637 \u062F\u0631 \u0633\u0627\u0645\u0627\u0646\u0647 \u0645\u06CC\u200C\u0622\u06CC\u062F. \u0645\u0642\u0627\u062F\u06CC\u0631 \u0645\u0646\u0641\u06CC \u0639\u06CC\u0646\u0627\u064B \u062D\u0641\u0638 \u0634\u062F\u0647\u200C\u0627\u0646\u062F."));
+                !((_b = data.requests) === null || _b === void 0 ? void 0 : _b.length) && React.createElement("p", { className: "muted", style: { padding: 12 } }, "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0645\u0631\u062E\u0635\u06CC \u062B\u0628\u062A\u200C\u0634\u062F\u0647\u200C\u0627\u06CC \u062F\u0631 \u0633\u0627\u0645\u0627\u0646\u0647 \u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u0628\u0627\u0632\u0647 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F.")))),
+        tab === "detail" && selected && React.createElement(React.Fragment, null,
+            React.createElement("p", { className: "muted", style: { fontSize: 12, marginTop: 10 } },
+                "\u0634\u0631\u0648\u0639 \u0633\u0646\u0648\u0627\u062A: ",
+                selected.current_annual_employment_start_date || "ثبت نشده",
+                " \u00B7 \u0633\u0627\u0628\u0642\u0647\u0654 \u0645\u062D\u0627\u0633\u0628\u0627\u062A\u06CC: ",
+                serviceLabel(selected),
+                " \u00B7 \u0646\u0631\u062E \u0645\u0627\u0647\u0627\u0646\u0647\u0654 \u0633\u06CC\u0627\u0633\u062A: ",
+                optionalMins(selected.current_annual_monthly_accrual_min),
+                " \u00B7 \u0645\u0627\u0647\u200C\u0647\u0627\u06CC \u062F\u0627\u0631\u0627\u06CC \u0627\u0639\u062A\u0628\u0627\u0631 \u067E\u0633 \u0627\u0632 \u0645\u0628\u0646\u0627: ",
+                selected.current_annual_accrued_months == null ? "—" : count(selected.current_annual_accrued_months),
+                " \u00B7 \u0627\u0639\u062A\u0628\u0627\u0631 \u0627\u0641\u0632\u0648\u062F\u0647\u200C\u0634\u062F\u0647: ",
+                optionalMins(selected.current_annual_accrued_min),
+                " \u00B7 \u0622\u062E\u0631\u06CC\u0646 \u0645\u0628\u0646\u0627: ",
+                selected.current_annual_snapshot_through || "—",
+                " \u00B7 \u0645\u062D\u0627\u0633\u0628\u0647 \u062A\u0627: ",
+                selected.current_annual_as_of || "—"),
+            React.createElement("h4", { style: { marginTop: 18 } }, "\u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627\u06CC \u0627\u0633\u062A\u062D\u0642\u0627\u0642\u06CC \u0627\u062B\u0631\u06AF\u0630\u0627\u0631 \u0628\u0631 \u0645\u0627\u0646\u062F\u0647\u0654 \u062C\u0627\u0631\u06CC"),
+            React.createElement("div", { style: { overflow: "auto", maxHeight: 300, marginTop: 8 } },
+                React.createElement("table", { style: { borderCollapse: "collapse", width: "100%", minWidth: 850 } },
+                    React.createElement("thead", { style: { position: "sticky", top: 0, background: "var(--paper)" } },
+                        React.createElement("tr", null, ["از تاریخ", "تا تاریخ", "ساعت", "مدت (دقیقه)", "وضعیت", "دلیل"].map(h => React.createElement("th", { key: h, style: th }, h)))),
+                    React.createElement("tbody", null, (data.current_requests || []).map(x => React.createElement("tr", { key: x.id }, [x.from_jdate || x.the_date || "—", x.to_jdate || x.the_date || "—", [x.from_time, x.to_time].filter(Boolean).join(" تا ") || "—", count(x.minutes), x.status || "—", x.reason || "—"].map((v, i) => React.createElement("td", { key: i, style: td }, v)))))),
+                !((_c = data.current_requests) === null || _c === void 0 ? void 0 : _c.length) && React.createElement("p", { className: "muted", style: { padding: 12 } }, "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u0633\u062A\u062D\u0642\u0627\u0642\u06CC \u062A\u0623\u06CC\u06CC\u062F\u0634\u062F\u0647 \u06CC\u0627 \u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u067E\u0633 \u0627\u0632 \u0645\u0628\u0646\u0627\u06CC \u062C\u0627\u0631\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A."))),
+        React.createElement("p", { className: "muted", style: { fontSize: 11, marginTop: 12 } }, "\u0633\u062A\u0648\u0646\u200C\u0647\u0627\u06CC \u00AB\u0645\u0628\u0646\u0627\u00BB \u0647\u0645\u0627\u0646 snapshot \u062A\u0627\u0631\u06CC\u062E\u06CC \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647\u200C\u0627\u0646\u062F. \u0645\u0627\u0646\u062F\u0647\u0654 \u062C\u0627\u0631\u06CC = \u0645\u0627\u0646\u062F\u0647\u0654 \u0622\u062E\u0631\u06CC\u0646 snapshot \u062A\u0627 \u0627\u0645\u0631\u0648\u0632 + \u0627\u0639\u062A\u0628\u0627\u0631 \u0645\u0627\u0647\u200C\u0647\u0627\u06CC \u0648\u0627\u062C\u062F \u062E\u062F\u0645\u062A \u0637\u0628\u0642 \u0633\u06CC\u0627\u0633\u062A \u06A9\u0627\u0631\u06CC \u0641\u0639\u0627\u0644 \u2212 \u0645\u0631\u062E\u0635\u06CC \u0627\u0633\u062A\u062D\u0642\u0627\u0642\u06CC \u062A\u0623\u06CC\u06CC\u062F\u0634\u062F\u0647 \u0627\u0632 \u0645\u0628\u0646\u0627 \u062A\u0627 \u0627\u0645\u0631\u0648\u0632\u061B \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627\u06CC \u062A\u0623\u06CC\u06CC\u062F\u0634\u062F\u0647\u0654 \u0622\u06CC\u0646\u062F\u0647 \u0648 \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627\u06CC \u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u0641\u0642\u0637 \u0627\u0632 \u00AB\u0642\u0627\u0628\u0644 \u0627\u0633\u062A\u0641\u0627\u062F\u0647\u00BB \u06A9\u0645 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u0645\u0627\u0647 \u0634\u0631\u0648\u0639 \u0647\u0645\u06A9\u0627\u0631\u06CC \u06A9\u0627\u0645\u0644 \u0645\u0646\u0638\u0648\u0631 \u0645\u06CC\u200C\u0634\u0648\u062F \u0648 \u06A9\u0633\u0631 \u0631\u0648\u0632\u0627\u0646\u0647 \u0627\u0646\u062C\u0627\u0645 \u0646\u0645\u06CC\u200C\u0634\u0648\u062F. \u0627\u06AF\u0631 \u062A\u0627\u0631\u06CC\u062E \u0634\u0631\u0648\u0639 \u06CC\u0627 \u0633\u06CC\u0627\u0633\u062A \u06A9\u0627\u0631\u06CC \u0645\u0648\u062C\u0648\u062F \u0646\u0628\u0627\u0634\u062F\u060C \u0648\u0636\u0639\u06CC\u062A \u0645\u062D\u0627\u0633\u0628\u0647 \u0645\u0634\u062E\u0635 \u0627\u0633\u062A \u0648 \u0627\u0639\u062A\u0628\u0627\u0631 \u062C\u062F\u06CC\u062F \u062D\u062F\u0633 \u0632\u062F\u0647 \u0646\u0645\u06CC\u200C\u0634\u0648\u062F. \u0645\u0642\u0627\u062F\u06CC\u0631 \u0645\u0646\u0641\u06CC \u062D\u0641\u0638 \u0634\u062F\u0647\u200C\u0627\u0646\u062F."));
 }
 // Print-only A4 landscape layout, based on the supplied Finto invoice sample.
 // This is a local sales invoice; it does not replace a tax-authority invoice.

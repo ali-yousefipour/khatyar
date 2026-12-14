@@ -6373,14 +6373,14 @@ function Officials(){
 function Messages(){
   const [tab,setTab]=useState("compose"); const [list,setList]=useState([]); const [users,setUsers]=useState([]); const [zones,setZones]=useState([]);
   const [target,setTarget]=useState("all"); const [zoneId,setZoneId]=useState(""); const [sel,setSel]=useState([]);
-  const [title,setTitle]=useState(""); const [body,setBody]=useState(""); const [receipts,setReceipts]=useState(null); const [sending,setSending]=useState(false); const [att,setAtt]=useState(null); const [alsoSms,setAlsoSms]=useState(false); const [alsoBale,setAlsoBale]=useState(false);
+  const [title,setTitle]=useState(""); const [body,setBody]=useState(""); const [receipts,setReceipts]=useState(null); const [messageDetail,setMessageDetail]=useState(null); const [sendResult,setSendResult]=useState(null); const [sending,setSending]=useState(false); const [att,setAtt]=useState(null); const [alsoSms,setAlsoSms]=useState(false); const [alsoBale,setAlsoBale]=useState(false);
   const [dataError,setDataError]=useState('');const [dataBusy,setDataBusy]=useState(false);const [dataRetry,setDataRetry]=useState(0);
   const reload=()=>setDataRetry(n=>n+1);
   useEffect(()=>{const source=tab==='sent'?'messages':target==='selected'?'users':target==='zone'?'zones':null;setDataError('');setDataBusy(!!source);if(!source)return;let live=true;const job=source==='messages'?db.messages():source==='users'?GET('/admin/messages/recipient-options',{ttl:60000}):db.zones();job.then(rows=>{if(!live)return;if(!Array.isArray(rows))throw new Error('پاسخ فهرست معتبر نیست');if(source==='messages')setList(rows);else if(source==='users')setUsers(rows);else setZones(rows);}).catch(e=>{if(live)setDataError(e.message||'دریافت اطلاعات ناموفق بود');}).finally(()=>{if(live)setDataBusy(false);});return()=>{live=false;};},[tab,target,dataRetry]);
-  const send=async()=>{ if(!body.trim())return alert("متن پیام را وارد کنید.");if(target==='zone'&&!zoneId||target==='selected'&&!sel.length)return alert('گیرندگان را انتخاب کنید.'); setSending(true);
+  const send=async()=>{ if(!body.trim())return alert("متن پیام را وارد کنید.");if(target==='zone'&&!zoneId||target==='selected'&&!sel.length)return alert('گیرندگان را انتخاب کنید.'); setSending(true);setSendResult(null);
     try{ const r=await db.sendMessage({title,body,target_type:target,zone_id:zoneId?+zoneId:null,user_ids:sel,attachment_name:att?.name,attachment_data:att?.data,also_sms:alsoSms,also_bale:alsoBale,also_messengers:alsoBale});
-      alert(`پیام به ${fa(r.recipients||0)} نفر ارسال شد.`+(alsoSms?` پیامک به ${fa(r.sms_sent||0)} شماره ارسال شد.`:"")+(alsoBale?` ربات‌ها: ${fa(r.messenger_sent||r.bale_sent||0)} ارسال، ${fa(r.messenger_not_connected||r.bale_not_connected||0)} متصل‌نشده.`:"")); setTitle("");setBody("");setSel([]);setAtt(null);setAlsoSms(false);setAlsoBale(false);setTab("sent");reload();
-    }catch(e){alert(e.message);} setSending(false); };
+      setSendResult({recipients:Number(r.recipients)||0,smsEnabled:alsoSms,baleEnabled:alsoBale,smsSent:Number(r.sms_sent)||0,messengerSent:Number(r.messenger_sent??r.bale_sent)||0,messengerNotConnected:Number(r.messenger_not_connected??r.bale_not_connected)||0}); setTitle("");setBody("");setSel([]);setAtt(null);setAlsoSms(false);setAlsoBale(false);setTab("sent");reload();
+    }catch(e){alert(e.message);} finally{setSending(false);} };
   const showReceipts=async m=>{setReceipts({m,rows:null});try{const rows=await db.receipts(m.id);setReceipts(current=>current?.m?.id===m.id?{m,rows}:current);}catch(e){setReceipts(current=>current?.m?.id===m.id?{m,rows:null,error:e.message||'دریافت رسید ناموفق بود'}:current);}};
   const toggleU=id=>setSel(s=>s.includes(id)?s.filter(x=>x!==id):[...s,id]);
   return(<div className="panel admin-workspace-page admin-form-page"><h3>پیام‌رسانی به نیروها
@@ -6388,6 +6388,7 @@ function Messages(){
       <button className={"btn "+(tab==="sent"?"p":"g")} onClick={()=>setTab("sent")}>پیام‌های ارسالی</button></span></h3>
     {dataBusy&&<p role="status" className="muted">در حال دریافت فهرست موردنیاز…</p>}{dataError&&<p role="alert">{dataError} <button className="btn g" onClick={reload}>تلاش مجدد</button></p>}
     {tab==="compose"?<div>
+      {sending&&<div role="status" aria-live="polite" style={{display:'flex',alignItems:'center',gap:12,margin:'12px 0',padding:'12px 14px',border:'1px solid #9ed5c4',borderRadius:12,background:'#effaf5',color:'#075c49'}}><span aria-hidden="true" style={{width:22,height:22,border:'3px solid #b7dfd2',borderTopColor:'#08795e',borderRadius:'50%',display:'inline-block',animation:'khatyarMessageSpin .8s linear infinite',flex:'0 0 auto'}}/><span><strong>در حال ثبت و پردازش ارسال پیام</strong><br/><small>{target==='selected'?`گیرندگان انتخاب‌شده: ${fa(sel.length)} نفر`:target==='zone'?'گیرندگان منطقه پس از پاسخ سرور مشخص می‌شوند':'گیرندگان فعال پس از پاسخ سرور مشخص می‌شوند'}؛ نتیجهٔ دقیق ارسال بلافاصله پس از تکمیل نمایش داده می‌شود.</small></span><style>{'@keyframes khatyarMessageSpin{to{transform:rotate(360deg)}}'}</style></div>}
       <label className="label">گیرندگان</label>
       <div className="row" style={{gap:8}}>
         {[["all","همهٔ نیروها"],["zone","یک منطقه"],["selected","انتخاب نیروها"]].map(([v,t])=>
@@ -6404,10 +6405,11 @@ function Messages(){
       <label className="label">پیوست (اختیاری)</label><input type="file" onChange={async e=>{const file=e.target.files[0]; if(!file)return; const data=await compressImage(file); if(data.length>4000000){alert("حجم فایل پس از فشرده‌سازی هم زیاد است");return;} setAtt({name:file.name,data});}}/>{att&&<p className="muted">پیوست: {att.name}</p>}
       <label className="row" style={{gap:8,marginTop:12}}><input type="checkbox" checked={alsoSms} onChange={e=>setAlsoSms(e.target.checked)}/>همین متن به‌صورت پیامک هم برای گیرندگان ارسال شود (نیازمند فعال‌بودن سرویس پیامک و وجود موبایل کاربران)</label>
       <label className="row" style={{gap:8,marginTop:8}}><input type="checkbox" checked={alsoBale} onChange={e=>setAlsoBale(e.target.checked)}/>همین متن از طریق ربات‌های بله، تلگرام و ایتا برای کاربران متصل ارسال شود</label>
-      <button className="btn p" style={{marginTop:14}} onClick={send} disabled={sending||(target!=='all'&&(dataBusy||!!dataError))}>{sending?"در حال ارسال…":"ارسال پیام"}</button>
+      <button className="btn p" style={{marginTop:14}} onClick={send} disabled={sending||(target!=='all'&&(dataBusy||!!dataError))}>{sending?<><span aria-hidden="true" style={{display:'inline-block',width:13,height:13,marginInlineEnd:7,verticalAlign:'-2px',border:'2px solid rgba(255,255,255,.55)',borderTopColor:'#fff',borderRadius:'50%',animation:'khatyarMessageSpin .8s linear infinite'}}/>در حال ارسال…</>:"ارسال پیام"}</button>
     </div>:<div>
+      {sendResult&&<div role="status" aria-live="polite" className="card-p" style={{marginBottom:12,border:'1px solid #9ed5c4',background:'#effaf5'}}><strong>ارسال تکمیل شد</strong><div>پیام برای {fa(sendResult.recipients)} گیرنده ثبت شد.</div>{sendResult.smsEnabled&&<div>پیامک ارسال‌شده: {fa(sendResult.smsSent)} شماره</div>}{sendResult.baleEnabled&&<div>پیام‌رسان‌ها: {fa(sendResult.messengerSent)} ارسال موفق، {fa(sendResult.messengerNotConnected)} کاربر متصل‌نشده</div>}</div>}
       <table><thead><tr><th>عنوان/متن</th><th>فرستنده</th><th>زمان</th><th>خوانده‌شده</th><th></th></tr></thead>
-      <tbody>{list.map(m=><tr key={m.id}><td>{m.title||m.body.slice(0,40)}</td><td>{m.sender}</td><td>{fj(m.created_at)}</td>
+      <tbody>{list.map(m=><tr key={m.id}><td><button type="button" className="btn g" onClick={()=>setMessageDetail(m)}>{m.title||String(m.body||'').slice(0,40)||'مشاهدهٔ پیام'}</button></td><td>{m.sender}</td><td>{fj(m.created_at)}</td>
         <td><span className={"badge "+(m.read_count===m.total?"b-ok":"b-w")}>{fa(m.read_count)} از {fa(m.total)}</span></td>
         <td><button className="btn g" onClick={()=>showReceipts(m)}>چه کسانی خواندند</button></td></tr>)}</tbody></table>
     </div>}
@@ -6425,6 +6427,7 @@ function Messages(){
       <tbody>{receipts.rows.map(r=><tr key={r.id}><td>{r.name}</td><td>{r.role}</td>
         <td><span className={"badge "+(r.read_at?"b-ok":"b-no")}>{r.read_at?("خوانده — "+fj(r.read_at)):"خوانده‌نشده"}</span></td></tr>)}</tbody></table></>}
     </Modal>}
+    {messageDetail&&<Modal title={messageDetail.title||'متن پیام ارسالی'} onClose={()=>setMessageDetail(null)}><div className="card-p" style={{display:'grid',gap:10}}><div className="muted">فرستنده: {messageDetail.sender||'—'} · زمان ارسال: {fj(messageDetail.created_at)}</div><div style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',lineHeight:2,padding:12,border:'1px solid var(--line)',borderRadius:10}}>{messageDetail.body||'متنی برای این پیام ثبت نشده است.'}</div><div className="muted">وضعیت خواندن: {fa(messageDetail.read_count||0)} از {fa(messageDetail.total||0)} گیرنده</div></div></Modal>}
   </div>);
 }
 
@@ -8209,8 +8212,24 @@ function ShiftList(){
 
 function ShiftEdit({shift,onClose}){
   const [s,setS]=useState(shift);
-  const set=(patch)=>setS({...s,...patch});
-  const saveMeta=async()=>{ await db.updateShift(s.id,{title:s.title,float_minutes:s.float_minutes,allow_offday:s.allow_offday?1:0,daily_ot_cap:s.daily_ot_cap||null,monthly_ot_cap:s.monthly_ot_cap||null,night_calc:s.night_calc?1:0,friday_calc:s.friday_calc?1:0,holiday_calc:s.holiday_calc?1:0,weekly:s.type==="simple"?(s.weekly||{}):undefined,advanced:s.type==="rotating"?(s.advanced||{}):undefined}); alert("ذخیره شد."); };
+  const [saving,setSaving]=useState(false),[saveError,setSaveError]=useState(''),[saveStatus,setSaveStatus]=useState('');
+  const set=(patch)=>setS(current=>({...current,...patch}));
+  const saveMeta=async()=>{
+    if(saving)return;
+    setSaving(true);setSaveError('');setSaveStatus('');
+    const nullableNumber=value=>value===''||value===null||value===undefined?null:Number(value);
+    const payload={title:s.title,float_minutes:nullableNumber(s.float_minutes),allow_offday:s.allow_offday?1:0,
+      daily_ot_cap:nullableNumber(s.daily_ot_cap),monthly_ot_cap:nullableNumber(s.monthly_ot_cap),
+      night_calc:s.night_calc?1:0,friday_calc:s.friday_calc?1:0,holiday_calc:s.holiday_calc?1:0,
+      weekly:s.type==="simple"?(s.weekly||{}):undefined,advanced:s.type==="rotating"?(s.advanced||{}):undefined};
+    try{
+      const saved=await db.updateShift(s.id,payload);
+      if(!saved||Number(saved.id)!==Number(s.id))throw new Error('پاسخ ذخیره‌سازی با شیفت ویرایش‌شده تطبیق ندارد.');
+      setS(current=>({...current,...saved}));
+      setSaveStatus('تنظیمات ذخیره و از سرور بازخوانی شد.');
+    }catch(error){setSaveError(error.message||'ذخیرهٔ تنظیمات شیفت ناموفق بود.');}
+    finally{setSaving(false);}
+  };
   return(<div>
     <button className="btn g" style={{marginBottom:12}} onClick={onClose}>‹ بازگشت به فهرست</button>
     <div className="card-p" style={{marginBottom:14}}>
@@ -8229,7 +8248,9 @@ function ShiftEdit({shift,onClose}){
         <div><label className="label">سقف اضافه‌کار روزانه (دقیقه)</label><input className="input" type="number" style={{maxWidth:130}} value={s.daily_ot_cap||""} onChange={e=>set({daily_ot_cap:+e.target.value||null})}/></div>
         <div><label className="label">سقف اضافه‌کار ماهانه (دقیقه)</label><input className="input" type="number" style={{maxWidth:130}} value={s.monthly_ot_cap||""} onChange={e=>set({monthly_ot_cap:+e.target.value||null})}/></div>
       </div>
-      <button className="btn p" style={{marginTop:12}} onClick={saveMeta}>ذخیرهٔ تنظیمات شیفت</button>
+      {saveError&&<p role="alert" className="sm-status-error" style={{marginTop:10}}>{saveError}</p>}
+      {saveStatus&&<p role="status" style={{marginTop:10,color:'var(--ok)',fontWeight:700}}>{saveStatus}</p>}
+      <button className="btn p" style={{marginTop:12}} disabled={saving} onClick={saveMeta}>{saving?'در حال ذخیره و بررسی…':'ذخیرهٔ تنظیمات شیفت'}</button>
     </div>
     {s.type==="simple"&&<SimpleWeekly s={s} set={set}/>}
     {s.type==="advanced"&&<AdvancedCalendar shift={s}/>}
@@ -9941,9 +9962,62 @@ function VehicleDutyReport(){
   </div>;
 }
 
+function AttendanceFindingsReport({kind}){
+  const today=todayJ(),yesterdayDate=new Date(today[0],today[1]-1,today[2]-1),yesterday=gregToJalali(yesterdayDate.getFullYear(),yesterdayDate.getMonth()+1,yesterdayDate.getDate());
+  const end=`${yesterday[0]}/${String(yesterday[1]).padStart(2,'0')}/${String(yesterday[2]).padStart(2,'0')}`;
+  const start=`${yesterday[0]}/${String(yesterday[1]).padStart(2,'0')}/01`;
+  const [from,setFrom]=useState(start),[to,setTo]=useState(end),[zone,setZone]=useState(''),[role,setRole]=useState('');
+  const [zones,setZones]=useState([]),[roles,setRoles]=useState([]),[rows,setRows]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[applied,setApplied]=useState(null),[detail,setDetail]=useState(null);
+  const req=useRef(0),matches=applied&&applied.from===from&&applied.to===to&&applied.zone===zone&&applied.role===role;
+  useEffect(()=>{let active=true;Promise.all([db.zones(),db.roles()]).then(([z,r])=>{if(active){setZones(Array.isArray(z)?z:[]);setRoles(Array.isArray(r)?r:[]);}}).catch(()=>{if(active)setError('دریافت فهرست مناطق و سمت‌ها ناموفق بود.');});return()=>{active=false;req.current++;};},[]);
+  const load=async()=>{
+    const valid=v=>/^\d{4}\/\d{2}\/\d{2}$/.test(v)&&Boolean(jalaliToGreg(...v.split('/').map(Number)));
+    if(!valid(from)||!valid(to)||from>to){setRows(null);setError('بازهٔ شروع و پایان را با تقویم شمسی بررسی کنید.');return;}
+    if(to>end){setRows(null);setError('برای جلوگیری از ثبت غیبت پیش از پایان شیفت، تاریخ پایان باید حداکثر تا دیروز باشد.');return;}
+    const generation=++req.current;setBusy(true);setError('');setRows(null);setApplied(null);
+    const q=new URLSearchParams({from,to,include_attendance_details:'1',...(zone?{zone_id:zone}:{}),...(role?{role_id:role}:{})});
+    try{const data=await GET('/admin/shift-report/range?'+q.toString());if(generation===req.current){setRows(Array.isArray(data.rows)?data.rows:[]);setApplied({from,to,zone,role});}}
+    catch(e){if(generation===req.current)setError(e.message||'دریافت گزارش ناموفق بود.');}
+    finally{if(generation===req.current)setBusy(false);}
+  };
+  const findings=[];
+  if(matches&&rows)rows.forEach(person=>(person.attendance_details||[]).forEach(day=>{
+    const punches=Array.isArray(day.punches)?day.punches:[];
+    if(kind==='absent'&&Number(day.absent)>0)findings.push({person,day,type:'absent'});
+    if(kind==='incomplete'&&punches.some(p=>!p.out_full))findings.push({person,day,type:'incomplete'});
+  }));
+  const fmtTime=v=>v?faPlain(String(v).slice(11,16)):'ثبت نشده';
+  const applyRange=(mode)=>{
+    const [gy,gm,gd]=jalaliToGreg(...today.map(Number));
+    const endDate=new Date(gy,gm-1,gd-1);
+    const startDate=new Date(endDate);if(mode==='week')startDate.setDate(startDate.getDate()-6);else if(mode==='month')startDate.setDate(1);else if(mode==='previous'){startDate.setDate(1);startDate.setMonth(startDate.getMonth()-1);endDate.setDate(0);}
+    const startJ=gregToJalali(startDate.getFullYear(),startDate.getMonth()+1,startDate.getDate());
+    setFrom(`${startJ[0]}/${String(startJ[1]).padStart(2,'0')}/${String(startJ[2]).padStart(2,'0')}`);
+    const actualEnd=mode==='previous'?endDate:new Date(gy,gm-1,gd-1),actualEndJ=gregToJalali(actualEnd.getFullYear(),actualEnd.getMonth()+1,actualEnd.getDate());
+    setTo(`${actualEndJ[0]}/${String(actualEndJ[1]).padStart(2,'0')}/${String(actualEndJ[2]).padStart(2,'0')}`);
+  };
+  return <section className="card-p" style={{marginTop:8}}>
+    <h3 style={{marginTop:0}}>{kind==='absent'?'گزارش‌گیری غایبین':'ترددهای ناقص'}</h3>
+    <p className="muted">{kind==='absent'?'غیبت فقط از خروجی مرجع شیفت همان روز و پس از پایان روز محاسبه می‌شود؛ جمعه، تعطیل، مرخصی تأییدشده و روز بدون موظفی غیبت محسوب نمی‌شوند.':'جلسهٔ ورودِ بدون خروج نمایش داده می‌شود؛ خروج خودکار سامانه چون زمان خروج معتبر دارد ناقص علامت نمی‌خورد.'}</p>
+    <div className="row" style={{gap:8,flexWrap:'wrap',marginBottom:10}}>{[['week','۷ روز گذشته'],['month','ماه جاری تا دیروز'],['previous','ماه قبل']].map(([m,label])=><button type="button" className="btn g" key={m} onClick={()=>applyRange(m)}>{label}</button>)}</div>
+    <div className="row" style={{gap:10,flexWrap:'wrap',alignItems:'end'}}>
+      <label className="label">منطقه<select className="input" value={zone} onChange={e=>setZone(e.target.value)}><option value="">همهٔ مناطق</option>{zones.map(z=><option key={z.id} value={z.id}>{z.name}</option>)}</select></label>
+      <label className="label">سمت<select className="input" value={role} onChange={e=>setRole(e.target.value)}><option value="">همهٔ سمت‌ها</option>{roles.map(r=><option key={r.id} value={r.id}>{r.title||r.name}</option>)}</select></label>
+      <label className="label">از تاریخ<JDate value={from} onChange={setFrom} jalali/></label><label className="label">تا تاریخ<JDate value={to} onChange={setTo} jalali/></label>
+      <button className="btn p" type="button" disabled={busy} onClick={load}>{busy?'در حال بررسی شیفت‌ها…':'تهیهٔ گزارش'}</button>
+    </div>
+    {busy&&<div role="status" className="card-p" style={{marginTop:12}}>در حال تطبیق ترددها با شیفت مؤثر، تقویم و مرخصی‌های تأییدشده…</div>}
+    {!busy&&error&&<div role="alert" className="card-p" style={{marginTop:12,color:'var(--danger)'}}>{error} <button type="button" className="btn g" onClick={load}>تلاش دوباره</button></div>}
+    {!busy&&rows&&!matches&&<p role="status" className="muted">فیلترها تغییر کرده‌اند؛ برای دریافت نتیجهٔ تازه گزارش را تهیه کنید.</p>}
+    {!busy&&matches&&rows&&<><p role="status">{kind==='absent'?'روزهای غیبت':'جلسه‌های ناقص'}: {fa(findings.length)} · افراد: {fa(new Set(findings.map(x=>x.person.user_id)).size)}</p>{!findings.length?<p className="muted">موردی در بازهٔ انتخاب‌شده یافت نشد.</p>:<div style={{overflowX:'auto',maxHeight:'65vh'}}><table style={{minWidth:900,width:'100%'}}><thead><tr><th>پرسنل</th><th>تاریخ</th><th>شیفت</th><th>موظفی</th><th>ورود / خروج</th><th>جزئیات</th></tr></thead><tbody>{findings.map(({person,day},i)=><tr key={`${person.user_id}-${day.jdate}-${i}`}><td><button className="btn g" type="button" onClick={()=>setDetail({id:person.user_id,name:person.name})}>{person.name}</button><div className="muted">{person.role||'—'}</div></td><td>{faPlain(day.jdate)}</td><td>{person.shift||'—'}</td><td>{day.expected||'00:00'}</td><td>{(day.punches||[]).map((p,n)=><div key={n} dir="ltr">{fmtTime(p.in_full)} — {p.out_full?fmtTime(p.out_full):'خروج ثبت نشده'}</div>)}</td><td>{kind==='absent'?'موظفی انجام نشده':'جلسه هنوز خروج معتبر ندارد'}</td></tr>)}</tbody></table></div>}</>}
+    {detail&&<div role="dialog" aria-modal="true" aria-label={'گزارش تردد '+detail.name} style={{position:'fixed',inset:0,zIndex:9900,background:'rgba(0,0,0,.65)',display:'flex',alignItems:'center',justifyContent:'center',padding:12}}><div className="card-p" style={{width:'min(98vw,1500px)',maxHeight:'94vh',overflow:'auto'}}><div className="row" style={{justifyContent:'space-between'}}><strong>{detail.name}</strong><button className="btn g" type="button" onClick={()=>setDetail(null)}>بستن ×</button></div><AttendanceDailyReport initialUserId={detail.id} initialName={detail.name} initialFrom={applied?.from||from} initialTo={applied?.to||to}/></div></div>}
+  </section>;
+}
+
 function AttendanceReport(props){
   const [tab,setTab]=useState('daily');
-  return <div><div className="tabbar" role="tablist" aria-label="بخش‌های گزارش تردد" style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:12}}><button type="button" role="tab" aria-selected={tab==='daily'} className={'tabbtn'+(tab==='daily'?' on':'')} onClick={()=>setTab('daily')}>گزارش تردد</button><button type="button" role="tab" aria-selected={tab==='work'} className={'tabbtn'+(tab==='work'?' on':'')} onClick={()=>setTab('work')}>بررسی کارکرد</button><button type="button" role="tab" aria-selected={tab==='vehicle'} className={'tabbtn'+(tab==='vehicle'?' on':'')} onClick={()=>setTab('vehicle')}>گزارش محاسبه خودرویی و موتوری</button></div>{tab==='daily'?<AttendanceDailyReport {...props}/>:tab==='vehicle'?<VehicleDutyReport/>:<WorkReviewReport/>}</div>;
+  const tabs=[['daily','گزارش تردد'],['work','بررسی کارکرد'],['incomplete','ترددهای ناقص'],['absent','گزارش‌گیری غایبین'],['vehicle','گزارش محاسبه خودرویی و موتوری']];
+  return <div><div className="tabbar" role="tablist" aria-label="بخش‌های گزارش تردد" style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:12}}>{tabs.map(([key,label])=><button key={key} type="button" role="tab" aria-selected={tab===key} className={'tabbtn'+(tab===key?' on':'')} onClick={()=>setTab(key)}>{label}</button>)}</div>{tab==='daily'?<AttendanceDailyReport {...props}/>:tab==='vehicle'?<VehicleDutyReport/>:tab==='work'?<WorkReviewReport/>:<AttendanceFindingsReport key={tab} kind={tab}/>}</div>;
 }
 
 function MonthlyMetricDetails({detail,onClose}){
@@ -12768,22 +12842,27 @@ function PersonnelLeaveReport(){
   const rows=data.rows||[];const selected=data.selected||rows.find(x=>+x.snapshot_id===selectedId)||null;
   const filtered=rows.filter(r=>`${r.name||r.personnel_name} ${r.personnel_code} ${r.role_title||""}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   const mins=v=>{const n=Number(v||0),sign=n<0?"−":"",a=Math.abs(n);return sign+String(Math.floor(a/60)).padStart(2,"0")+":"+String(a%60).padStart(2,"0")};
+  const optionalMins=v=>v==null?"—":mins(v);
   const count=v=>fa(Number(v||0));
-  const exportAll=()=>{try{exportXlsx(filtered.map(r=>({"نام و نام خانوادگی":r.name||r.personnel_name,"کد پرسنلی":r.personnel_code,"سمت":r.role_title||"","مجاز ماهانه (ساعت:دقیقه)":mins(r.monthly_allowed_min),"مصرف ماهانه (ساعت:دقیقه)":mins(r.monthly_used_min),"تعداد مرخصی ماهانه":Number(r.monthly_used_count||0),"مانده ماهانه (ساعت:دقیقه)":mins(r.monthly_balance_min),"مجاز سالانه (ساعت:دقیقه)":mins(r.yearly_allowed_min),"مصرف سالانه (ساعت:دقیقه)":mins(r.yearly_used_min),"تعداد مرخصی سالانه":Number(r.yearly_used_count||0),"مانده سالانه (ساعت:دقیقه)":mins(r.yearly_balance_min)})),"گزارش کلی",`گزارش_مرخصی_${data.year}_${data.month}.xlsx`)}catch(e){setError(e.message)}};
-  const exportDetail=()=>{if(!selected)return;try{const overview={"نام و نام خانوادگی":selected.name||selected.personnel_name,"کد پرسنلی":selected.personnel_code,"مجاز ماهانه":mins(selected.monthly_allowed_min),"مصرف ماهانه":mins(selected.monthly_used_min),"تعداد مرخصی ماهانه":Number(selected.monthly_used_count||0),"مانده ماهانه":mins(selected.monthly_balance_min),"مجاز سالانه":mins(selected.yearly_allowed_min),"مصرف سالانه":mins(selected.yearly_used_min),"تعداد مرخصی سالانه":Number(selected.yearly_used_count||0),"مانده سالانه":mins(selected.yearly_balance_min)};
+  const currentStatus=r=>({ready:"محاسبه تا امروز",missing_employment_start:"تاریخ شروع ثبت نشده؛ اعتبار جدید محاسبه نشد",missing_work_policy:"سیاست کاری فعال موجود نیست",unlinked:"اتصال به حساب کاربری ندارد",no_current_snapshot:"snapshot جاری موجود نیست",ambiguous_current_snapshot:"چند snapshot جاری؛ محاسبه متوقف شد",invalid_employment_or_snapshot_date:"تاریخ استخدام یا مبنا نامعتبر است",not_started:"شروع همکاری در آینده است",current_balance_unavailable:"محاسبه جاری در دسترس نیست"}[r.current_annual_status]||"—");
+  const serviceLabel=r=>r.current_annual_service_months==null?"—":`${fa(Math.floor(Number(r.current_annual_service_months)/12))} سال و ${fa(Number(r.current_annual_service_months)%12)} ماه`;
+  const exportAll=()=>{try{exportXlsx(filtered.map(r=>({"نام و نام خانوادگی":r.name||r.personnel_name,"کد پرسنلی":r.personnel_code,"سمت":r.role_title||"","مجاز ماهانهٔ مبنا (ساعت:دقیقه)":mins(r.monthly_allowed_min),"مصرف ماهانهٔ مبنا (ساعت:دقیقه)":mins(r.monthly_used_min),"تعداد مرخصی ماهانهٔ مبنا":Number(r.monthly_used_count||0),"مانده ماهانهٔ مبنا (ساعت:دقیقه)":mins(r.monthly_balance_min),"مجاز سالانهٔ مبنا (ساعت:دقیقه)":mins(r.yearly_allowed_min),"مصرف سالانهٔ مبنا (ساعت:دقیقه)":mins(r.yearly_used_min),"تعداد مرخصی سالانهٔ مبنا":Number(r.yearly_used_count||0),"مانده سالانهٔ مبنا (ساعت:دقیقه)":mins(r.yearly_balance_min),"تاریخ شروع سنوات":r.current_annual_employment_start_date||"","سابقهٔ محاسباتی":serviceLabel(r),"نرخ اعتبار ماهانهٔ سیاست":optionalMins(r.current_annual_monthly_accrual_min),"ماه‌های اعتبار پس از مبنا":r.current_annual_accrued_months==null?"—":Number(r.current_annual_accrued_months),"اعتبار پس از مبنا (ساعت:دقیقه)":optionalMins(r.current_annual_accrued_min),"مجاز تا امروز (ساعت:دقیقه)":optionalMins(r.current_annual_allowed_min),"مصرف سال جاری تا امروز (ساعت:دقیقه)":optionalMins(r.current_annual_used_min),"مانده تا امروز (ساعت:دقیقه)":optionalMins(r.current_annual_remaining_min),"قابل استفاده (ساعت:دقیقه)":optionalMins(r.current_annual_available_min),"وضعیت محاسبه":currentStatus(r)})),"گزارش کلی",`گزارش_مرخصی_${data.year}_${data.month}_تا_${rows[0]?.current_annual_as_of||"امروز"}.xlsx`)}catch(e){setError(e.message)}};
+  const exportDetail=()=>{if(!selected)return;try{const overview={"نام و نام خانوادگی":selected.name||selected.personnel_name,"کد پرسنلی":selected.personnel_code,"تاریخ شروع سنوات":selected.current_annual_employment_start_date||"","سابقهٔ محاسباتی":serviceLabel(selected),"نرخ اعتبار ماهانهٔ سیاست":optionalMins(selected.current_annual_monthly_accrual_min),"ماه‌های اعتبار پس از مبنا":selected.current_annual_accrued_months==null?"—":Number(selected.current_annual_accrued_months),"اعتبار پس از مبنا":optionalMins(selected.current_annual_accrued_min),"مبنای آخرین محاسبه":selected.current_annual_snapshot_through||"","محاسبه تا":selected.current_annual_as_of||"","مجاز ماهانهٔ مبنا":mins(selected.monthly_allowed_min),"مصرف ماهانهٔ مبنا":mins(selected.monthly_used_min),"تعداد مرخصی ماهانهٔ مبنا":Number(selected.monthly_used_count||0),"مانده ماهانهٔ مبنا":mins(selected.monthly_balance_min),"مجاز سالانهٔ مبنا":mins(selected.yearly_allowed_min),"مصرف سالانهٔ مبنا":mins(selected.yearly_used_min),"تعداد مرخصی سالانهٔ مبنا":Number(selected.yearly_used_count||0),"مانده سالانهٔ مبنا":mins(selected.yearly_balance_min),"مجاز تا امروز":optionalMins(selected.current_annual_allowed_min),"مصرف سال جاری تا امروز":optionalMins(selected.current_annual_used_min),"مانده تا امروز":optionalMins(selected.current_annual_remaining_min),"قابل استفاده":optionalMins(selected.current_annual_available_min),"وضعیت محاسبه":currentStatus(selected)};
       const req=(data.requests||[]).map(x=>({"نوع":({annual:"استحقاقی",sick:"استعلاجی",unpaid:"بدون حقوق"})[x.type]||x.type,"از تاریخ":x.from_jdate||x.the_date||"","تا تاریخ":x.to_jdate||x.the_date||"","از ساعت":x.from_time||"","تا ساعت":x.to_time||"","مدت (دقیقه)":Number(x.minutes||0),"وضعیت":x.status||"","دلیل":x.reason||"","یادداشت تأیید":x.approver_note||"","ثبت":x.created_at||""}));
-      const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet([overview]),"خلاصه");XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(req),"درخواست‌ها");XLSX.writeFile(wb,`جزئیات_مرخصی_${selected.personnel_code}_${data.year}_${data.month}.xlsx`)
+      const currentReq=(data.current_requests||[]).map(x=>({"از تاریخ":x.from_jdate||x.the_date||"","تا تاریخ":x.to_jdate||x.the_date||"","از ساعت":x.from_time||"","تا ساعت":x.to_time||"","مدت (دقیقه)":Number(x.minutes||0),"وضعیت":x.status||"","دلیل":x.reason||""}));
+      const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet([overview]),"خلاصه");XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(req),"درخواست‌های مبنا");XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(currentReq),"درخواست‌های جاری");XLSX.writeFile(wb,`جزئیات_مرخصی_${selected.personnel_code}_${data.year}_${data.month}.xlsx`)
     }catch(e){setError(e.message)}};
   const th={padding:"9px 8px",borderBottom:"2px solid var(--line)",whiteSpace:"nowrap",fontSize:12,textAlign:"right"};
   const td={padding:"8px",borderBottom:"1px solid var(--line)",fontSize:12,whiteSpace:"nowrap"};
-  const headers=["نام و نام خانوادگی","کد پرسنلی","سمت","مجاز ماهانه","مصرف ماهانه","تعداد ماهانه","مانده ماهانه","مجاز سالانه","مصرف سالانه","تعداد سالانه","مانده سالانه"];
-  const valueRow=r=>[r.name||r.personnel_name,r.personnel_code,r.role_title||"—",mins(r.monthly_allowed_min),mins(r.monthly_used_min),count(r.monthly_used_count),mins(r.monthly_balance_min),mins(r.yearly_allowed_min),mins(r.yearly_used_min),count(r.yearly_used_count),mins(r.yearly_balance_min)];
-  return <div className="panel admin-workspace-page personnel-leave-page"><div className="workspace-section-heading"><div><span>منابع انسانی</span><h3>گزارش مرخصی پرسنل</h3><p>آمار تا {data.through_jdate||"—"}؛ همه مدت‌ها به‌صورت ساعت:دقیقه</p></div><div className="row" style={{gap:8,flexWrap:"wrap"}}><select className="input" aria-label="انتخاب دوره گزارش مرخصی" value={period} onChange={e=>selectPeriod(e.target.value)} style={{minWidth:190}}>{data.periods.map(p=>{const v=`year=${p.year}&month=${p.month}`;return <option key={v} value={v}>{fa(p.year)}/{fa(String(p.month).padStart(2,"0"))} · تا {p.through_jdate}</option>})}</select><button className="btn g" disabled={busy} onClick={()=>load(period)}>بازخوانی</button></div></div>
+  const headers=["نام و نام خانوادگی","کد پرسنلی","سمت","مجاز ماهانهٔ مبنا","مصرف ماهانهٔ مبنا","تعداد ماهانهٔ مبنا","مانده ماهانهٔ مبنا","مجاز سالانهٔ مبنا","مصرف سالانهٔ مبنا","تعداد سالانهٔ مبنا","مانده سالانهٔ مبنا","مجاز تا امروز","مصرف سال جاری تا امروز","مانده تا امروز","قابل استفاده","وضعیت محاسبه"];
+  const valueRow=r=>[r.name||r.personnel_name,r.personnel_code,r.role_title||"—",mins(r.monthly_allowed_min),mins(r.monthly_used_min),count(r.monthly_used_count),mins(r.monthly_balance_min),mins(r.yearly_allowed_min),mins(r.yearly_used_min),count(r.yearly_used_count),mins(r.yearly_balance_min),optionalMins(r.current_annual_allowed_min),optionalMins(r.current_annual_used_min),optionalMins(r.current_annual_remaining_min),optionalMins(r.current_annual_available_min),currentStatus(r)];
+  return <div className="panel admin-workspace-page personnel-leave-page"><div className="workspace-section-heading"><div><span>منابع انسانی</span><h3>گزارش مرخصی پرسنل</h3><p>مبنای تاریخی: {data.through_jdate||"—"} · ماندهٔ جاری تا {rows[0]?.current_annual_as_of||"—"}؛ مدت‌ها به‌صورت ساعت:دقیقه</p></div><div className="row" style={{gap:8,flexWrap:"wrap"}}><select className="input" aria-label="انتخاب دوره گزارش مرخصی" value={period} onChange={e=>selectPeriod(e.target.value)} style={{minWidth:190}}>{data.periods.map(p=>{const v=`year=${p.year}&month=${p.month}`;return <option key={v} value={v}>{fa(p.year)}/{fa(String(p.month).padStart(2,"0"))} · تا {p.through_jdate}</option>})}</select><button className="btn g" disabled={busy} onClick={()=>load(period)}>بازخوانی</button></div></div>
     <div className="row" style={{gap:8,marginTop:14,flexWrap:"wrap"}}><button className={`btn ${tab==="all"?"p":""}`} onClick={()=>setTab("all")}>گزارش کلی همهٔ نیروها ({count(rows.length)})</button><button className={`btn ${tab==="detail"?"p":""}`} onClick={()=>setTab("detail")} disabled={!selected}>جزئیات مرخصی یک پرسنل</button>{tab==="all"?<><input className="input" placeholder="جستجوی نام یا کد پرسنلی" value={query} onChange={e=>setQuery(e.target.value)} style={{maxWidth:260}}/><button className="btn" onClick={exportAll} disabled={!filtered.length}>دانلود Excel کلی</button></>:<button className="btn" onClick={exportDetail} disabled={!selected}>دانلود Excel جزئیات</button>}</div>
     {error&&<p className="workspace-inline-error" role="alert">{error}</p>}{busy&&<p className="workspace-empty-state" role="status">در حال دریافت گزارش…</p>}
     {tab==="all"&&<div className="table-wrap workspace-wide-table personnel-leave-table" role="region" aria-label="گزارش کلی مرخصی؛ قابل پیمایش افقی" tabIndex={0}><table style={{borderCollapse:"collapse",width:"100%",minWidth:1120}}><thead style={{position:"sticky",top:0,background:"var(--paper)",zIndex:1}}><tr>{headers.map(h=><th key={h} style={th}>{h}</th>)}</tr></thead><tbody>{filtered.map(r=><tr key={r.snapshot_id} style={{background:+r.snapshot_id===selectedId?"var(--brand-soft)":""}}>{valueRow(r).map((v,i)=><td key={i} style={td}>{i===0?<button type="button" className="personnel-leave-detail-link" onClick={()=>selectPerson(r)} aria-label={"مشاهده جزئیات مرخصی "+v}>{v}</button>:v}</td>)}</tr>)}</tbody></table>{!filtered.length&&!busy&&<p className="workspace-empty-state">برای این دوره داده‌ای ثبت نشده است.</p>}</div>}
     {tab==="detail"&&<div style={{marginTop:14}}>{!selected?<p className="muted">برای مشاهدهٔ جزئیات، یک نفر را از تب گزارش کلی انتخاب کنید.</p>:<><div className="row" style={{justifyContent:"space-between",flexWrap:"wrap",gap:10}}><div><b>{selected.name||selected.personnel_name}</b><span className="muted" style={{marginRight:10}}>کد {selected.personnel_code} · {selected.role_title||"سمت نامشخص"}</span></div>{!data.requests_available&&<span className="muted" style={{fontSize:12}}>این ردیف هنوز به حساب کاربری یکتا متصل نیست؛ سوابق درخواست سامانه در دسترس نیست.</span>}</div><div style={{overflow:"auto",marginTop:10}}><table style={{borderCollapse:"collapse",width:"100%"}}><thead><tr>{headers.slice(3).map(h=><th key={h} style={th}>{h}</th>)}</tr></thead><tbody><tr>{valueRow(selected).slice(3).map((v,i)=><td key={i} style={td}>{v}</td>)}</tr></tbody></table></div><h4 style={{marginTop:18}}>درخواست‌های ثبت‌شده در سامانه تا تاریخ مبنا</h4>{!data.requests_available?<p className="muted" style={{fontSize:12}}>برای مشاهدهٔ سوابق درخواست، این پرسنل باید در فایل SQL به حساب کاربری یکتا متصل شود.</p>:<div style={{overflow:"auto",maxHeight:360,marginTop:8}}><table style={{borderCollapse:"collapse",width:"100%",minWidth:850}}><thead style={{position:"sticky",top:0,background:"var(--paper)"}}><tr>{["نوع","از تاریخ","تا تاریخ","ساعت","مدت (دقیقه)","وضعیت","دلیل"].map(h=><th key={h} style={th}>{h}</th>)}</tr></thead><tbody>{(data.requests||[]).map(x=><tr key={x.id}>{[({annual:"استحقاقی",sick:"استعلاجی",unpaid:"بدون حقوق"})[x.type]||x.type,x.from_jdate||x.the_date||"—",x.to_jdate||x.the_date||"—",[x.from_time,x.to_time].filter(Boolean).join(" تا ")||"—",count(x.minutes),x.status||"—",x.reason||"—"].map((v,i)=><td key={i} style={td}>{v}</td>)}</tr>)}</tbody></table>{!data.requests?.length&&<p className="muted" style={{padding:12}}>درخواست مرخصی ثبت‌شده‌ای در سامانه برای این بازه یافت نشد.</p>}</div>}</>}</div>}
-    <p className="muted" style={{fontSize:11,marginTop:12}}>«مجاز» از جمع مصرف و مانده در فایل مبنا محاسبه می‌شود؛ سوابق درخواست فقط از درخواست‌های ثبت‌شده و مرتبط در سامانه می‌آید. مقادیر منفی عیناً حفظ شده‌اند.</p>
+    {tab==="detail"&&selected&&<><p className="muted" style={{fontSize:12,marginTop:10}}>شروع سنوات: {selected.current_annual_employment_start_date||"ثبت نشده"} · سابقهٔ محاسباتی: {serviceLabel(selected)} · نرخ ماهانهٔ سیاست: {optionalMins(selected.current_annual_monthly_accrual_min)} · ماه‌های دارای اعتبار پس از مبنا: {selected.current_annual_accrued_months==null?"—":count(selected.current_annual_accrued_months)} · اعتبار افزوده‌شده: {optionalMins(selected.current_annual_accrued_min)} · آخرین مبنا: {selected.current_annual_snapshot_through||"—"} · محاسبه تا: {selected.current_annual_as_of||"—"}</p><h4 style={{marginTop:18}}>درخواست‌های استحقاقی اثرگذار بر ماندهٔ جاری</h4><div style={{overflow:"auto",maxHeight:300,marginTop:8}}><table style={{borderCollapse:"collapse",width:"100%",minWidth:850}}><thead style={{position:"sticky",top:0,background:"var(--paper)"}}><tr>{["از تاریخ","تا تاریخ","ساعت","مدت (دقیقه)","وضعیت","دلیل"].map(h=><th key={h} style={th}>{h}</th>)}</tr></thead><tbody>{(data.current_requests||[]).map(x=><tr key={x.id}>{[x.from_jdate||x.the_date||"—",x.to_jdate||x.the_date||"—",[x.from_time,x.to_time].filter(Boolean).join(" تا ")||"—",count(x.minutes),x.status||"—",x.reason||"—"].map((v,i)=><td key={i} style={td}>{v}</td>)}</tr>)}</tbody></table>{!data.current_requests?.length&&<p className="muted" style={{padding:12}}>درخواست استحقاقی تأییدشده یا در انتظار پس از مبنای جاری ثبت نشده است.</p>}</div></>}
+    <p className="muted" style={{fontSize:11,marginTop:12}}>ستون‌های «مبنا» همان snapshot تاریخی انتخاب‌شده‌اند. ماندهٔ جاری = ماندهٔ آخرین snapshot تا امروز + اعتبار ماه‌های واجد خدمت طبق سیاست کاری فعال − مرخصی استحقاقی تأییدشده از مبنا تا امروز؛ درخواست‌های تأییدشدهٔ آینده و درخواست‌های در انتظار فقط از «قابل استفاده» کم می‌شوند. ماه شروع همکاری کامل منظور می‌شود و کسر روزانه انجام نمی‌شود. اگر تاریخ شروع یا سیاست کاری موجود نباشد، وضعیت محاسبه مشخص است و اعتبار جدید حدس زده نمی‌شود. مقادیر منفی حفظ شده‌اند.</p>
   </div>;
 }
 

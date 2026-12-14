@@ -3586,9 +3586,31 @@ function _smart_substitute_shift(int $uid,array $definition): array {
   $auto['assignment_shift_id']=(int)($definition['shift_id']??$definition['id']??0);
   return $auto;
 }
-route('GET', '/api/admin/shifts', fn($p,$b,$u) => Db::all(
-  "SELECT id,title,type,weekly,float_minutes,allow_offday,daily_ot_cap,monthly_ot_cap,night_calc,friday_calc,holiday_calc,advanced,is_active
-   FROM shifts WHERE is_active=1 ORDER BY id DESC"), false, ADMIN);
+function _shift_definition_payload(int $id): array {
+  $shift=Db::one('SELECT * FROM shifts WHERE id=?',[$id]);
+  if(!$shift)Http::error('شیفت یافت نشد',404);
+  // Weekly day keys are numeric; keep them as a JSON object instead of a list.
+  $shift['weekly']=(object)ShiftCalc::parseJson($shift['weekly']??null);
+  $shift['advanced']=($shift['advanced']??null)===null?null:ShiftCalc::parseJson($shift['advanced']);
+  $shift['days']=Db::all('SELECT jdate,segments,is_off,day_config FROM shift_days WHERE shift_id=? ORDER BY jdate',[$id]);
+  foreach($shift['days'] as &$day){
+    $day['segments']=ShiftCalc::parseJson($day['segments']??null);
+    $day['day_config']=($day['day_config']??null)===null?null:ShiftCalc::parseJson($day['day_config']);
+    $day['is_off']=(bool)($day['is_off']??false);
+  }
+  unset($day);
+  return $shift;
+}
+route('GET', '/api/admin/shifts', function($p,$b,$u){
+  $rows=Db::all("SELECT id,title,type,weekly,float_minutes,allow_offday,daily_ot_cap,monthly_ot_cap,night_calc,friday_calc,holiday_calc,advanced,is_active
+    FROM shifts WHERE is_active=1 ORDER BY id DESC");
+  foreach($rows as &$shift){
+    $shift['weekly']=(object)ShiftCalc::parseJson($shift['weekly']??null);
+    $shift['advanced']=($shift['advanced']??null)===null?null:ShiftCalc::parseJson($shift['advanced']);
+  }
+  unset($shift);
+  return $rows;
+}, false, ADMIN);
 
 // Explicit admin action; idempotent and serialized, no automatic personnel changes.
 function _ensure_smart_substitute_definition(): array {
@@ -3605,18 +3627,13 @@ route('POST','/api/admin/shifts/smart-substitute',fn($p,$b,$u)=>_ensure_smart_su
 
 // یک شیفت + روزهای پیشرفته‌اش
 route('GET', '/api/admin/shifts/{id}', function($p,$b,$u){
-  $s = Db::one("SELECT * FROM shifts WHERE id=?", [$p['id']]);
-  if (!$s) Http::error('یافت نشد', 404);
-  if (isset($s['advanced']) && $s['advanced']) $s['advanced'] = json_decode($s['advanced'], true);
-  $s['days'] = Db::all("SELECT jdate, segments, is_off, day_config FROM shift_days WHERE shift_id=? ORDER BY jdate", [$p['id']]);
-  foreach ($s['days'] as &$d) { if (!empty($d['day_config'])) $d['day_config'] = json_decode($d['day_config'], true); }
-  return $s;
+  return _shift_definition_payload((int)$p['id']);
 }, false, ADMIN);
 
 // ساخت/ویرایش شیفت
 route('POST', '/api/admin/shifts', function($p,$b,$u){
   try { if (!Db::one("SHOW COLUMNS FROM shifts WHERE Field='advanced'")) Db::run("ALTER TABLE shifts ADD COLUMN advanced JSON NULL"); } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
-  $weekly = isset($b['weekly']) ? json_encode($b['weekly'], JSON_UNESCAPED_UNICODE) : null;
+  $weekly = isset($b['weekly']) ? json_encode((object)$b['weekly'], JSON_UNESCAPED_UNICODE) : null;
   $advanced = isset($b['advanced']) ? json_encode($b['advanced'], JSON_UNESCAPED_UNICODE) : null;
   $id = Db::insert("INSERT INTO shifts(title,type,weekly,float_minutes,allow_offday,daily_ot_cap,monthly_ot_cap,night_calc,friday_calc,holiday_calc,advanced)
     VALUES(?,?,?,?,?,?,?,?,?,?,?)",
@@ -3630,15 +3647,18 @@ route('POST', '/api/admin/shifts', function($p,$b,$u){
 
 route('PUT', '/api/admin/shifts/{id}', function($p,$b,$u){
   $definition=Db::one('SELECT type,advanced FROM shifts WHERE id=?',[(int)$p['id']]);
+  if(!$definition)Http::error('شیفت یافت نشد',404);
   if($definition&&_is_smart_substitute_shift($definition))Http::error('شیفت هوشمند سیستمی است و قابل ویرایش دستی نیست',422);
+  foreach(['weekly','advanced'] as $jsonField)
+    if(array_key_exists($jsonField,$b)&&!is_array($b[$jsonField]))Http::error('ساختار برنامه شیفت نامعتبر است',422);
   try { if (!Db::one("SHOW COLUMNS FROM shifts WHERE Field='advanced'")) Db::run("ALTER TABLE shifts ADD COLUMN advanced JSON NULL"); } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
   $f=[]; $v=[];
   foreach (['title','type','float_minutes','allow_offday','daily_ot_cap','monthly_ot_cap','night_calc','friday_calc','holiday_calc'] as $k)
     if (array_key_exists($k,$b)) { $f[]="$k=?"; $v[]= is_bool($b[$k])?(int)$b[$k]:$b[$k]; }
-  if (array_key_exists('weekly',$b)) { $f[]="weekly=?"; $v[]=json_encode($b['weekly'], JSON_UNESCAPED_UNICODE); }
+  if (array_key_exists('weekly',$b)) { $f[]="weekly=?"; $v[]=json_encode((object)$b['weekly'], JSON_UNESCAPED_UNICODE); }
   if (array_key_exists('advanced',$b)) { $f[]="advanced=?"; $v[]=json_encode($b['advanced'], JSON_UNESCAPED_UNICODE); }
-  if ($f) { $v[]=$p['id']; Db::run("UPDATE shifts SET ".implode(',',$f)." WHERE id=?", $v); }
-  return ['ok'=>true];
+  if ($f) { $v[]=(int)$p['id']; Db::run("UPDATE shifts SET ".implode(',',$f)." WHERE id=?", $v); }
+  return _shift_definition_payload((int)$p['id']);
 }, false, ADMIN);
 
 route('DELETE', '/api/admin/shifts/{id}', function($p,$b,$u){
@@ -4164,10 +4184,10 @@ function _work_employment_windows(): array {
 function _work_employment_contains(array $window,string $date): bool {
   return (empty($window['start'])||$date>=$window['start'])&&(empty($window['end'])||$date<=$window['end']);
 }
-function _shift_month_report($jy, $jm, $throughJdate=null, $onlyUserId=null, $fromJdate=null, $allowedUserIds=null, $organization=false) {
-  return WorkReportReadScope::run(static fn()=>_shift_month_report_impl($jy,$jm,$throughJdate,$onlyUserId,$fromJdate,$allowedUserIds,$organization));
+function _shift_month_report($jy, $jm, $throughJdate=null, $onlyUserId=null, $fromJdate=null, $allowedUserIds=null, $organization=false, $includeAttendanceDetails=false) {
+  return WorkReportReadScope::run(static fn()=>_shift_month_report_impl($jy,$jm,$throughJdate,$onlyUserId,$fromJdate,$allowedUserIds,$organization,$includeAttendanceDetails));
 }
-function _shift_month_report_impl($jy, $jm, $throughJdate=null, $onlyUserId=null, $fromJdate=null, $allowedUserIds=null, $organization=false) {
+function _shift_month_report_impl($jy, $jm, $throughJdate=null, $onlyUserId=null, $fromJdate=null, $allowedUserIds=null, $organization=false, $includeAttendanceDetails=false) {
   // Restricted work review must not calculate every employee before applying filters.
   if ($allowedUserIds !== null && !$allowedUserIds) return [];
   // رکوردهای بازِ قدیمی باید قبل از گزارش مطابق سیاست Auto-Close بسته شوند؛
@@ -4227,6 +4247,7 @@ function _shift_month_report_impl($jy, $jm, $throughJdate=null, $onlyUserId=null
   $progressUsers=count(array_unique(array_column($assigns,'user_id')));
   $progressMax=in_array($GLOBALS['kh_work_progress']['mode']??'',['organization','template-preview'],true)?55:96;
   $employmentWindows=_work_employment_windows();
+  $attendanceDetailsByUser=[];
   foreach ($assigns as $a) {
     // Several shift assignments can overlap one month; calculate each user only once.
     $reportUid=(int)$a['user_id'];
@@ -4369,6 +4390,7 @@ function _shift_month_report_impl($jy, $jm, $throughJdate=null, $onlyUserId=null
         require_once (is_file(__DIR__.'/../app/api/admin-attendance-report-owned.php')?__DIR__.'/../app/api/admin-attendance-report-owned.php':__DIR__.'/../khat-yar.ir/api/admin-attendance-report-owned.php');
         $monthlyTo=$prefix.str_pad($lastDay,2,'0',STR_PAD_LEFT);
         $dailyReport=WorkReportReadScope::totals(static fn()=>attendance_report_owned_by_entry_date($reportUid,$fromJdate,$monthlyTo,true));
+        if($includeAttendanceDetails&&isset($dailyReport['days'])&&is_array($dailyReport['days']))$attendanceDetailsByUser[$reportUid]=array_values(array_filter($dailyReport['days'],static function($day)use($employment){$date=ShiftCalc::normJdate($day['jdate']??$day['date']??'');return $date&&_work_employment_contains($employment,$date);}));
         $dailyTotals=_work_month_daily_attendance_totals($dailyReport,max(0,$lastDay-$firstIncludedDay+1));
         if ($dailyTotals !== null) {
           foreach ($dailyTotals as $field=>$minutes) $tot[$field]=$minutes;
@@ -4402,7 +4424,7 @@ function _shift_month_report_impl($jy, $jm, $throughJdate=null, $onlyUserId=null
     $tot['payable_regular_overtime']=$monthlyCap>0?min($tot['regular_overtime'],$monthlyCap):$tot['regular_overtime'];
     $tot['capped_overtime_minutes']=$tot['regular_overtime']-$tot['payable_regular_overtime'];
     $tot['payable_total_overtime']=$tot['payable_regular_overtime']+$tot['holiday_friday_overtime'];
-    $out[] = array_merge(['user_id'=>$a['user_id'],'name'=>$a['name'],'role'=>$a['role'],'shift'=>$shift['title'],'shift_type'=>$shift['type']??'auto','metric_details'=>$metricDetails], $tot, $reqAgg);
+    $out[] = array_merge(['user_id'=>$a['user_id'],'name'=>$a['name'],'role'=>$a['role'],'shift'=>$shift['title'],'shift_type'=>$shift['type']??'auto','metric_details'=>$metricDetails], $tot, $reqAgg, $includeAttendanceDetails?['attendance_details'=>$attendanceDetailsByUser[$reportUid]??[]]:[]);
   }
   return $out;
 }
@@ -4647,6 +4669,7 @@ route('GET', '/api/admin/shift-report/range', function($p,$b,$u){
   if($fy<1300||$ty>1500||($ty-$fy)*12+$tm-$fm>11)Http::error('حداکثر بازه گزارش ۱۲ ماه است',422);
   $zoneId=filter_var($_GET['zone_id']??0,FILTER_VALIDATE_INT);
   $roleId=filter_var($_GET['role_id']??0,FILTER_VALIDATE_INT);
+  $includeAttendanceDetails=($_GET['include_attendance_details']??'')==='1';
   if($zoneId===false||$roleId===false||$zoneId<0||$roleId<0)Http::error('فیلتر منطقه یا سمت نامعتبر است',422);
   $people=Db::all('SELECT id,zone_id,role_id FROM users WHERE is_active=1');
   $allowed=[];
@@ -4656,6 +4679,7 @@ route('GET', '/api/admin/shift-report/range', function($p,$b,$u){
     $allowed[(int)$person['id']]=true;
   }
   if (!$allowed) return ['from'=>$from,'to'=>$to,'rows'=>[]];
+  $employmentWindows=$includeAttendanceDetails?_work_employment_windows():[];
   $rows=[];
   for($year=$fy,$month=$fm;$year<$ty||($year===$ty&&$month<=$tm);){
     $monthStart=sprintf('%04d-%02d-01',$year,$month);
@@ -4663,14 +4687,33 @@ route('GET', '/api/admin/shift-report/range', function($p,$b,$u){
     $partFrom=max($from,$monthStart);$partTo=min($to,$monthEnd);
     $complete=$partFrom===$monthStart&&$partTo===$monthEnd;
     $final=_final_work_month($year,$month);
-    if(!$complete&&$final)Http::error('برای بازهٔ جزئی از ماه نهایی‌شده، کارکرد ماه کامل را انتخاب کنید؛ باز‌محاسبهٔ تاریخچه مجاز نیست',422);
-    $monthly=$final?_work_only_active_users(_work_snapshot_decode($final['monthly_json']))
-      :_shift_month_report($year,$month,$complete?null:$partTo,null,$complete?null:$partFrom,$allowed);
+    if(!$complete&&$final&&!$includeAttendanceDetails)Http::error('برای بازهٔ جزئی از ماه نهایی‌شده، کارکرد ماه کامل را انتخاب کنید؛ باز‌محاسبهٔ تاریخچه مجاز نیست',422);
+    if($final){
+      $monthly=_work_only_active_users(_work_snapshot_decode($final['monthly_json']));
+      if($includeAttendanceDetails){
+        $daily=_work_snapshot_decode($final['daily_json']);
+        foreach($monthly as &$person){
+          $report=$daily[(int)($person['user_id']??0)]??[];
+          $personId=(int)($person['user_id']??0);$employment=$employmentWindows[$personId]??[];
+          $person['attendance_details']=array_values(array_filter($report['days']??[],static function($day)use($partFrom,$partTo,$employment){$date=ShiftCalc::normJdate($day['jdate']??$day['date']??'');return $date&&$date>=$partFrom&&$date<=$partTo&&_work_employment_contains($employment,$date);}));
+        }
+        unset($person);
+      }
+    }else{
+      $monthly=_shift_month_report($year,$month,$complete?null:$partTo,null,$complete?null:$partFrom,$allowed,false,$includeAttendanceDetails);
+      if($includeAttendanceDetails){
+        foreach($monthly as &$person){
+          $person['attendance_details']=array_values(array_filter($person['attendance_details']??[],static function($day)use($partFrom,$partTo){$date=ShiftCalc::normJdate($day['jdate']??$day['date']??'');return $date&&$date>=$partFrom&&$date<=$partTo;}));
+        }
+        unset($person);
+      }
+    }
     foreach($monthly as $person){
       $id=(int)($person['user_id']??0);
       if(!isset($allowed[$id]))continue;
       if(!isset($rows[$id])){$rows[$id]=$person;continue;}
       foreach($person as $key=>$value){
+        if($includeAttendanceDetails&&$key==='attendance_details'){$rows[$id][$key]=array_merge($rows[$id][$key]??[],$value);continue;}
         if(is_numeric($value)&&!in_array($key,['user_id','monthly_ot_cap'],true))$rows[$id][$key]=(int)($rows[$id][$key]??0)+(int)$value;
       }
     }
@@ -7043,36 +7086,132 @@ route('GET', '/api/admin/personnel-leave-report', function($p,$b,$u){
       ORDER BY COALESCE(NULLIF(REPLACE(from_jdate,'/','-'),''),NULLIF(REPLACE(the_date,'/','-'),'')) DESC,id DESC LIMIT 500",
       [(int)$selected['user_id'],$through,$yearStart]);
   }
+  $rows=_personnel_leave_report_current_balances($rows);
+  $selected=$snapshotId>0?($rows[0]??null):($selected??($rows[0]??null));
+  if($snapshotId>0&&$selected&&!empty($selected['user_id'])&&!empty($selected['current_annual_snapshot_through'])){
+    $currentRequests=Db::all("SELECT id,type,unit,from_jdate,to_jdate,the_date,from_time,to_time,minutes,status,reason,approver_note,created_at,decided_at
+      FROM requests WHERE user_id=? AND type='annual' AND status IN('approved','pending')
+        AND COALESCE(NULLIF(REPLACE(to_jdate,'/','-'),''),NULLIF(REPLACE(the_date,'/','-'),''),NULLIF(REPLACE(from_jdate,'/','-'),''))>?
+      ORDER BY COALESCE(NULLIF(REPLACE(from_jdate,'/','-'),''),NULLIF(REPLACE(the_date,'/','-'),'')) DESC,id DESC LIMIT 500",
+      [(int)$selected['user_id'],(string)$selected['current_annual_snapshot_through']]);
+  }else $currentRequests=[];
   return ['year'=>$year,'month'=>$month,'periods'=>$periods,'through_jdate'=>$selected['through_jdate']??($periods[0]['through_jdate']??null),
     'source_reported_at'=>$selected['source_reported_at']??($periods[0]['source_reported_at']??null),'rows'=>$rows,
-    'selected'=>$selected,'requests'=>$details,'requests_available'=>!empty($selected['user_id'])];
+    'selected'=>$snapshotId>0?$selected:null,'requests'=>$details,'current_requests'=>$currentRequests,'requests_available'=>!empty($selected['user_id'])];
 },false,ADMIN);
 
 // مانده مرخصی/ماموریت/اضافه‌کار یک کاربر (سقف منهای مصرف)
-function _req_snapshot_annual_balance(array $snapshot,array $rows,int $monthlyMinutes,?DateTimeImmutable $today=null): ?array {
+function _req_snapshot_annual_balance(array $snapshot,array $rows,int $monthlyMinutes,?DateTimeImmutable $today=null,$employmentStartDate=null,$employmentEndDate=null): ?array {
   $today=($today??new DateTimeImmutable('today',new DateTimeZone('Asia/Tehran')))->setTime(0,0);
   $cutoff=_req_policy_date($snapshot['through_jdate']??null);
   if(!$cutoff||$cutoff>$today)return null;
   [$cy,$cm]=gregorian_to_jalali((int)$cutoff->format('Y'),(int)$cutoff->format('m'),(int)$cutoff->format('d'));
   [$jy,$jm]=gregorian_to_jalali((int)$today->format('Y'),(int)$today->format('m'),(int)$today->format('d'));
-  $months=max(0,($jy-$cy)*12+$jm-$cm);$used=0;$future=0;$pending=0;
-  $yearStart=_req_policy_date(sprintf('%04d-01-01',$jy));$usedThisYear=$cy===$jy?(int)($snapshot['yearly_used_min']??0):0;
+  $employmentAware=func_num_args()>=5;
+  $startText=trim((string)$employmentStartDate);$endText=trim((string)$employmentEndDate);
+  $start=$startText!==''?_req_policy_date($startText):null;$end=$endText!==''?_req_policy_date($endText):null;
+  if(($startText!==''&&!$start)||($endText!==''&&!$end)||($start&&$end&&$end<$start))return null;
+  $monthKey=static function(DateTimeImmutable $date){[$y,$m]=gregorian_to_jalali((int)$date->format('Y'),(int)$date->format('m'),(int)$date->format('d'));return $y*12+$m;};
+  $baselineApplies=!$start||$start<=$cutoff;
+  $base=$baselineApplies?(int)($snapshot['yearly_balance_min']??0):0;
+  $serviceThrough=$end&&$end<$today?$end:$today;
+  $firstCreditMonth=$cy*12+$cm+1;
+  if($employmentAware&&!$start)$firstCreditMonth=PHP_INT_MAX;
+  elseif($start&&$start>$cutoff)$firstCreditMonth=max($cy*12+$cm,$monthKey($start));
+  if($start&&$start>$serviceThrough)$firstCreditMonth=PHP_INT_MAX;
+  $lastCreditMonth=$serviceThrough<$cutoff?0:$monthKey($serviceThrough);
+  $months=$firstCreditMonth===PHP_INT_MAX||$lastCreditMonth<$firstCreditMonth?0:$lastCreditMonth-$firstCreditMonth+1;
+  $used=0;$future=0;$pending=0;
+  $yearStart=_req_policy_date(sprintf('%04d-01-01',$jy));$usedThisYear=$baselineApplies&&$cy===$jy?(int)($snapshot['yearly_used_min']??0):0;
   foreach($rows as $row){
     $span=_req_policy_span($row);if(!$span)continue;
     for($i=0;$i<$span['days'];$i++){
       $day=$span['start']->setTime(0,0)->modify('+'.$i.' days');
       if($day<=$cutoff)continue;
+      if($start&&$day<$start->setTime(0,0))continue;
+      if($end&&$day>$end->setTime(0,0))continue;
       $minutes=$span['unit']==='daily'?480:$span['minutes'];
       if(($row['balance_status']??'pending')==='approved'){
         if($day>$today)$future+=$minutes;else {$used+=$minutes;if($day>=$yearStart)$usedThisYear+=$minutes;}
       }else $pending+=$minutes;
     }
   }
-  $base=(int)$snapshot['yearly_balance_min'];$earned=$months*max(0,$monthlyMinutes);$remaining=$base+$earned-$used;
+  $earned=$months*max(0,$monthlyMinutes);$remaining=$base+$earned-$used;
+  $startJ=$start?sprintf('%04d-%02d-%02d',...gregorian_to_jalali((int)$start->format('Y'),(int)$start->format('m'),(int)$start->format('d'))):null;
+  $endJ=$end?sprintf('%04d-%02d-%02d',...gregorian_to_jalali((int)$end->format('Y'),(int)$end->format('m'),(int)$end->format('d'))):null;
+  $serviceMonths=$start&&$serviceThrough>=$start?$monthKey($serviceThrough)-$monthKey($start)+1:0;
+  $todayJ=sprintf('%04d-%02d-%02d',...gregorian_to_jalali((int)$today->format('Y'),(int)$today->format('m'),(int)$today->format('d')));
   return ['source'=>'official_snapshot_plus_policy_monthly','through_jdate'=>$snapshot['through_jdate'],'base_balance_min'=>$base,
     'monthly_accrual_min'=>max(0,$monthlyMinutes),'accrued_months'=>$months,'accrued_min'=>$earned,'used_after_snapshot_min'=>$used,
-    'used_current_year_min'=>$usedThisYear,'approved_future_min'=>$future,'pending_min'=>$pending,'remaining_min'=>$remaining,'available_min'=>$remaining-$future-$pending,
-    'as_of'=>sprintf('%04d-%02d-%02d',...gregorian_to_jalali((int)$today->format('Y'),(int)$today->format('m'),(int)$today->format('d')))];
+    'used_current_year_min'=>$usedThisYear,'approved_future_min'=>$future,'pending_min'=>$pending,'entitled_min'=>$base+$earned,'remaining_min'=>$remaining,'available_min'=>$remaining-$future-$pending,
+    'employment_start_date'=>$startJ,'employment_end_date'=>$endJ,'service_months'=>$serviceMonths,'baseline_applies'=>$baselineApplies,
+    'status'=>$employmentAware&&!$start?'missing_employment_start':($start&&$start>$today?'not_started':'ready'),'as_of'=>$todayJ];
+}
+
+function _personnel_leave_report_current_balances(array $rows): array {
+  if(!$rows)return $rows;
+  $today=new DateTimeImmutable('today',new DateTimeZone('Asia/Tehran'));
+  $todayJ=sprintf('%04d-%02d-%02d',...gregorian_to_jalali((int)$today->format('Y'),(int)$today->format('m'),(int)$today->format('d')));
+  $userIds=array_values(array_unique(array_filter(array_map(static fn($row)=>(int)($row['user_id']??0),$rows))));
+  foreach($rows as &$row){$row['current_annual_status']=empty($row['user_id'])?'unlinked':'no_current_snapshot';$row['current_annual_as_of']=$todayJ;}
+  unset($row);
+  if(!$userIds)return $rows;
+  try{
+    _ensure_work_policies();
+    _ensure_requests_table();
+    $marks=implode(',',array_fill(0,count($userIds),'?'));
+    try{
+      $profiles=Db::all("SELECT u.id,COALESCE(NULLIF(u.seniority_start,''),NULLIF(u.employment_start_date,'')) AS employment_start_date,NULLIF(u.employment_end_date,'') AS employment_end_date,wp.id AS leave_policy_id,wp.config AS leave_policy_config
+        FROM users u LEFT JOIN work_policies wp ON wp.id=u.work_policy_id AND wp.is_active=1 WHERE u.id IN({$marks})",$userIds);
+    }catch(\Throwable $error){
+      $profiles=Db::all("SELECT u.id,NULLIF(u.seniority_start,'') AS employment_start_date,wp.id AS leave_policy_id,wp.config AS leave_policy_config
+        FROM users u LEFT JOIN work_policies wp ON wp.id=u.work_policy_id AND wp.is_active=1 WHERE u.id IN({$marks})",$userIds);
+    }
+    $profileById=[];foreach($profiles as $profile)$profileById[(int)$profile['id']]=$profile;
+    $snapshots=Db::all("SELECT * FROM personnel_leave_snapshots WHERE user_id IN({$marks}) AND through_jdate<=? ORDER BY user_id,period_year DESC,period_month DESC,id DESC",array_merge($userIds,[$todayJ]));
+    $snapshotById=[];$ambiguousSnapshotIds=[];
+    foreach($snapshots as $snapshot){
+      $uid=(int)$snapshot['user_id'];
+      if(!isset($snapshotById[$uid])){$snapshotById[$uid]=$snapshot;continue;}
+      $current=$snapshotById[$uid];
+      if((int)$snapshot['period_year']===(int)$current['period_year']&&(int)$snapshot['period_month']===(int)$current['period_month'])$ambiguousSnapshotIds[$uid]=true;
+    }
+    $requestRows=Db::all("SELECT user_id,unit,from_jdate,to_jdate,the_date,from_time,to_time,
+        CASE WHEN MAX(status='approved')=1 THEN 'approved' ELSE 'pending' END AS balance_status
+      FROM requests WHERE user_id IN({$marks}) AND type='annual' AND status IN('pending','approved')
+      GROUP BY user_id,unit,from_jdate,to_jdate,the_date,from_time,to_time",$userIds);
+    $requestsById=[];foreach($requestRows as $request)$requestsById[(int)$request['user_id']][]=$request;
+  }catch(\Throwable $error){
+    error_log('personnel leave current balance unavailable: '.$error->getMessage());
+    foreach($rows as &$row)if(!empty($row['user_id']))$row['current_annual_status']='current_balance_unavailable';
+    unset($row);return $rows;
+  }
+  foreach($rows as &$row){
+    $uid=(int)($row['user_id']??0);if($uid<=0)continue;
+    $profile=$profileById[$uid]??null;$snapshot=$snapshotById[$uid]??null;
+    if(!$snapshot){$row['current_annual_status']='no_current_snapshot';continue;}
+    if(isset($ambiguousSnapshotIds[$uid])){$row['current_annual_status']='ambiguous_current_snapshot';continue;}
+    $row['current_annual_snapshot_through']=$snapshot['through_jdate']??null;
+    $config=$profile['leave_policy_config']??null;if(!is_array($config))$config=json_decode((string)$config,true);
+    $monthlyMinutes=0;$policyReady=!empty($profile['leave_policy_id'])&&is_array($config)&&is_array($config['annual']??null);
+    if($policyReady){$annual=$config['annual'];$monthlyMinutes=max(0,(int)($annual['month_h']??0))*60+max(0,(int)($annual['month_m']??0));}
+    $start=$profile['employment_start_date']??'';$end=$profile['employment_end_date']??'';
+    $balance=_req_snapshot_annual_balance($snapshot,$requestsById[$uid]??[],$monthlyMinutes,$today,$start,$end);
+    if(!$balance){$row['current_annual_status']='invalid_employment_or_snapshot_date';continue;}
+    $row['current_annual_employment_start_date']=$balance['employment_start_date'];
+    $row['current_annual_service_months']=$balance['service_months'];
+    $row['current_annual_entitled_min']=$balance['entitled_min'];
+    $row['current_annual_used_min']=$balance['used_current_year_min'];
+    $row['current_annual_allowed_min']=$balance['used_current_year_min']+$balance['remaining_min'];
+    $row['current_annual_remaining_min']=$balance['remaining_min'];
+    $row['current_annual_available_min']=$balance['available_min'];
+    $row['current_annual_accrued_min']=$balance['accrued_min'];
+    $row['current_annual_monthly_accrual_min']=$balance['monthly_accrual_min'];
+    $row['current_annual_accrued_months']=$balance['accrued_months'];
+    $row['current_annual_status']=$balance['status']==='missing_employment_start'?'missing_employment_start':($balance['status']==='not_started'?'not_started':($policyReady?'ready':'missing_work_policy'));
+  }
+  unset($row);
+  return $rows;
 }
 
 function _req_balance($uid){
@@ -7097,12 +7236,14 @@ function _req_balance($uid){
   if(!$policy)Http::error('برای نمایش مانده، ابتدا سیاست کاری فعال به این کاربر تخصیص دهید.',422);
   $annualCurrent=null;
   if($officialSnapshot){
+    try{$employment=Db::one("SELECT COALESCE(NULLIF(seniority_start,''),NULLIF(employment_start_date,'')) AS employment_start_date,NULLIF(employment_end_date,'') AS employment_end_date FROM users WHERE id=?",[(int)$uid]);}
+    catch(\Throwable $error){$employment=Db::one("SELECT seniority_start AS employment_start_date,NULL AS employment_end_date FROM users WHERE id=?",[(int)$uid]);}
     $rows=Db::all("SELECT unit,from_jdate,to_jdate,the_date,from_time,to_time,type,CASE WHEN MAX(status='approved')=1 THEN 'approved' ELSE 'pending' END balance_status
       FROM requests WHERE user_id=? AND type='annual' AND status IN ('pending','approved')
       GROUP BY type,unit,from_jdate,to_jdate,the_date,from_time,to_time",[(int)$uid]);
     $annualConfig=$policy['config']['annual']??[];
     $monthlyMinutes=max(0,(int)($annualConfig['month_h']??0))*60+max(0,(int)($annualConfig['month_m']??0));
-    $annualCurrent=_req_snapshot_annual_balance($officialSnapshot,$rows,$monthlyMinutes);
+    $annualCurrent=_req_snapshot_annual_balance($officialSnapshot,$rows,$monthlyMinutes,null,$employment['employment_start_date']??'',$employment['employment_end_date']??'');
   }
   return ['year'=>$jy,'month'=>$jm,'balance'=>_req_policy_balance($uid,$policy,$jy,$jm),'official_snapshot'=>$officialSnapshot,'annual_current'=>$annualCurrent,
     'policy_id'=>(int)$policy['id'],'policy_title'=>$policy['title']??'','source'=>'work_policy'];
@@ -13961,9 +14102,10 @@ route('GET', '/api/admin/messages/recipient-options', fn($p,$b,$u)=>Db::all("SEL
 
 route('GET', '/api/admin/messages', fn($p,$b,$u) => Db::all(
   "SELECT m.id, m.title, m.body, m.target_type, m.created_at, CONCAT(s.first_name,' ',s.last_name) sender,
-          CAST(COUNT(mr.user_id) AS UNSIGNED) total, CAST(SUM(mr.read_at IS NOT NULL) AS UNSIGNED) read_count
-   FROM messages m JOIN users s ON s.id=m.sender_id LEFT JOIN message_recipients mr ON mr.message_id=m.id
-   GROUP BY m.id ORDER BY m.created_at DESC LIMIT 200"), false, ADMIN);
+          CAST(COALESCE(r.total,0) AS UNSIGNED) total, CAST(COALESCE(r.read_count,0) AS UNSIGNED) read_count
+   FROM messages m JOIN users s ON s.id=m.sender_id
+   LEFT JOIN (SELECT message_id,COUNT(*) total,SUM(read_at IS NOT NULL) read_count FROM message_recipients GROUP BY message_id) r ON r.message_id=m.id
+   ORDER BY m.created_at DESC,m.id DESC LIMIT 200"), false, ADMIN);
 
 route('GET', '/api/admin/messages/{id}/receipts', fn($p,$b,$u) => Db::all(
   "SELECT u.id, CONCAT(u.first_name,' ',u.last_name) name, r.title role, mr.read_at
