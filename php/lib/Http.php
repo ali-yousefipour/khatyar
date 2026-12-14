@@ -495,6 +495,28 @@ class Http {
     static $id=null;
     return $id??=bin2hex(random_bytes(12));
   }
+  // Direct PHP entrypoints keep their existing success payload and do not
+  // use the canonical router's receipt lifecycle or signed-media stamping.
+  public static function directJson($data,int $status=200): void {
+    if($status>=400&&is_array($data)&&isset($data['error'])&&is_string($data['error'])){
+      $id=self::errorRequestId();
+      // A legacy GET operation may mutate state; retry advice stays false
+      // until the individual operation has a verified read-only contract.
+      $data=self::normalizeError($data,$status,'',$id);
+      if(!headers_sent())header('X-Request-ID: '.$id);
+    }
+    $encoded=json_encode($data,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE);
+    if($encoded===false){
+      $status=500;
+      $id=self::errorRequestId();
+      $encoded=json_encode(self::normalizeError(['error'=>'خطای داخلی سرور'],500,'',$id),JSON_UNESCAPED_UNICODE);
+      if(!headers_sent())header('X-Request-ID: '.$id);
+    }
+    http_response_code($status);
+    header('Content-Type: application/json; charset=utf-8');
+    echo $encoded;
+    exit;
+  }
   public static function json($data, $code = 200) {
     if($code>=400&&is_array($data)&&isset($data['error'])&&is_string($data['error']))
       $data=self::normalizeError($data,(int)$code,(string)($_SERVER['REQUEST_METHOD']??''),self::errorRequestId());
