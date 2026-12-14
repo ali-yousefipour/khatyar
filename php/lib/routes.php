@@ -10626,11 +10626,11 @@ route('GET', '/api/my/dashboard', function($p, $b, $u) {
   // هشدارهای انقضا برای خطوط مجاز کاربر → به‌صورت اعلان شمرده می‌شوند
   $alerts = expiry_alerts($u);
   $alertCount = $alerts ? count($alerts) : 0;
-  $faType = "JSON_UNQUOTE(JSON_EXTRACT(data,'$.type'))";
+  $faType = "JSON_UNQUOTE(JSON_EXTRACT(CASE WHEN JSON_VALID(data) THEN data ELSE '{}' END,'$.type'))";
   return [
-    'today'=>$i("SELECT COUNT(*) n FROM attendances WHERE user_id=? AND DATE(created_at)=CURDATE()"),
-    'checklists'=>$i("SELECT COUNT(*) n FROM checklist_submissions WHERE user_id=? AND DATE_FORMAT(created_at,'%Y-%m')=DATE_FORMAT(NOW(),'%Y-%m')"),
-    'notices'=>$i("SELECT COUNT(*) n FROM notices WHERE user_id=? AND DATE(created_at)=CURDATE()"),
+    'today'=>$i("SELECT COUNT(*) n FROM attendances WHERE user_id=? AND created_at>=CURDATE() AND created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY)"),
+    'checklists'=>$i("SELECT COUNT(*) n FROM checklist_submissions WHERE user_id=? AND created_at>=DATE_SUB(CURDATE(),INTERVAL (DAYOFMONTH(CURDATE())-1) DAY) AND created_at<DATE_ADD(LAST_DAY(CURDATE()),INTERVAL 1 DAY)"),
+    'notices'=>$i("SELECT COUNT(*) n FROM notices WHERE user_id=? AND created_at>=CURDATE() AND created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY)"),
     'reports'=>$i("SELECT COUNT(*) n FROM reports WHERE sender_id=?"),
     'unread'=>_notification_visible_unread_count($u) + $alertCount,
     'unread_messages'=>$i("SELECT COUNT(*) n FROM message_recipients WHERE user_id=? AND read_at IS NULL"),
@@ -14433,6 +14433,8 @@ function expiry_alerts($u) {
   $uid = (int)($u['id'] ?? 0);
   $cfg = expiry_notification_settings($uid);
   $enabled = $cfg['types'];
+  // No expiry categories enabled: avoid line, dismissal and fleet queries.
+  if (!array_filter($enabled)) return [];
   $checkDays = (int)$cfg['check_days'];
   $repeatSeconds = max(1,(int)$cfg['repeat_days']) * 86400;
   $dismissed = expiry_dismissed_map($uid);
@@ -18139,7 +18141,8 @@ function _v213_empty_mission_payload($u,$error=''){
 route('GET','/api/operations/my-mission',function($p,$b,$u){
   try { return _v191_mission_progress($u); }
   catch(\Throwable $e){
-    error_log('operations/my-mission: '.$e->getMessage().' in '.$e->getFile().':'.$e->getLine());
+    if(method_exists('Db','isTransientReadError')&&Db::isTransientReadError($e))throw $e;
+    error_log('operations/my-mission: '.get_class($e).' at '.basename($e->getFile()).':'.$e->getLine());
     Http::json([
       'error'=>'خطا در محاسبه مأموریت روزانه',
       'code'=>'MISSION_CALCULATION_FAILED',
@@ -18154,14 +18157,23 @@ route('GET','/api/operations/visit-program',function($p,$b,$u){
     $lineIds=array_values(array_unique(array_map('intval',array_column(Db::all("SELECT line_id FROM user_lines WHERE user_id=? ORDER BY line_id",[(int)$u['id']]),'line_id'))));
     $lines=[]; $errors=[];
     try{$snapshots=_v191_line_snapshots($lineIds,$u['id']);}
-    catch(\Throwable $e){$snapshots=null;error_log('visit batch fallback: '.$e->getMessage());}
+    catch(\Throwable $e){
+      // Never turn a capacity/timeout error into a burst of per-line SQL.
+      // The compatibility fallback is bounded to eight lines for other failures.
+      if ((method_exists('Db','isTransientReadError')&&Db::isTransientReadError($e)) || count($lineIds)>8) throw $e;
+      $snapshots=null;error_log('visit batch fallback: '.get_class($e));
+    }
     foreach($lineIds as $lid){
       try{$lines[]=$snapshots!==null?$snapshots[$lid]:_v191_line_snapshot($lid,$u['id']);}
-      catch(\Throwable $e){$errors[]=['line_id'=>$lid,'message'=>$e->getMessage()];error_log('visit snapshot '.$lid.': '.$e->getMessage());}
+      catch(\Throwable $e){
+        if(method_exists('Db','isTransientReadError')&&Db::isTransientReadError($e))throw $e;
+        $errors[]=['line_id'=>$lid,'message'=>'اطلاعات خط قابل دریافت نیست.'];error_log('visit snapshot '.$lid.': '.get_class($e));
+      }
     }
     return ['ok'=>true,'mode'=>$prog['role_key']??_v191_role_key((int)$u['id']),'date'=>date('Y-m-d'),'summary'=>$prog['summary']??[],'targets'=>$prog['targets']??[],'lines'=>$lines,'assigned_lines'=>count($lineIds),'partial_errors'=>$errors];
   } catch(\Throwable $e){
-    error_log('operations/visit-program: '.$e->getMessage().' in '.$e->getFile().':'.$e->getLine());
+    if(method_exists('Db','isTransientReadError')&&Db::isTransientReadError($e))throw $e;
+    error_log('operations/visit-program: '.get_class($e).' at '.basename($e->getFile()).':'.$e->getLine());
     Http::json(['error'=>'خطا در دریافت برنامه بازدید و پوشش خط','code'=>'VISIT_PROGRAM_FAILED','message'=>'اطلاعات برنامه بازدید قابل دریافت نیست. جزئیات خطا در گزارش سرور ثبت شد.'],500);
   }
 });
