@@ -199,9 +199,15 @@ function SchoolServicePreloader(){
         if(Array.isArray(data.lines))await AsyncStorage.setItem('my-allowed-lines-v1:'+user.id,JSON.stringify(data.lines));
         // School master data is large: load it only for authorized users.
         if(data.school_access?.allowed){const cached=await readSchoolServiceCache();if(!cached||Date.now()-Number(cached.savedAt||0)>=30*60*1000)await loadSchoolServiceCache({refresh:true});}
-      }catch(_){
-        // Rolling deployment fallback: preserve the existing per-route cache.
-        await Promise.allSettled([refreshAccessCache(),request('/my/checkin-config'),request('/my/shift-schedule'),request('/my/app-config'),refreshAllowedLines(user.id)]);
+      }catch(error){
+        // Only an older server missing the endpoint warrants per-route fallback.
+        // Capacity/network/auth failures must not fan out into five more requests.
+        if(alive&&Number(error?.status)===404){
+          for(const load of [()=>refreshAccessCache(),()=>request('/my/checkin-config'),()=>request('/my/shift-schedule'),()=>request('/my/app-config'),()=>refreshAllowedLines(user.id)]){
+            if(!alive)break;
+            try{await load();}catch(e){if([401,403,429,502,503,504].includes(Number(e?.status))||e?.capacityPaused)break;}
+          }
+        }
       }
     };
     refresh().catch(()=>{});
