@@ -9,6 +9,11 @@ class Http {static $token;static function bearer(){return self::$token;}}
 class Db {
     static $revoked=null,$releaseCount=0,$deviceEnabled=true;
     static function one($sql,$params=[]){
+        if(str_contains($sql,'LEFT JOIN user_sessions')){
+            check(in_array($params[0],['web','android'],true)&&$params[1]==='device-original'&&$params[2]===7,'exact signed session binding');
+            return ['id'=>7,'is_active'=>1,'allow_web'=>self::$deviceEnabled,'allow_android'=>1,'role_title'=>'staff','level'=>6,
+              '__radio_session_uid'=>7,'__radio_session_device'=>'device-original','__radio_session_revoked'=>self::$revoked];
+        }
         if(str_contains($sql,'FROM users'))return ['id'=>7,'is_active'=>1,'allow_web'=>self::$deviceEnabled,'allow_android'=>1,'role_title'=>'staff','level'=>6];
         // A later session on a different browser must not replace this lookup.
         if(str_contains($sql,'FROM user_sessions'))return isset($params[2])&&$params[2]==='device-original'
