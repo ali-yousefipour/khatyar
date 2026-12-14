@@ -8,6 +8,9 @@ check(Db::auditFamily('/api/my/inbox-sync')==='messages_notifications','inbox ro
 check(Db::auditFamily('/api/admin/users/123')==='admin_api','admin route');
 check(Db::auditFamily('/health')==='health_settings','health route');
 check(Db::auditFamily('/assets/a.js')==='other','static ignored');
+check(Db::auditOperation('/api/my/dashboard')==='dashboard','dashboard operation');
+check(Db::auditOperation('/api/my/notifications')==='notifications','notifications operation');
+check(Db::auditOperation('/api/operations/visit-program')==='visit_program','visit operation');
 $secret='test-only-secret-123456789';
 $tag=Db::auditSource('192.0.2.1',$secret,'2026-11-29');
 check(strlen($tag)===24 && $tag===Db::auditSource('192.0.2.1',$secret,'2026-11-29'),'stable daily source');
@@ -22,11 +25,26 @@ $_SERVER['REMOTE_ADDR']='192.0.2.1';
 $GLOBALS['CONFIG']=['jwt_secret'=>$secret];
 $log=tempnam(sys_get_temp_dir(),'kh-audit-test-');
 ini_set('error_log',$log);
+$dir=sys_get_temp_dir().'/kh-audit-ring-'.bin2hex(random_bytes(8));
+putenv('KHATYAR_API_AUDIT_TEST_DIR='.$dir);
 Db::installApiExceptionHandler();
 Db::installApiExceptionHandler();
 http_response_code(401);
-register_shutdown_function(static function()use($log){
-  $raw=file_get_contents($log);unlink($log);
+register_shutdown_function(static function()use($log,$dir){
+  $sample=Db::readApiAuditTail();
+  $raw=$sample['tail'];
+  check($sample['files']===1&&$sample['bytes']===strlen($raw),'private storage readable');
+  check(!str_contains(file_get_contents($log),'kh_api_audit_v1'),'no duplicate fallback record');
+  check((fileperms($dir)&0777)===0700,'private directory');
+  $files=glob($dir.'/slot-*.log');
+  check(count($files)===1&&(fileperms($files[0])&0777)===0600,'private slot');
+  // Stale slot headers must not be accepted even if file names match.
+  $old=file_get_contents($files[0]);
+  file_put_contents($files[0],preg_replace('/hour=\\d+/','hour=1',$old,1));
+  check(Db::readApiAuditTail()['files']===0,'expired slot excluded');
+  file_put_contents($files[0],$old);
+  check(Db::readApiAuditTail(16)['limited'],'strict diagnostic read budget');
+  foreach($files as $file)unlink($file);rmdir($dir);unlink($log);
   check(substr_count($raw,'kh_api_audit_v1')===1,'one event per request');
   check(str_contains($raw,'family=auth_session method=POST status=401'),'status classification');
   check(str_contains($raw,'connects=0 capacity=0 connect_ms=0 queries=0'),'no DB work');

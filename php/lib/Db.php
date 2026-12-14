@@ -39,7 +39,10 @@ class Db {
       '/api/session/app-login-config'=>'app_login_config','/api/session/web-login-config'=>'web_login_config',
       '/api/admin/settings'=>'admin_settings','/api/auth/me'=>'auth_me','/api/admin/attendance-report'=>'attendance_report',
       '/api/admin/users/full-report-export'=>'users_full_report','/api/my/mobile-bootstrap'=>'mobile_bootstrap',
-      '/api/my/inbox-sync'=>'inbox_sync','/api/my/checkin'=>'checkin','/api/my/checkout'=>'checkout',
+      '/api/my/inbox-sync'=>'inbox_sync',
+      '/api/my/dashboard'=>'dashboard','/api/my/notifications'=>'notifications','/api/my/unread-counts'=>'unread_counts','/api/my/messages'=>'messages',
+      '/api/operations/my-mission'=>'my_mission','/api/operations/visit-program'=>'visit_program','/api/my/visit-program'=>'visit_program','/api/operations/my-dashboard'=>'operations_dashboard',
+      '/api/auth/login'=>'auth_login','/api/session/start'=>'session_start','/api/session/renew'=>'session_renew','/api/media'=>'media','/api/my/checkin'=>'checkin','/api/my/checkout'=>'checkout',
       '/api/my/presence-check'=>'presence_check','/api/my/shift-schedule'=>'shift_schedule',
       '/api/my/work-timer'=>'work_timer','/api/my/app-config'=>'app_config','/api/my/lines'=>'my_lines',
       '/api/my/app-items'=>'app_items','/api/me/full-profile'=>'full_profile','/api/locations'=>'location',
@@ -53,6 +56,76 @@ class Db {
     $packed = @inet_pton($address);
     if ($packed === false || strlen($secret)<16) return '-';
     return substr(hash_hmac('sha256',"khatyar-api-audit\n".$day."\n".$packed,$secret),0,24);
+  }
+  // Private, bounded hourly ring outside app/ (document root).
+  // No SQL, no blocking lock, no path or request input in filenames.
+  private const AUDIT_SLOT_BYTES=2097152;
+  private const AUDIT_SLOTS=24;
+  private static function auditDirectory(): string {
+    // Test override is restricted to CLI with an explicit test directory.
+    $test=PHP_SAPI==='cli'?getenv('KHATYAR_API_AUDIT_TEST_DIR'):false;
+    return is_string($test)&&$test!==''?$test:dirname(__DIR__).'/.api-audit';
+  }
+  private static function writeAuditRecord(string $record): bool {
+    if(strlen($record)>1024||str_contains($record,"\n")||str_contains($record,"\r"))return false;
+    $dir=self::auditDirectory();
+    if(is_link($dir))return false;
+    if(!is_dir($dir)&&!@mkdir($dir,0700,true)&&!is_dir($dir))return false;
+    if(!is_dir($dir)||is_link($dir)||!@chmod($dir,0700))return false;
+    $hour=intdiv(time(),3600);
+    $file=$dir.'/slot-'.sprintf('%02d',$hour%self::AUDIT_SLOTS).'.log';
+    if(is_link($file))return false;
+    $fp=@fopen($file,'c+b');
+    if(!$fp)return false;
+    try {
+      if(!@flock($fp,LOCK_EX|LOCK_NB))return false;
+      if(!@chmod($file,0600))return false;
+      $header='kh_api_audit_slot_v1 hour='.$hour."\n";
+      rewind($fp);
+      if(fgets($fp,128)!==$header){
+        if(!ftruncate($fp,0))return false;
+        rewind($fp);
+        if(fwrite($fp,$header)!==strlen($header))return false;
+      }
+      $size=fstat($fp)['size']??self::AUDIT_SLOT_BYTES;
+      if($size+strlen($record)+1>self::AUDIT_SLOT_BYTES)return false;
+      if(fseek($fp,0,SEEK_END)!==0)return false;
+      $written=fwrite($fp,$record."\n");
+      if($written===strlen($record)+1)return true;
+      // A short write cannot leave a corrupt record at the end of the slot.
+      @ftruncate($fp,$size);
+      return false;
+    } finally { fclose($fp); }
+  }
+  // Read only current slots, newest first, under a strict total byte budget.
+  // The protected deployment diagnostic consumes sanitized aggregates only.
+  public static function readApiAuditTail(int $budget=2097152): array {
+    $budget=max(0,min(2097152,$budget));$remaining=$budget;
+    $dir=self::auditDirectory();$hour=intdiv(time(),3600);
+    $tail='';$files=0;$limited=false;
+    if(!is_dir($dir)||is_link($dir))return ['tail'=>'','files'=>0,'bytes'=>0,'limited'=>false];
+    for($age=0;$age<self::AUDIT_SLOTS;$age++){
+      $slotHour=$hour-$age;
+      $file=$dir.'/slot-'.sprintf('%02d',$slotHour%self::AUDIT_SLOTS).'.log';
+      if(!is_file($file)||is_link($file))continue;
+      if($remaining<=0){$limited=true;break;}
+      $fp=@fopen($file,'rb');if(!$fp)continue;
+      try {
+        if(!@flock($fp,LOCK_SH|LOCK_NB))continue;
+        if(fgets($fp,128)!=='kh_api_audit_slot_v1 hour='.$slotHour."\n")continue;
+        $offset=ftell($fp);$size=fstat($fp)['size']??0;
+        if($size-$offset>$remaining){
+          $limited=true;
+          if(fseek($fp,-$remaining,SEEK_END)!==0)continue;
+          fgets($fp,1025);
+        }
+        $chunk=stream_get_contents($fp,$remaining);
+        if(!is_string($chunk))continue;
+        $files++;$remaining-=strlen($chunk);
+        $tail=$chunk.$tail;
+      } finally { fclose($fp); }
+    }
+    return ['tail'=>$tail,'files'=>$files,'bytes'=>$budget-$remaining,'limited'=>$limited];
   }
   private static function startApiAudit(): void {
     if (self::$auditStarted) return;
@@ -79,10 +152,11 @@ class Db {
         $config=$GLOBALS['CONFIG']??[];
         $source=self::auditSource((string)($_SERVER['REMOTE_ADDR']??''),(string)($config['jwt_secret']??''),gmdate('Y-m-d'));
         $status=(int)(http_response_code()?:200);
-        error_log(sprintf('kh_api_audit_v1 minute=%s family=%s method=%s status=%d source=%s one_in=%d elapsed_ms=%d connects=%d capacity=%d connect_ms=%d queries=%d query_ms=%d max_query_ms=%d held_ms=%d operation=%s',
+        $record=sprintf('kh_api_audit_v1 minute=%s family=%s method=%s status=%d source=%s one_in=%d elapsed_ms=%d connects=%d capacity=%d connect_ms=%d queries=%d query_ms=%d max_query_ms=%d held_ms=%d operation=%s',
           gmdate('YmdHi'),$a['family'],$a['method'],$status,$source,$a['one_in'],(int)round(($now-$a['started'])*1000),
           $a['connect_attempts'],$a['capacity_errors'],(int)round($a['connect_ms']),$a['query_count'],(int)round($a['query_ms']),
-          (int)round($a['max_query_ms']),(int)round($held),$a['operation']));
+          (int)round($a['max_query_ms']),(int)round($held),$a['operation']);
+        if(!self::writeAuditRecord($record))error_log($record);
       } catch(Throwable $ignored) { /* diagnostics must never break a response */ }
     });
   }
