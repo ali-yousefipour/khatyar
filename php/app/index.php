@@ -28,7 +28,7 @@ header('Permissions-Policy: camera=(self), microphone=(self), geolocation=(self)
 if (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') header('Strict-Transport-Security: max-age=31536000; includeSubDomains; preload');
 if (strpos($_SERVER['REQUEST_URI'] ?? '', '/api') === 0) header('Cache-Control: no-store, max-age=0');
 $allowed = array_filter([$CONFIG['public_url'] ?: 'https://khat-yar.ir', 'https://admin.yousefipour.ir']); $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
-if ($origin && in_array($origin, $allowed, true)) header('Access-Control-Allow-Origin: ' . $origin); header('Vary: Origin'); header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Access-Token, X-Requested-With'); header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
+if ($origin && in_array($origin, $allowed, true)) header('Access-Control-Allow-Origin: ' . $origin); header('Vary: Origin'); header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Access-Token, X-Requested-With'); header('Access-Control-Allow-Methods: GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS');
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') { http_response_code(204); exit; }
 $method = $_SERVER['REQUEST_METHOD']; $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH); $path = rtrim($path, '/'); if ($path === '') $path = '/';
 $apiRequestStart = microtime(true);
@@ -305,7 +305,7 @@ $routes[] = [
     return $record;
   }
 ];
-$body = Http::body(false);
+// Request content is parsed only after route matching and authorization.
 // Extend existing authenticated user routes without altering their authorization checks.
 foreach ($routes as &$employmentRoute) {
   $routePath = (string)($employmentRoute['p'] ?? '');
@@ -590,6 +590,10 @@ foreach ($routes as $r) {
        && !in_array('workcontracts',is_array($permConfig[$rid])?$permConfig[$rid]:[],true))
       Http::error('دسترسی ایجاد و پرینت قرارداد برای سمت شما فعال نیست',403);
   }
+  // Avoid holding a database slot during expensive JPEG validation. The
+  // matched route has already passed every applicable authorization check.
+  if ($user && stripos((string)($_SERVER['CONTENT_TYPE']??''),'multipart/form-data')!==false) Db::releaseIdle();
+  $body = Http::body(false);
   // Reserve the request only after the matched route's authorization succeeds.
   // Older Http.php versions reserve inside body(), so keep rolling FTP compatibility.
   $telemetryPolicy=null;
@@ -630,6 +634,11 @@ foreach ($routes as $r) {
        error_log('API database connection capacity reached method=' . $method . ' route=' . $path);
        if (!headers_sent() && !method_exists('Db', 'capacityResponse')) header('Retry-After: 3');
        Http::error('سرور به‌دلیل تعداد زیاد درخواست‌های هم‌زمان موقتاً در دسترس نیست. درخواست خود را با همان شناسه دوباره ارسال کنید.', 503);
+     }
+     if (in_array($method,['GET','HEAD'],true) && method_exists('Db','isTransientReadError') && Db::isTransientReadError($e)) {
+       if (!headers_sent()) header('Retry-After: 5');
+       error_log('api_transient_read request_id='.Db::requestAuditId().' driver_code='.$mysqlCode.' operation='.Db::auditOperation($path));
+       Http::error('پاسخ پایگاه داده موقتاً در دسترس نیست؛ کمی بعد دوباره تلاش کنید.',503);
      }
      error_log('API error [' . $method . ' ' . $path . '] ' . get_class($e) . ': ' . $e->getMessage() . ' at ' . basename($e->getFile()) . ':' . $e->getLine());
      $debug = getenv('API_DEBUG') === '1' || (defined('API_DEBUG') && API_DEBUG);
