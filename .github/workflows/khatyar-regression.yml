@@ -83,6 +83,7 @@ jobs:
           php php/tests/android_permanent_session_test.php
           php php/tests/radio_auth_security_test.php
           node php/tests/web_idle_manual_refresh_test.cjs
+          node php/tests/panel_api_backpressure_test.cjs
           node php/tests/web_auth_test.cjs
           node php/tests/panel_polling_audit_test.cjs
           node php/tests/dashboard_lifecycle_test.cjs
