@@ -76,4 +76,7 @@ $report=_personnel_leave_report_current_balances([['snapshot_id'=>9,'user_id'=>7
 verifyLeave($report['current_annual_status']==='ambiguous_current_snapshot','report refuses to choose between duplicate current period snapshots');
 $panel=file_get_contents(__DIR__.'/../tools/panel_source.jsx');
 foreach(['مصرف سال جاری تا امروز','ماندهٔ جاری تا','current_annual_employment_start_date','درخواست‌های استحقاقی اثرگذار بر ماندهٔ جاری'] as $label)verifyLeave(str_contains($panel,$label),'leave report UI exposes '.$label);
+$reportStart=strpos($source,"route('GET', '/api/admin/personnel-leave-report'");$reportEnd=strpos('// مانده مرخصی/ماموریت/اضافه‌کار', $reportStart);$reportRoute=substr($source,$reportStart,$reportEnd-$reportStart);
+verifyLeave(str_contains($reportRoute,'ShiftCalc::jMonthDays($requestYear,$requestMonth)')&&substr_count($reportRoute,'$requestThrough')>=4,'leave request details and current reservations stop at current Jalali month end');
+verifyLeave(str_contains($panel,'درخواست‌های ثبت‌شده تا پایان ماه جاری')&&str_contains($panel,'درخواست‌های استحقاقی اثرگذار بر ماندهٔ جاری تا پایان ماه جاری'),'leave request detail labels identify current month end');
 Db::$snapshot=null;verifyLeave(_req_balance(7)['annual_current']===null,'API missing snapshot stays null');

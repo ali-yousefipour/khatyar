@@ -7065,6 +7065,9 @@ route('GET', '/api/admin/personnel-leave-report', function($p,$b,$u){
   if(($year===0)!==($month===0))Http::error('سال و ماه گزارش را با هم مشخص کنید',422);
   if($year===0&&$periods){$year=(int)$periods[0]['year'];$month=(int)$periods[0]['month'];}
   if($year&&($year<1300||$year>1500||$month<1||$month>12))Http::error('دورهٔ گزارش نامعتبر است',422);
+  $now=new DateTimeImmutable('today',new DateTimeZone('Asia/Tehran'));
+  [$requestYear,$requestMonth]=array_slice(gregorian_to_jalali((int)$now->format('Y'),(int)$now->format('m'),(int)$now->format('d')),0,2);
+  $requestThrough=sprintf('%04d-%02d-%02d',$requestYear,$requestMonth,ShiftCalc::jMonthDays($requestYear,$requestMonth));
   $sql="SELECT s.id AS snapshot_id,s.user_id,s.personnel_code,s.personnel_name,
       COALESCE(NULLIF(CONCAT_WS(' ',u.first_name,u.last_name),''),s.personnel_name) AS name,
       r.title AS role_title,s.period_year,s.period_month,s.through_jdate,s.source_reported_at,
@@ -7078,13 +7081,13 @@ route('GET', '/api/admin/personnel-leave-report', function($p,$b,$u){
   $rows=$year?Db::all($sql,$args):[];
   $details=[];$selected=$rows?($rows[0]):null;
   if($snapshotId>0&&$selected&&!empty($selected['user_id'])){
-    $yearStart=sprintf('%04d-01-01',$year);$through=ShiftCalc::normJdate($selected['through_jdate'])?:sprintf('%04d-%02d-31',$year,$month);
+    $yearStart=sprintf('%04d-01-01',$year);
     $details=Db::all("SELECT id,type,unit,from_jdate,to_jdate,the_date,from_time,to_time,minutes,status,reason,approver_note,created_at,decided_at
       FROM requests WHERE user_id=? AND type IN('annual','sick','unpaid')
         AND COALESCE(NULLIF(REPLACE(from_jdate,'/','-'),''),NULLIF(REPLACE(the_date,'/','-'),''))<=?
         AND COALESCE(NULLIF(REPLACE(to_jdate,'/','-'),''),NULLIF(REPLACE(the_date,'/','-'),''),NULLIF(REPLACE(from_jdate,'/','-'),''))>=?
       ORDER BY COALESCE(NULLIF(REPLACE(from_jdate,'/','-'),''),NULLIF(REPLACE(the_date,'/','-'),'')) DESC,id DESC LIMIT 500",
-      [(int)$selected['user_id'],$through,$yearStart]);
+      [(int)$selected['user_id'],$requestThrough,$yearStart]);
   }
   $rows=_personnel_leave_report_current_balances($rows);
   $selected=$snapshotId>0?($rows[0]??null):($selected??($rows[0]??null));
@@ -7092,10 +7095,11 @@ route('GET', '/api/admin/personnel-leave-report', function($p,$b,$u){
     $currentRequests=Db::all("SELECT id,type,unit,from_jdate,to_jdate,the_date,from_time,to_time,minutes,status,reason,approver_note,created_at,decided_at
       FROM requests WHERE user_id=? AND type='annual' AND status IN('approved','pending')
         AND COALESCE(NULLIF(REPLACE(to_jdate,'/','-'),''),NULLIF(REPLACE(the_date,'/','-'),''),NULLIF(REPLACE(from_jdate,'/','-'),''))>?
+        AND COALESCE(NULLIF(REPLACE(from_jdate,'/','-'),''),NULLIF(REPLACE(the_date,'/','-'),''))<=?
       ORDER BY COALESCE(NULLIF(REPLACE(from_jdate,'/','-'),''),NULLIF(REPLACE(the_date,'/','-'),'')) DESC,id DESC LIMIT 500",
-      [(int)$selected['user_id'],(string)$selected['current_annual_snapshot_through']]);
+      [(int)$selected['user_id'],(string)$selected['current_annual_snapshot_through'],$requestThrough]);
   }else $currentRequests=[];
-  return ['year'=>$year,'month'=>$month,'periods'=>$periods,'through_jdate'=>$selected['through_jdate']??($periods[0]['through_jdate']??null),
+  return ['year'=>$year,'month'=>$month,'periods'=>$periods,'through_jdate'=>$selected['through_jdate']??($periods[0]['through_jdate']??null),'requests_through_jdate'=>$requestThrough,
     'source_reported_at'=>$selected['source_reported_at']??($periods[0]['source_reported_at']??null),'rows'=>$rows,
     'selected'=>$snapshotId>0?$selected:null,'requests'=>$details,'current_requests'=>$currentRequests,'requests_available'=>!empty($selected['user_id'])];
 },false,ADMIN);
