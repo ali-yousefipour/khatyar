@@ -19,11 +19,14 @@ $uuid = substr($http, strpos($http, 'private static function beginClientRequest'
 if (strpos($uuid, 'CREATE TABLE') !== false) throw new RuntimeException('Idempotency path performs DDL');
 if (strpos($db, 'slow_sql operation=') === false) throw new RuntimeException('Slow SQL metrics absent');
 if (strpos($index, 'slow_api method=') === false) throw new RuntimeException('Slow API metrics absent');
-// Regression: the standalone attendance-punch router must check the signed
-// browser device, not a random session for the same user/device type.
+// Regression: the standalone attendance-punch router must use the shared
+// signed-device guard, which binds the selected session to the token device.
 $punch = file_get_contents(__DIR__.'/../app/api/admin-attendance-punch.php');
-if (strpos($punch, 'AND device_id=? LIMIT 1') === false ||
-    strpos($punch, '$deviceId=(string)') === false) {
+$directAuthStart = strpos($http, 'public static function directAccessUser(');
+$directAuth = $directAuthStart === false ? '' : substr($http, $directAuthStart, 2200);
+if (strpos($punch, 'Http::directAccessUser(') === false ||
+    strpos($directAuth, 'AND s.device_id=?') === false ||
+    strpos($directAuth, "\$payload['device_id']") === false) {
     throw new RuntimeException('Attendance punch endpoint does not bind the device session');
 }
 $panel = file_get_contents(__DIR__.'/../tools/panel_source.jsx');
