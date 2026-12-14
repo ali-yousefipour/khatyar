@@ -12,7 +12,11 @@ class Db {
 function route($method,$path,$callback,...$unused){$GLOBALS['handler']=$callback;}
 function attendance_report_owned_by_entry_date(...$args){$GLOBALS['report_calls']++;return ['days'=>[['fixture'=>true]]];}
 $_GET=['user_id'=>7,'from'=>'1405-06-01','to'=>'1405-06-31'];$GLOBALS['report_calls']=0;
-foreach(['app/index.php','lib/routes.php'] as $path){
+$canonical=file_get_contents(__DIR__.'/../app/index.php');
+$legacyRegistry=file_get_contents(__DIR__.'/../lib/routes.php');
+$registration="route('GET', '/api/admin/attendance-report',";
+if(substr_count($canonical,$registration)!==1||str_contains($legacyRegistry,$registration))throw new RuntimeException('attendance report must have exactly one canonical route');
+foreach(['app/index.php'] as $path){
   $s=file_get_contents(__DIR__.'/../'.$path);$a=strpos($s,"route('GET', '/api/admin/attendance-report',");$b=strpos($s,"\nroute(",$a+1);
   $handler=substr($s,$a,$b-$a);
   // Isolate route dispatch from filesystem loading; preserve the actual guard and callback.
