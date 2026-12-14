@@ -30,6 +30,9 @@ on:
       - 'php/tests/attendance_read_ddl_guard_test.php'
       - 'php/tests/api_periodic_audit_filter_test.php'
       - 'php/app/index.php'
+      - 'php/tests/api_router_bootstrap_test.php'
+      - 'php/tests/panel_settings_recovery_test.cjs'
+      - '.github/workflows/deploy-php.yml'
       - 'php/migrations/20261121_attendance_action_receipts.sql'
       - '.github/workflows/php-attendance-radio-qa.yml'
   pull_request:
@@ -103,5 +106,6 @@ jobs:
           node php/tests/radio_entry_settings_load_test.cjs
           node php/tests/panel_read_dedup_test.cjs
           node php/tests/panel_settings_recovery_test.cjs
+          php php/tests/api_router_bootstrap_test.php
           node mobile/scripts/test-radio-connection-recovery.cjs
           node mobile/scripts/test-radio-shift-native.cjs
