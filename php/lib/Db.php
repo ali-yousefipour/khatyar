@@ -206,9 +206,16 @@ class Db {
       http_response_code($capacity ? 503 : 500);
       header('Content-Type: application/json; charset=utf-8');
       header('Cache-Control: no-store, max-age=0');
-      echo json_encode(['ok'=>false,'error'=>$capacity
+      $status=$capacity?503:500;
+      $payload=['ok'=>false,'error'=>$capacity
         ? 'سرور موقتاً شلوغ است؛ لطفاً کمی بعد دوباره تلاش کنید.'
-        : 'خطای داخلی سرور'], JSON_UNESCAPED_UNICODE);
+        : 'خطای داخلی سرور'];
+      if(class_exists('Http',false)&&method_exists('Http','directJson'))Http::directJson($payload,$status);
+      // Early bootstrap failures may precede loading Http.php.
+      $payload['error_code']=$capacity?'SERVICE_UNAVAILABLE':'INTERNAL_ERROR';
+      $payload['request_id']=self::requestAuditId();
+      $payload['retryable']=false;
+      echo json_encode($payload,JSON_UNESCAPED_UNICODE);
     });
   }
   // Release idle read connections before polling waits or slow media clients.
