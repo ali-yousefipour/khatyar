@@ -38,7 +38,7 @@ foreach([1040,1203,1205,1213,2002,2003,2006,2013,3024] as $code)
 foreach([1045,1054,1062,1064,1146] as $code)
   assertCapacity(!Db::isTransientReadError(driverException($code)),'nontransient error '.$code);
 assertCapacity(!Db::isTransientReadError(new RuntimeException('timeout')),'non PDO timeout');
-$dispatch=strpos($entry,'foreach ($routes as $r)');
+$dispatch=strpos($entry,'if($resolved!==null){');
 $parse=strpos($entry,'$body = Http::body(false);');
 $auth=strpos($entry,'$tok = Http::bearer();',$dispatch);
 $reserve=strpos($entry,'Http::reserveClientRequest($body,$user)',$dispatch);
