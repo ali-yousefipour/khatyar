@@ -752,14 +752,15 @@ export async function loadMobileBootstrap(userId,{force=false}={}){
     try{cached=JSON.parse(await AsyncStorage.getItem(key)||'null');}catch{}
     if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
     let value=null;
-    if(!force&&valid(cached)&&Date.now()>=Number(cached.savedAt)&&Date.now()-Number(cached.savedAt)<BOOTSTRAP_TTL_MS)value=cached;
+    const ttl=x=>x?.complete===false?60*1000:BOOTSTRAP_TTL_MS;
+    if(!force&&valid(cached)&&Date.now()>=Number(cached.savedAt)&&Date.now()-Number(cached.savedAt)<ttl(cached))value=cached;
     if(!value){
       try{
-        const response=await request('/my/mobile-bootstrap',{noStore:true,timeoutMs:20000});
-        if(!valid(response))throw new Error('پاسخ bootstrap معتبر نیست');
+        const response=await request('/my/mobile-bootstrap?partial=1',{noStore:true,timeoutMs:20000});
+        if(!valid(response)||!['app_config','app_items','school_access','lines','checkin_config'].every(k=>response.data[k]!=null))throw new Error('پاسخ bootstrap معتبر نیست');
         value={...response,savedAt:Date.now()};
       }catch(e){
-        if(e?.status===401||e?.status===403||!valid(cached)||!Number.isFinite(Number(cached.savedAt))||Date.now()<Number(cached.savedAt)||Date.now()-Number(cached.savedAt)>BOOTSTRAP_TTL_MS)throw e;
+        if(e?.status===401||e?.status===403||!valid(cached)||!Number.isFinite(Number(cached.savedAt))||Date.now()<Number(cached.savedAt)||Date.now()-Number(cached.savedAt)>ttl(cached))throw e;
         value=cached;
       }
     }
