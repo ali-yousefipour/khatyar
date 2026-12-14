@@ -2200,8 +2200,10 @@ function _special_line_codes(){
   return _nobat_line_codes(); // پیش‌فرض: همان ۳۰۰،۵۰۰،۵۰۱،۵۰۲،۵۰۳،۵۰۵،۷۰۰
 }
 function _ensure_temp_line_drivers(){
-  try {
-    if (_khatyar_hotpath_schema_ready(['temp_line_drivers','temp_line_driver_history'])) return;
+  _kh_operational_schema_require('temp_drivers');
+}
+function _kh_migrate_temp_drivers(){
+  _kh_operational_migration_authorized();
     Db::run("CREATE TABLE IF NOT EXISTS temp_line_drivers (
       id INT AUTO_INCREMENT PRIMARY KEY,
       driver_id INT NOT NULL,
@@ -2228,7 +2230,7 @@ function _ensure_temp_line_drivers(){
       INDEX idx_tldh_line (line_id, created_at),
       INDEX idx_tldh_temp (temp_line_driver_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
-  } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
+
 }
 // شناسهٔ خطوطی که این راننده به‌صورت موقت در آن‌ها فعال است
 function _driver_temp_line_ids($driverId){
@@ -3793,24 +3795,37 @@ function _user_role_title($userId){
   try { $r=Db::one("SELECT r.title, r.`key` role_key FROM users u LEFT JOIN roles r ON r.id=u.role_id WHERE u.id=?",[(int)$userId]); return $r ?: ['title'=>'','role_key'=>'']; } catch (\Throwable $e) { return ['title'=>'','role_key'=>'']; }
 }
 function _ensure_role_work_rules(){
-  static $done=false; if($done) return; $done=true;
-  try {
-    Db::run("CREATE TABLE IF NOT EXISTS role_work_rules (id INT AUTO_INCREMENT PRIMARY KEY, role_key VARCHAR(80) NOT NULL UNIQUE, title VARCHAR(120) NULL, duty_minutes INT NOT NULL DEFAULT 453, overtime_limit_minutes INT NOT NULL DEFAULT 27, surplus_after_minutes INT NOT NULL DEFAULT 480, night_start TIME NOT NULL DEFAULT '22:00:00', night_end TIME NOT NULL DEFAULT '06:00:00', is_active TINYINT(1) NOT NULL DEFAULT 1, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  _kh_operational_schema_require('work_rules');
+}
+function _kh_migrate_work_rules(){
+  _kh_operational_migration_authorized();
+  Db::run("CREATE TABLE IF NOT EXISTS role_work_rules (id INT AUTO_INCREMENT PRIMARY KEY, role_key VARCHAR(80) NOT NULL UNIQUE, title VARCHAR(120) NULL, duty_minutes INT NOT NULL DEFAULT 453, overtime_limit_minutes INT NOT NULL DEFAULT 27, surplus_after_minutes INT NOT NULL DEFAULT 480, night_start TIME NOT NULL DEFAULT '22:00:00', night_end TIME NOT NULL DEFAULT '06:00:00', is_active TINYINT(1) NOT NULL DEFAULT 1, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='include_friday_in_duty'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN include_friday_in_duty TINYINT(1) NOT NULL DEFAULT 0");
+  if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='include_holiday_in_duty'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN include_holiday_in_duty TINYINT(1) NOT NULL DEFAULT 0");
+  if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='max_open_session_minutes'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN max_open_session_minutes INT NOT NULL DEFAULT 960");
+  if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='auto_close_enabled'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN auto_close_enabled TINYINT(1) NOT NULL DEFAULT 0");
+  if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='auto_close_after_minutes'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN auto_close_after_minutes INT NOT NULL DEFAULT 0");
+  if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='checkout_grace_minutes'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN checkout_grace_minutes INT NOT NULL DEFAULT 15");
+  if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='auto_shift_enabled'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN auto_shift_enabled TINYINT(1) NOT NULL DEFAULT 1");
+  if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='checkin_any_time'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN checkin_any_time TINYINT(1) NOT NULL DEFAULT 1");
+  if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='allowed_checkin_from'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN allowed_checkin_from TIME NULL");
+  if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='allowed_checkin_to'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN allowed_checkin_to TIME NULL");
+  if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='warn_before_overtime_cap_minutes'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN warn_before_overtime_cap_minutes INT NOT NULL DEFAULT 15");
+  if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='require_checkout_after_cap'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN require_checkout_after_cap TINYINT(1) NOT NULL DEFAULT 0");
+  if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='night_calc'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN night_calc TINYINT(1) NOT NULL DEFAULT 1");
+  if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='friday_calc'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN friday_calc TINYINT(1) NOT NULL DEFAULT 1");
+  if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='holiday_calc'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN holiday_calc TINYINT(1) NOT NULL DEFAULT 1");
+  if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='description'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN description TEXT NULL");
+  Db::run("CREATE TABLE IF NOT EXISTS user_work_rule_overrides (id INT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL UNIQUE, title VARCHAR(160) NULL, duty_minutes INT NULL, overtime_limit_minutes INT NULL, surplus_after_minutes INT NULL, night_start TIME NULL, night_end TIME NULL, auto_shift_enabled TINYINT(1) NULL, checkin_any_time TINYINT(1) NULL, allowed_checkin_from TIME NULL, allowed_checkin_to TIME NULL, warn_before_overtime_cap_minutes INT NULL, require_checkout_after_cap TINYINT(1) NULL, night_calc TINYINT(1) NULL, friday_calc TINYINT(1) NULL, holiday_calc TINYINT(1) NULL, include_friday_in_duty TINYINT(1) NULL, include_holiday_in_duty TINYINT(1) NULL, max_open_session_minutes INT NULL, auto_close_enabled TINYINT(1) NULL, auto_close_after_minutes INT NULL, checkout_grace_minutes INT NULL, is_active TINYINT(1) NOT NULL DEFAULT 1, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP, INDEX idx_uwro_user(user_id,is_active)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  Db::run("CREATE TABLE IF NOT EXISTS shift_assignment_audit (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL, shift_id INT NULL, from_jdate VARCHAR(10) NULL, to_jdate VARCHAR(10) NULL, action VARCHAR(30) NOT NULL, actor_id INT NULL, note TEXT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX idx_saa_user_time(user_id,created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  Db::run("CREATE TABLE IF NOT EXISTS attendance_recalculate_logs (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id INT NULL, from_jdate VARCHAR(10) NULL, to_jdate VARCHAR(10) NULL, rows_count INT NOT NULL DEFAULT 0, actor_id INT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX idx_recalc_user_time(user_id,created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
     $rules = [
       ['operator','اپراتور',453,27,480], ['line_chief','رئیس خط',453,27,480],
       ['inspector','بازرس',453,147,600], ['senior_inspector','سربازرس',453,147,600], ['chief_inspector','سربازرس ارشد',453,147,600],
       ['office','نیروی اداری',453,240,693], ['default','پیش‌فرض',453,27,480]
     ];
     foreach($rules as $r) Db::run("INSERT IGNORE INTO role_work_rules(role_key,title,duty_minutes,overtime_limit_minutes,surplus_after_minutes) VALUES(?,?,?,?,?)", $r);
-  } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='include_friday_in_duty'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN include_friday_in_duty TINYINT(1) NOT NULL DEFAULT 0"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='include_holiday_in_duty'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN include_holiday_in_duty TINYINT(1) NOT NULL DEFAULT 0"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='max_open_session_minutes'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN max_open_session_minutes INT NOT NULL DEFAULT 960"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='auto_close_enabled'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN auto_close_enabled TINYINT(1) NOT NULL DEFAULT 0"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='auto_close_after_minutes'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN auto_close_after_minutes INT NOT NULL DEFAULT 0"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='checkout_grace_minutes'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN checkout_grace_minutes INT NOT NULL DEFAULT 15"); } catch (Throwable $e) {}
-  try { Db::run("CREATE TABLE IF NOT EXISTS user_work_rule_overrides (id INT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL UNIQUE, title VARCHAR(160) NULL, duty_minutes INT NULL, overtime_limit_minutes INT NULL, surplus_after_minutes INT NULL, night_start TIME NULL, night_end TIME NULL, auto_shift_enabled TINYINT(1) NULL, checkin_any_time TINYINT(1) NULL, allowed_checkin_from TIME NULL, allowed_checkin_to TIME NULL, warn_before_overtime_cap_minutes INT NULL, require_checkout_after_cap TINYINT(1) NULL, night_calc TINYINT(1) NULL, friday_calc TINYINT(1) NULL, holiday_calc TINYINT(1) NULL, include_friday_in_duty TINYINT(1) NULL, include_holiday_in_duty TINYINT(1) NULL, max_open_session_minutes INT NULL, auto_close_enabled TINYINT(1) NULL, auto_close_after_minutes INT NULL, checkout_grace_minutes INT NULL, is_active TINYINT(1) NOT NULL DEFAULT 1, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP, INDEX idx_uwro_user(user_id,is_active)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"); } catch (Throwable $e) {}
-  try { Db::run("CREATE TABLE IF NOT EXISTS shift_assignment_audit (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL, shift_id INT NULL, from_jdate VARCHAR(10) NULL, to_jdate VARCHAR(10) NULL, action VARCHAR(30) NOT NULL, actor_id INT NULL, note TEXT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX idx_saa_user_time(user_id,created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"); } catch (Throwable $e) {}
+
 }
 function _merge_user_rule_override($base,$userId){
   try {
@@ -9557,26 +9572,32 @@ function _notify_attendance_action($kind,$userId,$lineId,$method,$station,$event
 }
 
 /* ---------------- موقعیت ---------------- */
-route('POST', '/api/locations', function($p, $b, $u) {
-  $n = 0; $lineIds = user_line_ids($u); $lastLat=null; $lastLng=null; $lastAt=null; $lastAccuracy=null; $lastViaGsm=false;
-  // Never execute blind ALTER TABLE on every location report. The compatibility
-  // fallback below is used only for an old schema with missing diagnostics.
-  foreach (($b['pings'] ?? []) as $pg) {
-    [$lat, $lng] = validGeo($pg['lat'] ?? null, $pg['lng'] ?? null);
-    if ($lat === null) continue;
-    try {
+// Preserve the per-point write/receipt semantics; negotiate old schemas once per request.
+function _kh_insert_location_ping($uid,$lat,$lng,$capturedAt,array $pg,bool &$legacy): void {
+  $args=[$uid,$lat,$lng,$capturedAt,!empty($pg['mocked'])?1:0];
+  if(!$legacy){
+    try{
       Db::run("INSERT INTO location_pings(user_id,lat,lng,captured_at,mocked,via_gsm,accuracy_m,provider) VALUES(?,?,?,?,?,?,?,?)",
-        [$u['id'], $lat, $lng, date('Y-m-d H:i:s', strtotime($pg['captured_at'])), !empty($pg['mocked'])?1:0, !empty($pg['via_gsm'])?1:0,
-         isset($pg['accuracy'])?(float)$pg['accuracy']:null, substr((string)($pg['provider'] ?? (!empty($pg['via_gsm'])?'network':'gps')),0,20)]);
-    } catch (PDOException $e) {
-      // Only unknown-column errors prove that no INSERT was executed. Never
-      // repeat an ambiguous write after a timeout, capacity error or disconnect.
+        array_merge($args,[!empty($pg['via_gsm'])?1:0,isset($pg['accuracy'])?(float)$pg['accuracy']:null,
+          substr((string)($pg['provider']??(!empty($pg['via_gsm'])?'network':'gps')),0,20)]));
+      return;
+    }catch(PDOException $e){
+      // Unknown column means the write never executed. Never replay an ambiguous write.
       if((int)($e->errorInfo[1]??0)!==1054)throw $e;
-      Db::run("INSERT INTO location_pings(user_id,lat,lng,captured_at,mocked) VALUES(?,?,?,?,?)",
-        [$u['id'], $lat, $lng, date('Y-m-d H:i:s', strtotime($pg['captured_at'])), !empty($pg['mocked'])?1:0]);
+      $legacy=true;
     }
+  }
+  Db::run("INSERT INTO location_pings(user_id,lat,lng,captured_at,mocked) VALUES(?,?,?,?,?)",$args);
+}
+route('POST', '/api/locations', function($p, $b, $u) {
+  $n=0; $lineIds=user_line_ids($u); $lastLat=null; $lastLng=null; $lastAt=null; $lastAccuracy=null; $lastViaGsm=false; $legacy=false;
+  foreach (($b['pings'] ?? []) as $pg) {
+    [$lat,$lng]=validGeo($pg['lat']??null,$pg['lng']??null);
+    if($lat===null)continue;
+    $capturedAt=date('Y-m-d H:i:s',strtotime($pg['captured_at']));
+    _kh_insert_location_ping($u['id'],$lat,$lng,$capturedAt,$pg,$legacy);
     $n++;
-    $lastLat=$lat; $lastLng=$lng; $lastAt=date('Y-m-d H:i:s', strtotime($pg['captured_at'])); $lastAccuracy=isset($pg['accuracy'])?(float)$pg['accuracy']:null; $lastViaGsm=!empty($pg['via_gsm']);
+    $lastLat=$lat; $lastLng=$lng; $lastAt=$capturedAt; $lastAccuracy=isset($pg['accuracy'])?(float)$pg['accuracy']:null; $lastViaGsm=!empty($pg['via_gsm']);
   }
   // پایش ورود/خروج از محدودهٔ ایستگاه بر اساس آخرین نقطه
   if ($lastLat !== null) {
@@ -9585,16 +9606,7 @@ route('POST', '/api/locations', function($p, $b, $u) {
       $accBuffer = $lastAccuracy !== null ? (int)ceil(min(100, max(0, $lastAccuracy)) * 0.75) : 0;
       $effectiveBuffer = $baseBuffer + $accBuffer;
       $st = station_at_point($lastLat, $lastLng, $lineIds, $effectiveBuffer);
-      // Read schema only on a cold cache; legacy installations may add these
-      // columns once, never repeatedly acquire metadata locks on an existing column.
-      $stationSchemaKey='khatyar.station.columns.v1.'.hash('sha256',__DIR__);
-      $stationSchemaReady=function_exists('apcu_fetch')&&apcu_fetch($stationSchemaKey)===true;
-      if(!$stationSchemaReady){
-        $stationCols=array_column(Db::all("SHOW COLUMNS FROM user_station_state"),'Field');
-        if(!in_array('outside_count',$stationCols,true))Db::run("ALTER TABLE user_station_state ADD COLUMN outside_count INT NOT NULL DEFAULT 0");
-        if(!in_array('last_outside_at',$stationCols,true))Db::run("ALTER TABLE user_station_state ADD COLUMN last_outside_at DATETIME NULL");
-        if(function_exists('apcu_store'))@apcu_store($stationSchemaKey,true,3600);
-      }
+      _kh_operational_schema_require('location_monitoring');
       $cur = Db::one("SELECT geofence_id,outside_count,last_outside_at FROM user_station_state WHERE user_id=?", [$u['id']]);
       $insideId = $st ? (int)$st['id'] : null;
       $prevId = $cur ? ($cur['geofence_id']!==null?(int)$cur['geofence_id']:null) : null;
@@ -9642,6 +9654,7 @@ route('POST', '/api/locations', function($p, $b, $u) {
   // New mobile clients report VPN separately at transitions/20-minute cadence.
   // Old clients that explicitly include vpn_on remain supported.
   if (array_key_exists('vpn_on',$b)||array_key_exists('vpn_country',$b)) try {
+    _kh_operational_schema_require('location_monitoring');
     $ip = $_SERVER['HTTP_X_FORWARDED_FOR'] ?? $_SERVER['REMOTE_ADDR'] ?? null;
     if ($ip && strpos($ip, ',') !== false) $ip = trim(explode(',', $ip)[0]);
     $vpnReported = array_key_exists('vpn_on', $b) ? (!empty($b['vpn_on']) ? 1 : 0) : null;
@@ -9657,10 +9670,6 @@ route('POST', '/api/locations', function($p, $b, $u) {
       // ذخیرهٔ کشور IP در رویداد (در صورت ارسال)
       $reportedCountry = (array_key_exists('vpn_country',$b) && $b['vpn_country']) ? substr($b['vpn_country'],0,4) : null;
       $evCountry = _verified_ip_country($ip,$reportedCountry);
-      try {
-        $vc = array_column(Db::all("SHOW COLUMNS FROM vpn_events"), 'Field');
-        if (!in_array('country', $vc)) Db::run("ALTER TABLE vpn_events ADD COLUMN country VARCHAR(4) NULL");
-      } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
       Db::run("INSERT INTO vpn_events(user_id,state,ip,country) VALUES(?,?,?,?)", [$u['id'], $vpnNow, $ip, $evCountry]);
       // اعلان روشن‌شدن VPN برای مسئول(ان) پیکربندی‌شده (فقط لحظهٔ روشن‌شدن، نه خاموش‌شدن)
       if ($vpnNow === 1 && $prevVpn === 0) { try { _notify_vpn_on($u['id'], $lastAt ?: date('Y-m-d H:i:s'), $ip, $evCountry, $prevCountry); } catch (\Throwable $e) { error_log('vpn field alert failed: '.$e->getMessage()); } }
@@ -9670,8 +9679,6 @@ route('POST', '/api/locations', function($p, $b, $u) {
     // ذخیرهٔ کشور IP (در صورت ارسال توسط اپ)
     if (array_key_exists('vpn_country', $b) && $b['vpn_country']) {
       try {
-        $cc = array_column(Db::all("SHOW COLUMNS FROM user_net_state"), 'Field');
-        if (!in_array('ip_country', $cc)) Db::run("ALTER TABLE user_net_state ADD COLUMN ip_country VARCHAR(4) NULL");
         Db::run("UPDATE user_net_state SET ip_country=? WHERE user_id=?", [_verified_ip_country($ip,$b['vpn_country']), $u['id']]);
       } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
     }
@@ -9679,9 +9686,7 @@ route('POST', '/api/locations', function($p, $b, $u) {
   // ذخیرهٔ سطح باتری (در صورت ارسال) برای نمایش در فعالیت کاربران
   if (isset($b['battery']) && is_array($b['battery']) && isset($b['battery']['level'])) {
     try {
-      $cols = array_column(Db::all("SHOW COLUMNS FROM user_net_state"), 'Field');
-      if (!in_array('battery_level', $cols)) Db::run("ALTER TABLE user_net_state ADD COLUMN battery_level INT NULL");
-      if (!in_array('battery_charging', $cols)) Db::run("ALTER TABLE user_net_state ADD COLUMN battery_charging TINYINT(1) NULL");
+      _kh_operational_schema_require('location_monitoring');
       $lvl = (int)$b['battery']['level']; $chg = !empty($b['battery']['charging']) ? 1 : 0;
       Db::run("UPDATE user_net_state SET battery_level=?, battery_charging=? WHERE user_id=?", [$lvl, $chg, $u['id']]);
     } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
@@ -9716,7 +9721,11 @@ function _live_location_sql($shiftOnly){
   // entire history by a computed COALESCE expression on every map refresh.
   // Build against the actual deployed schema; a missing optional telemetry column
   // must not turn the entire online map into HTTP 500.
-  $pingColumns=array_column(Db::all("SHOW COLUMNS FROM location_pings"),'Field');
+  // One read for both schemas; keep optional columns compatible with old deployments.
+  $metadata=Db::all("SELECT TABLE_NAME AS table_name,COLUMN_NAME AS column_name FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('location_pings','user_net_state')");
+  $columns=[];
+  foreach($metadata as $column)$columns[$column['table_name']][]=$column['column_name'];
+  $pingColumns=$columns['location_pings']??[];
   $receiptColumns=[];
   foreach(['received_at','synced_at'] as $column)if(in_array($column,$pingColumns,true))$receiptColumns[]='lp.'.$column;
   $receiptColumns[]='lp.captured_at';
@@ -9725,8 +9734,8 @@ function _live_location_sql($shiftOnly){
   $onlineSeconds=max(240,$interval*3+60);
   $viaGsm=in_array('via_gsm',$pingColumns,true)?'COALESCE(lp.via_gsm,0)':'0';
   // Some older deployments do not have the optional network-state table.
-  $hasNetState=(bool)Db::one("SHOW TABLES LIKE 'user_net_state'");
-  $netColumns=$hasNetState?array_column(Db::all("SHOW COLUMNS FROM user_net_state"),'Field'):[];
+  $netColumns=$columns['user_net_state']??[];
+  $hasNetState=in_array('user_id',$netColumns,true);
   $netJoin=$hasNetState?'LEFT JOIN user_net_state ns ON ns.user_id=lp.user_id':'';
   $ipCountry=in_array('ip_country',$netColumns,true)?'ns.ip_country':'NULL';
   $vpnOn=in_array('vpn_on',$netColumns,true)?'COALESCE(ns.vpn_on,0)':'0';
@@ -11187,6 +11196,21 @@ function _kh_operational_schema_contract(string $group): array {
       'mobile_device_health'=>'id,user_id,device_key,app_version,build_version,android_sdk,manufacturer,model_name,device_name,app_state,reason,battery_level,battery_state,low_power_mode,network_connected,internet_reachable,network_type,local_ip,total_memory_bytes,free_disk_bytes,total_disk_bytes,api_ok,api_latency_ms,api_status,monitor_uptime_seconds,captured_at,received_at,raw_payload',
       'mobile_device_health_latest'=>'user_id,device_key,health_id,app_version,android_sdk,manufacturer,model_name,battery_level,free_disk_bytes,api_ok,api_latency_ms,network_connected,internet_reachable,app_state,captured_at,updated_at',
     ],
+    'location_monitoring'=>[
+      'user_station_state'=>'user_id,geofence_id,line_id,updated_at,outside_count,last_outside_at',
+      'user_net_state'=>'user_id,vpn_on,last_ip,updated_at,ip_country,battery_level,battery_charging',
+      'vpn_events'=>'user_id,state,ip,country',
+    ],
+    'temp_drivers'=>[
+      'temp_line_drivers'=>'id,driver_id,line_id,line_code_in_line,note,is_active,added_by,created_at,ended_at',
+      'temp_line_driver_history'=>'id,action,temp_line_driver_id,driver_id,line_id,user_id,meta,created_at',
+    ],
+    'work_rules'=>[
+      'role_work_rules'=>'id,role_key,title,duty_minutes,overtime_limit_minutes,surplus_after_minutes,night_start,night_end,is_active,created_at,updated_at,include_friday_in_duty,include_holiday_in_duty,max_open_session_minutes,auto_close_enabled,auto_close_after_minutes,checkout_grace_minutes,auto_shift_enabled,checkin_any_time,allowed_checkin_from,allowed_checkin_to,warn_before_overtime_cap_minutes,require_checkout_after_cap,night_calc,friday_calc,holiday_calc,description',
+      'user_work_rule_overrides'=>'id,user_id,title,duty_minutes,overtime_limit_minutes,surplus_after_minutes,night_start,night_end,auto_shift_enabled,checkin_any_time,allowed_checkin_from,allowed_checkin_to,warn_before_overtime_cap_minutes,require_checkout_after_cap,night_calc,friday_calc,holiday_calc,include_friday_in_duty,include_holiday_in_duty,max_open_session_minutes,auto_close_enabled,auto_close_after_minutes,checkout_grace_minutes,is_active,created_at,updated_at',
+      'shift_assignment_audit'=>'id,user_id,shift_id,from_jdate,to_jdate,action,actor_id,note,created_at',
+      'attendance_recalculate_logs'=>'id,user_id,from_jdate,to_jdate,rows_count,actor_id,created_at',
+    ],
     'legacy_visit'=>[
       'inspector_modes'=>'user_id,mode,is_active,updated_by,updated_at',
       'line_visit_reports'=>'id,user_id,line_id,visit_type,started_at,finished_at,lat,lng,declared_present_count,actual_present_count,total_line_vehicles,expired_present_count,present_notice_count,supervisor_user_id,supervisor_score,supervisor_note,report_text,photo_path,status,created_at',
@@ -11229,7 +11253,7 @@ function _kh_migrate_operational_schemas(): void {
   if((int)$lock->fetchColumn()!==1)throw new RuntimeException('Operational schema migration lock unavailable');
   try {
     $pdo->exec('SET SESSION lock_wait_timeout=5');
-    foreach(['reports','mission','scoring','visit','badges','health','legacy_visit'] as $group){
+    foreach(['reports','mission','scoring','visit','badges','health','legacy_visit','temp_drivers','work_rules','location_monitoring'] as $group){
       if(!_kh_operational_schema_verified($group)){
         $migrate='_kh_migrate_'.$group;
         $migrate();
@@ -11246,6 +11270,23 @@ function _kh_migrate_operational_schemas(): void {
   } finally {
     $unlock=$pdo->prepare('SELECT RELEASE_LOCK(?)');$unlock->execute([$lockName]);
     Db::releaseIdle();
+  }
+}
+
+function _kh_migrate_location_monitoring(){
+  _kh_operational_migration_authorized();
+  // Core tables already exist; only additive legacy monitoring columns are installed.
+  $columns=[
+    'user_station_state'=>['outside_count'=>'INT NOT NULL DEFAULT 0','last_outside_at'=>'DATETIME NULL'],
+    'user_net_state'=>['ip_country'=>'VARCHAR(4) NULL','battery_level'=>'INT NULL','battery_charging'=>'TINYINT(1) NULL'],
+    'vpn_events'=>['country'=>'VARCHAR(4) NULL'],
+  ];
+  foreach($columns as $table=>$defs){
+    foreach($defs as $column=>$definition){
+      if(!Db::one("SHOW COLUMNS FROM `$table` WHERE Field=?",[$column])){
+        Db::run("ALTER TABLE `$table` ADD COLUMN `$column` $definition");
+      }
+    }
   }
 }
 
@@ -15011,21 +15052,6 @@ function _phase5_ensure_core_tables(){
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
   } catch (Throwable $e) {}
   try {
-    Db::run("CREATE TABLE IF NOT EXISTS role_work_rules (
-      id INT AUTO_INCREMENT PRIMARY KEY,
-      role_key VARCHAR(80) NOT NULL UNIQUE,
-      title VARCHAR(120) NULL,
-      duty_minutes INT NOT NULL DEFAULT 453,
-      overtime_limit_minutes INT NOT NULL DEFAULT 27,
-      surplus_after_minutes INT NOT NULL DEFAULT 480,
-      night_start TIME NOT NULL DEFAULT '22:00:00',
-      night_end TIME NOT NULL DEFAULT '06:00:00',
-      is_active TINYINT(1) NOT NULL DEFAULT 1,
-      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      updated_at DATETIME NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-  } catch (Throwable $e) {}
-  try {
     Db::run("CREATE TABLE IF NOT EXISTS system_health_logs (
       id BIGINT AUTO_INCREMENT PRIMARY KEY,
       level VARCHAR(20) NOT NULL DEFAULT 'info',
@@ -15053,23 +15079,8 @@ function _phase5_ensure_core_tables(){
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
   } catch (Throwable $e) {}
 
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='auto_shift_enabled'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN auto_shift_enabled TINYINT(1) NOT NULL DEFAULT 1"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='checkin_any_time'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN checkin_any_time TINYINT(1) NOT NULL DEFAULT 1"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='allowed_checkin_from'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN allowed_checkin_from TIME NULL"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='allowed_checkin_to'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN allowed_checkin_to TIME NULL"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='warn_before_overtime_cap_minutes'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN warn_before_overtime_cap_minutes INT NOT NULL DEFAULT 15"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='require_checkout_after_cap'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN require_checkout_after_cap TINYINT(1) NOT NULL DEFAULT 0"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='night_calc'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN night_calc TINYINT(1) NOT NULL DEFAULT 1"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='friday_calc'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN friday_calc TINYINT(1) NOT NULL DEFAULT 1"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='holiday_calc'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN holiday_calc TINYINT(1) NOT NULL DEFAULT 1"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='description'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN description TEXT NULL"); } catch (Throwable $e) {}
 
-  try {
-    foreach (_phase5_role_rules_default() as $rk=>$rr) {
-      Db::run("INSERT IGNORE INTO role_work_rules(role_key,title,duty_minutes,overtime_limit_minutes,surplus_after_minutes) VALUES(?,?,?,?,?)",
-        [$rk, $rk, (int)$rr['duty_minutes'], (int)$rr['overtime_limit_minutes'], (int)$rr['surplus_after_minutes']]);
-    }
-  } catch (Throwable $e) {}
+  _ensure_role_work_rules();
 }
 function _phase5_health($level,$source,$message,$context=[]){
   try { _phase5_ensure_core_tables(); Db::run("INSERT INTO system_health_logs(level,source,message,context) VALUES(?,?,?,?)", [$level,$source,$message,json_encode($context,JSON_UNESCAPED_UNICODE)]); } catch (Throwable $e) {}
@@ -15777,15 +15788,6 @@ route('GET', '/api/project-version-v7p6', function($p,$b,$u){ return ['site_vers
 // Phase 7.7 - Remaining shift scheduling and auto-shift hardening
 function _phase7p7_ensure(){
   _ensure_role_work_rules();
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='include_friday_in_duty'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN include_friday_in_duty TINYINT(1) NOT NULL DEFAULT 0"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='include_holiday_in_duty'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN include_holiday_in_duty TINYINT(1) NOT NULL DEFAULT 0"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='max_open_session_minutes'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN max_open_session_minutes INT NOT NULL DEFAULT 960"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='auto_close_enabled'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN auto_close_enabled TINYINT(1) NOT NULL DEFAULT 0"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='auto_close_after_minutes'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN auto_close_after_minutes INT NOT NULL DEFAULT 0"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='checkout_grace_minutes'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN checkout_grace_minutes INT NOT NULL DEFAULT 15"); } catch (Throwable $e) {}
-  try { Db::run("CREATE TABLE IF NOT EXISTS user_work_rule_overrides (id INT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL UNIQUE, title VARCHAR(160) NULL, duty_minutes INT NULL, overtime_limit_minutes INT NULL, surplus_after_minutes INT NULL, night_start TIME NULL, night_end TIME NULL, auto_shift_enabled TINYINT(1) NULL, checkin_any_time TINYINT(1) NULL, allowed_checkin_from TIME NULL, allowed_checkin_to TIME NULL, warn_before_overtime_cap_minutes INT NULL, require_checkout_after_cap TINYINT(1) NULL, night_calc TINYINT(1) NULL, friday_calc TINYINT(1) NULL, holiday_calc TINYINT(1) NULL, include_friday_in_duty TINYINT(1) NULL, include_holiday_in_duty TINYINT(1) NULL, max_open_session_minutes INT NULL, auto_close_enabled TINYINT(1) NULL, auto_close_after_minutes INT NULL, checkout_grace_minutes INT NULL, is_active TINYINT(1) NOT NULL DEFAULT 1, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP, INDEX idx_uwro_user(user_id,is_active)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"); } catch (Throwable $e) {}
-  try { Db::run("CREATE TABLE IF NOT EXISTS shift_assignment_audit (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL, shift_id INT NULL, from_jdate VARCHAR(10) NULL, to_jdate VARCHAR(10) NULL, action VARCHAR(30) NOT NULL, actor_id INT NULL, note TEXT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX idx_saa_user_time(user_id,created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"); } catch (Throwable $e) {}
-  try { Db::run("CREATE TABLE IF NOT EXISTS attendance_recalculate_logs (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id INT NULL, from_jdate VARCHAR(10) NULL, to_jdate VARCHAR(10) NULL, rows_count INT NOT NULL DEFAULT 0, actor_id INT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX idx_recalc_user_time(user_id,created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"); } catch (Throwable $e) {}
   try { if (function_exists('_phase6_set')) { _phase6_set('site_version', SITE_VERSION); _phase6_set('app_version', APP_VERSION); _phase6_set('db_upgrade_version','phase7-part7-1.0.10'); } } catch (Throwable $e) {}
 }
 function _phase7p7_clean_time($v){ $v=trim((string)$v); return preg_match('/^\d{1,2}:\d{2}/',$v) ? substr($v,0,5).':00' : null; }
