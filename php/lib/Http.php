@@ -477,14 +477,34 @@ class Http {
     }
     return $data;
   }
+  // Additive error contract: retain the legacy error message and any domain
+  // fields. Retryability is advisory and never grants permission to replay a write.
+  public static function normalizeError($data,int $status,string $method,string $requestId) {
+    if($status<400||!is_array($data)||!isset($data['error'])||!is_string($data['error']))return $data;
+    $codes=[400=>'BAD_REQUEST',401=>'UNAUTHENTICATED',403=>'FORBIDDEN',404=>'NOT_FOUND',
+      405=>'METHOD_NOT_ALLOWED',408=>'REQUEST_TIMEOUT',409=>'CONFLICT',410=>'GONE',
+      413=>'PAYLOAD_TOO_LARGE',415=>'UNSUPPORTED_MEDIA_TYPE',422=>'VALIDATION_ERROR',
+      429=>'RATE_LIMITED',500=>'INTERNAL_ERROR',502=>'BAD_GATEWAY',503=>'SERVICE_UNAVAILABLE',504=>'GATEWAY_TIMEOUT'];
+    $data['error_code']=$data['error_code']??($codes[$status]??($status>=500?'SERVER_ERROR':'CLIENT_ERROR'));
+    $data['request_id']=$data['request_id']??$requestId;
+    $data['retryable']=in_array(strtoupper($method),['GET','HEAD'],true)&&in_array($status,[408,429,502,503,504],true);
+    return $data;
+  }
+  private static function errorRequestId(): string {
+    if(class_exists('Db',false)&&method_exists('Db','requestAuditId'))return Db::requestAuditId();
+    static $id=null;
+    return $id??=bin2hex(random_bytes(12));
+  }
   public static function json($data, $code = 200) {
+    if($code>=400&&is_array($data)&&isset($data['error'])&&is_string($data['error']))
+      $data=self::normalizeError($data,(int)$code,(string)($_SERVER['REQUEST_METHOD']??''),self::errorRequestId());
     $receiptData=$data;
     if (self::$currentToken) $data = self::stampMediaUrls($data);
     $encoded = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
     if ($encoded === false) {
       error_log('HTTP JSON serialization failed: '.json_last_error_msg());
       $code = 500;
-      $data = ['error'=>'خطا در تولید پاسخ سرور؛ لطفاً دوباره تلاش کنید.'];
+      $data = self::normalizeError(['error'=>'خطا در تولید پاسخ سرور؛ لطفاً دوباره تلاش کنید.'],500,(string)($_SERVER['REQUEST_METHOD']??''),self::errorRequestId());
       $encoded = json_encode($data, JSON_UNESCAPED_UNICODE);
     }
     self::finishClientRequest($code>=200&&$code<300?$receiptData:$data,$code);
