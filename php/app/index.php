@@ -287,6 +287,7 @@ route('POST', '/api/admin/attendance-internet-waiver', function($p,$b,$u) {
   Db::run('INSERT INTO internet_work_waivers(user_id,start_at,end_at,reason,actor_id) VALUES(?,?,?,?,?)',[$uid,$start,$end,$reason,(int)$u['id']]);
   return ['ok'=>true,'removed_minutes'=>(int)ceil((strtotime($end)-strtotime($start))/60)];
 }, false, 3);
+$GLOBALS['KHATYAR_HTTP_ROUTE_PATH']=$path;
 require __DIR__ . '/api/daily-performance-gps-separate.php'; require "$ROOT/lib/routes.php";
 if (strpos($path,'/api/admin/attendance-correction/')===0) {
   if (!is_file(__DIR__.'/api/attendance-correction.php')) Http::error('ماژول اصلاح تردد هنوز آماده نیست',503);
@@ -301,7 +302,28 @@ if (strpos($path,'/api/admin/work-contracts')===0) {
   } else {
     error_log('work contracts module not deployed yet; skipping contract routes');
   }
-} if (is_file("$ROOT/lib/presence_reverse_geocode.php")) require "$ROOT/lib/presence_reverse_geocode.php"; if (is_file("$ROOT/lib/subscription_invoice_routes.php")) require "$ROOT/lib/subscription_invoice_routes.php"; if (is_file("$ROOT/lib/complaints_routes_extra.php")) require "$ROOT/lib/complaints_routes_extra.php"; if (is_file("$ROOT/lib/school_complaints_routes.php")) require "$ROOT/lib/school_complaints_routes.php"; // Read a user's employment period directly from the authoritative table.
+}
+// Keep optional feature registration out of unrelated HTTP requests. Only
+// known, fixed module paths may be loaded; never construct paths from input.
+$scopedRouteModules=[
+  'presence_reverse_geocode.php'=>['/api/my/reverse-geocode'],
+  'subscription_invoice_routes.php'=>['/api/admin/invoice-signers','/api/admin/subscription-customers','/api/admin/subscription-invoices'],
+  'complaints_routes_extra.php'=>['/api/complaints','/api/admin/complaints'],
+  'school_complaints_routes.php'=>['/api/school-complaints'],
+];
+foreach($scopedRouteModules as $module=>$prefixes){
+  foreach($prefixes as $prefix){
+    if($path!==$prefix&&!str_starts_with($path,$prefix.'/'))continue;
+    if(!is_file("$ROOT/lib/$module"))break;
+    try{require_once "$ROOT/lib/$module";}
+    catch(Throwable $e){
+      error_log('optional route module unavailable: '.$module.' '.get_class($e));
+      Http::error('ماژول موردنظر موقتاً در دسترس نیست',503);
+    }
+    break;
+  }
+}
+ // Read a user's employment period directly from the authoritative table.
 // This endpoint is independent of the variable-shaped admin/users list response.
 $routes[] = [
   'm' => 'GET',
@@ -534,7 +556,7 @@ if(count($mobileBootstrapHandlers)===count($mobileBootstrapMap))route('GET','/ap
 // Match static routes without compiling a regex. Dynamic routes retain the
 // existing first-match semantics, named captures, and legacy regex fallback.
 function kh_route_params(string $pattern,string $path): ?array {
-  if(preg_match('~^/[A-Za-z0-9/_-]*$~D',$pattern))
+  if($pattern!==''&&$pattern[0]==='/'&&strspn($pattern,'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789/_-')===strlen($pattern))
     return $pattern===$path||$pattern."\n"===$path?[]:null;
   if(preg_match('~^/[A-Za-z0-9/_{}-]+$~D',$pattern)){
     $brace=strpos($pattern,'{');
