@@ -1,5 +1,10 @@
 import importlib.util
 import pathlib
+import json
+import subprocess
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import unittest
 import urllib.error
 import urllib.request
@@ -23,6 +28,33 @@ class ProbeGuardTest(unittest.TestCase):
         handler = probe.NoRedirect()
         request = urllib.request.Request("https://staging.example.com", headers={"Authorization":"Bearer fixture"})
         self.assertIsNone(handler.redirect_request(request, None, 302, "Found", {}, "https://khat-yar.ir"))
+
+    def test_local_concurrency_acceptance_and_redirect_failure(self):
+        class Handler(BaseHTTPRequestHandler):
+            mode = 200
+            def log_message(self, *args):
+                pass
+            def do_GET(self):
+                self.send_response(self.mode)
+                if self.mode == 302:
+                    self.send_header("Location", "https://khat-yar.ir/api/health")
+                self.end_headers()
+                self.wfile.write(b'{}')
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            for status in (200, 503, 302):
+                Handler.mode = status
+                run = subprocess.run([sys.executable, probe.__file__, "--url", "http://127.0.0.1:"+str(server.server_port), "--users", "5", "--max-p95-ms", "5000"], capture_output=True, text=True, timeout=20)
+                report = json.loads(run.stdout)
+                self.assertEqual(report["status_counts"], {str(status): 5})
+                self.assertEqual(report["passed"], status == 200)
+                self.assertEqual(run.returncode, 0 if status == 200 else 1)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
 
 if __name__ == "__main__":
     unittest.main()
