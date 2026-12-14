@@ -80,3 +80,5 @@ $count=count(Db::$queries);
 _ensure_reports_index();_v191_mission_tables();_v195_scoring_tables();_v217_visit_schema();_v197_badge_tables();_v182_health_tables();_v183_visit_tables();_ensure_role_work_rules();_ensure_temp_line_drivers();_kh_operational_schema_require('location_monitoring');_kh_operational_schema_require('station_capture');_attendance_change_audit_schema();
 checkSchema(count(Db::$queries)===$count,'repeated readiness checks within same request');
 echo "PASS operational schema: deployment-only DDL, fresh install, repeat migration, preserved rules, read-only rolling verification\n";
+
+require __DIR__.'/attendance_direct_mutation_mysql_test.php';
