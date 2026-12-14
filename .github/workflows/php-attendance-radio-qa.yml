@@ -13,6 +13,7 @@ on:
       - 'php/app/api/company-request-support.php'
       - 'php/app/.htaccess'
       - 'php/tests/direct_api_entrypoint_test.php'
+      - 'php/tests/protected_deploy_rollback_test.php'
       - 'php/tests/api_error_contract_test.php'
       - 'php/tools/attendance_load_probe.py'
       - 'php/tests/attendance_load_probe_guard_test.py'
@@ -59,6 +60,7 @@ on:
       - 'php/app/api/company-request-support.php'
       - 'php/app/.htaccess'
       - 'php/tests/direct_api_entrypoint_test.php'
+      - 'php/tests/protected_deploy_rollback_test.php'
       - 'php/tests/api_error_contract_test.php'
       - 'php/tools/attendance_load_probe.py'
       - 'php/tests/attendance_load_probe_guard_test.py'
@@ -137,6 +139,7 @@ jobs:
           php php/tests/api_router_bootstrap_test.php
           php php/tests/api_error_contract_test.php
           php php/tests/direct_api_entrypoint_test.php
+          php php/tests/protected_deploy_rollback_test.php
           php -l php/app/station-wizard-api.php
           php -l php/app/station-capture-report.php
           php -l php/app/line-station-api-v2.php
