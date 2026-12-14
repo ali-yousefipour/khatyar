@@ -7086,36 +7086,132 @@ route('GET', '/api/admin/personnel-leave-report', function($p,$b,$u){
       ORDER BY COALESCE(NULLIF(REPLACE(from_jdate,'/','-'),''),NULLIF(REPLACE(the_date,'/','-'),'')) DESC,id DESC LIMIT 500",
       [(int)$selected['user_id'],$through,$yearStart]);
   }
+  $rows=_personnel_leave_report_current_balances($rows);
+  $selected=$snapshotId>0?($rows[0]??null):($selected??($rows[0]??null));
+  if($snapshotId>0&&$selected&&!empty($selected['user_id'])&&!empty($selected['current_annual_snapshot_through'])){
+    $currentRequests=Db::all("SELECT id,type,unit,from_jdate,to_jdate,the_date,from_time,to_time,minutes,status,reason,approver_note,created_at,decided_at
+      FROM requests WHERE user_id=? AND type='annual' AND status IN('approved','pending')
+        AND COALESCE(NULLIF(REPLACE(to_jdate,'/','-'),''),NULLIF(REPLACE(the_date,'/','-'),''),NULLIF(REPLACE(from_jdate,'/','-'),''))>?
+      ORDER BY COALESCE(NULLIF(REPLACE(from_jdate,'/','-'),''),NULLIF(REPLACE(the_date,'/','-'),'')) DESC,id DESC LIMIT 500",
+      [(int)$selected['user_id'],(string)$selected['current_annual_snapshot_through']]);
+  }else $currentRequests=[];
   return ['year'=>$year,'month'=>$month,'periods'=>$periods,'through_jdate'=>$selected['through_jdate']??($periods[0]['through_jdate']??null),
     'source_reported_at'=>$selected['source_reported_at']??($periods[0]['source_reported_at']??null),'rows'=>$rows,
-    'selected'=>$selected,'requests'=>$details,'requests_available'=>!empty($selected['user_id'])];
+    'selected'=>$snapshotId>0?$selected:null,'requests'=>$details,'current_requests'=>$currentRequests,'requests_available'=>!empty($selected['user_id'])];
 },false,ADMIN);
 
 // مانده مرخصی/ماموریت/اضافه‌کار یک کاربر (سقف منهای مصرف)
-function _req_snapshot_annual_balance(array $snapshot,array $rows,int $monthlyMinutes,?DateTimeImmutable $today=null): ?array {
+function _req_snapshot_annual_balance(array $snapshot,array $rows,int $monthlyMinutes,?DateTimeImmutable $today=null,$employmentStartDate=null,$employmentEndDate=null): ?array {
   $today=($today??new DateTimeImmutable('today',new DateTimeZone('Asia/Tehran')))->setTime(0,0);
   $cutoff=_req_policy_date($snapshot['through_jdate']??null);
   if(!$cutoff||$cutoff>$today)return null;
   [$cy,$cm]=gregorian_to_jalali((int)$cutoff->format('Y'),(int)$cutoff->format('m'),(int)$cutoff->format('d'));
   [$jy,$jm]=gregorian_to_jalali((int)$today->format('Y'),(int)$today->format('m'),(int)$today->format('d'));
-  $months=max(0,($jy-$cy)*12+$jm-$cm);$used=0;$future=0;$pending=0;
-  $yearStart=_req_policy_date(sprintf('%04d-01-01',$jy));$usedThisYear=$cy===$jy?(int)($snapshot['yearly_used_min']??0):0;
+  $employmentAware=func_num_args()>=5;
+  $startText=trim((string)$employmentStartDate);$endText=trim((string)$employmentEndDate);
+  $start=$startText!==''?_req_policy_date($startText):null;$end=$endText!==''?_req_policy_date($endText):null;
+  if(($startText!==''&&!$start)||($endText!==''&&!$end)||($start&&$end&&$end<$start))return null;
+  $monthKey=static function(DateTimeImmutable $date){[$y,$m]=gregorian_to_jalali((int)$date->format('Y'),(int)$date->format('m'),(int)$date->format('d'));return $y*12+$m;};
+  $baselineApplies=!$start||$start<=$cutoff;
+  $base=$baselineApplies?(int)($snapshot['yearly_balance_min']??0):0;
+  $serviceThrough=$end&&$end<$today?$end:$today;
+  $firstCreditMonth=$cy*12+$cm+1;
+  if($employmentAware&&!$start)$firstCreditMonth=PHP_INT_MAX;
+  elseif($start&&$start>$cutoff)$firstCreditMonth=max($cy*12+$cm,$monthKey($start));
+  if($start&&$start>$serviceThrough)$firstCreditMonth=PHP_INT_MAX;
+  $lastCreditMonth=$serviceThrough<$cutoff?0:$monthKey($serviceThrough);
+  $months=$firstCreditMonth===PHP_INT_MAX||$lastCreditMonth<$firstCreditMonth?0:$lastCreditMonth-$firstCreditMonth+1;
+  $used=0;$future=0;$pending=0;
+  $yearStart=_req_policy_date(sprintf('%04d-01-01',$jy));$usedThisYear=$baselineApplies&&$cy===$jy?(int)($snapshot['yearly_used_min']??0):0;
   foreach($rows as $row){
     $span=_req_policy_span($row);if(!$span)continue;
     for($i=0;$i<$span['days'];$i++){
       $day=$span['start']->setTime(0,0)->modify('+'.$i.' days');
       if($day<=$cutoff)continue;
+      if($start&&$day<$start->setTime(0,0))continue;
+      if($end&&$day>$end->setTime(0,0))continue;
       $minutes=$span['unit']==='daily'?480:$span['minutes'];
       if(($row['balance_status']??'pending')==='approved'){
         if($day>$today)$future+=$minutes;else {$used+=$minutes;if($day>=$yearStart)$usedThisYear+=$minutes;}
       }else $pending+=$minutes;
     }
   }
-  $base=(int)$snapshot['yearly_balance_min'];$earned=$months*max(0,$monthlyMinutes);$remaining=$base+$earned-$used;
+  $earned=$months*max(0,$monthlyMinutes);$remaining=$base+$earned-$used;
+  $startJ=$start?sprintf('%04d-%02d-%02d',...gregorian_to_jalali((int)$start->format('Y'),(int)$start->format('m'),(int)$start->format('d'))):null;
+  $endJ=$end?sprintf('%04d-%02d-%02d',...gregorian_to_jalali((int)$end->format('Y'),(int)$end->format('m'),(int)$end->format('d'))):null;
+  $serviceMonths=$start&&$serviceThrough>=$start?$monthKey($serviceThrough)-$monthKey($start)+1:0;
+  $todayJ=sprintf('%04d-%02d-%02d',...gregorian_to_jalali((int)$today->format('Y'),(int)$today->format('m'),(int)$today->format('d')));
   return ['source'=>'official_snapshot_plus_policy_monthly','through_jdate'=>$snapshot['through_jdate'],'base_balance_min'=>$base,
     'monthly_accrual_min'=>max(0,$monthlyMinutes),'accrued_months'=>$months,'accrued_min'=>$earned,'used_after_snapshot_min'=>$used,
-    'used_current_year_min'=>$usedThisYear,'approved_future_min'=>$future,'pending_min'=>$pending,'remaining_min'=>$remaining,'available_min'=>$remaining-$future-$pending,
-    'as_of'=>sprintf('%04d-%02d-%02d',...gregorian_to_jalali((int)$today->format('Y'),(int)$today->format('m'),(int)$today->format('d')))];
+    'used_current_year_min'=>$usedThisYear,'approved_future_min'=>$future,'pending_min'=>$pending,'entitled_min'=>$base+$earned,'remaining_min'=>$remaining,'available_min'=>$remaining-$future-$pending,
+    'employment_start_date'=>$startJ,'employment_end_date'=>$endJ,'service_months'=>$serviceMonths,'baseline_applies'=>$baselineApplies,
+    'status'=>$employmentAware&&!$start?'missing_employment_start':($start&&$start>$today?'not_started':'ready'),'as_of'=>$todayJ];
+}
+
+function _personnel_leave_report_current_balances(array $rows): array {
+  if(!$rows)return $rows;
+  $today=new DateTimeImmutable('today',new DateTimeZone('Asia/Tehran'));
+  $todayJ=sprintf('%04d-%02d-%02d',...gregorian_to_jalali((int)$today->format('Y'),(int)$today->format('m'),(int)$today->format('d')));
+  $userIds=array_values(array_unique(array_filter(array_map(static fn($row)=>(int)($row['user_id']??0),$rows))));
+  foreach($rows as &$row){$row['current_annual_status']=empty($row['user_id'])?'unlinked':'no_current_snapshot';$row['current_annual_as_of']=$todayJ;}
+  unset($row);
+  if(!$userIds)return $rows;
+  try{
+    _ensure_work_policies();
+    _ensure_requests_table();
+    $marks=implode(',',array_fill(0,count($userIds),'?'));
+    try{
+      $profiles=Db::all("SELECT u.id,COALESCE(NULLIF(u.seniority_start,''),NULLIF(u.employment_start_date,'')) AS employment_start_date,NULLIF(u.employment_end_date,'') AS employment_end_date,wp.id AS leave_policy_id,wp.config AS leave_policy_config
+        FROM users u LEFT JOIN work_policies wp ON wp.id=u.work_policy_id AND wp.is_active=1 WHERE u.id IN({$marks})",$userIds);
+    }catch(\Throwable $error){
+      $profiles=Db::all("SELECT u.id,NULLIF(u.seniority_start,'') AS employment_start_date,wp.id AS leave_policy_id,wp.config AS leave_policy_config
+        FROM users u LEFT JOIN work_policies wp ON wp.id=u.work_policy_id AND wp.is_active=1 WHERE u.id IN({$marks})",$userIds);
+    }
+    $profileById=[];foreach($profiles as $profile)$profileById[(int)$profile['id']]=$profile;
+    $snapshots=Db::all("SELECT * FROM personnel_leave_snapshots WHERE user_id IN({$marks}) AND through_jdate<=? ORDER BY user_id,period_year DESC,period_month DESC,id DESC",array_merge($userIds,[$todayJ]));
+    $snapshotById=[];$ambiguousSnapshotIds=[];
+    foreach($snapshots as $snapshot){
+      $uid=(int)$snapshot['user_id'];
+      if(!isset($snapshotById[$uid])){$snapshotById[$uid]=$snapshot;continue;}
+      $current=$snapshotById[$uid];
+      if((int)$snapshot['period_year']===(int)$current['period_year']&&(int)$snapshot['period_month']===(int)$current['period_month'])$ambiguousSnapshotIds[$uid]=true;
+    }
+    $requestRows=Db::all("SELECT user_id,unit,from_jdate,to_jdate,the_date,from_time,to_time,
+        CASE WHEN MAX(status='approved')=1 THEN 'approved' ELSE 'pending' END AS balance_status
+      FROM requests WHERE user_id IN({$marks}) AND type='annual' AND status IN('pending','approved')
+      GROUP BY user_id,unit,from_jdate,to_jdate,the_date,from_time,to_time",$userIds);
+    $requestsById=[];foreach($requestRows as $request)$requestsById[(int)$request['user_id']][]=$request;
+  }catch(\Throwable $error){
+    error_log('personnel leave current balance unavailable: '.$error->getMessage());
+    foreach($rows as &$row)if(!empty($row['user_id']))$row['current_annual_status']='current_balance_unavailable';
+    unset($row);return $rows;
+  }
+  foreach($rows as &$row){
+    $uid=(int)($row['user_id']??0);if($uid<=0)continue;
+    $profile=$profileById[$uid]??null;$snapshot=$snapshotById[$uid]??null;
+    if(!$snapshot){$row['current_annual_status']='no_current_snapshot';continue;}
+    if(isset($ambiguousSnapshotIds[$uid])){$row['current_annual_status']='ambiguous_current_snapshot';continue;}
+    $row['current_annual_snapshot_through']=$snapshot['through_jdate']??null;
+    $config=$profile['leave_policy_config']??null;if(!is_array($config))$config=json_decode((string)$config,true);
+    $monthlyMinutes=0;$policyReady=!empty($profile['leave_policy_id'])&&is_array($config)&&is_array($config['annual']??null);
+    if($policyReady){$annual=$config['annual'];$monthlyMinutes=max(0,(int)($annual['month_h']??0))*60+max(0,(int)($annual['month_m']??0));}
+    $start=$profile['employment_start_date']??'';$end=$profile['employment_end_date']??'';
+    $balance=_req_snapshot_annual_balance($snapshot,$requestsById[$uid]??[],$monthlyMinutes,$today,$start,$end);
+    if(!$balance){$row['current_annual_status']='invalid_employment_or_snapshot_date';continue;}
+    $row['current_annual_employment_start_date']=$balance['employment_start_date'];
+    $row['current_annual_service_months']=$balance['service_months'];
+    $row['current_annual_entitled_min']=$balance['entitled_min'];
+    $row['current_annual_used_min']=$balance['used_current_year_min'];
+    $row['current_annual_allowed_min']=$balance['used_current_year_min']+$balance['remaining_min'];
+    $row['current_annual_remaining_min']=$balance['remaining_min'];
+    $row['current_annual_available_min']=$balance['available_min'];
+    $row['current_annual_accrued_min']=$balance['accrued_min'];
+    $row['current_annual_monthly_accrual_min']=$balance['monthly_accrual_min'];
+    $row['current_annual_accrued_months']=$balance['accrued_months'];
+    $row['current_annual_status']=$balance['status']==='missing_employment_start'?'missing_employment_start':($balance['status']==='not_started'?'not_started':($policyReady?'ready':'missing_work_policy'));
+  }
+  unset($row);
+  return $rows;
 }
 
 function _req_balance($uid){
@@ -7140,12 +7236,14 @@ function _req_balance($uid){
   if(!$policy)Http::error('برای نمایش مانده، ابتدا سیاست کاری فعال به این کاربر تخصیص دهید.',422);
   $annualCurrent=null;
   if($officialSnapshot){
+    try{$employment=Db::one("SELECT COALESCE(NULLIF(seniority_start,''),NULLIF(employment_start_date,'')) AS employment_start_date,NULLIF(employment_end_date,'') AS employment_end_date FROM users WHERE id=?",[(int)$uid]);}
+    catch(\Throwable $error){$employment=Db::one("SELECT seniority_start AS employment_start_date,NULL AS employment_end_date FROM users WHERE id=?",[(int)$uid]);}
     $rows=Db::all("SELECT unit,from_jdate,to_jdate,the_date,from_time,to_time,type,CASE WHEN MAX(status='approved')=1 THEN 'approved' ELSE 'pending' END balance_status
       FROM requests WHERE user_id=? AND type='annual' AND status IN ('pending','approved')
       GROUP BY type,unit,from_jdate,to_jdate,the_date,from_time,to_time",[(int)$uid]);
     $annualConfig=$policy['config']['annual']??[];
     $monthlyMinutes=max(0,(int)($annualConfig['month_h']??0))*60+max(0,(int)($annualConfig['month_m']??0));
-    $annualCurrent=_req_snapshot_annual_balance($officialSnapshot,$rows,$monthlyMinutes);
+    $annualCurrent=_req_snapshot_annual_balance($officialSnapshot,$rows,$monthlyMinutes,null,$employment['employment_start_date']??'',$employment['employment_end_date']??'');
   }
   return ['year'=>$jy,'month'=>$jm,'balance'=>_req_policy_balance($uid,$policy,$jy,$jm),'official_snapshot'=>$officialSnapshot,'annual_current'=>$annualCurrent,
     'policy_id'=>(int)$policy['id'],'policy_title'=>$policy['title']??'','source'=>'work_policy'];
