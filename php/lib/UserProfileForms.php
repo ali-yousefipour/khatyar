@@ -30,6 +30,7 @@ final class UserProfileForms {
       ['key'=>'email','label'=>'ایمیل','type'=>'email'],
       ['key'=>'address','label'=>'نشانی','type'=>'textarea'],
       ['key'=>'personnel_code','label'=>'شماره پرسنلی','type'=>'text'],
+      ['key'=>'employment_start_date','label'=>'تاریخ شروع به کار','type'=>'date'],
       ['key'=>'seniority_start','label'=>'شروع سنوات','type'=>'date'],
       ['key'=>'employment_end_date','label'=>'پایان همکاری','type'=>'date'],
       ['key'=>'role_id','label'=>'سمت سازمانی','type'=>'number'],
@@ -117,29 +118,9 @@ final class UserProfileForms {
       }
     }
   }
-  // Presentation-only adapter for previously published immutable schemas.
-  // Historical definitions remain stored unchanged, while all consumers
-  // receive one canonical start-date field.
+  // Keep the two system dates separate: employment start controls active
+  // service windows and leave accrual; seniority start controls seniority.
   private static function normalizeStartSchema(array $schema): array {
-    $seen=false;
-    if(!isset($schema['sections'])||!is_array($schema['sections']))return $schema;
-    foreach($schema['sections'] as &$section) {
-      if(!isset($section['fields'])||!is_array($section['fields']))continue;
-      $fields=[];
-      foreach($section['fields'] as $field) {
-        if(!is_array($field)){$fields[]=$field;continue;}
-        if(($field['binding']??'')==='system'
-            && in_array(($field['key']??''),['employment_start_date','seniority_start'],true)) {
-          if($seen)continue;
-          $seen=true;
-          $field['key']='seniority_start';
-          $field['label']='شروع سنوات';
-        }
-        $fields[]=$field;
-      }
-      $section['fields']=$fields;
-    }
-    unset($section);
     return $schema;
   }
   public static function published(): array {

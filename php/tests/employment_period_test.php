@@ -27,12 +27,12 @@ $source=file_get_contents(__DIR__.'/../app/index.php');
 $marker="static function(\$params,\$body,\$user) use (\$originalHandler,\$routeMethod,\$routePath) {";
 $start=strpos($source,$marker);
 $end=strpos($source,"\n  };",$start);
-$originalCalls=0;
-$originalHandler=function() use (&$originalCalls) { $originalCalls++; return ['ok'=>true]; };
+$originalCalls=0;$originalBody=null;
+$originalHandler=function($params,$body) use (&$originalCalls,&$originalBody) { $originalCalls++;$originalBody=$body;return ['ok'=>true]; };
 $routeMethod='PUT'; $routePath='/api/admin/users/{id}';
 $handler=eval('return '.substr($source,$start,$end-$start)."\n};");
 function check($condition,$message) { if (!$condition) throw new LogicException($message); }
-foreach ([['employment_start_date'=>'1405-07-31'],['employment_end_date'=>'1405-07-01'],['employment_start_date'=>'not-a-date']] as $body) {
+foreach ([['employment_start_date'=>'1405-07-31'],['employment_end_date'=>'1405-07-01'],['employment_start_date'=>'not-a-date'],['seniority_start'=>'1405-07-31']] as $body) {
   try { $handler(['id'=>1],$body,[]); throw new LogicException('Invalid employment date accepted'); }
   catch (RuntimeException $error) { check($error->getCode()===422,'Expected validation failure'); }
 }
@@ -42,8 +42,9 @@ try { $handler(['id'=>1],['employment_start_date'=>'1405-07-02'],[]); throw new 
 catch (RuntimeException $error) { check($error->getCode()===503,'Missing columns must be explicit'); }
 check($originalCalls===0,'Missing migration must not modify profile');
 Db::$columns=2;
-$handler(['id'=>1],['employment_start_date'=>'1405/07/02','employment_end_date'=>'1405-07-03'],[]);
-check($originalCalls===1 && Db::$writes[0][1]===['1405-07-02','1405-07-03',1],'Valid inclusive range must persist normalized dates');
+$handler(['id'=>1],['employment_start_date'=>'1405/07/02','seniority_start'=>'1405-07-01','employment_end_date'=>'1405-07-03'],[]);
+check($originalCalls===1 && Db::$writes[0][1]===['1405-07-02','1405-07-03',1], 'Valid inclusive employment range must persist normalized dates');
+check($originalBody['employment_start_date']==='1405-07-02'&&$originalBody['seniority_start']==='1405-07-01','Employment and seniority dates stay distinct through the API wrapper');
 $GLOBALS['frozen']=false;
 function _frozen_attendance_report($id,$from,$to) { return $GLOBALS['frozen']?['frozen'=>true]:null; }
 function _attendance_report($id,$from,$to) {
@@ -78,4 +79,4 @@ check(str_contains($monthly,'if(!_work_employment_contains($employment,$jdate))c
 check(str_contains($monthly,'!_work_employment_contains($employment,$reqDate)'),'Monthly approved requests must filter employment dates');
 check(str_contains($monthly,"strtotime('yesterday noon')"),'Actual work cutoff must be yesterday');
 check(str_contains($routesSource,'if($period[\'forecast_start\']<=$endJ)'),'Forecast includes last day of current month');
-echo "PASS employment period: validation before profile mutation, missing migration, Jalali month length, normalized save, canonical report boundaries, preserved punches and frozen history\n";
+echo "PASS employment period: validation before mutation, separate employment/seniority dates, missing migration, normalized save, report boundaries, preserved punches and frozen history\n";

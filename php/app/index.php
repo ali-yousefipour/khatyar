@@ -336,7 +336,7 @@ $routes[] = [
     if($id<=0) Http::error('شناسه کاربر معتبر نیست',422);
     $fields=Db::one("SELECT COUNT(*) AS n FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='users' AND column_name IN ('employment_start_date','employment_end_date')");
     if((int)($fields['n']??0)!==2) Http::error('ستون‌های تاریخ همکاری در پایگاه داده ایجاد نشده‌اند',503);
-    $record=Db::one('SELECT id,seniority_start,COALESCE(NULLIF(seniority_start,\'\'),employment_start_date) AS employment_start_date,employment_end_date FROM users WHERE id=?',[$id]);
+    $record=Db::one('SELECT id,seniority_start,NULLIF(employment_start_date,\'\') AS employment_start_date,employment_end_date FROM users WHERE id=?',[$id]);
     if(!$record) Http::error('کاربر یافت نشد',404);
     return $record;
   }
@@ -350,14 +350,13 @@ foreach ($routes as &$employmentRoute) {
   if (!in_array($routeMethod, ['GET','PUT'], true)) continue;
   $originalHandler = $employmentRoute['fn'];
   $employmentRoute['fn'] = static function($params,$body,$user) use ($originalHandler,$routeMethod,$routePath) {
-    // Canonical write contract: seniority_start is authoritative; legacy
-    // employment_start_date remains synchronized for older Android clients
-    // and employment-window payroll calculations.
+    // Employment start controls employment windows and leave accrual; seniority
+    // start remains a separate input for seniority and payroll calculations.
     if ($routeMethod === 'PUT' && isset($params['id']) && is_array($body)) {
       $hasSeniority = array_key_exists('seniority_start',$body);
       $hasLegacy = array_key_exists('employment_start_date',$body);
       if ($hasSeniority || $hasLegacy) {
-        $normalize = static function($value): ?string {
+        $normalize = static function($value,string $label): ?string {
           if ($value === null || trim((string)$value) === '') return null;
           $date = strtr(trim((string)$value),[
             '۰'=>'0','۱'=>'1','۲'=>'2','۳'=>'3','۴'=>'4',
@@ -366,18 +365,13 @@ foreach ($routes as &$employmentRoute) {
             '٥'=>'5','٦'=>'6','٧'=>'7','٨'=>'8','٩'=>'9'
           ]);
           $date = str_replace('/','-',$date);
-          if (!preg_match('/^1[34][0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/',$date)) Http::error('تاریخ شروع سنوات معتبر نیست',422);
+          if (!preg_match('/^1[34][0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/',$date)) Http::error('تاریخ '.$label.' معتبر نیست',422);
           [$y,$m,$d]=array_map('intval',explode('-',$date));
-          if ($d>IranCalendar::monthLength($y,$m)) Http::error('روز تاریخ شروع سنوات معتبر نیست',422);
+          if ($d>IranCalendar::monthLength($y,$m)) Http::error('روز تاریخ '.$label.' معتبر نیست',422);
           return $date;
         };
-        $seniority = $hasSeniority ? $normalize($body['seniority_start']) : null;
-        $legacy = $hasLegacy ? $normalize($body['employment_start_date']) : null;
-        if ($hasSeniority && $hasLegacy && $seniority!==$legacy)
-          Http::error('تاریخ شروع سنوات و فیلد قدیمی شروع همکاری متفاوت هستند',422);
-        $canonical = $hasSeniority ? $seniority : $legacy;
-        $body['seniority_start'] = $canonical;
-        $body['employment_start_date'] = $canonical;
+        if($hasSeniority)$body['seniority_start']=$normalize($body['seniority_start'],'شروع سنوات');
+        if($hasLegacy)$body['employment_start_date']=$normalize($body['employment_start_date'],'شروع به کار');
       }
     }
     $hasColumns = Db::one("SELECT COUNT(*) AS n FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='users' AND column_name IN ('employment_start_date','employment_end_date')");
