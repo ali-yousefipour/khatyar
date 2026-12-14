@@ -29,7 +29,7 @@ checkPermanent(str_contains($routes,'AND device_id=? LIMIT 1'),'Refresh checks e
 checkPermanent(str_contains($routes,"if (!\$s || \$s['revoked_at'])"),'Admin-revoked sessions must never renew');
 checkPermanent(str_contains($routes,"\$unlimited = \$dtype === 'web'"),'Android login has no role exemption');
 checkPermanent(str_contains($router,"\$unlimitedRole = \$dt === 'web'"),'Android API access has no role exemption');
-checkPermanent(str_contains($router,'SELECT device_id,revoked_at FROM user_sessions WHERE user_id=? AND device_type=? AND device_id=? LIMIT 1'),'API checks the registered device');
+checkPermanent(str_contains($router,'LEFT JOIN user_sessions s ON s.user_id=u.id AND s.device_type=?')&&str_contains($router,"' AND s.device_id=?'")&&str_contains($router,"\$sess['revoked_at']")&&str_contains($router,"\$sess['device_id'] !== (\$payload['device_id'] ?? '')"),'API checks the registered device and rejects revoked or mismatched sessions');
 checkPermanent(str_contains($mobileApi,'onSessionRevoked')&&str_contains($mobileAuth,'onSessionRevoked'),'Mobile handles only confirmed remote revocation');
 checkPermanent(str_contains($mobileAuth,'setInterval(()=>{validate().catch(()=>{})},15*60*1000)'),'Foreground app periodically validates server revocation');
 checkPermanent(str_contains($mobileAuth,'Date.now()-latest<15*60*1000')&&str_contains($mobileAuth,"request('/auth/me'"),'Foreground validation uses authenticated API and shares the 15-minute throttle');
