@@ -40,12 +40,15 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--url', required=True)
-    parser.add_argument('--users', type=int, choices=(50,100), default=50)
+    parser.add_argument('--users', type=int, choices=(5,10,25,50,100), default=5)
     parser.add_argument('--allow-host', default='', help='Explicit staging hostname')
     parser.add_argument('--path', choices=('/api/health','/api/my/checkin-config','/api/my/work-timer'), default='/api/health')
     parser.add_argument('--token-env', default='KHATYAR_STAGING_TOKEN')
     parser.add_argument('--timeout', type=float, default=12.0)
+    parser.add_argument('--max-p95-ms', type=float, default=2000.0, help='Acceptance threshold for staging p95 latency')
     args = parser.parse_args()
+    if not 0 < args.timeout <= 60 or not 0 < args.max_p95_ms <= 60000:
+        parser.error('Timeout and p95 threshold must be positive and bounded')
     try:
         url = validate_staging_url(args.url, args.allow_host)
     except ValueError as exc:
@@ -71,8 +74,14 @@ def main():
         results = list(pool.map(single, range(args.users)))
     durations = sorted(ms for _, ms in results)
     successful = sum(status==200 for status,_ in results)
-    p95 = durations[min(len(durations)-1,int(len(durations)*.95))]
+    # Nearest-rank percentile; a nonzero error count is a failed acceptance gate.
+    p95 = durations[max(0, (95 * len(durations) + 99) // 100 - 1)]
+    codes = {}
+    for status, _ in results:
+        codes[str(status)] = codes.get(str(status), 0) + 1
+    passed = successful == len(results) and p95 <= args.max_p95_ms
     print(json.dumps({'path':args.path,'users':args.users,'requests':len(results),'successful':successful,
-        'error_count':len(results)-successful,'median_ms':statistics.median(durations),
-        'p95_ms':p95,'max_ms':max(durations)}, ensure_ascii=False))
-if __name__ == '__main__': main()
+        'error_count':len(results)-successful,'status_counts':codes,'median_ms':statistics.median(durations),
+        'p95_ms':p95,'max_ms':max(durations),'max_p95_ms':args.max_p95_ms,'passed':passed}, ensure_ascii=False))
+    return 0 if passed else 1
+if __name__ == '__main__': raise SystemExit(main())
