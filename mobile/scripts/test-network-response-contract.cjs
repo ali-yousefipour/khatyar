@@ -43,6 +43,9 @@ vm.runInContext(src.slice(start,end)+src.slice(src.indexOf('function imageTimeou
   assert.equal(ctx.api.getConnection().ok,false,'old account must not alter banner');
   ctx.api.observeConnection(200,7000,1,8000);
   assert.equal(ctx.api.getConnection().failure_count,0);
+  const envelope={error:'server busy',error_code:'SERVICE_UNAVAILABLE',request_id:'fixture-request',retryable:true};
+  await assert.rejects(ctx.api.decodeApiResponse({ok:false,status:503,headers:{get:()=>null},text:async()=>JSON.stringify(envelope)}),e=>e.status===503&&e.errorCode==='SERVICE_UNAVAILABLE'&&e.requestId==='fixture-request'&&e.serverRetryable===true);
+  await assert.rejects(ctx.api.decodeApiResponse({ok:false,status:403,headers:{get:n=>n==='x-request-id'?'header-id':null},text:async()=>'{"error":"legacy"}'}),e=>e.status===403&&e.errorCode===null&&e.requestId==='header-id'&&e.serverRetryable===false);
   const response=await ctx.api.fetchTimeout('https://example.invalid',{},1000);
   assert.equal((await response.json()).id,42);
   for(const mode of ['headers','body']){
