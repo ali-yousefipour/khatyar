@@ -118,6 +118,8 @@ jobs:
           php -l lib/PresenceChallengeGuard.php
           php tests/presence_challenge_guard_test.php
           php -l lib/LeaveSubstituteCoverage.php
+          php -l lib/XlsxWriter.php
+          php tests/personnel_leave_export_test.php
           php tests/leave_substitute_pending_guard_test.php
           php tests/substitute_reservation_notification_test.php
           php tests/substitute_jalali_date_validation_test.php
