@@ -524,6 +524,42 @@ class Http {
     exit;
   }
   public static function error($msg, $code = 400) { self::json(['error' => $msg], $code); }
+  // Standalone endpoints bypass index.php, but must enforce the same token
+  // purpose, active account, device and session rules before any domain work.
+  public static function directAccessUser(string $secret,callable $reject): array {
+    $deny=static function(string $message,int $status)use($reject){
+      $reject($message,$status);
+      throw new LogicException('Authentication rejection must terminate');
+    };
+    $token=self::bearer();
+    $payload=$token?Jwt::verify($token,$secret):null;
+    if(!Jwt::isAccessPayload($payload)||empty($payload['sub']))$deny('توکن منقضی یا نامعتبر است',401);
+    $dt=$payload['dt']??'web';
+    $device=(string)($payload['device_id']??'');
+    if(!in_array($dt,['web','android'],true))$deny('دسترسی این دستگاه غیرفعال شده است',403);
+    $match=$device!==''?' AND s.device_id=?':'';
+    $args=$device!==''?[$dt,$device,$payload['sub']]:[$dt,$payload['sub']];
+    $user=Db::one("SELECT u.*,r.title AS role_title,r.level,r.is_admin,
+      s.user_id AS __direct_session_uid,s.device_id AS __direct_session_device,s.revoked_at AS __direct_session_revoked
+      FROM users u JOIN roles r ON r.id=u.role_id
+      LEFT JOIN user_sessions s ON s.user_id=u.id AND s.device_type=?".$match."
+      WHERE u.id=? LIMIT 1",$args);
+    if(!$user||empty($user['is_active']))$deny('کاربر نامعتبر است',401);
+    if(empty($user['allow_'.$dt]))$deny('دسترسی این دستگاه غیرفعال شده است',403);
+    $unlimited=$dt==='web'&&in_array($user['role_title']??'', ['مدیر کل','رییس اداره بازرسی','نیروی اداری ارشد'],true);
+    if(($user['__direct_session_uid']??null)===null||!empty($user['__direct_session_revoked'])||
+      (!$unlimited&&($user['__direct_session_device']??null)!==($payload['device_id']??'')))
+      $deny('نشست منقضی یا باطل شده است',401);
+    if(!empty($user['must_change_pw']))$deny('برای ادامه ابتدا رمز عبور پیش‌فرض را تغییر دهید',403);
+    unset($user['__direct_session_uid'],$user['__direct_session_device'],$user['__direct_session_revoked']);
+    if(empty($user['is_admin'])){
+      $row=Db::one("SELECT value FROM app_settings WHERE ".chr(96)."key".chr(96)."='maintenance_mode'");
+      $maintenance=$row?json_decode($row['value'],true):null;
+      if(!empty($maintenance['enabled']))$deny((string)($maintenance['message']??'')?:'سامانه موقتاً برای تعمیرات غیرفعال است',503);
+    }
+    self::$currentToken=$token;
+    return $user;
+  }
   public static function bearer() {
     $h = $_SERVER['HTTP_AUTHORIZATION'] ?? ($_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '');
     if (!$h && function_exists('apache_request_headers')) { $hdrs = apache_request_headers(); $h = $hdrs['Authorization'] ?? ($hdrs['authorization'] ?? ''); }
