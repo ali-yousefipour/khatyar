@@ -7,11 +7,7 @@ header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 header('Pragma: no-cache');
 
-function aar_json($v, $status = 200) {
-  http_response_code($status);
-  echo json_encode($v, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-  exit;
-}
+function aar_json($v, $status = 200) { Http::directJson($v,(int)$status); }
 function aar_error($message, $status = 400) { aar_json(['error' => $message], $status); }
 
 function aar_jdate_from_datetime($value) {
