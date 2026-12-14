@@ -10,8 +10,11 @@ final class Db {
   public static $row;
   public static $maintenance;
   public static array $calls=[];
+  public static $schemaMarker=null;
+  public static function run($sql,$args=[]){self::$calls[]=[$sql,$args];}
   public static function one($sql,$args=[]){
     self::$calls[]=[$sql,$args];
+    if(str_contains($sql,'app_settings')&&$args===['operational_schema_station_capture_v1'])return self::$schemaMarker;
     return str_contains($sql,'maintenance_mode')?self::$maintenance:self::$row;
   }
 }
@@ -46,6 +49,20 @@ foreach($direct as $path){
   check(str_contains($s,'Http::directAccessUser('),'Direct session guard: '.$path);
   check(str_contains($s,'Db::installApiExceptionHandler(false)'),'Controlled JSON exception handler: '.$path);
 }
+Db::$calls=[];Db::$schemaMarker=['value'=>'true'];Http::requireStationCaptureSchema();
+check(count(Db::$calls)===1,'Station readiness uses one verified marker lookup');
+Db::$calls=[];Db::$schemaMarker=null;Http::requireStationCaptureSchema();
+check(count(Db::$calls)===6,'Station readiness rolling verification checks all five tables');
+foreach(Db::$calls as [$sql,$args])check(str_starts_with($sql,'SELECT '),'Station runtime readiness read-only');
+foreach(['station-wizard-api.php','line-station-api-v2.php'] as $path){
+  $src=file_get_contents($root.$path);
+  check(str_contains($src,'Http::requireStationCaptureSchema()'),'Station schema readiness: '.$path);
+  check(!preg_match('/CREATE TABLE|ALTER TABLE|INSERT IGNORE INTO station_sign_types/i',$src),'No request-time station DDL or seed: '.$path);
+}
+$legacy=file_get_contents($root.'api/admin-attendance-report.php');
+check(str_contains($legacy,'Http::directAccessUser('),'Legacy report enforces device session');
+check(strpos($legacy,'Http::directAccessUser(')<strpos($legacy,'require_once "$ROOT/lib/routes.php"'),'Legacy report authenticates before route loading');
+check(!str_contains($legacy,"aar_error('خطای داخلی: "),'Legacy report must not expose exception details');
 $station=file_get_contents($root.'line-station-api-v2.php');
 check(!str_contains($station,'catch(Throwable $e){return null;}'),'No unrestricted scope on database failure');
 check(str_contains($station,"SELECT id,line_id FROM line_station_locations WHERE id=?"),'Station history target authorization');
