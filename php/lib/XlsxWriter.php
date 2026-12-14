@@ -337,7 +337,7 @@ class XlsxWriter {
     exit;
   }
   /** Combine two professionally formatted XLSX exports, preserving photos in both sheets. */
-  public static function outputTwoSheets(XlsxWriter $first, XlsxWriter $second, $filename, $firstName='خودروها', $secondName='موتورسیکلت‌ها') {
+  public static function outputTwoSheets(XlsxWriter $first, XlsxWriter $second, $filename, $firstName='خودروها', $secondName='موتورسیکلت‌ها', $returnFile=false) {
     $file1=$first->output($filename,$firstName,true);
     $file2=$second->output($filename,$secondName,true);
     $target=tempnam(sys_get_temp_dir(),'xlsx_two_');
@@ -380,13 +380,14 @@ class XlsxWriter {
       $rels=str_replace('</Relationships>','<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/></Relationships>',$rels);
       $z->addFromString('xl/_rels/workbook.xml.rels',$rels);
       $z->close();$a->close();$b->close();
+      if($returnFile)return $target;
       header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       header('Content-Disposition: attachment; filename="personnel_vehicle_checklists.xlsx"; filename*=UTF-8'."''".rawurlencode((string)$filename));
       header('Content-Length: '.filesize($target));
       readfile($target);
     } finally {
       // ZIP handles were explicitly closed before streaming; do not close them twice.
-      @unlink($file1);@unlink($file2);@unlink($target);
+      @unlink($file1);@unlink($file2);if(!$returnFile)@unlink($target);
     }
     exit;
   }

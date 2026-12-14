@@ -13484,6 +13484,7 @@ function WorkPolicy() {
                 React.createElement(HM, { label: "سقف " + REQ_TABS.find(t => t[0] === reqTab)[1] + " مجاز در سال", h: g(reqTab + ".year_h"), m: g(reqTab + ".year_m"), oh: num(reqTab + ".year_h"), om: num(reqTab + ".year_m") }),
                 React.createElement(HM, { label: "سقف " + REQ_TABS.find(t => t[0] === reqTab)[1] + " مجاز در ماه", h: g(reqTab + ".month_h"), m: g(reqTab + ".month_m"), oh: num(reqTab + ".month_h"), om: num(reqTab + ".month_m") }),
                 reqTab === "annual" && React.createElement(React.Fragment, null,
+                    React.createElement("p", { className: "muted", style: { fontSize: 12, margin: "4px 0 10px" } }, "\u0645\u0642\u062F\u0627\u0631 \u0645\u0627\u0647\u0627\u0646\u0647\u0654 \u0645\u0631\u062E\u0635\u06CC \u0627\u0633\u062A\u062D\u0642\u0627\u0642\u06CC\u060C \u0647\u0645 \u0633\u0642\u0641 \u062B\u0628\u062A \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u062F\u0631 \u0645\u0627\u0647 \u0648 \u0647\u0645 \u0646\u0631\u062E \u0627\u0639\u062A\u0628\u0627\u0631 \u0645\u0627\u0647\u0627\u0646\u0647 \u0628\u0631\u0627\u06CC \u0645\u062D\u0627\u0633\u0628\u0647\u0654 \u0631\u0648\u0632\u0634\u0645\u0627\u0631 \u0645\u0627\u0646\u062F\u0647 \u0627\u0633\u062A. \u0633\u0642\u0641 \u0633\u0627\u0644\u0627\u0646\u0647 \u0628\u0631\u0627\u06CC \u06A9\u0646\u062A\u0631\u0644 \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627\u0633\u062A \u0648 \u0627\u0646\u062A\u0642\u0627\u0644 \u0628\u0647 \u0633\u0627\u0644 \u0628\u0639\u062F \u062C\u062F\u0627\u06AF\u0627\u0646\u0647 \u062A\u0646\u0638\u06CC\u0645 \u0645\u06CC\u200C\u0634\u0648\u062F."),
                     React.createElement("label", { className: "row", style: { gap: 8 } },
                         React.createElement("input", { type: "checkbox", checked: !!g("annual.allow_over_year"), onChange: chk("annual.allow_over_year") }),
                         "\u0627\u0645\u06A9\u0627\u0646 \u062B\u0628\u062A \u0645\u0631\u062E\u0635\u06CC \u062F\u0631 \u0635\u0648\u0631\u062A \u0631\u0633\u06CC\u062F\u0646 \u0628\u0647 \u0633\u0642\u0641 \u0645\u062C\u0627\u0632 \u0633\u0627\u0644\u0627\u0646\u0647"),
@@ -24835,9 +24836,12 @@ function PersonnelLeaveReport() {
     const [query, setQuery] = useState("");
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
+    const [exportBusy, setExportBusy] = useState(false);
+    const [exportError, setExportError] = useState("");
     const load = async (nextPeriod) => {
         setBusy(true);
         setError("");
+        setExportError("");
         try {
             const qs = nextPeriod ? "?" + nextPeriod : "";
             const d = await GET("/admin/personnel-leave-report" + qs, { ttl: 0 });
@@ -24855,7 +24859,7 @@ function PersonnelLeaveReport() {
         }
     };
     useEffect(() => { load(""); }, []);
-    const selectPeriod = (v) => { setSelectedId(0); setTab("all"); load(v); };
+    const selectPeriod = (v) => { setSelectedId(0); setTab("all"); setPeriod(v); load(v); };
     const selectPerson = async (row) => {
         setSelectedId(+row.snapshot_id);
         setTab("detail");
@@ -24878,72 +24882,95 @@ function PersonnelLeaveReport() {
     const mins = v => { const n = Number(v || 0), sign = n < 0 ? "−" : "", a = Math.abs(n); return sign + String(Math.floor(a / 60)).padStart(2, "0") + ":" + String(a % 60).padStart(2, "0"); };
     const optionalMins = v => v == null ? "—" : mins(v);
     const count = v => fa(Number(v || 0));
+    const requestStatus = status => ({ pending: "در انتظار بررسی", approved: "تأییدشده", rejected: "ردشده", canceled: "لغوشده", cancelled: "لغوشده", draft: "پیش‌نویس" }[String(status || "").toLowerCase()] || "وضعیت نامشخص");
     const currentStatus = r => ({ ready: "محاسبه تا امروز", missing_employment_start: "تاریخ شروع ثبت نشده؛ اعتبار جدید محاسبه نشد", missing_work_policy: "سیاست کاری فعال موجود نیست", unlinked: "اتصال به حساب کاربری ندارد", no_current_snapshot: "snapshot جاری موجود نیست", missing_carry_snapshot: "ماندهٔ پایان سال قبل برای بررسی انتقال ثبت نشده؛ انتقال صفر لحاظ شد", ambiguous_current_snapshot: "چند snapshot جاری؛ محاسبه متوقف شد", invalid_employment_or_snapshot_date: "تاریخ استخدام یا مبنا نامعتبر است", not_started: "شروع همکاری در آینده است", current_balance_unavailable: "محاسبه جاری در دسترس نیست" }[r.current_annual_status] || "—");
     const serviceLabel = r => r.current_annual_service_months == null ? "—" : `${fa(Math.floor(Number(r.current_annual_service_months) / 12))} سال و ${fa(Number(r.current_annual_service_months) % 12)} ماه`;
-    const exportAll = () => { var _a; try {
-        exportXlsx(filtered.map(r => ({ "نام و نام خانوادگی": r.name || r.personnel_name, "کد پرسنلی": r.personnel_code, "سمت": r.role_title || "", "مجاز ماهانهٔ مبنا (ساعت:دقیقه)": mins(r.monthly_allowed_min), "مصرف ماهانهٔ مبنا (ساعت:دقیقه)": mins(r.monthly_used_min), "تعداد مرخصی ماهانهٔ مبنا": Number(r.monthly_used_count || 0), "مانده ماهانهٔ مبنا (ساعت:دقیقه)": mins(r.monthly_balance_min), "مجاز سالانهٔ مبنا (ساعت:دقیقه)": mins(r.yearly_allowed_min), "مصرف سالانهٔ مبنا (ساعت:دقیقه)": mins(r.yearly_used_min), "تعداد مرخصی سالانهٔ مبنا": Number(r.yearly_used_count || 0), "مانده سالانهٔ مبنا (ساعت:دقیقه)": mins(r.yearly_balance_min), "تاریخ شروع به کار": r.current_annual_employment_start_date || "", "سابقهٔ محاسباتی": serviceLabel(r), "نرخ اعتبار ماهانهٔ سیاست": optionalMins(r.current_annual_monthly_accrual_min), "شروع دوره سال جاری": r.current_annual_period_start_jdate || "", "مانده مبنای جاری": optionalMins(r.current_annual_base_balance_min), "مانده انتقالی ابتدای سال": optionalMins(r.current_annual_carry_in_min), "سقف انتقال سیاست کاری": optionalMins(r.current_annual_carry_limit_min), "ماه‌های مشمول سال جاری": r.current_annual_accrued_months == null ? "—" : Number(r.current_annual_accrued_months), "روزهای مشمول سال جاری": Number(r.current_annual_accrued_days || 0), "اعتبار سال جاری (ساعت:دقیقه)": optionalMins(r.current_annual_accrued_min), "مجاز تا امروز (ساعت:دقیقه)": optionalMins(r.current_annual_allowed_min), "مصرف سال جاری تا امروز (ساعت:دقیقه)": optionalMins(r.current_annual_used_min), "مانده تا امروز (ساعت:دقیقه)": optionalMins(r.current_annual_remaining_min), "قابل استفاده (ساعت:دقیقه)": optionalMins(r.current_annual_available_min), "وضعیت محاسبه": currentStatus(r) })), "گزارش کلی", `گزارش_مرخصی_${data.year}_${data.month}_تا_${((_a = rows[0]) === null || _a === void 0 ? void 0 : _a.current_annual_as_of) || "امروز"}.xlsx`);
-    }
-    catch (e) {
-        setError(e.message);
+    const showAll = () => { setTab("all"); if (tab === "detail") {
+        setSelectedId(0);
+        load(period);
     } };
-    const exportDetail = () => {
-        if (!selected)
+    const exportReport = async (kind) => {
+        var _a;
+        if (exportBusy)
             return;
+        if (kind === "detail" && !selected)
+            return;
+        const params = new URLSearchParams(period || "");
+        if (!params.has("year") && data.year) {
+            params.set("year", data.year);
+            params.set("month", data.month);
+        }
+        params.set("export", kind);
+        if (kind === "all" && query.trim())
+            params.set("q", query.trim());
+        if (kind === "detail")
+            params.set("snapshot_id", selected.snapshot_id);
+        const base = `گزارش_مرخصی_${data.year || ""}_${data.month || ""}`;
+        const filename = kind === "detail" ? `${base}_${String(selected.personnel_code || selected.snapshot_id).replace(/[\\/:*?"<>|]/g, "-")}.xlsx` : `${base}_تا_${String(((_a = rows[0]) === null || _a === void 0 ? void 0 : _a.current_annual_as_of) || "امروز").replace(/[\\/:*?"<>|]/g, "-")}.xlsx`;
+        setExportBusy(true);
+        setExportError("");
         try {
-            const overview = { "نام و نام خانوادگی": selected.name || selected.personnel_name, "کد پرسنلی": selected.personnel_code, "تاریخ شروع به کار": selected.current_annual_employment_start_date || "", "سابقهٔ محاسباتی": serviceLabel(selected), "نرخ اعتبار ماهانهٔ سیاست": optionalMins(selected.current_annual_monthly_accrual_min), "شروع دوره سال جاری": selected.current_annual_period_start_jdate || "", "مانده مبنای جاری": optionalMins(selected.current_annual_base_balance_min), "مانده انتقالی ابتدای سال": optionalMins(selected.current_annual_carry_in_min), "سقف انتقال سیاست کاری": optionalMins(selected.current_annual_carry_limit_min), "ماه‌های مشمول سال جاری": selected.current_annual_accrued_months == null ? "—" : Number(selected.current_annual_accrued_months), "روزهای مشمول سال جاری": Number(selected.current_annual_accrued_days || 0), "اعتبار سال جاری": optionalMins(selected.current_annual_accrued_min), "مبنای آخرین محاسبه": selected.current_annual_snapshot_through || "", "محاسبه تا": selected.current_annual_as_of || "", "مجاز ماهانهٔ مبنا": mins(selected.monthly_allowed_min), "مصرف ماهانهٔ مبنا": mins(selected.monthly_used_min), "تعداد مرخصی ماهانهٔ مبنا": Number(selected.monthly_used_count || 0), "مانده ماهانهٔ مبنا": mins(selected.monthly_balance_min), "مجاز سالانهٔ مبنا": mins(selected.yearly_allowed_min), "مصرف سالانهٔ مبنا": mins(selected.yearly_used_min), "تعداد مرخصی سالانهٔ مبنا": Number(selected.yearly_used_count || 0), "مانده سالانهٔ مبنا": mins(selected.yearly_balance_min), "مجاز تا امروز": optionalMins(selected.current_annual_allowed_min), "مصرف سال جاری تا امروز": optionalMins(selected.current_annual_used_min), "مانده تا امروز": optionalMins(selected.current_annual_remaining_min), "قابل استفاده": optionalMins(selected.current_annual_available_min), "وضعیت محاسبه": currentStatus(selected) };
-            const req = (data.requests || []).map(x => ({ "نوع": ({ annual: "استحقاقی", sick: "استعلاجی", unpaid: "بدون حقوق" })[x.type] || x.type, "از تاریخ": x.from_jdate || x.the_date || "", "تا تاریخ": x.to_jdate || x.the_date || "", "از ساعت": x.from_time || "", "تا ساعت": x.to_time || "", "مدت (دقیقه)": Number(x.minutes || 0), "وضعیت": x.status || "", "دلیل": x.reason || "", "یادداشت تأیید": x.approver_note || "", "ثبت": x.created_at || "" }));
-            const currentReq = (data.current_requests || []).map(x => ({ "از تاریخ": x.from_jdate || x.the_date || "", "تا تاریخ": x.to_jdate || x.the_date || "", "از ساعت": x.from_time || "", "تا ساعت": x.to_time || "", "مدت (دقیقه)": Number(x.minutes || 0), "وضعیت": x.status || "", "دلیل": x.reason || "" }));
-            const wb = XLSX.utils.book_new();
-            XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet([overview]), "خلاصه");
-            XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(req), "درخواست‌های مبنا");
-            XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(currentReq), "درخواست‌های جاری");
-            XLSX.writeFile(wb, `جزئیات_مرخصی_${selected.personnel_code}_${data.year}_${data.month}.xlsx`);
+            await downloadProtectedFile(`/admin/personnel-leave-report?${params.toString()}`, filename);
         }
         catch (e) {
-            setError(e.message);
+            setExportError(e.message || "ساخت خروجی Excel ناموفق بود");
+        }
+        finally {
+            setExportBusy(false);
         }
     };
     const th = { padding: "9px 8px", borderBottom: "2px solid var(--line)", whiteSpace: "nowrap", fontSize: 12, textAlign: "right" };
     const td = { padding: "8px", borderBottom: "1px solid var(--line)", fontSize: 12, whiteSpace: "nowrap" };
     const headers = ["نام و نام خانوادگی", "کد پرسنلی", "سمت", "مجاز ماهانهٔ مبنا", "مصرف ماهانهٔ مبنا", "تعداد ماهانهٔ مبنا", "مانده ماهانهٔ مبنا", "مجاز سالانهٔ مبنا", "مصرف سالانهٔ مبنا", "تعداد سالانهٔ مبنا", "مانده سالانهٔ مبنا", "مجاز تا امروز", "مصرف سال جاری تا امروز", "مانده تا امروز", "قابل استفاده", "وضعیت محاسبه"];
     const valueRow = r => [r.name || r.personnel_name, r.personnel_code, r.role_title || "—", mins(r.monthly_allowed_min), mins(r.monthly_used_min), count(r.monthly_used_count), mins(r.monthly_balance_min), mins(r.yearly_allowed_min), mins(r.yearly_used_min), count(r.yearly_used_count), mins(r.yearly_balance_min), optionalMins(r.current_annual_allowed_min), optionalMins(r.current_annual_used_min), optionalMins(r.current_annual_remaining_min), optionalMins(r.current_annual_available_min), currentStatus(r)];
-    return React.createElement("div", { className: "panel admin-workspace-page personnel-leave-page" },
+    const retry = () => { const row = rows.find(item => +item.snapshot_id === selectedId); if (selectedId && row)
+        selectPerson(row);
+    else
+        load(period); };
+    return React.createElement("div", { className: "panel admin-workspace-page personnel-leave-page", dir: "rtl", "aria-busy": busy },
         React.createElement("div", { className: "workspace-section-heading" },
             React.createElement("div", null,
                 React.createElement("span", null, "\u0645\u0646\u0627\u0628\u0639 \u0627\u0646\u0633\u0627\u0646\u06CC"),
                 React.createElement("h3", null, "\u06AF\u0632\u0627\u0631\u0634 \u0645\u0631\u062E\u0635\u06CC \u067E\u0631\u0633\u0646\u0644"),
-                React.createElement("p", null,
+                React.createElement("p", null, busy ? "در حال دریافت اطلاعات دوره…" : React.createElement(React.Fragment, null,
                     "\u0645\u0628\u0646\u0627\u06CC \u062A\u0627\u0631\u06CC\u062E\u06CC: ",
                     data.through_jdate || "—",
                     " \u00B7 \u0645\u0627\u0646\u062F\u0647\u0654 \u062C\u0627\u0631\u06CC \u062A\u0627 ",
                     ((_a = rows[0]) === null || _a === void 0 ? void 0 : _a.current_annual_as_of) || "—",
-                    "\u061B \u0645\u062F\u062A\u200C\u0647\u0627 \u0628\u0647\u200C\u0635\u0648\u0631\u062A \u0633\u0627\u0639\u062A:\u062F\u0642\u06CC\u0642\u0647")),
+                    " \u00B7 \u0645\u062F\u062A\u200C\u0647\u0627 \u0628\u0647\u200C\u0635\u0648\u0631\u062A \u0633\u0627\u0639\u062A:\u062F\u0642\u06CC\u0642\u0647"))),
             React.createElement("div", { className: "row", style: { gap: 8, flexWrap: "wrap" } },
-                React.createElement("select", { className: "input", "aria-label": "\u0627\u0646\u062A\u062E\u0627\u0628 \u062F\u0648\u0631\u0647 \u06AF\u0632\u0627\u0631\u0634 \u0645\u0631\u062E\u0635\u06CC", value: period, onChange: e => selectPeriod(e.target.value), style: { minWidth: 190 } }, data.periods.map(p => { const v = `year=${p.year}&month=${p.month}`; return React.createElement("option", { key: v, value: v },
+                React.createElement("select", { className: "input", "aria-label": "\u0627\u0646\u062A\u062E\u0627\u0628 \u062F\u0648\u0631\u0647 \u06AF\u0632\u0627\u0631\u0634 \u0645\u0631\u062E\u0635\u06CC", value: period, disabled: busy, onChange: e => selectPeriod(e.target.value), style: { minWidth: 190 } }, data.periods.map(p => { const v = `year=${p.year}&month=${p.month}`; return React.createElement("option", { key: v, value: v },
                     fa(p.year),
                     "/",
                     fa(String(p.month).padStart(2, "0")),
                     " \u00B7 \u062A\u0627 ",
                     p.through_jdate); })),
                 React.createElement("button", { className: "btn g", disabled: busy, onClick: () => load(period) }, "\u0628\u0627\u0632\u062E\u0648\u0627\u0646\u06CC"))),
-        React.createElement("div", { className: "row", style: { gap: 8, marginTop: 14, flexWrap: "wrap" } },
-            React.createElement("button", { className: `btn ${tab === "all" ? "p" : ""}`, onClick: () => setTab("all") },
+        !busy && !error && React.createElement("div", { className: "row", style: { gap: 8, marginTop: 14, flexWrap: "wrap" }, role: "group", "aria-label": "\u0646\u0645\u0627\u06CC\u0634 \u0648 \u062E\u0631\u0648\u062C\u06CC \u06AF\u0632\u0627\u0631\u0634 \u0645\u0631\u062E\u0635\u06CC" },
+            React.createElement("button", { className: `btn ${tab === "all" ? "p" : ""}`, "aria-pressed": tab === "all", onClick: showAll },
                 "\u06AF\u0632\u0627\u0631\u0634 \u06A9\u0644\u06CC \u0647\u0645\u0647\u0654 \u0646\u06CC\u0631\u0648\u0647\u0627 (",
                 count(rows.length),
                 ")"),
-            React.createElement("button", { className: `btn ${tab === "detail" ? "p" : ""}`, onClick: () => setTab("detail"), disabled: !selected }, "\u062C\u0632\u0626\u06CC\u0627\u062A \u0645\u0631\u062E\u0635\u06CC \u06CC\u06A9 \u067E\u0631\u0633\u0646\u0644"),
+            React.createElement("button", { className: `btn ${tab === "detail" ? "p" : ""}`, "aria-pressed": tab === "detail", onClick: () => setTab("detail"), disabled: !selected }, "\u062C\u0632\u0626\u06CC\u0627\u062A \u0645\u0631\u062E\u0635\u06CC \u06CC\u06A9 \u067E\u0631\u0633\u0646\u0644"),
             tab === "all" ? React.createElement(React.Fragment, null,
-                React.createElement("input", { className: "input", placeholder: "\u062C\u0633\u062A\u062C\u0648\u06CC \u0646\u0627\u0645 \u06CC\u0627 \u06A9\u062F \u067E\u0631\u0633\u0646\u0644\u06CC", value: query, onChange: e => setQuery(e.target.value), style: { maxWidth: 260 } }),
-                React.createElement("button", { className: "btn", onClick: exportAll, disabled: !filtered.length }, "\u062F\u0627\u0646\u0644\u0648\u062F Excel \u06A9\u0644\u06CC")) : React.createElement("button", { className: "btn", onClick: exportDetail, disabled: !selected }, "\u062F\u0627\u0646\u0644\u0648\u062F Excel \u062C\u0632\u0626\u06CC\u0627\u062A")),
-        error && React.createElement("p", { className: "workspace-inline-error", role: "alert" }, error),
-        busy && React.createElement("p", { className: "workspace-empty-state", role: "status" }, "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u06AF\u0632\u0627\u0631\u0634\u2026"),
-        tab === "all" && React.createElement("div", { className: "table-wrap workspace-wide-table personnel-leave-table", role: "region", "aria-label": "\u06AF\u0632\u0627\u0631\u0634 \u06A9\u0644\u06CC \u0645\u0631\u062E\u0635\u06CC\u061B \u0642\u0627\u0628\u0644 \u067E\u06CC\u0645\u0627\u06CC\u0634 \u0627\u0641\u0642\u06CC", tabIndex: 0 },
+                React.createElement("input", { className: "input", "aria-label": "\u062C\u0633\u062A\u062C\u0648\u06CC \u0646\u0627\u0645 \u06CC\u0627 \u06A9\u062F \u067E\u0631\u0633\u0646\u0644\u06CC", placeholder: "\u062C\u0633\u062A\u062C\u0648\u06CC \u0646\u0627\u0645 \u06CC\u0627 \u06A9\u062F \u067E\u0631\u0633\u0646\u0644\u06CC", value: query, onChange: e => setQuery(e.target.value), style: { maxWidth: 260 } }),
+                React.createElement("button", { className: "btn", onClick: () => exportReport("all"), disabled: !filtered.length || exportBusy }, exportBusy ? "در حال آماده‌سازی Excel…" : "دانلود Excel کلی")) : React.createElement("button", { className: "btn", onClick: () => exportReport("detail"), disabled: !selected || exportBusy }, exportBusy ? "در حال آماده‌سازی Excel…" : "دانلود Excel جزئیات")),
+        error && React.createElement("div", { className: "workspace-inline-error", role: "alert", style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" } },
+            React.createElement("span", null, error),
+            React.createElement("button", { className: "btn g", onClick: retry }, "\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647")),
+        exportError && React.createElement("p", { className: "workspace-inline-error", role: "alert" }, exportError),
+        busy && React.createElement("div", { className: "workspace-empty-state", role: "status", "aria-live": "polite" }, "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u06AF\u0632\u0627\u0631\u0634 \u0645\u0631\u062E\u0635\u06CC \u0648 \u0645\u062D\u0627\u0633\u0628\u0647\u0654 \u0645\u0627\u0646\u062F\u0647\u2026"),
+        !busy && !error && tab === "all" && React.createElement("div", { className: "table-wrap workspace-wide-table personnel-leave-table", role: "region", "aria-label": "\u06AF\u0632\u0627\u0631\u0634 \u06A9\u0644\u06CC \u0645\u0631\u062E\u0635\u06CC\u061B \u0642\u0627\u0628\u0644 \u067E\u06CC\u0645\u0627\u06CC\u0634 \u0627\u0641\u0642\u06CC", tabIndex: 0 },
             React.createElement("table", { style: { borderCollapse: "collapse", width: "100%", minWidth: 1120 } },
                 React.createElement("thead", { style: { position: "sticky", top: 0, background: "var(--paper)", zIndex: 1 } },
                     React.createElement("tr", null, headers.map(h => React.createElement("th", { key: h, style: th }, h)))),
                 React.createElement("tbody", null, filtered.map(r => React.createElement("tr", { key: r.snapshot_id, style: { background: +r.snapshot_id === selectedId ? "var(--brand-soft)" : "" } }, valueRow(r).map((v, i) => React.createElement("td", { key: i, style: td }, i === 0 ? React.createElement("button", { type: "button", className: "personnel-leave-detail-link", onClick: () => selectPerson(r), "aria-label": "مشاهده جزئیات مرخصی " + v }, v) : v)))))),
-            !filtered.length && !busy && React.createElement("p", { className: "workspace-empty-state" }, "\u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u062F\u0648\u0631\u0647 \u062F\u0627\u062F\u0647\u200C\u0627\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.")),
-        tab === "detail" && React.createElement("div", { style: { marginTop: 14 } }, !selected ? React.createElement("p", { className: "muted" }, "\u0628\u0631\u0627\u06CC \u0645\u0634\u0627\u0647\u062F\u0647\u0654 \u062C\u0632\u0626\u06CC\u0627\u062A\u060C \u06CC\u06A9 \u0646\u0641\u0631 \u0631\u0627 \u0627\u0632 \u062A\u0628 \u06AF\u0632\u0627\u0631\u0634 \u06A9\u0644\u06CC \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646\u06CC\u062F.") : React.createElement(React.Fragment, null,
+            !rows.length && React.createElement("p", { className: "workspace-empty-state" }, "\u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u062F\u0648\u0631\u0647 \u062F\u0627\u062F\u0647\u200C\u0627\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A."),
+            rows.length > 0 && !filtered.length && React.createElement("p", { className: "workspace-empty-state" },
+                "\u0645\u0648\u0631\u062F\u06CC \u0628\u0627 \u0627\u06CC\u0646 \u062C\u0633\u062A\u062C\u0648 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F. ",
+                React.createElement("button", { className: "btn g", onClick: () => setQuery("") }, "\u067E\u0627\u06A9\u200C\u06A9\u0631\u062F\u0646 \u062C\u0633\u062A\u062C\u0648"))),
+        !busy && !error && tab === "detail" && !selected && React.createElement("p", { className: "muted", style: { marginTop: 14 } }, "\u0628\u0631\u0627\u06CC \u0645\u0634\u0627\u0647\u062F\u0647\u0654 \u062C\u0632\u0626\u06CC\u0627\u062A\u060C \u06CC\u06A9 \u0646\u0641\u0631 \u0631\u0627 \u0627\u0632 \u06AF\u0632\u0627\u0631\u0634 \u06A9\u0644\u06CC \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646\u06CC\u062F."),
+        !busy && !error && tab === "detail" && selected && React.createElement("div", { style: { marginTop: 14 } },
             React.createElement("div", { className: "row", style: { justifyContent: "space-between", flexWrap: "wrap", gap: 10 } },
                 React.createElement("div", null,
                     React.createElement("b", null, selected.name || selected.personnel_name),
@@ -24967,9 +24994,8 @@ function PersonnelLeaveReport() {
                 React.createElement("table", { style: { borderCollapse: "collapse", width: "100%", minWidth: 850 } },
                     React.createElement("thead", { style: { position: "sticky", top: 0, background: "var(--paper)" } },
                         React.createElement("tr", null, ["نوع", "از تاریخ", "تا تاریخ", "ساعت", "مدت (دقیقه)", "وضعیت", "دلیل"].map(h => React.createElement("th", { key: h, style: th }, h)))),
-                    React.createElement("tbody", null, (data.requests || []).map(x => React.createElement("tr", { key: x.id }, [({ annual: "استحقاقی", sick: "استعلاجی", unpaid: "بدون حقوق" })[x.type] || x.type, x.from_jdate || x.the_date || "—", x.to_jdate || x.the_date || "—", [x.from_time, x.to_time].filter(Boolean).join(" تا ") || "—", count(x.minutes), x.status || "—", x.reason || "—"].map((v, i) => React.createElement("td", { key: i, style: td }, v)))))),
-                !((_b = data.requests) === null || _b === void 0 ? void 0 : _b.length) && React.createElement("p", { className: "muted", style: { padding: 12 } }, "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0645\u0631\u062E\u0635\u06CC \u062B\u0628\u062A\u200C\u0634\u062F\u0647\u200C\u0627\u06CC \u062A\u0627 \u067E\u0627\u06CC\u0627\u0646 \u0645\u0627\u0647 \u062C\u0627\u0631\u06CC \u06CC\u0627\u0641\u062A \u0646\u0634\u062F.")))),
-        tab === "detail" && selected && React.createElement(React.Fragment, null,
+                    React.createElement("tbody", null, (data.requests || []).map(x => React.createElement("tr", { key: x.id }, [({ annual: "استحقاقی", sick: "استعلاجی", unpaid: "بدون حقوق" })[x.type] || x.type, x.from_jdate || x.the_date || "—", x.to_jdate || x.the_date || "—", [x.from_time, x.to_time].filter(Boolean).join(" تا ") || "—", count(x.minutes), requestStatus(x.status), x.reason || "—"].map((v, i) => React.createElement("td", { key: i, style: td }, v)))))),
+                !((_b = data.requests) === null || _b === void 0 ? void 0 : _b.length) && React.createElement("p", { className: "muted", style: { padding: 12 } }, "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0645\u0631\u062E\u0635\u06CC \u062B\u0628\u062A\u200C\u0634\u062F\u0647\u200C\u0627\u06CC \u062A\u0627 \u067E\u0627\u06CC\u0627\u0646 \u0645\u0627\u0647 \u062C\u0627\u0631\u06CC \u06CC\u0627\u0641\u062A \u0646\u0634\u062F.")),
             React.createElement("p", { className: "muted", style: { fontSize: 12, marginTop: 10 } },
                 "\u062A\u0627\u0631\u06CC\u062E \u0634\u0631\u0648\u0639 \u0628\u0647 \u06A9\u0627\u0631: ",
                 selected.current_annual_employment_start_date || "ثبت نشده",
@@ -24981,9 +25007,9 @@ function PersonnelLeaveReport() {
                 optionalMins(selected.current_annual_base_balance_min),
                 " \u00B7 \u0646\u0631\u062E \u0645\u0627\u0647\u0627\u0646\u0647\u0654 \u0633\u06CC\u0627\u0633\u062A: ",
                 optionalMins(selected.current_annual_monthly_accrual_min),
-                " \u00B7 \u0627\u0646\u062A\u0642\u0627\u0644 \u0627\u0628\u062A\u062F\u0627\u06CC \u0633\u0627\u0644: ",
+                " \u00B7 \u0645\u0627\u0646\u062F\u0647 \u0627\u0646\u062A\u0642\u0627\u0644\u06CC \u0627\u0628\u062A\u062F\u0627\u06CC \u0633\u0627\u0644: ",
                 optionalMins(selected.current_annual_carry_in_min),
-                " \u0627\u0632 \u0633\u0642\u0641 ",
+                " \u0627\u0632 \u0633\u0642\u0641 \u0627\u0646\u062A\u0642\u0627\u0644 \u0633\u06CC\u0627\u0633\u062A \u06A9\u0627\u0631\u06CC ",
                 optionalMins(selected.current_annual_carry_limit_min),
                 " \u00B7 \u0645\u0627\u0647\u200C\u0647\u0627\u06CC \u0645\u0634\u0645\u0648\u0644: ",
                 selected.current_annual_accrued_months == null ? "—" : count(selected.current_annual_accrued_months),
@@ -25000,9 +25026,15 @@ function PersonnelLeaveReport() {
                 React.createElement("table", { style: { borderCollapse: "collapse", width: "100%", minWidth: 850 } },
                     React.createElement("thead", { style: { position: "sticky", top: 0, background: "var(--paper)" } },
                         React.createElement("tr", null, ["از تاریخ", "تا تاریخ", "ساعت", "مدت (دقیقه)", "وضعیت", "دلیل"].map(h => React.createElement("th", { key: h, style: th }, h)))),
-                    React.createElement("tbody", null, (data.current_requests || []).map(x => React.createElement("tr", { key: x.id }, [x.from_jdate || x.the_date || "—", x.to_jdate || x.the_date || "—", [x.from_time, x.to_time].filter(Boolean).join(" تا ") || "—", count(x.minutes), x.status || "—", x.reason || "—"].map((v, i) => React.createElement("td", { key: i, style: td }, v)))))),
+                    React.createElement("tbody", null, (data.current_requests || []).map(x => React.createElement("tr", { key: x.id }, [x.from_jdate || x.the_date || "—", x.to_jdate || x.the_date || "—", [x.from_time, x.to_time].filter(Boolean).join(" تا ") || "—", count(x.minutes), requestStatus(x.status), x.reason || "—"].map((v, i) => React.createElement("td", { key: i, style: td }, v)))))),
                 !((_c = data.current_requests) === null || _c === void 0 ? void 0 : _c.length) && React.createElement("p", { className: "muted", style: { padding: 12 } }, "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0627\u0633\u062A\u062D\u0642\u0627\u0642\u06CC \u062A\u0623\u06CC\u06CC\u062F\u0634\u062F\u0647 \u06CC\u0627 \u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u067E\u0633 \u0627\u0632 \u0645\u0628\u0646\u0627 \u0648 \u062A\u0627 \u067E\u0627\u06CC\u0627\u0646 \u0645\u0627\u0647 \u062C\u0627\u0631\u06CC \u06CC\u0627\u0641\u062A \u0646\u0634\u062F."))),
-        React.createElement("p", { className: "muted", style: { fontSize: 11, marginTop: 12 } }, "\u0645\u0627\u0646\u062F\u0647\u0654 \u0633\u0627\u0644\u0627\u0646\u0647 \u0628\u0627 \u0634\u0631\u0648\u0639 \u0647\u0631 \u0633\u0627\u0644 \u0634\u0645\u0633\u06CC \u0628\u0627\u0632\u0646\u0634\u0627\u0646\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F. \u0645\u0627\u0646\u062F\u0647\u0654 \u0627\u0628\u062A\u062F\u0627\u06CC \u0633\u0627\u0644 \u062C\u0627\u0631\u06CC \u0641\u0642\u0637 \u0627\u0632 snapshot \u0645\u0639\u062A\u0628\u0631 \u0633\u0627\u0644 \u062C\u0627\u0631\u06CC \u0645\u06CC\u200C\u0622\u06CC\u062F\u061B \u0627\u06AF\u0631 \u0645\u0648\u062C\u0648\u062F \u0646\u0628\u0627\u0634\u062F \u0635\u0641\u0631 \u0627\u0633\u062A\u060C \u0645\u06AF\u0631 \u0622\u0646\u06A9\u0647 \u0645\u0627\u0646\u062F\u0647\u0654 \u0645\u062B\u0628\u062A \u067E\u0627\u06CC\u0627\u0646 \u0633\u0627\u0644 \u0642\u0628\u0644 \u062F\u0631 snapshot \u062B\u0628\u062A \u0634\u062F\u0647 \u0628\u0627\u0634\u062F \u06A9\u0647 \u0641\u0642\u0637 \u062A\u0627 \u0633\u0642\u0641 \u00AB\u0627\u0646\u062A\u0642\u0627\u0644 \u0628\u0647 \u0633\u0627\u0644 \u0628\u0639\u062F\u00BB \u0633\u06CC\u0627\u0633\u062A \u06A9\u0627\u0631\u06CC \u0645\u0646\u062A\u0642\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F. \u0627\u06AF\u0631 snapshot \u067E\u0627\u06CC\u0627\u0646 \u0633\u0627\u0644 \u0642\u0628\u0644 \u0645\u0648\u062C\u0648\u062F \u0646\u0628\u0627\u0634\u062F\u060C \u0627\u0646\u062A\u0642\u0627\u0644 \u0642\u0627\u0628\u0644 \u0631\u0627\u0633\u062A\u06CC\u200C\u0622\u0632\u0645\u0627\u06CC\u06CC \u0646\u06CC\u0633\u062A \u0648 \u0635\u0641\u0631 \u0644\u062D\u0627\u0638 \u0645\u06CC\u200C\u0634\u0648\u062F. \u0627\u0639\u062A\u0628\u0627\u0631 \u0633\u0627\u0644 \u062C\u0627\u0631\u06CC \u0637\u0628\u0642 \u0646\u0631\u062E \u0645\u0627\u0647\u0627\u0646\u0647\u0654 \u0633\u06CC\u0627\u0633\u062A \u06A9\u0627\u0631\u06CC \u0648 \u0631\u0648\u0632\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC \u0627\u0634\u062A\u063A\u0627\u0644 \u062F\u0631 \u0647\u0631 \u0645\u0627\u0647 \u0645\u062D\u0627\u0633\u0628\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u0628\u0631\u0627\u06CC \u0627\u0633\u062A\u062E\u062F\u0627\u0645 \u0633\u0627\u0644 \u062C\u0627\u0631\u06CC\u060C \u0631\u0648\u0632 \u0634\u0631\u0648\u0639 \u06A9\u0627\u0631 \u0647\u0645 \u0634\u0645\u0631\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F \u0648 \u0647\u0631 \u0645\u0627\u0647 \u0646\u0627\u0642\u0635 \u0631\u0648\u0632\u0634\u0645\u0627\u0631 \u0627\u0633\u062A. \u0645\u0631\u062E\u0635\u06CC \u062A\u0623\u06CC\u06CC\u062F\u0634\u062F\u0647\u0654 \u0645\u0635\u0631\u0641\u200C\u0634\u062F\u0647 \u062A\u0627 \u0627\u0645\u0631\u0648\u0632 \u0627\u0632 \u0645\u0627\u0646\u062F\u0647 \u06A9\u0645 \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u0645\u0631\u062E\u0635\u06CC \u062A\u0623\u06CC\u06CC\u062F\u0634\u062F\u0647\u0654 \u0622\u06CC\u0646\u062F\u0647 \u0648 \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627\u06CC \u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u0641\u0642\u0637 \u0627\u0632 \u00AB\u0642\u0627\u0628\u0644 \u0627\u0633\u062A\u0641\u0627\u062F\u0647\u00BB \u06A9\u0645 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u0633\u0642\u0641\u200C\u0647\u0627\u06CC \u0645\u062C\u0627\u0632 \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u062F\u0631 \u0633\u0627\u0644 \u0648 \u0645\u0627\u0647 \u0647\u0645\u0686\u0646\u0627\u0646 \u0627\u0632 \u0633\u06CC\u0627\u0633\u062A \u06A9\u0627\u0631\u06CC \u062E\u0648\u0627\u0646\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F \u0648 \u0628\u0627 \u0633\u0642\u0641 \u0627\u0646\u062A\u0642\u0627\u0644 \u0645\u062A\u0641\u0627\u0648\u062A\u200C\u0627\u0646\u062F. \u0627\u06AF\u0631 \u062A\u0627\u0631\u06CC\u062E \u0634\u0631\u0648\u0639 \u06CC\u0627 \u0633\u06CC\u0627\u0633\u062A \u06A9\u0627\u0631\u06CC \u0645\u0648\u062C\u0648\u062F \u0646\u0628\u0627\u0634\u062F\u060C \u0627\u0639\u062A\u0628\u0627\u0631 \u062C\u062F\u06CC\u062F \u062D\u062F\u0633 \u0632\u062F\u0647 \u0646\u0645\u06CC\u200C\u0634\u0648\u062F. \u0645\u0642\u0627\u062F\u06CC\u0631 \u0645\u0646\u0641\u06CC \u062D\u0641\u0638 \u0634\u062F\u0647\u200C\u0627\u0646\u062F."));
+        !busy && !error && React.createElement("section", { "aria-label": "\u0645\u0628\u0646\u0627\u06CC \u0645\u062D\u0627\u0633\u0628\u0647 \u0645\u0631\u062E\u0635\u06CC", style: { borderTop: "1px solid var(--line)", marginTop: 16, paddingTop: 12, fontSize: 12 } },
+            React.createElement("p", { className: "muted" },
+                React.createElement("b", null, "\u0645\u0628\u0646\u0627\u06CC \u0645\u062D\u0627\u0633\u0628\u0647:"),
+                " \u0645\u0627\u0646\u062F\u0647\u0654 \u0645\u0631\u062E\u0635\u06CC \u062A\u0627 \u0627\u0645\u0631\u0648\u0632 \u0645\u062D\u0627\u0633\u0628\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F. \u0645\u0627\u0646\u062F\u0647 \u0628\u0627 \u0634\u0631\u0648\u0639 \u0647\u0631 \u0633\u0627\u0644 \u0634\u0645\u0633\u06CC \u0628\u0627\u0632\u0646\u0634\u0627\u0646\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u0628\u0631\u0627\u06CC \u0627\u0633\u062A\u062E\u062F\u0627\u0645\u200C\u0647\u0627\u06CC \u0647\u0645\u06CC\u0646 \u0633\u0627\u0644\u060C \u0631\u0648\u0632 \u0634\u0631\u0648\u0639 \u06A9\u0627\u0631 \u0647\u0645 \u062F\u0631 \u0627\u0639\u062A\u0628\u0627\u0631 \u0631\u0648\u0632\u0634\u0645\u0627\u0631 \u0644\u062D\u0627\u0638 \u0645\u06CC\u200C\u0634\u0648\u062F."),
+            React.createElement("details", null,
+                React.createElement("summary", { style: { cursor: "pointer", fontWeight: 600 } }, "\u062C\u0632\u0626\u06CC\u0627\u062A \u0627\u0646\u062A\u0642\u0627\u0644\u060C \u0645\u0635\u0631\u0641 \u0648 \u0648\u0636\u0639\u06CC\u062A \u062F\u0627\u062F\u0647\u200C\u0647\u0627"),
+                React.createElement("p", { className: "muted", style: { marginTop: 8 } }, "\u0645\u0627\u0646\u062F\u0647\u0654 \u0645\u062B\u0628\u062A \u067E\u0627\u06CC\u0627\u0646 \u0633\u0627\u0644 \u0642\u0628\u0644 \u0641\u0642\u0637 \u062A\u0627 \u0633\u0642\u0641 \u00AB\u0627\u0646\u062A\u0642\u0627\u0644 \u0628\u0647 \u0633\u0627\u0644 \u0628\u0639\u062F\u00BB \u0633\u06CC\u0627\u0633\u062A \u06A9\u0627\u0631\u06CC \u0645\u0646\u062A\u0642\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F. \u0627\u06AF\u0631 snapshot \u067E\u0627\u06CC\u0627\u0646 \u0633\u0627\u0644 \u0642\u0628\u0644 \u0645\u0648\u062C\u0648\u062F \u0646\u0628\u0627\u0634\u062F\u060C \u0627\u0646\u062A\u0642\u0627\u0644 \u0642\u0627\u0628\u0644 \u0631\u0627\u0633\u062A\u06CC\u200C\u0622\u0632\u0645\u0627\u06CC\u06CC \u0646\u06CC\u0633\u062A \u0648 \u0635\u0641\u0631 \u0644\u062D\u0627\u0638 \u0645\u06CC\u200C\u0634\u0648\u062F. \u0645\u0631\u062E\u0635\u06CC \u062A\u0623\u06CC\u06CC\u062F\u0634\u062F\u0647\u0654 \u0645\u0635\u0631\u0641\u200C\u0634\u062F\u0647 \u062A\u0627 \u0627\u0645\u0631\u0648\u0632 \u0627\u0632 \u0645\u0627\u0646\u062F\u0647 \u06A9\u0645 \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u0645\u0631\u062E\u0635\u06CC \u062A\u0623\u06CC\u06CC\u062F\u0634\u062F\u0647\u0654 \u0622\u06CC\u0646\u062F\u0647 \u0648 \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627\u06CC \u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u0641\u0642\u0637 \u0627\u0632 \u00AB\u0642\u0627\u0628\u0644 \u0627\u0633\u062A\u0641\u0627\u062F\u0647\u00BB \u06A9\u0645 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u0633\u0642\u0641\u200C\u0647\u0627\u06CC \u0645\u062C\u0627\u0632 \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u062F\u0631 \u0633\u0627\u0644 \u0648 \u0645\u0627\u0647 \u0627\u0632 \u0633\u06CC\u0627\u0633\u062A \u06A9\u0627\u0631\u06CC \u062E\u0648\u0627\u0646\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F \u0648 \u0628\u0627 \u0633\u0642\u0641 \u0627\u0646\u062A\u0642\u0627\u0644 \u0645\u062A\u0641\u0627\u0648\u062A\u200C\u0627\u0646\u062F. \u0627\u06AF\u0631 \u062A\u0627\u0631\u06CC\u062E \u0634\u0631\u0648\u0639 \u06CC\u0627 \u0633\u06CC\u0627\u0633\u062A \u06A9\u0627\u0631\u06CC \u0645\u0648\u062C\u0648\u062F \u0646\u0628\u0627\u0634\u062F\u060C \u0627\u0639\u062A\u0628\u0627\u0631 \u062C\u062F\u06CC\u062F \u062D\u062F\u0633 \u0632\u062F\u0647 \u0646\u0645\u06CC\u200C\u0634\u0648\u062F. \u0645\u0642\u0627\u062F\u06CC\u0631 \u0645\u0646\u0641\u06CC \u062D\u0641\u0638 \u0634\u062F\u0647\u200C\u0627\u0646\u062F."))));
 }
 // Print-only A4 landscape layout, based on the supplied Finto invoice sample.
 // This is a local sales invoice; it does not replace a tax-authority invoice.

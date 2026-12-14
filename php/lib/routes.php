@@ -7056,6 +7056,51 @@ function _personnel_leave_report_need($u){
   if(!in_array('leavereport',$items,true))Http::error('دسترسی گزارش مرخصی برای سمت شما فعال نیست',403);
 }
 
+function _personnel_leave_report_status_title($status): string {
+  return [
+    'pending'=>'در انتظار بررسی','approved'=>'تأییدشده','rejected'=>'ردشده',
+    'canceled'=>'لغوشده','cancelled'=>'لغوشده','draft'=>'پیش‌نویس',
+  ][strtolower(trim((string)$status))]??'وضعیت نامشخص';
+}
+
+function _personnel_leave_report_calculation_status_title($status): string {
+  return [
+    'ready'=>'محاسبه تا امروز','missing_employment_start'=>'تاریخ شروع ثبت نشده؛ اعتبار جدید محاسبه نشد',
+    'missing_work_policy'=>'سیاست کاری فعال موجود نیست','unlinked'=>'اتصال به حساب کاربری ندارد',
+    'no_current_snapshot'=>'snapshot جاری موجود نیست','missing_carry_snapshot'=>'ماندهٔ پایان سال قبل برای بررسی انتقال ثبت نشده؛ انتقال صفر لحاظ شد',
+    'ambiguous_current_snapshot'=>'چند snapshot جاری؛ محاسبه متوقف شد','invalid_employment_or_snapshot_date'=>'تاریخ استخدام یا مبنا نامعتبر است',
+    'not_started'=>'شروع همکاری در آینده است','current_balance_unavailable'=>'محاسبه جاری در دسترس نیست',
+  ][(string)$status]??'وضعیت محاسبه نامشخص';
+}
+
+function _personnel_leave_report_export_digits($value): string {
+  return strtr((string)$value,['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹']);
+}
+
+function _personnel_leave_report_export_minutes($value): string {
+  $minutes=(int)($value??0);$absolute=abs($minutes);
+  return ($minutes<0?'−':'')._personnel_leave_report_export_digits(sprintf('%02d:%02d',intdiv($absolute,60),$absolute%60));
+}
+
+function _personnel_leave_report_export_datetime($value): string {
+  return $value?_personnel_leave_report_export_digits(fa_datetime($value)):'—';
+}
+
+function _personnel_leave_report_export_service($row): string {
+  if(!array_key_exists('current_annual_service_months',$row)||$row['current_annual_service_months']===null)return '—';
+  $months=max(0,(int)$row['current_annual_service_months']);
+  return _personnel_leave_report_export_digits(intdiv($months,12)).' سال و '._personnel_leave_report_export_digits($months%12).' ماه';
+}
+
+function _personnel_leave_report_export_writer(array $headers,array $rows,string $title,string $subtitle,string $summary,array $widths=[]): XlsxWriter {
+  require_once __DIR__.'/XlsxWriter.php';
+  $writer=new XlsxWriter($headers);$writer->setProfessionalStyle(true);$writer->setFontName('Vazirmatn');
+  $writer->setReportHeading($title,$subtitle,$summary);
+  foreach($widths as $column=>$width)$writer->setColWidth((int)$column,(float)$width);
+  foreach($rows as $row)$writer->addRow($row);
+  return $writer;
+}
+
 route('GET', '/api/admin/personnel-leave-report', function($p,$b,$u){
   _personnel_leave_report_need($u);
   _ensure_personnel_leave_snapshots();
@@ -7100,6 +7145,73 @@ route('GET', '/api/admin/personnel-leave-report', function($p,$b,$u){
       ORDER BY COALESCE(NULLIF(REPLACE(from_jdate,'/','-'),''),NULLIF(REPLACE(the_date,'/','-'),'')) DESC,id DESC LIMIT 500",
       [(int)$selected['user_id'],$currentCutoff,$requestThrough]);
   }else $currentRequests=[];
+  $export=(string)($_GET['export']??'');
+  if($export!==''){
+    if(!in_array($export,['all','detail'],true))Http::error('نوع خروجی گزارش مرخصی نامعتبر است',422);
+    $reportDate=_personnel_leave_report_export_digits($selected['through_jdate']??($periods[0]['through_jdate']??'—'));
+    $todayDate=_personnel_leave_report_export_digits($selected['current_annual_as_of']??($rows[0]['current_annual_as_of']??''));
+    $reportTitle='خطیار | گزارش مرخصی پرسنل';
+    if($export==='all'){
+      $search=trim((string)($_GET['q']??''));$exportRows=$rows;
+      if($search!=='')$exportRows=array_values(array_filter($exportRows,static function($row)use($search){
+        $haystack=implode(' ',[(string)($row['name']??$row['personnel_name']??''),(string)($row['personnel_code']??''),(string)($row['role_title']??'')]);
+        return function_exists('mb_stripos')?mb_stripos($haystack,$search)!==false:stripos($haystack,$search)!==false;
+      }));
+      $headers=['نام و نام خانوادگی','کد پرسنلی','سمت','مجاز ماهانهٔ مبنا (ساعت:دقیقه)','مصرف ماهانهٔ مبنا (ساعت:دقیقه)','تعداد مرخصی ماهانهٔ مبنا','مانده ماهانهٔ مبنا (ساعت:دقیقه)','مجاز سالانهٔ مبنا (ساعت:دقیقه)','مصرف سالانهٔ مبنا (ساعت:دقیقه)','تعداد مرخصی سالانهٔ مبنا','مانده سالانهٔ مبنا (ساعت:دقیقه)','تاریخ شروع به کار','سابقهٔ محاسباتی','اعتبار ماهانهٔ سیاست (ساعت:دقیقه)','شروع دورهٔ سال جاری','ماندهٔ مبنای جاری (ساعت:دقیقه)','ماندهٔ انتقالی ابتدای سال (ساعت:دقیقه)','سقف انتقال سیاست کاری (ساعت:دقیقه)','ماه‌های مشمول سال جاری','روزهای مشمول سال جاری','اعتبار سال جاری تا امروز (ساعت:دقیقه)','مجاز تا امروز (ساعت:دقیقه)','مصرف سال جاری تا امروز (ساعت:دقیقه)','مصرف تأییدشدهٔ آینده (ساعت:دقیقه)','درخواست‌های در انتظار (ساعت:دقیقه)','مانده تا امروز (ساعت:دقیقه)','قابل استفاده (ساعت:دقیقه)','محاسبه تا','وضعیت محاسبه'];
+      $exportData=[];
+      foreach($exportRows as $row)$exportData[]=[
+        (string)($row['name']??$row['personnel_name']??''),(string)($row['personnel_code']??''),(string)($row['role_title']??'—'),
+        _personnel_leave_report_export_minutes($row['monthly_allowed_min']??0),_personnel_leave_report_export_minutes($row['monthly_used_min']??0),(int)($row['monthly_used_count']??0),_personnel_leave_report_export_minutes($row['monthly_balance_min']??0),
+        _personnel_leave_report_export_minutes($row['yearly_allowed_min']??0),_personnel_leave_report_export_minutes($row['yearly_used_min']??0),(int)($row['yearly_used_count']??0),_personnel_leave_report_export_minutes($row['yearly_balance_min']??0),
+        _personnel_leave_report_export_digits($row['current_annual_employment_start_date']??'—'),_personnel_leave_report_export_service($row),
+        ($row['current_annual_monthly_accrual_min']??null)===null?'—':_personnel_leave_report_export_minutes($row['current_annual_monthly_accrual_min']),
+        _personnel_leave_report_export_digits($row['current_annual_period_start_jdate']??'—'),
+        ($row['current_annual_base_balance_min']??null)===null?'—':_personnel_leave_report_export_minutes($row['current_annual_base_balance_min']),
+        ($row['current_annual_carry_in_min']??null)===null?'—':_personnel_leave_report_export_minutes($row['current_annual_carry_in_min']),
+        ($row['current_annual_carry_limit_min']??null)===null?'—':_personnel_leave_report_export_minutes($row['current_annual_carry_limit_min']),
+        ($row['current_annual_accrued_months']??null)===null?'—':(int)$row['current_annual_accrued_months'],(int)($row['current_annual_accrued_days']??0),
+        ($row['current_annual_accrued_min']??null)===null?'—':_personnel_leave_report_export_minutes($row['current_annual_accrued_min']),
+        ($row['current_annual_allowed_min']??null)===null?'—':_personnel_leave_report_export_minutes($row['current_annual_allowed_min']),
+        ($row['current_annual_used_min']??null)===null?'—':_personnel_leave_report_export_minutes($row['current_annual_used_min']),
+        ($row['current_annual_approved_future_min']??null)===null?'—':_personnel_leave_report_export_minutes($row['current_annual_approved_future_min']),
+        ($row['current_annual_pending_min']??null)===null?'—':_personnel_leave_report_export_minutes($row['current_annual_pending_min']),
+        ($row['current_annual_remaining_min']??null)===null?'—':_personnel_leave_report_export_minutes($row['current_annual_remaining_min']),
+        ($row['current_annual_available_min']??null)===null?'—':_personnel_leave_report_export_minutes($row['current_annual_available_min']),
+        _personnel_leave_report_export_digits($row['current_annual_as_of']??'—'),_personnel_leave_report_calculation_status_title($row['current_annual_status']??''),
+      ];
+      $widths=[0=>24,1=>18,2=>20,11=>16,12=>20,14=>16,27=>16,28=>48];
+      foreach($headers as $index=>$header)if(!isset($widths[$index]))$widths[$index]=str_contains($header,'ساعت:دقیقه')?22:18;
+      $writer=_personnel_leave_report_export_writer($headers,$exportData,$reportTitle,'دورهٔ مبنا: '._personnel_leave_report_export_digits($year.'/'.$month).' · تاریخ مبنا: '.$reportDate,'مانده تا: '.$todayDate.' · تعداد نیرو: '._personnel_leave_report_export_digits(count($exportData)),$widths);
+      $writer->setTextCol(1);
+      $writer->output('leave-report.xlsx','گزارش کلی مرخصی');
+    }
+    if($snapshotId<=0)Http::error('برای خروجی جزئیات باید یک پرسنل انتخاب شود',422);
+    if(!$selected)Http::error('پرسنل انتخاب‌شده برای خروجی جزئیات یافت نشد',404);
+    $overview=[
+      ['نام و نام خانوادگی',(string)($selected['name']??$selected['personnel_name']??'')],['کد پرسنلی',(string)($selected['personnel_code']??'')],['سمت',(string)($selected['role_title']??'—')],
+      ['دورهٔ مبنا',_personnel_leave_report_export_digits($year.'/'.$month)],['تاریخ مبنای تاریخی',_personnel_leave_report_export_digits($selected['through_jdate']??'—')],
+      ['تاریخ شروع به کار',_personnel_leave_report_export_digits($selected['current_annual_employment_start_date']??'—')],['سابقهٔ محاسباتی',_personnel_leave_report_export_service($selected)],
+      ['شروع دورهٔ سال جاری',_personnel_leave_report_export_digits($selected['current_annual_period_start_jdate']??'—')],['آخرین مبنای ثبت‌شده',_personnel_leave_report_export_digits($selected['current_annual_snapshot_through']??'—')],['محاسبه تا',_personnel_leave_report_export_digits($selected['current_annual_as_of']??'—')],
+      ['ماندهٔ مبنای جاری (ساعت:دقیقه)',($selected['current_annual_base_balance_min']??null)===null?'—':_personnel_leave_report_export_minutes($selected['current_annual_base_balance_min'])],
+      ['انتقال ابتدای سال (ساعت:دقیقه)',($selected['current_annual_carry_in_min']??null)===null?'—':_personnel_leave_report_export_minutes($selected['current_annual_carry_in_min'])],['سقف انتقال سیاست کاری (ساعت:دقیقه)',($selected['current_annual_carry_limit_min']??null)===null?'—':_personnel_leave_report_export_minutes($selected['current_annual_carry_limit_min'])],
+      ['اعتبار ماهانهٔ سیاست (ساعت:دقیقه)',($selected['current_annual_monthly_accrual_min']??null)===null?'—':_personnel_leave_report_export_minutes($selected['current_annual_monthly_accrual_min'])],['ماه‌های مشمول سال جاری',($selected['current_annual_accrued_months']??null)===null?'—':_personnel_leave_report_export_digits($selected['current_annual_accrued_months'])],['روزهای مشمول سال جاری',_personnel_leave_report_export_digits($selected['current_annual_accrued_days']??0)],
+      ['اعتبار سال جاری تا امروز (ساعت:دقیقه)',($selected['current_annual_accrued_min']??null)===null?'—':_personnel_leave_report_export_minutes($selected['current_annual_accrued_min'])],['مجاز تا امروز (ساعت:دقیقه)',($selected['current_annual_allowed_min']??null)===null?'—':_personnel_leave_report_export_minutes($selected['current_annual_allowed_min'])],
+      ['مصرف سال جاری تا امروز (ساعت:دقیقه)',($selected['current_annual_used_min']??null)===null?'—':_personnel_leave_report_export_minutes($selected['current_annual_used_min'])],['مصرف تأییدشدهٔ آینده (ساعت:دقیقه)',($selected['current_annual_approved_future_min']??null)===null?'—':_personnel_leave_report_export_minutes($selected['current_annual_approved_future_min'])],
+      ['درخواست‌های در انتظار (ساعت:دقیقه)',($selected['current_annual_pending_min']??null)===null?'—':_personnel_leave_report_export_minutes($selected['current_annual_pending_min'])],['مانده تا امروز (ساعت:دقیقه)',($selected['current_annual_remaining_min']??null)===null?'—':_personnel_leave_report_export_minutes($selected['current_annual_remaining_min'])],['قابل استفاده (ساعت:دقیقه)',($selected['current_annual_available_min']??null)===null?'—':_personnel_leave_report_export_minutes($selected['current_annual_available_min'])],
+      ['مصرف ماهانهٔ مبنا (ساعت:دقیقه)',_personnel_leave_report_export_minutes($selected['monthly_used_min']??0)],['مانده ماهانهٔ مبنا (ساعت:دقیقه)',_personnel_leave_report_export_minutes($selected['monthly_balance_min']??0)],['مصرف سالانهٔ مبنا (ساعت:دقیقه)',_personnel_leave_report_export_minutes($selected['yearly_used_min']??0)],['مانده سالانهٔ مبنا (ساعت:دقیقه)',_personnel_leave_report_export_minutes($selected['yearly_balance_min']??0)],
+      ['دسترسی به درخواست‌های سامانه',!empty($selected['user_id'])?'متصل به حساب کاربری':'به حساب کاربری متصل نیست'],
+      ['وضعیت محاسبه',_personnel_leave_report_calculation_status_title($selected['current_annual_status']??'')],
+    ];
+    $requestHeaders=['بخش گزارش','شماره درخواست','نوع درخواست','تاریخ شروع','تاریخ پایان','بازهٔ ساعت','مدت (دقیقه)','وضعیت درخواست','دلیل','یادداشت بررسی‌کننده','زمان ثبت'];$requestData=[];
+    $typeTitle=['annual'=>'استحقاقی','sick'=>'استعلاجی','unpaid'=>'بدون حقوق'];
+    foreach($details as $request)$requestData[]=['سوابق درخواست تا پایان ماه جاری',(int)($request['id']??0),$typeTitle[$request['type']??'']??(string)($request['type']??'—'),_personnel_leave_report_export_digits($request['from_jdate']??$request['the_date']??'—'),_personnel_leave_report_export_digits($request['to_jdate']??$request['the_date']??'—'),implode(' تا ',array_filter([(string)($request['from_time']??''),(string)($request['to_time']??'')])),(int)($request['minutes']??0),_personnel_leave_report_status_title($request['status']??''),(string)($request['reason']??''),(string)($request['approver_note']??''),_personnel_leave_report_export_datetime($request['created_at']??'')];
+    foreach($currentRequests as $request)$requestData[]=['اثرگذار بر ماندهٔ جاری',(int)($request['id']??0),$typeTitle[$request['type']??'annual']??(string)($request['type']??'annual'),_personnel_leave_report_export_digits($request['from_jdate']??$request['the_date']??'—'),_personnel_leave_report_export_digits($request['to_jdate']??$request['the_date']??'—'),implode(' تا ',array_filter([(string)($request['from_time']??''),(string)($request['to_time']??'')])),(int)($request['minutes']??0),_personnel_leave_report_status_title($request['status']??''),(string)($request['reason']??''),(string)($request['approver_note']??''),_personnel_leave_report_export_datetime($request['created_at']??'')];
+    $subtitle='پرسنل: '.(string)($selected['name']??$selected['personnel_name']??'').' · دورهٔ مبنا: '._personnel_leave_report_export_digits($year.'/'.$month);
+    $summaryWriter=_personnel_leave_report_export_writer(['شاخص','مقدار'],$overview,$reportTitle,$subtitle,'تاریخ محاسبهٔ مانده: '._personnel_leave_report_export_digits($selected['current_annual_as_of']??'—'),[0=>38,1=>56]);
+    $requestWriter=_personnel_leave_report_export_writer($requestHeaders,$requestData,'گزارش درخواست‌های مرخصی',$subtitle,'سوابق تا: '._personnel_leave_report_export_digits($requestThrough).' · درخواست‌های اثرگذار بر مانده تا پایان ماه جاری · تعداد ردیف: '._personnel_leave_report_export_digits(count($requestData)),[0=>30,1=>16,2=>20,3=>16,4=>16,5=>24,6=>16,7=>20,8=>42,9=>42,10=>24]);
+    $summaryWriter->setTextCol(0);$requestWriter->setTextCol(1);
+    XlsxWriter::outputTwoSheets($summaryWriter,$requestWriter,'leave-detail.xlsx','خلاصه','درخواست‌ها');
+  }
   return ['year'=>$year,'month'=>$month,'periods'=>$periods,'through_jdate'=>$selected['through_jdate']??($periods[0]['through_jdate']??null),'requests_through_jdate'=>$requestThrough,
     'source_reported_at'=>$selected['source_reported_at']??($periods[0]['source_reported_at']??null),'rows'=>$rows,
     'selected'=>$snapshotId>0?$selected:null,'requests'=>$details,'current_requests'=>$currentRequests,'requests_available'=>!empty($selected['user_id'])];
@@ -7265,6 +7377,8 @@ function _personnel_leave_report_current_balances(array $rows): array {
     $row['current_annual_entitled_min']=$balance['entitled_min'];
     $row['current_annual_used_min']=$balance['used_current_year_min'];
     $row['current_annual_allowed_min']=$balance['used_current_year_min']+$balance['remaining_min'];
+    $row['current_annual_approved_future_min']=$balance['approved_future_min'];
+    $row['current_annual_pending_min']=$balance['pending_min'];
     $row['current_annual_remaining_min']=$balance['remaining_min'];
     $row['current_annual_available_min']=$balance['available_min'];
     $row['current_annual_accrued_min']=$balance['accrued_min'];

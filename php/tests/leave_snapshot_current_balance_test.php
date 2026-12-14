@@ -77,14 +77,17 @@ Db::$rows=[hourLeave($todayJ,'08:00','08:01'),hourLeave($todayJ,'09:00','09:30',
 $startDay=min(10,$nd);$apiStart=sprintf('%04d-%02d-%02d',$ny,$nm,$startDay);$seniorityStart=sprintf('%04d-%02d-%02d',$ny,$nm,$startDay===1?2:1);Db::$employmentStart=$apiStart;Db::$seniorityStart=$seniorityStart;
 $api=_req_balance(7);$eligibleDays=$nd-$startDay+1;$dailyCredit=intdiv(1201*$eligibleDays,IranCalendar::monthLength($ny,$nm));$expected=$dailyCredit-1;
 verifyLeave($api['annual_current']['remaining_min']===$expected&&$api['annual_current']['available_min']===$expected-30,'API response carries actual balance and reservations');
-verifyLeave($api['balance']['annual_hourly']['left_year_min']===77&&$api['annual_current']['monthly_accrual_min']===1201,'policy limits separate from entitlement and precise monthly minutes');
+verifyLeave($api['balance']['annual_hourly']['left_year_min']===77&&$api['annual_current']['monthly_accrual_min']===1201,'annual request cap remains policy-enforced while monthly policy minutes drive exact accrual');
 verifyLeave(str_contains(Db::$userQuery,'employment_start_date')&&!str_contains(Db::$userQuery,'seniority_start')&&$api['annual_current']['employment_start_date']===$apiStart&&$apiStart!==$seniorityStart,'personal leave balance uses employment start even when current-year seniority differs');
 verifyLeave(str_contains(Db::$query,"status IN ('pending','approved')"),'API SQL excludes rejected and cancelled');
 Db::$profiles=[['id'=>7,'employment_start_date'=>$apiStart,'leave_policy_id'=>9,'leave_policy_config'=>['annual'=>['month_h'=>20,'month_m'=>1]]]];
 Db::$snapshots=[['id'=>3,'user_id'=>7,'period_year'=>$py,'period_month'=>$pm,'through_jdate'=>$cutoff,'yearly_balance_min'=>600,'yearly_used_min'=>300]];Db::$reportRows=[];
+$tomorrow=$now->modify('+1 day');[$fy,$fm,$fd]=gregorian_to_jalali((int)$tomorrow->format('Y'),(int)$tomorrow->format('m'),(int)$tomorrow->format('d'));$futureJ=sprintf('%04d-%02d-%02d',$fy,$fm,$fd);
+Db::$reportRows=[array_merge(hourLeave($todayJ,'10:00','10:30'),['user_id'=>7,'balance_status'=>'pending']),array_merge(dayLeave($futureJ),['user_id'=>7,'balance_status'=>'approved'])];
 $reportRows=_personnel_leave_report_current_balances([['snapshot_id'=>9,'user_id'=>7,'yearly_balance_min'=>111]]);$report=$reportRows[0];
 verifyLeave($report['current_annual_status']==='ready'&&$report['current_annual_as_of']===$todayJ,'leave report emits an as-of-today calculation from the latest linked snapshot');
 verifyLeave($report['current_annual_base_balance_min']===0&&$report['current_annual_remaining_min']===$dailyCredit&&$report['current_annual_used_min']===0&&$report['current_annual_employment_start_date']===$apiStart,'leave report exposes opening balance and uses exact employment start, current-year usage, and proration');
+verifyLeave($report['current_annual_pending_min']===30&&$report['current_annual_approved_future_min']===480,'leave report separately exposes pending reservations and approved future leave');
 Db::$profiles=[['id'=>7,'employment_start_date'=>'','leave_policy_id'=>9,'leave_policy_config'=>['annual'=>['month_h'=>20,'month_m'=>1]]]];
 $report=_personnel_leave_report_current_balances([['snapshot_id'=>9,'user_id'=>7]])[0];
 verifyLeave($report['current_annual_status']==='missing_employment_start'&&$report['current_annual_accrued_min']===0,'leave report surfaces missing employment start and avoids guessed credits');
@@ -95,7 +98,7 @@ $priorStart=sprintf('%04d-01-01',$ny-1);Db::$profiles=[['id'=>7,'employment_star
 $report=_personnel_leave_report_current_balances([['snapshot_id'=>9,'user_id'=>7]])[0];
 verifyLeave($report['current_annual_status']==='missing_carry_snapshot'&&$report['current_annual_carry_in_min']===0&&$report['current_annual_accrued_min']>0,'report warns when prior-year carry cannot be verified but accrues current year');
 $panel=file_get_contents(__DIR__.'/../tools/panel_source.jsx');
-foreach(['مصرف سال جاری تا امروز','ماندهٔ جاری تا','تاریخ شروع به کار','current_annual_employment_start_date','درخواست‌های استحقاقی اثرگذار بر ماندهٔ جاری','مانده مبنای جاری','مانده انتقالی ابتدای سال','سقف انتقال سیاست کاری','با شروع هر سال شمسی بازنشانی می‌شود'] as $label)verifyLeave(str_contains($panel,$label),'leave report UI exposes '.$label);
+foreach(['مصرف سال جاری تا امروز','ماندهٔ جاری تا','تاریخ شروع به کار','current_annual_employment_start_date','درخواست‌های استحقاقی اثرگذار بر ماندهٔ جاری','مانده مبنای جاری','مانده انتقالی ابتدای سال','سقف انتقال سیاست کاری','با شروع هر سال شمسی بازنشانی می‌شود','هم سقف ثبت درخواست در ماه و هم نرخ اعتبار ماهانه'] as $label)verifyLeave(str_contains($panel,$label),'leave report UI exposes '.$label);
 $reportStart=strpos($source,"route('GET', '/api/admin/personnel-leave-report'");$reportEnd=strpos('// مانده مرخصی/ماموریت/اضافه‌کار', $reportStart);$reportRoute=substr($source,$reportStart,$reportEnd-$reportStart);
 verifyLeave(str_contains($reportRoute,'ShiftCalc::jMonthDays($requestYear,$requestMonth)')&&substr_count($reportRoute,'$requestThrough')>=4,'leave request details and current reservations stop at current Jalali month end');
 verifyLeave(str_contains($panel,'درخواست‌های ثبت‌شده تا پایان ماه جاری')&&str_contains($panel,'درخواست‌های استحقاقی اثرگذار بر ماندهٔ جاری تا پایان ماه جاری'),'leave request detail labels identify current month end');
