@@ -44,4 +44,8 @@ check(str_contains($deploy,"'OperationalQueryIndexes.php' => 'OperationalQueryIn
 check(str_contains($deploy,'lib/OperationalQueryIndexes.php lib/WorkReportReadScope.php'),'Mandatory payload reconciliation');
 check(str_contains($deploy,'DashboardDiscipline.php OperationalQueryIndexes.php WorkReportReadScope.php'),'Protected module staging and verification');
 check(!str_contains($deploy,'response="$(curl --silent --show-error --max-time 45 --retry 2'),'One-use migration cannot be replayed');
+check(str_contains($deploy,'--data-urlencode "manifest='),'Expected checksum manifest transmitted');
+check(str_contains($deploy,'tempnam(')&&str_contains($deploy,'atomic rename failed'),'Protected files staged and atomically replaced');
+check(!str_contains($deploy,'copy(\$src, \$dst)'),'Never copy directly over a protected live file');
+check(str_contains($deploy,'remote_tmp=')&&str_contains($deploy,'mv %s %s'),'Public PHP is renamed after complete transfer');
 echo "PASS router parity: ".count($patterns)." registered patterns, $cases comparisons, bootstrap isolation and deploy protection\n";
