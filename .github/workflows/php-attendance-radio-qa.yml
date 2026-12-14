@@ -87,6 +87,7 @@ jobs:
           php php/tests/radio_admin_load_budget_test.php
           node php/tests/radio_admin_live_test.cjs
           php php/tests/radio_rule_query_test.php
+          php php/tests/radio_auth_query_budget_test.php
           php php/tests/radio_live_test.php
           php php/tests/radio_startup_test.php
           php php/tests/mysql_hotpath_schema_guard_test.php
