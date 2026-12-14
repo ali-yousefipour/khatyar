@@ -17070,6 +17070,42 @@ function _v183_line_snapshot($lineId){
   $today=Db::one("SELECT COUNT(DISTINCT a.driver_id) attendance_count FROM attendances a WHERE a.line_id=? AND DATE(a.created_at)=CURDATE()",[$lineId]);
   return ['line'=>$line,'total_line_vehicles'=>$total,'current_present_count'=>$present,'declared_present_count'=>$declared,'expired_present_count'=>$expired,'present_notice_count'=>$noticeCount,'today_attendance_count'=>(int)($today['attendance_count']??0),'supervisors'=>$supervisors];
 }
+function _v191_line_snapshots(array $lineIds,$userId=null){
+  $ids=array_values(array_unique(array_map('intval',$lineIds)));
+  if(!$ids)return [];
+  $q=implode(',',array_fill(0,count($ids),'?'));
+  $counters=_v191_mission_line_counters($ids);$out=[];
+  foreach($ids as $id){
+    $c=$counters[$id];
+    $out[$id]=['line'=>null,'total_vehicles'=>$c['total_line_vehicles'],'present_count'=>$c['current_present_count'],'checked_count'=>0,'notice_count'=>0,
+      'expired_present_count'=>$c['expired_present_count'],'subscription_debt_present_count'=>$c['debt_count'],'coverage_percent'=>0.0,'today_visit'=>null];
+  }
+  foreach(Db::all("SELECT id,code,origin,destination FROM `lines` WHERE id IN ($q)",$ids) as $row)$out[(int)$row['id']]['line']=$row;
+  // UNION preserves the old vehicle-line OR attended-driver rule, including
+  // submissions whose vehicle is missing. Count each vehicle/driver key once.
+  $checked=Db::all("SELECT hits.line_id,COUNT(DISTINCT hits.vehicle_key) n FROM (
+    SELECT v.line_id,COALESCE(cs.vehicle_id,cs.driver_id) vehicle_key FROM checklist_submissions cs JOIN vehicles v ON v.id=cs.vehicle_id
+      WHERE v.line_id IN ($q) AND cs.created_at>=CURDATE() AND cs.created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY)
+    UNION ALL
+    SELECT a.line_id,COALESCE(cs.vehicle_id,cs.driver_id) vehicle_key FROM checklist_submissions cs JOIN attendances a ON a.driver_id=cs.driver_id
+      WHERE a.line_id IN ($q) AND cs.created_at>=CURDATE() AND cs.created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY)
+      AND a.created_at>=CURDATE() AND a.created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY)
+    ) hits GROUP BY hits.line_id",array_merge($ids,$ids));
+  foreach($checked as $row)$out[(int)$row['line_id']]['checked_count']=(int)$row['n'];
+  $notices=Db::all("SELECT a.line_id,COUNT(DISTINCT nt.id) n FROM notices nt JOIN attendances a ON a.driver_id=nt.driver_id
+    WHERE a.line_id IN ($q) AND nt.created_at>=CURDATE() AND nt.created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY)
+    AND a.created_at>=CURDATE() AND a.created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY) GROUP BY a.line_id",$ids);
+  foreach($notices as $row)$out[(int)$row['line_id']]['notice_count']=(int)$row['n'];
+  if($userId){
+    $visits=Db::all("SELECT m.line_id,m.id,m.status,m.validated,m.validation_percent,m.started_at,m.finished_at FROM mission_visit_sessions m
+      JOIN (SELECT line_id,MAX(id) id FROM mission_visit_sessions WHERE user_id=? AND line_id IN ($q)
+        AND started_at>=CURDATE() AND started_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY) GROUP BY line_id) latest ON latest.id=m.id",array_merge([(int)$userId],$ids));
+    foreach($visits as $row){$id=(int)$row['line_id'];unset($row['line_id']);$out[$id]['today_visit']=$row;}
+  }
+  foreach($out as &$row)$row['coverage_percent']=_v191_pct($row['checked_count'],$row['total_vehicles']);
+  unset($row);
+  return $out;
+}
 function _v191_line_snapshot($lineId,$userId=null){
   $lineId=(int)$lineId;
   $line=Db::one("SELECT id,code,origin,destination FROM `lines` WHERE id=?",[$lineId]);
@@ -17090,7 +17126,8 @@ route('GET','/api/my/visit-program',function($p,$b,$u){
   _v191_mission_tables();
   $prog=_v191_mission_progress($u);
   $lineIds=array_map('intval', array_column(Db::all("SELECT line_id FROM user_lines WHERE user_id=?",[(int)$u['id']]),'line_id'));
-  $lines=array_map(function($lid) use ($u){ return _v191_line_snapshot($lid,$u['id']); },$lineIds);
+  $snapshots=_v191_line_snapshots($lineIds,$u['id']);
+  $lines=array_map(function($lid) use ($snapshots){ return $snapshots[$lid]; },$lineIds);
   return ['mode'=>$prog['role_key'],'date'=>date('Y-m-d'),'summary'=>$prog['summary'],'targets'=>$prog['targets'],'lines'=>$lines];
 });
 route('GET','/api/line-visits/line/{line_id}/snapshot',function($p,$b,$u){
@@ -18086,8 +18123,10 @@ route('GET','/api/operations/visit-program',function($p,$b,$u){
     $prog=_v191_mission_progress($u);
     $lineIds=array_values(array_unique(array_map('intval',array_column(Db::all("SELECT line_id FROM user_lines WHERE user_id=? ORDER BY line_id",[(int)$u['id']]),'line_id'))));
     $lines=[]; $errors=[];
+    try{$snapshots=_v191_line_snapshots($lineIds,$u['id']);}
+    catch(\Throwable $e){$snapshots=null;error_log('visit batch fallback: '.$e->getMessage());}
     foreach($lineIds as $lid){
-      try{$lines[]=_v191_line_snapshot($lid,$u['id']);}
+      try{$lines[]=$snapshots!==null?$snapshots[$lid]:_v191_line_snapshot($lid,$u['id']);}
       catch(\Throwable $e){$errors[]=['line_id'=>$lid,'message'=>$e->getMessage()];error_log('visit snapshot '.$lid.': '.$e->getMessage());}
     }
     return ['ok'=>true,'mode'=>$prog['role_key']??_v191_role_key((int)$u['id']),'date'=>date('Y-m-d'),'summary'=>$prog['summary']??[],'targets'=>$prog['targets']??[],'lines'=>$lines,'assigned_lines'=>count($lineIds),'partial_errors'=>$errors];
