@@ -6,8 +6,7 @@ Example:
   python3 tools/attendance_load_probe.py --url https://staging.example.com --users 100
 
 Does not generate real attendance, traffic writes, or login requests.
-Requires explicit --allow-host for a non-local staging host. Production
-app.yousefipour.ir is forbidden.
+Requires explicit --allow-host for a non-local staging host. Production domains and redirects are forbidden.
 """
 import argparse
 import concurrent.futures
@@ -19,6 +18,25 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+PRODUCTION_DOMAINS = ('khat-yar.ir', 'khatyar.ir', 'yousefipour.ir')
+LOCAL_HOSTS = ('localhost', '127.0.0.1', '::1')
+
+def validate_staging_url(url, allowed_host=''):
+    parsed = urllib.parse.urlsplit(url)
+    host = (parsed.hostname or '').lower().rstrip('.')
+    if any(host == domain or host.endswith('.' + domain) for domain in PRODUCTION_DOMAINS):
+        raise ValueError('Load testing production is prohibited')
+    if parsed.scheme not in ('http', 'https') or not host or parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path not in ('', '/'):
+        raise ValueError('Specify a staging origin without credentials, path, query or fragment')
+    if host not in LOCAL_HOSTS and (host != allowed_host.lower().rstrip('.') or parsed.scheme != 'https'):
+        raise ValueError('Specify --allow-host with an isolated HTTPS staging hostname')
+    return url.rstrip('/')
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # Never send load or bearer credentials to a redirected destination.
+        return None
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--url', required=True)
@@ -28,13 +46,10 @@ def main():
     parser.add_argument('--token-env', default='KHATYAR_STAGING_TOKEN')
     parser.add_argument('--timeout', type=float, default=12.0)
     args = parser.parse_args()
-    url = args.url.rstrip('/')
-    host = (urllib.parse.urlparse(url).hostname or '').lower()
-    if host in ('app.yousefipour.ir','yousefipour.ir','admin.yousefipour.ir'):
-        parser.error('Load testing production is prohibited')
-    if not (host in ('localhost','127.0.0.1','::1') or host == args.allow_host.lower()):
-        parser.error('Specify --allow-host with an isolated staging hostname')
-    if not host: parser.error('Invalid URL')
+    try:
+        url = validate_staging_url(args.url, args.allow_host)
+    except ValueError as exc:
+        parser.error(str(exc))
     probe = url + args.path
     token = os.environ.get(args.token_env, '')
     if args.path != '/api/health' and not token:
@@ -45,7 +60,7 @@ def main():
             headers={'Cache-Control':'no-store'}
             if token: headers['Authorization']='Bearer '+token
             request = urllib.request.Request(probe, headers=headers)
-            with urllib.request.urlopen(request, timeout=args.timeout) as response:
+            with urllib.request.build_opener(NoRedirect()).open(request, timeout=args.timeout) as response:
                 status = response.status
                 # Read response to measure full service time.
                 response.read()
