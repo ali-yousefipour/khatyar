@@ -14,10 +14,7 @@ register_shutdown_function(function () {
 });
 if (!headers_sent() && extension_loaded('zlib') && !ini_get('zlib.output_compression')) { @ob_start('ob_gzhandler'); }
 $ROOT = __DIR__ . '/..';
-require "$ROOT/lib/Db.php"; require "$ROOT/lib/Jwt.php"; require "$ROOT/lib/Http.php"; require "$ROOT/lib/Push.php"; require "$ROOT/lib/Sms.php"; require "$ROOT/lib/Bale.php"; require "$ROOT/lib/MessengerBots.php";
-require "$ROOT/lib/ShiftCalc.php"; require "$ROOT/lib/Media.php"; require "$ROOT/lib/XlsxWriter.php"; require "$ROOT/lib/Backup.php";
-if (is_file("$ROOT/lib/DeliveryQueue.php")) require "$ROOT/lib/DeliveryQueue.php";
-if (is_file("$ROOT/lib/SubstituteShift.php")) require "$ROOT/lib/SubstituteShift.php";
+require "$ROOT/lib/Db.php"; require "$ROOT/lib/Jwt.php"; require "$ROOT/lib/Http.php";
 $CONFIG = require "$ROOT/config.php";
 if (method_exists('Db', 'installApiExceptionHandler') && strpos($_SERVER['REQUEST_URI'] ?? '', '/api') === 0) Db::installApiExceptionHandler();
 // A reused hosting .env may still point at the previous virtual host.
@@ -175,6 +172,22 @@ if (strpos($path, '/api') !== 0) {
   }
   http_response_code(404); echo 'Not Found'; exit;
 }
+// Public pages, liveness, readiness and browser activity exit before any
+// optional application module is loaded. Keep class-only services lazy.
+spl_autoload_register(static function(string $class) use ($ROOT): void {
+  $files=[
+    'push'=>'Push.php','sms'=>'Sms.php','balebot'=>'Bale.php',
+    'messengerbot'=>'MessengerBots.php','telegrambot'=>'MessengerBots.php',
+    'eitaabot'=>'MessengerBots.php','messengerhub'=>'MessengerBots.php',
+    'xlsxwriter'=>'XlsxWriter.php','backup'=>'Backup.php',
+    'deliveryqueue'=>'DeliveryQueue.php','substituteshift'=>'SubstituteShift.php',
+  ];
+  $file=$files[strtolower($class)]??null;
+  if($file!==null&&is_file("$ROOT/lib/$file"))require_once "$ROOT/lib/$file";
+});
+// ShiftCalc and Media remain eagerly available for existing function and
+// multipart contracts in route modules. Do not alter legacy CLI bootstraps.
+require_once "$ROOT/lib/ShiftCalc.php"; require_once "$ROOT/lib/Media.php";
 // IMPORTANT: do not reconcile substitute shifts in the global request bootstrap.
 // It performs schema writes and scans request data, potentially blocking API calls.
 // Reconciliation belongs to its dedicated workflow, not API authentication.
@@ -518,8 +531,24 @@ if(count($mobileBootstrapHandlers)===count($mobileBootstrapMap))route('GET','/ap
   }finally{$_GET=$oldGet;}
   return ['schema_version'=>1,'user_id'=>(int)$u['id'],'revision'=>hash('sha256',json_encode($data,JSON_INVALID_UTF8_SUBSTITUTE)),'generated_at'=>time(),'data'=>$data];
 });
+// Match static routes without compiling a regex. Dynamic routes retain the
+// existing first-match semantics, named captures, and legacy regex fallback.
+function kh_route_params(string $pattern,string $path): ?array {
+  if(preg_match('~^/[A-Za-z0-9/_-]*$~D',$pattern))
+    return $pattern===$path||$pattern."\n"===$path?[]:null;
+  if(preg_match('~^/[A-Za-z0-9/_{}-]+$~D',$pattern)){
+    $brace=strpos($pattern,'{');
+    if($brace!==false&&!str_starts_with($path,substr($pattern,0,$brace)))return null;
+  }
+  $regex='#^'.preg_replace('#\\{(\\w+)\\}#','(?P<$1>[^/]+)',$pattern).'$#';
+  if(!preg_match($regex,$path,$matches))return null;
+  return array_filter($matches,'is_string',ARRAY_FILTER_USE_KEY);
+}
 foreach ($routes as $r) {
-  if ($r['m'] !== $method) continue; $regex = '#^' . preg_replace('#\{(\w+)\}#', '(?P<$1>[^/]+)', $r['p']) . '$#'; if (!preg_match($regex, $path, $mm)) continue; $params = array_filter($mm, 'is_string', ARRAY_FILTER_USE_KEY); $user = null;
+  if ($r['m'] !== $method) continue;
+  $params = kh_route_params((string)$r['p'],$path);
+  if($params===null)continue;
+  $user = null;
   try {
   if (!$r['public']) {
     $tok = Http::bearer(); $payload = $tok ? Jwt::verify($tok, $GLOBALS['CONFIG']['jwt_secret']) : null;
