@@ -1062,6 +1062,13 @@ jobs:
               }
 
 
+              // Optional query indexes: do not fail an otherwise healthy release
+              // because the shared host is saturated or a large index needs maintenance.
+              $stage = 'operational_query_indexes';
+              require_once $libRoot.'/OperationalQueryIndexes.php';
+              $queryIndexStatus=OperationalQueryIndexes::install($pdo);
+              error_log('kh_operational_indexes '.json_encode($queryIndexStatus));
+              
               // Avoid runtime SHOW/CREATE TABLE on every inbox read once
               // the complete legacy report schema is verified. Older installs
               // continue their existing schema fallback until verified.
