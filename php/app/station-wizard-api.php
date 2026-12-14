@@ -3,7 +3,7 @@ ini_set('display_errors','0'); error_reporting(E_ALL); date_default_timezone_set
 header('Content-Type: application/json; charset=utf-8'); header('Cache-Control: no-store');
 $R=__DIR__.'/..'; require "$R/lib/Db.php"; require "$R/lib/Http.php"; require "$R/lib/Jwt.php"; require "$R/lib/LineImageCompressor.php"; $C=require "$R/config.php";
 if (method_exists("Db","installApiExceptionHandler")) Db::installApiExceptionHandler(false);
-function sw_json($x,$s=200){http_response_code($s);echo json_encode($x,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);exit;}
+function sw_json($x,$s=200){ Http::directJson($x,(int)$s); }
 function sw_err($m,$s=400){sw_json(['error'=>$m],$s);}
 function sw_user(){global $C;return Http::directAccessUser((string)$C['jwt_secret'],'sw_err');}
 function sw_admin($u){return !empty($u['is_admin'])||in_array($u['role_title']??'', ['مدیر کل','رییس اداره بازرسی','نیروی اداری ارشد'],true);}

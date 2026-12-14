@@ -7,7 +7,7 @@ $CONFIG=require "$ROOT/config.php";
 if (method_exists("Db","installApiExceptionHandler")) Db::installApiExceptionHandler(false);
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
-function crs_json($v,$s=200){http_response_code($s);echo json_encode($v,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);exit;}
+function crs_json($v,$s=200){ Http::directJson($v,(int)$s); }
 function crs_error($m,$s=400){crs_json(['error'=>$m],$s);}
 function crs_digits($v){return preg_replace('/\D+/','',strtr((string)$v,['۰'=>'0','۱'=>'1','۲'=>'2','۳'=>'3','۴'=>'4','۵'=>'5','۶'=>'6','۷'=>'7','۸'=>'8','۹'=>'9','٠'=>'0','١'=>'1','٢'=>'2','٣'=>'3','٤'=>'4','٥'=>'5','٦'=>'6','٧'=>'7','٨'=>'8','٩'=>'9']));}
 function crs_table($t){static $c=[];$t=(string)$t;if(array_key_exists($t,$c))return$c[$t];try{$r=Db::one("SELECT COUNT(*) c FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?",[$t]);}catch(Throwable $e){$r=null;}return$c[$t]=((int)($r['c']??0)>0);}

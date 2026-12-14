@@ -2,7 +2,7 @@
 ini_set('display_errors','0');error_reporting(E_ALL);date_default_timezone_set('Asia/Tehran');header('Content-Type: application/json; charset=utf-8');header('Cache-Control: no-store');
 $R=__DIR__.'/..';require "$R/lib/Db.php";require "$R/lib/Jwt.php"; require "$R/lib/Http.php";$CFG=require "$R/config.php";
 if (method_exists("Db","installApiExceptionHandler")) Db::installApiExceptionHandler(false);
-function scr_json($x,$s=200){http_response_code($s);echo json_encode($x,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);exit;}function scr_err($m,$s=400){scr_json(['error'=>$m],$s);}
+function scr_json($x,$s=200){ Http::directJson($x,(int)$s); }function scr_err($m,$s=400){scr_json(['error'=>$m],$s);}
 function scr_user(){global $CFG;return Http::directAccessUser((string)$CFG['jwt_secret'],'scr_err');}
 function scr_admin($u){return !empty($u['is_admin'])||in_array($u['role_title']??'', ['مدیر کل','رییس اداره بازرسی','نیروی اداری ارشد'],true);}
 function jal($dt){try{$d=new DateTime($dt,new DateTimeZone('Asia/Tehran'));$gy=(int)$d->format('Y')-1600;$gm=(int)$d->format('n')-1;$gd=(int)$d->format('j')-1;$md=[31,28,31,30,31,30,31,31,30,31,30,31];$y=$gy+1600;$md[1]=((($y%4===0)&&($y%100!==0))||$y%400===0)?29:28;$gdn=365*$gy+intdiv($gy+3,4)-intdiv($gy+99,100)+intdiv($gy+399,400);for($i=0;$i<$gm;$i++)$gdn+=$md[$i];$gdn+=$gd;$jdn=$gdn-79;$jnp=intdiv($jdn,12053);$jdn%=12053;$jy=979+33*$jnp+4*intdiv($jdn,1461);$jdn%=1461;if($jdn>=366){$jy+=intdiv($jdn-1,365);$jdn=($jdn-1)%365;}$jm=$jdn<186?1+intdiv($jdn,31):7+intdiv($jdn-186,30);$jd=1+($jdn<186?$jdn%31:($jdn-186)%30);return sprintf('%04d/%02d/%02d %s',$jy,$jm,$jd,$d->format('H:i:s'));}catch(Throwable $e){return $dt;}}
