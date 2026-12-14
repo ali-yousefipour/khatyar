@@ -17,7 +17,7 @@ header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: strict-origin-when-cross-origin');
 header('Permissions-Policy: microphone=(self)');
 
-function radio_json($v,$status=200){ http_response_code($status); echo json_encode($v,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES); exit; }
+function radio_json($v,$status=200){ Http::directJson($v,(int)$status); }
 function radio_error($m,$s=400){ radio_json(['ok'=>false,'error'=>$m],$s); }
 // Radio schema and initial channels are installed by migrations.
 function radio_user(){
