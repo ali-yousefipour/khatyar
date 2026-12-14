@@ -6,6 +6,8 @@ on:
       - 'php/lib/OperationalQueryIndexes.php'
       - 'php/tests/operational_query_mysql_test.php'
       - 'php/tests/operational_schema_mysql_test.php'
+      - 'php/tests/attendance_direct_mutation_mysql_test.php'
+      - 'php/app/api/admin-attendance-punch.php'
       - '.github/workflows/operational-schema-mysql.yml'
       - '.github/workflows/deploy-php.yml'
   push:
@@ -15,6 +17,8 @@ on:
       - 'php/lib/OperationalQueryIndexes.php'
       - 'php/tests/operational_query_mysql_test.php'
       - 'php/tests/operational_schema_mysql_test.php'
+      - 'php/tests/attendance_direct_mutation_mysql_test.php'
+      - 'php/app/api/admin-attendance-punch.php'
       - '.github/workflows/operational-schema-mysql.yml'
       - '.github/workflows/deploy-php.yml'
 permissions:
@@ -47,6 +51,8 @@ jobs:
         run: |
           php -l php/lib/routes.php
           php -l php/tests/operational_schema_mysql_test.php
+          php -l php/tests/attendance_direct_mutation_mysql_test.php
+          php -l php/app/api/admin-attendance-punch.php
           php php/tests/operational_schema_mysql_test.php
           php -l php/lib/OperationalQueryIndexes.php
           php -l php/tests/operational_query_mysql_test.php
