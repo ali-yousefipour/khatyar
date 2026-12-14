@@ -178,7 +178,7 @@ class Db {
       } catch (PDOException $e) {
         if (self::$audit) self::$audit['connect_ms']+=(microtime(true)-$connectionStarted)*1000;
         self::logDriverFailure($e,'connect',$attempt);
-        if (!self::isCapacityError($e)) throw $e;
+        if (!self::isCapacityError($e)) { self::$capacityFailure = $e; throw $e; }
         if (self::$audit) self::$audit['capacity_errors']++;
         if (!$retry || !self::$allowConnectionRetry || $attempt >= 1) {
           self::$capacityFailure = $e;
@@ -215,7 +215,7 @@ class Db {
     if ($ms < $threshold) return;
     // Never log SQL parameters, personal data or raw dynamic query text.
     $verb = strtoupper(strtok(ltrim((string)$sql), " \t\r\n") ?: 'SQL');
-    error_log("slow_sql request_id=".self::requestAuditId()." route_operation=".self::auditOperation((string)($_SERVER['REQUEST_URI']??''),$_GET['op']??null)." operation={$verb} hash=".substr(hash('sha256',(string)$sql),0,12)." elapsed_ms={$ms}");
+    error_log("slow_sql operation={$verb} hash=".substr(hash('sha256',(string)$sql),0,12)." elapsed_ms={$ms} request_id=".self::requestAuditId()." route_operation=".self::auditOperation((string)($_SERVER['REQUEST_URI']??''),$_GET['op']??null));
   }
   public static function all($sql, $params = []) {
     $start=microtime(true);
