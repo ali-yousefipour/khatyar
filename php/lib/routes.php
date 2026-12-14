@@ -9572,26 +9572,32 @@ function _notify_attendance_action($kind,$userId,$lineId,$method,$station,$event
 }
 
 /* ---------------- موقعیت ---------------- */
-route('POST', '/api/locations', function($p, $b, $u) {
-  $n = 0; $lineIds = user_line_ids($u); $lastLat=null; $lastLng=null; $lastAt=null; $lastAccuracy=null; $lastViaGsm=false;
-  // Never execute blind ALTER TABLE on every location report. The compatibility
-  // fallback below is used only for an old schema with missing diagnostics.
-  foreach (($b['pings'] ?? []) as $pg) {
-    [$lat, $lng] = validGeo($pg['lat'] ?? null, $pg['lng'] ?? null);
-    if ($lat === null) continue;
-    try {
+// Preserve the per-point write/receipt semantics; negotiate old schemas once per request.
+function _kh_insert_location_ping($uid,$lat,$lng,$capturedAt,array $pg,bool &$legacy): void {
+  $args=[$uid,$lat,$lng,$capturedAt,!empty($pg['mocked'])?1:0];
+  if(!$legacy){
+    try{
       Db::run("INSERT INTO location_pings(user_id,lat,lng,captured_at,mocked,via_gsm,accuracy_m,provider) VALUES(?,?,?,?,?,?,?,?)",
-        [$u['id'], $lat, $lng, date('Y-m-d H:i:s', strtotime($pg['captured_at'])), !empty($pg['mocked'])?1:0, !empty($pg['via_gsm'])?1:0,
-         isset($pg['accuracy'])?(float)$pg['accuracy']:null, substr((string)($pg['provider'] ?? (!empty($pg['via_gsm'])?'network':'gps')),0,20)]);
-    } catch (PDOException $e) {
-      // Only unknown-column errors prove that no INSERT was executed. Never
-      // repeat an ambiguous write after a timeout, capacity error or disconnect.
+        array_merge($args,[!empty($pg['via_gsm'])?1:0,isset($pg['accuracy'])?(float)$pg['accuracy']:null,
+          substr((string)($pg['provider']??(!empty($pg['via_gsm'])?'network':'gps')),0,20)]));
+      return;
+    }catch(PDOException $e){
+      // Unknown column means the write never executed. Never replay an ambiguous write.
       if((int)($e->errorInfo[1]??0)!==1054)throw $e;
-      Db::run("INSERT INTO location_pings(user_id,lat,lng,captured_at,mocked) VALUES(?,?,?,?,?)",
-        [$u['id'], $lat, $lng, date('Y-m-d H:i:s', strtotime($pg['captured_at'])), !empty($pg['mocked'])?1:0]);
+      $legacy=true;
     }
+  }
+  Db::run("INSERT INTO location_pings(user_id,lat,lng,captured_at,mocked) VALUES(?,?,?,?,?)",$args);
+}
+route('POST', '/api/locations', function($p, $b, $u) {
+  $n=0; $lineIds=user_line_ids($u); $lastLat=null; $lastLng=null; $lastAt=null; $lastAccuracy=null; $lastViaGsm=false; $legacy=false;
+  foreach (($b['pings'] ?? []) as $pg) {
+    [$lat,$lng]=validGeo($pg['lat']??null,$pg['lng']??null);
+    if($lat===null)continue;
+    $capturedAt=date('Y-m-d H:i:s',strtotime($pg['captured_at']));
+    _kh_insert_location_ping($u['id'],$lat,$lng,$capturedAt,$pg,$legacy);
     $n++;
-    $lastLat=$lat; $lastLng=$lng; $lastAt=date('Y-m-d H:i:s', strtotime($pg['captured_at'])); $lastAccuracy=isset($pg['accuracy'])?(float)$pg['accuracy']:null; $lastViaGsm=!empty($pg['via_gsm']);
+    $lastLat=$lat; $lastLng=$lng; $lastAt=$capturedAt; $lastAccuracy=isset($pg['accuracy'])?(float)$pg['accuracy']:null; $lastViaGsm=!empty($pg['via_gsm']);
   }
   // پایش ورود/خروج از محدودهٔ ایستگاه بر اساس آخرین نقطه
   if ($lastLat !== null) {
@@ -9600,16 +9606,7 @@ route('POST', '/api/locations', function($p, $b, $u) {
       $accBuffer = $lastAccuracy !== null ? (int)ceil(min(100, max(0, $lastAccuracy)) * 0.75) : 0;
       $effectiveBuffer = $baseBuffer + $accBuffer;
       $st = station_at_point($lastLat, $lastLng, $lineIds, $effectiveBuffer);
-      // Read schema only on a cold cache; legacy installations may add these
-      // columns once, never repeatedly acquire metadata locks on an existing column.
-      $stationSchemaKey='khatyar.station.columns.v1.'.hash('sha256',__DIR__);
-      $stationSchemaReady=function_exists('apcu_fetch')&&apcu_fetch($stationSchemaKey)===true;
-      if(!$stationSchemaReady){
-        $stationCols=array_column(Db::all("SHOW COLUMNS FROM user_station_state"),'Field');
-        if(!in_array('outside_count',$stationCols,true))Db::run("ALTER TABLE user_station_state ADD COLUMN outside_count INT NOT NULL DEFAULT 0");
-        if(!in_array('last_outside_at',$stationCols,true))Db::run("ALTER TABLE user_station_state ADD COLUMN last_outside_at DATETIME NULL");
-        if(function_exists('apcu_store'))@apcu_store($stationSchemaKey,true,3600);
-      }
+      _kh_operational_schema_require('location_monitoring');
       $cur = Db::one("SELECT geofence_id,outside_count,last_outside_at FROM user_station_state WHERE user_id=?", [$u['id']]);
       $insideId = $st ? (int)$st['id'] : null;
       $prevId = $cur ? ($cur['geofence_id']!==null?(int)$cur['geofence_id']:null) : null;
@@ -9657,6 +9654,7 @@ route('POST', '/api/locations', function($p, $b, $u) {
   // New mobile clients report VPN separately at transitions/20-minute cadence.
   // Old clients that explicitly include vpn_on remain supported.
   if (array_key_exists('vpn_on',$b)||array_key_exists('vpn_country',$b)) try {
+    _kh_operational_schema_require('location_monitoring');
     $ip = $_SERVER['HTTP_X_FORWARDED_FOR'] ?? $_SERVER['REMOTE_ADDR'] ?? null;
     if ($ip && strpos($ip, ',') !== false) $ip = trim(explode(',', $ip)[0]);
     $vpnReported = array_key_exists('vpn_on', $b) ? (!empty($b['vpn_on']) ? 1 : 0) : null;
@@ -9672,10 +9670,6 @@ route('POST', '/api/locations', function($p, $b, $u) {
       // ذخیرهٔ کشور IP در رویداد (در صورت ارسال)
       $reportedCountry = (array_key_exists('vpn_country',$b) && $b['vpn_country']) ? substr($b['vpn_country'],0,4) : null;
       $evCountry = _verified_ip_country($ip,$reportedCountry);
-      try {
-        $vc = array_column(Db::all("SHOW COLUMNS FROM vpn_events"), 'Field');
-        if (!in_array('country', $vc)) Db::run("ALTER TABLE vpn_events ADD COLUMN country VARCHAR(4) NULL");
-      } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
       Db::run("INSERT INTO vpn_events(user_id,state,ip,country) VALUES(?,?,?,?)", [$u['id'], $vpnNow, $ip, $evCountry]);
       // اعلان روشن‌شدن VPN برای مسئول(ان) پیکربندی‌شده (فقط لحظهٔ روشن‌شدن، نه خاموش‌شدن)
       if ($vpnNow === 1 && $prevVpn === 0) { try { _notify_vpn_on($u['id'], $lastAt ?: date('Y-m-d H:i:s'), $ip, $evCountry, $prevCountry); } catch (\Throwable $e) { error_log('vpn field alert failed: '.$e->getMessage()); } }
@@ -9685,8 +9679,6 @@ route('POST', '/api/locations', function($p, $b, $u) {
     // ذخیرهٔ کشور IP (در صورت ارسال توسط اپ)
     if (array_key_exists('vpn_country', $b) && $b['vpn_country']) {
       try {
-        $cc = array_column(Db::all("SHOW COLUMNS FROM user_net_state"), 'Field');
-        if (!in_array('ip_country', $cc)) Db::run("ALTER TABLE user_net_state ADD COLUMN ip_country VARCHAR(4) NULL");
         Db::run("UPDATE user_net_state SET ip_country=? WHERE user_id=?", [_verified_ip_country($ip,$b['vpn_country']), $u['id']]);
       } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
     }
@@ -9694,9 +9686,7 @@ route('POST', '/api/locations', function($p, $b, $u) {
   // ذخیرهٔ سطح باتری (در صورت ارسال) برای نمایش در فعالیت کاربران
   if (isset($b['battery']) && is_array($b['battery']) && isset($b['battery']['level'])) {
     try {
-      $cols = array_column(Db::all("SHOW COLUMNS FROM user_net_state"), 'Field');
-      if (!in_array('battery_level', $cols)) Db::run("ALTER TABLE user_net_state ADD COLUMN battery_level INT NULL");
-      if (!in_array('battery_charging', $cols)) Db::run("ALTER TABLE user_net_state ADD COLUMN battery_charging TINYINT(1) NULL");
+      _kh_operational_schema_require('location_monitoring');
       $lvl = (int)$b['battery']['level']; $chg = !empty($b['battery']['charging']) ? 1 : 0;
       Db::run("UPDATE user_net_state SET battery_level=?, battery_charging=? WHERE user_id=?", [$lvl, $chg, $u['id']]);
     } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
@@ -9731,7 +9721,11 @@ function _live_location_sql($shiftOnly){
   // entire history by a computed COALESCE expression on every map refresh.
   // Build against the actual deployed schema; a missing optional telemetry column
   // must not turn the entire online map into HTTP 500.
-  $pingColumns=array_column(Db::all("SHOW COLUMNS FROM location_pings"),'Field');
+  // One read for both schemas; keep optional columns compatible with old deployments.
+  $metadata=Db::all("SELECT TABLE_NAME AS table_name,COLUMN_NAME AS column_name FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('location_pings','user_net_state')");
+  $columns=[];
+  foreach($metadata as $column)$columns[$column['table_name']][]=$column['column_name'];
+  $pingColumns=$columns['location_pings']??[];
   $receiptColumns=[];
   foreach(['received_at','synced_at'] as $column)if(in_array($column,$pingColumns,true))$receiptColumns[]='lp.'.$column;
   $receiptColumns[]='lp.captured_at';
@@ -9740,8 +9734,8 @@ function _live_location_sql($shiftOnly){
   $onlineSeconds=max(240,$interval*3+60);
   $viaGsm=in_array('via_gsm',$pingColumns,true)?'COALESCE(lp.via_gsm,0)':'0';
   // Some older deployments do not have the optional network-state table.
-  $hasNetState=(bool)Db::one("SHOW TABLES LIKE 'user_net_state'");
-  $netColumns=$hasNetState?array_column(Db::all("SHOW COLUMNS FROM user_net_state"),'Field'):[];
+  $netColumns=$columns['user_net_state']??[];
+  $hasNetState=in_array('user_id',$netColumns,true);
   $netJoin=$hasNetState?'LEFT JOIN user_net_state ns ON ns.user_id=lp.user_id':'';
   $ipCountry=in_array('ip_country',$netColumns,true)?'ns.ip_country':'NULL';
   $vpnOn=in_array('vpn_on',$netColumns,true)?'COALESCE(ns.vpn_on,0)':'0';
@@ -11202,6 +11196,11 @@ function _kh_operational_schema_contract(string $group): array {
       'mobile_device_health'=>'id,user_id,device_key,app_version,build_version,android_sdk,manufacturer,model_name,device_name,app_state,reason,battery_level,battery_state,low_power_mode,network_connected,internet_reachable,network_type,local_ip,total_memory_bytes,free_disk_bytes,total_disk_bytes,api_ok,api_latency_ms,api_status,monitor_uptime_seconds,captured_at,received_at,raw_payload',
       'mobile_device_health_latest'=>'user_id,device_key,health_id,app_version,android_sdk,manufacturer,model_name,battery_level,free_disk_bytes,api_ok,api_latency_ms,network_connected,internet_reachable,app_state,captured_at,updated_at',
     ],
+    'location_monitoring'=>[
+      'user_station_state'=>'user_id,geofence_id,line_id,updated_at,outside_count,last_outside_at',
+      'user_net_state'=>'user_id,vpn_on,last_ip,updated_at,ip_country,battery_level,battery_charging',
+      'vpn_events'=>'user_id,state,ip,country',
+    ],
     'temp_drivers'=>[
       'temp_line_drivers'=>'id,driver_id,line_id,line_code_in_line,note,is_active,added_by,created_at,ended_at',
       'temp_line_driver_history'=>'id,action,temp_line_driver_id,driver_id,line_id,user_id,meta,created_at',
@@ -11254,7 +11253,7 @@ function _kh_migrate_operational_schemas(): void {
   if((int)$lock->fetchColumn()!==1)throw new RuntimeException('Operational schema migration lock unavailable');
   try {
     $pdo->exec('SET SESSION lock_wait_timeout=5');
-    foreach(['reports','mission','scoring','visit','badges','health','legacy_visit','temp_drivers','work_rules'] as $group){
+    foreach(['reports','mission','scoring','visit','badges','health','legacy_visit','temp_drivers','work_rules','location_monitoring'] as $group){
       if(!_kh_operational_schema_verified($group)){
         $migrate='_kh_migrate_'.$group;
         $migrate();
@@ -11271,6 +11270,23 @@ function _kh_migrate_operational_schemas(): void {
   } finally {
     $unlock=$pdo->prepare('SELECT RELEASE_LOCK(?)');$unlock->execute([$lockName]);
     Db::releaseIdle();
+  }
+}
+
+function _kh_migrate_location_monitoring(){
+  _kh_operational_migration_authorized();
+  // Core tables already exist; only additive legacy monitoring columns are installed.
+  $columns=[
+    'user_station_state'=>['outside_count'=>'INT NOT NULL DEFAULT 0','last_outside_at'=>'DATETIME NULL'],
+    'user_net_state'=>['ip_country'=>'VARCHAR(4) NULL','battery_level'=>'INT NULL','battery_charging'=>'TINYINT(1) NULL'],
+    'vpn_events'=>['country'=>'VARCHAR(4) NULL'],
+  ];
+  foreach($columns as $table=>$defs){
+    foreach($defs as $column=>$definition){
+      if(!Db::one("SHOW COLUMNS FROM `$table` WHERE Field=?",[$column])){
+        Db::run("ALTER TABLE `$table` ADD COLUMN `$column` $definition");
+      }
+    }
   }
 }
 
