@@ -1207,7 +1207,9 @@ jobs:
             put /tmp/${installer} -o /khat-yar.ir/assets/${installer};
             bye
           "
-          response="$(curl --silent --show-error --max-time 45 --retry 2 \
+          # Never retry this one-use mutating installer: it deletes itself on exit.
+          # The PHP connection loop already retries capacity errors before any DDL.
+          response="$(curl --silent --show-error --max-time 120 \
             -w '\n%{http_code}' -X POST --data-urlencode "token=${token}" \
             "https://khat-yar.ir/assets/${installer}")"
           http_status="${response##*$'\n'}"
