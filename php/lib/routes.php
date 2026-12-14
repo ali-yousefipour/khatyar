@@ -19769,21 +19769,22 @@ route('GET','/api/school-service/permissions',function($p,$b,$u){_ssv_need($u,'v
 route('POST','/api/school-service/permissions/{role_id}',function($p,$b,$u){_ssv_need($u,'view');_ssv_tables();if(empty($u['is_admin']) && !in_array(($u['role_title']??''),['مدیر کل','رییس اداره بازرسی','نیروی اداری ارشد'],true))Http::error('فقط مدیر سامانه می‌تواند دسترسی‌ها را مدیریت کند.',403);$rid=(int)$p['role_id'];if(!Db::one("SELECT id FROM roles WHERE id=?",[$rid]))Http::error('سمت نامعتبر است',422);$vals=[];foreach(['view','create','edit','delete','import','report'] as $k)$vals[$k]=!empty($b['can_'.$k])?1:0;Db::run("INSERT INTO school_service_permissions(role_id,can_view,can_create,can_edit,can_delete,can_import,can_report) VALUES(?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE can_view=VALUES(can_view),can_create=VALUES(can_create),can_edit=VALUES(can_edit),can_delete=VALUES(can_delete),can_import=VALUES(can_import),can_report=VALUES(can_report)",[$rid,$vals['view'],$vals['create'],$vals['edit'],$vals['delete'],$vals['import'],$vals['report']]);return ['ok'=>true];},false,99);
 
 
-try {
-  require_once __DIR__.'/school_service_routes_extra.php';
-} catch (Throwable $e) {
-  // A failure in the optional school-service extension must never take down
-  // authentication, public settings, health, or the rest of the API.
-  error_log('school-service routes bootstrap failed: '.$e->getMessage().' @ '.basename($e->getFile()).':'.$e->getLine());
+// This family includes helper functions called by core school-service routes.
+// Keep full registration for CLI/installation consumers of routes.php.
+$schoolModulePath=$GLOBALS['KHATYAR_HTTP_ROUTE_PATH']??null;
+if($schoolModulePath===null||$schoolModulePath==='/api/school-service'||str_starts_with($schoolModulePath,'/api/school-service/')){
+  foreach(['school_service_routes_extra.php','school_service_sepand.php'] as $schoolModule){
+    try{
+      if(!is_file(__DIR__.'/'.$schoolModule))throw new RuntimeException('Module not installed');
+      require_once __DIR__.'/'.$schoolModule;
+    }catch(Throwable $e){
+      error_log('school-service module unavailable: '.$schoolModule.' '.get_class($e));
+      // Preserve CLI registration and keep unrelated API families available.
+      if($schoolModulePath!==null)Http::error('ماژول سرویس مدارس موقتاً در دسترس نیست',503);
+    }
+  }
 }
-// The protected /lib directory is installed separately from public assets on
-// shared hosting. Never take authentication and public APIs offline if the
-// optional Sepand module has not finished deploying yet.
-if (is_file(__DIR__.'/school_service_sepand.php')) {
-  require_once __DIR__.'/school_service_sepand.php';
-} else {
-  error_log('school-service Sepand module is not installed yet');
-}
+unset($schoolModulePath,$schoolModule);
 
 // BEGIN CLIENT CRASH REPORTS
 /** Authenticated Android/PWA diagnostic reports. Never retain the raw request body. */
