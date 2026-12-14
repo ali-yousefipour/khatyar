@@ -543,16 +543,37 @@ foreach ($routes as $candidate) {
   $key=array_search($candidate['p'],$mobileBootstrapMap,true);
   if($key!==false)$mobileBootstrapHandlers[$key]=$candidate['fn'];
 }
-if(count($mobileBootstrapHandlers)===count($mobileBootstrapMap))route('GET','/api/my/mobile-bootstrap',static function($p,$b,$u)use($mobileBootstrapHandlers){
-  $data=[];$oldGet=$_GET;
+// Partial responses are explicitly negotiated; old apps retain their full
+// bootstrap contract. Required configuration and permission sections fail closed.
+function kh_mobile_bootstrap(array $handlers,array $user,bool $partial=false): array {
+  $data=[];$unavailable=[];$oldGet=$_GET;
+  $optional=['shift_schedule','profile'];
+  if($partial){
+    $ordered=[];
+    foreach(['app_config','app_items','school_access','lines','checkin_config','shift_schedule','profile'] as $key)$ordered[$key]=$handlers[$key];
+    $handlers=$ordered;
+  }
+  $stop=false;
   try{
-    foreach($mobileBootstrapHandlers as $key=>$handler){
+    foreach($handlers as $key=>$handler){
+      if($stop){$unavailable[$key]='temporary_unavailable';continue;}
       $_GET=$oldGet;
       if($key==='shift_schedule')$_GET['scope']='current-month';
-      $data[$key]=$handler([],[],$u);
+      try{$data[$key]=$handler([],[],$user);}
+      catch(Throwable $e){
+        if(!$partial||!in_array($key,$optional,true))throw $e;
+        $unavailable[$key]='temporary_unavailable';
+        error_log('mobile_bootstrap section='.$key.' type='.get_class($e));
+        if(method_exists('Db','isTransientReadError')&&Db::isTransientReadError($e))$stop=true;
+      }
     }
   }finally{$_GET=$oldGet;}
-  return ['schema_version'=>1,'user_id'=>(int)$u['id'],'revision'=>hash('sha256',json_encode($data,JSON_INVALID_UTF8_SUBSTITUTE)),'generated_at'=>time(),'data'=>$data];
+  $response=['schema_version'=>1,'user_id'=>(int)$user['id'],'revision'=>hash('sha256',json_encode($data,JSON_INVALID_UTF8_SUBSTITUTE)),'generated_at'=>time(),'data'=>$data];
+  if($partial){$response['complete']=!$unavailable;$response['unavailable']=(object)$unavailable;}
+  return $response;
+}
+if(count($mobileBootstrapHandlers)===count($mobileBootstrapMap))route('GET','/api/my/mobile-bootstrap',static function($p,$b,$u)use($mobileBootstrapHandlers){
+  return kh_mobile_bootstrap($mobileBootstrapHandlers,$u,($_GET['partial']??null)==='1');
 });
 // Match static routes without compiling a regex. Dynamic routes retain the
 // existing first-match semantics, named captures, and legacy regex fallback.

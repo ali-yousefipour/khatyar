@@ -251,11 +251,16 @@ final class LeaveSubstituteCoverage {
     }
     /** Own assignment only: replacement chains must not redefine the source duty. */
     public static function ownShift(int $userId,string $date): ?array {
-        $rows=Db::all("SELECT us.shift_id,us.from_jdate,us.to_jdate,s.* FROM user_shifts us LEFT JOIN shifts s ON s.id=us.shift_id WHERE us.user_id=? AND (us.shift_id=0 OR s.is_active=1) ORDER BY us.id DESC",[$userId]);
+        $load=static fn()=>Db::all("SELECT us.shift_id,us.from_jdate,us.to_jdate,s.* FROM user_shifts us LEFT JOIN shifts s ON s.id=us.shift_id WHERE us.user_id=? AND (us.shift_id=0 OR s.is_active=1) ORDER BY us.id DESC",[$userId]);
+        $rows=class_exists('WorkReportReadScope')?WorkReportReadScope::remember('own-assignment:'.$userId,$load):$load();
         foreach($rows as $row){
             $from=self::day($row['from_jdate']??'');$to=self::day($row['to_jdate']??'');
             if(($from&&$date<$from)||($to&&$date>$to))continue;
-            if((int)$row['shift_id']===0)return function_exists('_auto_shift_for_user')?_auto_shift_for_user($userId):null;
+            if((int)$row['shift_id']===0){
+                if(!function_exists('_auto_shift_for_user'))return null;
+                $loadAuto=static fn()=>_auto_shift_for_user($userId);
+                return class_exists('WorkReportReadScope')?WorkReportReadScope::remember('auto-rule:'.$userId,$loadAuto):$loadAuto();
+            }
             if(function_exists('_is_smart_substitute_shift')&&_is_smart_substitute_shift($row))return _smart_substitute_shift($userId,$row);
             return $row;
         }
@@ -401,7 +406,17 @@ final class LeaveSubstituteCoverage {
     public static function composite(int $uid,string $date): ?array {
         unset(self::$unresolvedComposites[$uid][$date]);
         if(function_exists('_db_table_exists_safe')&&!_db_table_exists_safe('substitute_assignments'))return null;
-        $rows=Db::all("SELECT sa.request_id,sa.absent_user_id FROM substitute_assignments sa JOIN requests r ON r.id=sa.request_id AND r.status='approved' AND r.type='annual' AND (r.unit='daily' OR r.unit IS NULL OR r.unit='') WHERE sa.substitute_user_id=? AND sa.status='active' AND r.substitute_user_id=sa.substitute_user_id AND r.user_id=sa.absent_user_id AND sa.id=(SELECT MAX(latest.id) FROM substitute_assignments latest WHERE latest.request_id=sa.request_id AND latest.status='active') AND sa.from_date<=? AND sa.to_date>=? AND REPLACE(TRIM(COALESCE(NULLIF(r.from_jdate,''),NULLIF(r.the_date,''))),'/','-')<=? AND REPLACE(TRIM(COALESCE(NULLIF(r.to_jdate,''),NULLIF(r.the_date,''),NULLIF(r.from_jdate,''))),'/','-')>=? ORDER BY sa.id",[$uid,$date,$date,$date,$date]);
+        if(class_exists('WorkReportReadScope')&&method_exists('WorkReportReadScope','active')&&WorkReportReadScope::active()&&preg_match('/^\d{4}-\d{2}-\d{2}$/D',$date)){
+            $month=substr($date,0,7);
+            $monthly=WorkReportReadScope::remember('composite-rows:'.$uid.':'.$month,static fn()=>Db::all("SELECT sa.request_id,sa.absent_user_id,sa.from_date,sa.to_date,REPLACE(TRIM(COALESCE(NULLIF(r.from_jdate,''),NULLIF(r.the_date,''))),'/','-') request_from_date,REPLACE(TRIM(COALESCE(NULLIF(r.to_jdate,''),NULLIF(r.the_date,''),NULLIF(r.from_jdate,''))),'/','-') request_to_date FROM substitute_assignments sa JOIN requests r ON r.id=sa.request_id AND r.status='approved' AND r.type='annual' AND (r.unit='daily' OR r.unit IS NULL OR r.unit='') WHERE sa.substitute_user_id=? AND sa.status='active' AND r.substitute_user_id=sa.substitute_user_id AND r.user_id=sa.absent_user_id AND sa.id=(SELECT MAX(latest.id) FROM substitute_assignments latest WHERE latest.request_id=sa.request_id AND latest.status='active') AND sa.from_date<=? AND sa.to_date>=? AND REPLACE(TRIM(COALESCE(NULLIF(r.from_jdate,''),NULLIF(r.the_date,''))),'/','-')<=? AND REPLACE(TRIM(COALESCE(NULLIF(r.to_jdate,''),NULLIF(r.the_date,''),NULLIF(r.from_jdate,''))),'/','-')>=? ORDER BY sa.id",[$uid,$month.'-31',$month.'-01',$month.'-31',$month.'-01']));
+            $rows=[];
+            foreach($monthly as $r){
+                if($r['from_date']<=$date&&$r['to_date']>=$date&&$r['request_from_date']<=$date&&$r['request_to_date']>=$date)
+                    $rows[]=['request_id'=>$r['request_id'],'absent_user_id'=>$r['absent_user_id']];
+            }
+        }else{
+            $rows=Db::all("SELECT sa.request_id,sa.absent_user_id FROM substitute_assignments sa JOIN requests r ON r.id=sa.request_id AND r.status='approved' AND r.type='annual' AND (r.unit='daily' OR r.unit IS NULL OR r.unit='') WHERE sa.substitute_user_id=? AND sa.status='active' AND r.substitute_user_id=sa.substitute_user_id AND r.user_id=sa.absent_user_id AND sa.id=(SELECT MAX(latest.id) FROM substitute_assignments latest WHERE latest.request_id=sa.request_id AND latest.status='active') AND sa.from_date<=? AND sa.to_date>=? AND REPLACE(TRIM(COALESCE(NULLIF(r.from_jdate,''),NULLIF(r.the_date,''))),'/','-')<=? AND REPLACE(TRIM(COALESCE(NULLIF(r.to_jdate,''),NULLIF(r.the_date,''),NULLIF(r.from_jdate,''))),'/','-')>=? ORDER BY sa.id",[$uid,$date,$date,$date,$date]);
+        }
         if(!$rows)return null;
         $primary=self::fixedSource($uid,$date);
         if($primary&&!empty($primary['segments']))array_unshift($rows,['request_id'=>0,'absent_user_id'=>$uid]);

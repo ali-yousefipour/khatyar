@@ -46,7 +46,12 @@ class Db {
       '/api/my/presence-check'=>'presence_check','/api/my/shift-schedule'=>'shift_schedule',
       '/api/my/work-timer'=>'work_timer','/api/my/app-config'=>'app_config','/api/my/lines'=>'my_lines',
       '/api/my/app-items'=>'app_items','/api/me/full-profile'=>'full_profile','/api/locations'=>'location',
-      '/api/activity/telemetry'=>'telemetry','/api/activity/device-health'=>'device_health'];
+      '/api/activity/telemetry'=>'telemetry','/api/activity/device-health'=>'device_health',
+      '/api/my/checkin-config'=>'checkin_config','/api/my/payslip'=>'payslip','/api/subscription/status'=>'subscription_status',
+      '/api/school-service/access'=>'school_access','/api/my/daily-performance'=>'daily_performance',
+      '/api/my/selfie-commands'=>'selfie_commands','/api/my/screenshot-commands'=>'screenshot_commands',
+      '/api/my/covert-selfie-request'=>'selfie_request','/api/my/field-alerts'=>'field_alerts',
+      '/api/my/team'=>'team','/api/my/requests'=>'requests','/api/my/shift-cover-status'=>'shift_cover_status'];
     if(in_array($path,['/api/checklist','/api/checklist/durable'],true))return 'checklist';
     if($path==='/api/reports')return 'reports';
     if($path==='/api/my/delivery-receipt')return 'delivery_receipt';

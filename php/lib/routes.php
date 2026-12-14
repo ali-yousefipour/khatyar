@@ -2905,9 +2905,12 @@ route('GET', '/api/my/checkin-config', function($p,$b,$u){
     }
     unset($gf);
     $idents = Db::all("SELECT line_id, kind, value, label FROM line_idents WHERE line_id IN ($in)", $ids);
+    $fencesByLine=[];$identsByLine=[];
+    foreach($fences as $gf)$fencesByLine[(int)$gf['line_id']][]=$gf;
+    foreach($idents as $ident)$identsByLine[(int)$ident['line_id']][]=$ident;
     foreach ($lines as &$l) {
-      $l['geofences'] = array_values(array_filter($fences, fn($g)=> (int)$g['line_id']===(int)$l['id']));
-      $l['idents'] = array_values(array_filter($idents, fn($x)=> $x['line_id']==$l['id']));
+      $l['geofences'] = $fencesByLine[(int)$l['id']]??[];
+      $l['idents'] = $identsByLine[(int)$l['id']]??[];
       // روش‌های مجاز ثبت حضور این خط؛ اگر null باشد، همهٔ روش‌ها مجازند
       $m = $l['checkin_methods'] ?? null;
       $l['checkin_methods'] = $m ? (json_decode($m, true) ?: null) : null;
@@ -6887,6 +6890,7 @@ route('GET', '/api/my/daily-performance', function($p,$b,$u){
 
 // برنامهٔ شیفت کاری کاربر — بازهٔ آینده برای تب «شیفت کاری»
 route('GET', '/api/my/shift-schedule', function($p,$b,$u){
+  return WorkReportReadScope::run(static function()use($u){
   [$gy,$gm,$gd]=[date('Y'),date('m'),date('d')];
   [$jy,$jm,$jd]=array_slice(gregorian_to_jalali((int)$gy,(int)$gm,(int)$gd),0,3);
   $todayJ=sprintf('%04d-%02d-%02d',$jy,$jm,$jd);
@@ -6955,6 +6959,7 @@ route('GET', '/api/my/shift-schedule', function($p,$b,$u){
     'days'=>$days,
     'message'=>$displayShift?null:'برای این ماه شیفت فعالی تعریف نشده است.'
   ];
+  });
 });
 route('GET', '/api/my/work-summary', function($p,$b,$u){
   $jy=(int)($_GET['year']??0); $jm=(int)($_GET['month']??0);
@@ -19325,7 +19330,14 @@ route('PUT','/api/school-service/schools/{id}',function($p,$b,$u){
   return ['ok'=>true,'id'=>$id];
 });
 route('DELETE','/api/school-service/schools/{id}',function($p,$b,$u){_ssv_need($u,'delete');_ssv_tables();Db::run("UPDATE school_service_schools SET is_active=0 WHERE id=?",[(int)$p['id']]);return ['ok'=>true];});
-route('GET','/api/school-service/access',function($p,$b,$u){_ssv_tables();return ['allowed'=>_ssv_perm($u,'view'),'can_create'=>_ssv_perm($u,'create'),'can_edit'=>_ssv_perm($u,'edit'),'can_delete'=>_ssv_perm($u,'delete'),'can_import'=>_ssv_perm($u,'import'),'can_report'=>_ssv_perm($u,'report')];});
+route('GET','/api/school-service/access',function($p,$b,$u){
+  // Permission probe is read-only. Never run fleet/schema maintenance at login.
+  $admin=_ssv_role_is_admin($u);
+  $r=$admin?[]:Db::one("SELECT can_view,can_create,can_edit,can_delete,can_import,can_report FROM school_service_permissions WHERE role_id=?",[(int)$u['role_id']]);
+  $out=['allowed'=>$admin||!empty($r['can_view'])];
+  foreach(['create','edit','delete','import','report'] as $action)$out['can_'.$action]=$admin||!empty($r['can_'.$action]);
+  return $out;
+});
 route('GET','/api/school-service/bootstrap',function($p,$b,$u){
   _ssv_need($u,'view'); _ssv_tables(); _ssv_autoseed_schools();
   $districtRows=Db::all("SELECT DISTINCT TRIM(educational_district) AS title FROM school_service_schools WHERE is_active=1 AND educational_district IS NOT NULL AND TRIM(educational_district)<>'' ORDER BY title");
