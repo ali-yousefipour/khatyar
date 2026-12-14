@@ -90,7 +90,11 @@ class Db {
       $size=fstat($fp)['size']??self::AUDIT_SLOT_BYTES;
       if($size+strlen($record)+1>self::AUDIT_SLOT_BYTES)return false;
       if(fseek($fp,0,SEEK_END)!==0)return false;
-      return fwrite($fp,$record."\n")===strlen($record)+1;
+      $written=fwrite($fp,$record."\n");
+      if($written===strlen($record)+1)return true;
+      // A short write cannot leave a corrupt record at the end of the slot.
+      @ftruncate($fp,$size);
+      return false;
     } finally { fclose($fp); }
   }
   // Read only current slots, newest first, under a strict total byte budget.
