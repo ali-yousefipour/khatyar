@@ -1,0 +1,57 @@
+<?php
+// Run only against the dedicated disposable MySQL service in CI.
+$dsn=getenv('OPERATIONAL_SCHEMA_TEST_DSN');
+if(!$dsn||!str_contains($dsn,'dbname=operational_schema_test;'))throw new RuntimeException('Dedicated test database required');
+final class Db {
+  static PDO $connection;
+  static array $queries=[];
+  static function pdo(){return self::$connection;}
+  static function run($sql,$args=[]){self::$queries[]=$sql;$st=self::$connection->prepare($sql);$st->execute($args);return $st;}
+  static function one($sql,$args=[]){$r=self::run($sql,$args)->fetch(PDO::FETCH_ASSOC);return $r===false?null:$r;}
+  static function insert($sql,$args=[]){self::run($sql,$args);return (int)self::$connection->lastInsertId();}
+  static function releaseIdle(){return true;}
+}
+function checkSchema($ok,$message){if(!$ok)throw new RuntimeException($message);}
+Db::$connection=new PDO($dsn,getenv('OPERATIONAL_SCHEMA_TEST_USER'),getenv('OPERATIONAL_SCHEMA_TEST_PASS'),[
+  PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false
+]);
+checkSchema(Db::pdo()->query('SELECT DATABASE()')->fetchColumn()==='operational_schema_test','unexpected test database');
+$src=file_get_contents(__DIR__.'/../lib/routes.php');
+$names=['_kh_operational_schema_contract','_kh_operational_schema_key','_kh_operational_schema_verified','_kh_operational_schema_verify','_kh_operational_schema_require','_kh_operational_migration_authorized','_kh_migrate_operational_schemas','_ensure_reports_index','_kh_migrate_reports','_v191_mission_tables','_kh_migrate_mission','_v195_scoring_tables','_kh_migrate_scoring','_v217_visit_schema','_kh_migrate_visit','_v197_badge_tables','_kh_migrate_badges'];
+foreach($names as $name){
+  $start=strpos($src,'function '.$name.'(');
+  $end=$start===false?false:strpos($src,"\n}",$start);
+  checkSchema($start!==false&&$end!==false,'missing function '.$name);
+  eval(substr($src,$start,$end+2-$start));
+}
+Db::pdo()->exec("CREATE TABLE app_settings (`key` VARCHAR(191) PRIMARY KEY,value TEXT)");
+Db::pdo()->exec("CREATE TABLE reports (id INT AUTO_INCREMENT PRIMARY KEY,sender_id INT,created_at DATETIME)");
+Db::pdo()->exec("CREATE TABLE report_archives (report_id INT,user_id INT,PRIMARY KEY(report_id,user_id))");
+Db::$queries=[];
+try{_kh_migrate_operational_schemas();throw new RuntimeException('unauthorized migration ran');}catch(LogicException $e){}
+checkSchema(Db::$queries===[],'unauthorized migration touched database');
+try{_v191_mission_tables();throw new RuntimeException('missing schema accepted');}catch(PDOException $e){}
+checkSchema(!array_filter(Db::$queries,fn($s)=>!preg_match('/^SELECT\b/i',$s)),'request attempted DDL or writes');
+define('KHATYAR_OPERATIONAL_SCHEMA_DEPLOY',true);
+_kh_migrate_operational_schemas();
+foreach(['reports','mission','scoring','visit','badges'] as $g)checkSchema(_kh_operational_schema_verified($g),'missing verified marker '.$g);
+checkSchema((int)Db::one('SELECT COUNT(*) n FROM mission_templates')['n']===5,'default mission templates missing');
+checkSchema((int)Db::one('SELECT COUNT(*) n FROM mission_metric_catalog')['n']===8,'default metric catalog missing');
+checkSchema((int)Db::one('SELECT COUNT(*) n FROM score_rules')['n']===11,'default rules missing');
+Db::run("UPDATE mission_templates SET title='custom' WHERE role_key='line_supervisor'");
+Db::run("UPDATE score_rules SET base_points=17 WHERE rule_key='gps_off'");
+Db::$queries=[];
+_kh_migrate_operational_schemas();
+checkSchema(!array_filter(Db::$queries,fn($s)=>preg_match('/^(CREATE|ALTER)\b/i',$s)),'repeat migration executed DDL');
+checkSchema(Db::one("SELECT title FROM mission_templates WHERE role_key='line_supervisor'")['title']==='custom','existing mission configuration overwritten');
+checkSchema((float)Db::one("SELECT base_points FROM score_rules WHERE rule_key='gps_off'")['base_points']===17.0,'existing score rules overwritten');
+// Emulate rolling deployment before badges marker is written: existing schema
+// is read-only verified instead of issuing DDL or blocking a healthy route.
+Db::run("DELETE FROM app_settings WHERE `key`='operational_schema_badges_v1'");
+Db::$queries=[];
+_ensure_reports_index();_v191_mission_tables();_v195_scoring_tables();_v217_visit_schema();_v197_badge_tables();
+checkSchema(!array_filter(Db::$queries,fn($s)=>!preg_match('/^SELECT\b/i',$s)),'runtime attempted write');
+$count=count(Db::$queries);
+_ensure_reports_index();_v191_mission_tables();_v195_scoring_tables();_v217_visit_schema();_v197_badge_tables();
+checkSchema(count(Db::$queries)===$count,'repeated readiness checks within same request');
+echo "PASS operational schema: deployment-only DDL, fresh install, repeat migration, preserved rules, read-only rolling verification\n";
