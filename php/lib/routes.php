@@ -3586,9 +3586,31 @@ function _smart_substitute_shift(int $uid,array $definition): array {
   $auto['assignment_shift_id']=(int)($definition['shift_id']??$definition['id']??0);
   return $auto;
 }
-route('GET', '/api/admin/shifts', fn($p,$b,$u) => Db::all(
-  "SELECT id,title,type,weekly,float_minutes,allow_offday,daily_ot_cap,monthly_ot_cap,night_calc,friday_calc,holiday_calc,advanced,is_active
-   FROM shifts WHERE is_active=1 ORDER BY id DESC"), false, ADMIN);
+function _shift_definition_payload(int $id): array {
+  $shift=Db::one('SELECT * FROM shifts WHERE id=?',[$id]);
+  if(!$shift)Http::error('شیفت یافت نشد',404);
+  // Weekly day keys are numeric; keep them as a JSON object instead of a list.
+  $shift['weekly']=(object)ShiftCalc::parseJson($shift['weekly']??null);
+  $shift['advanced']=($shift['advanced']??null)===null?null:ShiftCalc::parseJson($shift['advanced']);
+  $shift['days']=Db::all('SELECT jdate,segments,is_off,day_config FROM shift_days WHERE shift_id=? ORDER BY jdate',[$id]);
+  foreach($shift['days'] as &$day){
+    $day['segments']=ShiftCalc::parseJson($day['segments']??null);
+    $day['day_config']=($day['day_config']??null)===null?null:ShiftCalc::parseJson($day['day_config']);
+    $day['is_off']=(bool)($day['is_off']??false);
+  }
+  unset($day);
+  return $shift;
+}
+route('GET', '/api/admin/shifts', function($p,$b,$u){
+  $rows=Db::all("SELECT id,title,type,weekly,float_minutes,allow_offday,daily_ot_cap,monthly_ot_cap,night_calc,friday_calc,holiday_calc,advanced,is_active
+    FROM shifts WHERE is_active=1 ORDER BY id DESC");
+  foreach($rows as &$shift){
+    $shift['weekly']=(object)ShiftCalc::parseJson($shift['weekly']??null);
+    $shift['advanced']=($shift['advanced']??null)===null?null:ShiftCalc::parseJson($shift['advanced']);
+  }
+  unset($shift);
+  return $rows;
+}, false, ADMIN);
 
 // Explicit admin action; idempotent and serialized, no automatic personnel changes.
 function _ensure_smart_substitute_definition(): array {
@@ -3605,18 +3627,13 @@ route('POST','/api/admin/shifts/smart-substitute',fn($p,$b,$u)=>_ensure_smart_su
 
 // یک شیفت + روزهای پیشرفته‌اش
 route('GET', '/api/admin/shifts/{id}', function($p,$b,$u){
-  $s = Db::one("SELECT * FROM shifts WHERE id=?", [$p['id']]);
-  if (!$s) Http::error('یافت نشد', 404);
-  if (isset($s['advanced']) && $s['advanced']) $s['advanced'] = json_decode($s['advanced'], true);
-  $s['days'] = Db::all("SELECT jdate, segments, is_off, day_config FROM shift_days WHERE shift_id=? ORDER BY jdate", [$p['id']]);
-  foreach ($s['days'] as &$d) { if (!empty($d['day_config'])) $d['day_config'] = json_decode($d['day_config'], true); }
-  return $s;
+  return _shift_definition_payload((int)$p['id']);
 }, false, ADMIN);
 
 // ساخت/ویرایش شیفت
 route('POST', '/api/admin/shifts', function($p,$b,$u){
   try { if (!Db::one("SHOW COLUMNS FROM shifts WHERE Field='advanced'")) Db::run("ALTER TABLE shifts ADD COLUMN advanced JSON NULL"); } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
-  $weekly = isset($b['weekly']) ? json_encode($b['weekly'], JSON_UNESCAPED_UNICODE) : null;
+  $weekly = isset($b['weekly']) ? json_encode((object)$b['weekly'], JSON_UNESCAPED_UNICODE) : null;
   $advanced = isset($b['advanced']) ? json_encode($b['advanced'], JSON_UNESCAPED_UNICODE) : null;
   $id = Db::insert("INSERT INTO shifts(title,type,weekly,float_minutes,allow_offday,daily_ot_cap,monthly_ot_cap,night_calc,friday_calc,holiday_calc,advanced)
     VALUES(?,?,?,?,?,?,?,?,?,?,?)",
@@ -3630,15 +3647,18 @@ route('POST', '/api/admin/shifts', function($p,$b,$u){
 
 route('PUT', '/api/admin/shifts/{id}', function($p,$b,$u){
   $definition=Db::one('SELECT type,advanced FROM shifts WHERE id=?',[(int)$p['id']]);
+  if(!$definition)Http::error('شیفت یافت نشد',404);
   if($definition&&_is_smart_substitute_shift($definition))Http::error('شیفت هوشمند سیستمی است و قابل ویرایش دستی نیست',422);
+  foreach(['weekly','advanced'] as $jsonField)
+    if(array_key_exists($jsonField,$b)&&!is_array($b[$jsonField]))Http::error('ساختار برنامه شیفت نامعتبر است',422);
   try { if (!Db::one("SHOW COLUMNS FROM shifts WHERE Field='advanced'")) Db::run("ALTER TABLE shifts ADD COLUMN advanced JSON NULL"); } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
   $f=[]; $v=[];
   foreach (['title','type','float_minutes','allow_offday','daily_ot_cap','monthly_ot_cap','night_calc','friday_calc','holiday_calc'] as $k)
     if (array_key_exists($k,$b)) { $f[]="$k=?"; $v[]= is_bool($b[$k])?(int)$b[$k]:$b[$k]; }
-  if (array_key_exists('weekly',$b)) { $f[]="weekly=?"; $v[]=json_encode($b['weekly'], JSON_UNESCAPED_UNICODE); }
+  if (array_key_exists('weekly',$b)) { $f[]="weekly=?"; $v[]=json_encode((object)$b['weekly'], JSON_UNESCAPED_UNICODE); }
   if (array_key_exists('advanced',$b)) { $f[]="advanced=?"; $v[]=json_encode($b['advanced'], JSON_UNESCAPED_UNICODE); }
-  if ($f) { $v[]=$p['id']; Db::run("UPDATE shifts SET ".implode(',',$f)." WHERE id=?", $v); }
-  return ['ok'=>true];
+  if ($f) { $v[]=(int)$p['id']; Db::run("UPDATE shifts SET ".implode(',',$f)." WHERE id=?", $v); }
+  return _shift_definition_payload((int)$p['id']);
 }, false, ADMIN);
 
 route('DELETE', '/api/admin/shifts/{id}', function($p,$b,$u){

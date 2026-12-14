@@ -14682,8 +14682,33 @@ function ShiftList() {
 }
 function ShiftEdit({ shift, onClose }) {
     const [s, setS] = useState(shift);
-    const set = (patch) => setS({ ...s, ...patch });
-    const saveMeta = async () => { await db.updateShift(s.id, { title: s.title, float_minutes: s.float_minutes, allow_offday: s.allow_offday ? 1 : 0, daily_ot_cap: s.daily_ot_cap || null, monthly_ot_cap: s.monthly_ot_cap || null, night_calc: s.night_calc ? 1 : 0, friday_calc: s.friday_calc ? 1 : 0, holiday_calc: s.holiday_calc ? 1 : 0, weekly: s.type === "simple" ? (s.weekly || {}) : undefined, advanced: s.type === "rotating" ? (s.advanced || {}) : undefined }); alert("ذخیره شد."); };
+    const [saving, setSaving] = useState(false), [saveError, setSaveError] = useState(''), [saveStatus, setSaveStatus] = useState('');
+    const set = (patch) => setS(current => ({ ...current, ...patch }));
+    const saveMeta = async () => {
+        if (saving)
+            return;
+        setSaving(true);
+        setSaveError('');
+        setSaveStatus('');
+        const nullableNumber = value => value === '' || value === null || value === undefined ? null : Number(value);
+        const payload = { title: s.title, float_minutes: nullableNumber(s.float_minutes), allow_offday: s.allow_offday ? 1 : 0,
+            daily_ot_cap: nullableNumber(s.daily_ot_cap), monthly_ot_cap: nullableNumber(s.monthly_ot_cap),
+            night_calc: s.night_calc ? 1 : 0, friday_calc: s.friday_calc ? 1 : 0, holiday_calc: s.holiday_calc ? 1 : 0,
+            weekly: s.type === "simple" ? (s.weekly || {}) : undefined, advanced: s.type === "rotating" ? (s.advanced || {}) : undefined };
+        try {
+            const saved = await db.updateShift(s.id, payload);
+            if (!saved || Number(saved.id) !== Number(s.id))
+                throw new Error('پاسخ ذخیره‌سازی با شیفت ویرایش‌شده تطبیق ندارد.');
+            setS(current => ({ ...current, ...saved }));
+            setSaveStatus('تنظیمات ذخیره و از سرور بازخوانی شد.');
+        }
+        catch (error) {
+            setSaveError(error.message || 'ذخیرهٔ تنظیمات شیفت ناموفق بود.');
+        }
+        finally {
+            setSaving(false);
+        }
+    };
     return (React.createElement("div", null,
         React.createElement("button", { className: "btn g", style: { marginBottom: 12 }, onClick: onClose }, "\u2039 \u0628\u0627\u0632\u06AF\u0634\u062A \u0628\u0647 \u0641\u0647\u0631\u0633\u062A"),
         React.createElement("div", { className: "card-p", style: { marginBottom: 14 } },
@@ -14723,7 +14748,9 @@ function ShiftEdit({ shift, onClose }) {
                 React.createElement("div", null,
                     React.createElement("label", { className: "label" }, "\u0633\u0642\u0641 \u0627\u0636\u0627\u0641\u0647\u200C\u06A9\u0627\u0631 \u0645\u0627\u0647\u0627\u0646\u0647 (\u062F\u0642\u06CC\u0642\u0647)"),
                     React.createElement("input", { className: "input", type: "number", style: { maxWidth: 130 }, value: s.monthly_ot_cap || "", onChange: e => set({ monthly_ot_cap: +e.target.value || null }) }))),
-            React.createElement("button", { className: "btn p", style: { marginTop: 12 }, onClick: saveMeta }, "\u0630\u062E\u06CC\u0631\u0647\u0654 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0634\u06CC\u0641\u062A")),
+            saveError && React.createElement("p", { role: "alert", className: "sm-status-error", style: { marginTop: 10 } }, saveError),
+            saveStatus && React.createElement("p", { role: "status", style: { marginTop: 10, color: 'var(--ok)', fontWeight: 700 } }, saveStatus),
+            React.createElement("button", { className: "btn p", style: { marginTop: 12 }, disabled: saving, onClick: saveMeta }, saving ? 'در حال ذخیره و بررسی…' : 'ذخیرهٔ تنظیمات شیفت')),
         s.type === "simple" && React.createElement(SimpleWeekly, { s: s, set: set }),
         s.type === "advanced" && React.createElement(AdvancedCalendar, { shift: s }),
         s.type === "floating" && React.createElement("p", { className: "muted" }, "\u0628\u0631\u0627\u06CC \u0634\u06CC\u0641\u062A \u0634\u0646\u0627\u0648\u0631 \u0641\u0642\u0637 \u0645\u062F\u062A \u062D\u0636\u0648\u0631 \u0631\u0648\u0632\u0627\u0646\u0647 \u0644\u0627\u0632\u0645 \u0627\u0633\u062A\u061B \u0622\u0633\u062A\u0627\u0646\u0647\u0654 \u0633\u0627\u0639\u062A\u06CC \u0627\u0639\u0645\u0627\u0644 \u0646\u0645\u06CC\u200C\u0634\u0648\u062F."),
