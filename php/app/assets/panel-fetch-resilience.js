@@ -19,7 +19,7 @@
     return Number.isFinite(stamp)?Math.max(0,stamp-now):0;
   }
   function observe(response,started){
-    if(!response||typeof response!=='object'||seen.has(response))return;
+    if(!response||typeof response!=='object'||seen.has(response)||response.headers?.get('X-Khatyar-Backpressure')==='local')return;
     seen.add(response);
     const now=Date.now(),status=response.status;
     if(overloaded(status)){
