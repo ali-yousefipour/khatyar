@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'php/lib/routes.php'
+      - 'php/lib/OperationalQueryIndexes.php'
+      - 'php/tests/operational_query_mysql_test.php'
       - 'php/tests/operational_schema_mysql_test.php'
       - '.github/workflows/operational-schema-mysql.yml'
       - '.github/workflows/deploy-php.yml'
@@ -10,6 +12,8 @@ on:
     branches: [main]
     paths:
       - 'php/lib/routes.php'
+      - 'php/lib/OperationalQueryIndexes.php'
+      - 'php/tests/operational_query_mysql_test.php'
       - 'php/tests/operational_schema_mysql_test.php'
       - '.github/workflows/operational-schema-mysql.yml'
       - '.github/workflows/deploy-php.yml'
@@ -44,3 +48,6 @@ jobs:
           php -l php/lib/routes.php
           php -l php/tests/operational_schema_mysql_test.php
           php php/tests/operational_schema_mysql_test.php
+          php -l php/lib/OperationalQueryIndexes.php
+          php -l php/tests/operational_query_mysql_test.php
+          php php/tests/operational_query_mysql_test.php
