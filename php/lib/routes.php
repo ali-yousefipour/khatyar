@@ -5124,14 +5124,7 @@ route('GET', '/api/admin/seniority/{id}/history', function($p,$b,$u){
 
 // Durable before/after history for administrative attendance changes.
 function _attendance_change_audit_schema(){
-  static $ready=false;if($ready)return;
-  Db::run("CREATE TABLE IF NOT EXISTS attendance_change_audit (
-    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL,
-    jdate VARCHAR(10) NOT NULL, punch_id BIGINT NULL, action VARCHAR(40) NOT NULL,
-    actor_id INT NOT NULL, before_json JSON NULL, after_json JSON NULL,
-    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    INDEX idx_attendance_audit_person_day(user_id,jdate,created_at)
-  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");$ready=true;
+  _kh_operational_schema_require('attendance_audit');
 }
 function _attendance_change_day($datetime){
   $ts=strtotime((string)$datetime);if(!$ts)return '';
@@ -11189,6 +11182,7 @@ function _kh_operational_schema_contract(string $group): array {
       'mobile_device_health'=>'id,user_id,device_key,app_version,build_version,android_sdk,manufacturer,model_name,device_name,app_state,reason,battery_level,battery_state,low_power_mode,network_connected,internet_reachable,network_type,local_ip,total_memory_bytes,free_disk_bytes,total_disk_bytes,api_ok,api_latency_ms,api_status,monitor_uptime_seconds,captured_at,received_at,raw_payload',
       'mobile_device_health_latest'=>'user_id,device_key,health_id,app_version,android_sdk,manufacturer,model_name,battery_level,free_disk_bytes,api_ok,api_latency_ms,network_connected,internet_reachable,app_state,captured_at,updated_at',
     ],
+    'attendance_audit'=>['attendance_change_audit'=>'id,user_id,jdate,punch_id,action,actor_id,before_json,after_json,created_at'],
     'station_capture'=>[
       'line_station_locations'=>'id,line_id,station_code,station_status,station_name,latitude,longitude,accuracy_m,physical_address,street,location_photo_path,captured_by,captured_at,updated_at',
       'line_station_signs'=>'id,station_location_id,sign_type_id,photo_path,created_at',
@@ -11253,7 +11247,7 @@ function _kh_migrate_operational_schemas(): void {
   if((int)$lock->fetchColumn()!==1)throw new RuntimeException('Operational schema migration lock unavailable');
   try {
     $pdo->exec('SET SESSION lock_wait_timeout=5');
-    foreach(['reports','mission','scoring','visit','badges','health','legacy_visit','temp_drivers','work_rules','location_monitoring','station_capture'] as $group){
+    foreach(['reports','mission','scoring','visit','badges','health','legacy_visit','temp_drivers','work_rules','location_monitoring','station_capture','attendance_audit'] as $group){
       if(!_kh_operational_schema_verified($group)){
         $migrate='_kh_migrate_'.$group;
         $migrate();
@@ -11271,6 +11265,17 @@ function _kh_migrate_operational_schemas(): void {
     $unlock=$pdo->prepare('SELECT RELEASE_LOCK(?)');$unlock->execute([$lockName]);
     Db::releaseIdle();
   }
+}
+
+function _kh_migrate_attendance_audit(){
+  _kh_operational_migration_authorized();
+  Db::run("CREATE TABLE IF NOT EXISTS attendance_change_audit (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL,
+    jdate VARCHAR(10) NOT NULL, punch_id BIGINT NULL, action VARCHAR(40) NOT NULL,
+    actor_id INT NOT NULL, before_json JSON NULL, after_json JSON NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_attendance_audit_person_day(user_id,jdate,created_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
 }
 
 function _kh_migrate_station_capture(){

@@ -15,7 +15,7 @@ require_once $ROOT.'/lib/IranCalendar.php';
 $CONFIG=require_once $ROOT.'/config.php';
 
 function apj($v,$status=200){ Http::directJson($v,(int)$status); }
-function ape($m,$s=400){apj(['error'=>$m],$s);}
+function ape($m,$s=400){global $pdo;if($pdo instanceof PDO&&$pdo->inTransaction())$pdo->rollBack();apj(['error'=>$m],$s);}
 function digitsLatin($v){
   return strtr(trim((string)$v),['۰'=>'0','۱'=>'1','۲'=>'2','۳'=>'3','۴'=>'4','۵'=>'5','۶'=>'6','۷'=>'7','۸'=>'8','۹'=>'9','٠'=>'0','١'=>'1','٢'=>'2','٣'=>'3','٤'=>'4','٥'=>'5','٦'=>'6','٧'=>'7','٨'=>'8','٩'=>'9']);
 }
@@ -37,31 +37,16 @@ function addOneDay($dt){
 }
 function authAdmin(){
   global $CONFIG;
-  $token=Http::bearer();$payload=$token?Jwt::verify($token,$CONFIG['jwt_secret']):null;
-  if(!is_array($payload)||empty($payload['sub'])||($payload['t']??'a')!=='a')ape('توکن منقضی یا نامعتبر است',401);
-  $u=Db::one("SELECT u.id,u.username,u.first_name,u.last_name,u.is_active,u.role_id,u.allow_web,u.allow_android,r.title AS role_title,r.level,r.is_admin
-              FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=? LIMIT 1",[(int)$payload['sub']]);
-  if(!$u||!(int)$u['is_active'])ape('کاربر نامعتبر',401);
-  $dt=$payload['dt']??'web';
-  if(!in_array($dt,['web','android'],true)||!(int)($u['allow_'.$dt]??0))ape('دسترسی این دستگاه غیرفعال شده است',403);
-  // Follow the canonical router: validate the exact signed device session.
-  // Looking up an arbitrary web session can intermittently reject valid users.
-  $deviceId=(string)($payload['device_id']??'');
-  if($deviceId!==''){
-    $sess=Db::one("SELECT device_id,revoked_at FROM user_sessions WHERE user_id=? AND device_type=? AND device_id=? LIMIT 1",[(int)$u['id'],$dt,$deviceId]);
-  }else{
-    $sess=Db::one("SELECT device_id,revoked_at FROM user_sessions WHERE user_id=? AND device_type=? LIMIT 1",[(int)$u['id'],$dt]);
-  }
-  $unlimited=$dt==='web'&&in_array($u['role_title'],['مدیر کل','رییس اداره بازرسی','نیروی اداری ارشد'],true);
-  if(!$sess||$sess['revoked_at']||(!$unlimited&&$sess['device_id']!==$deviceId))ape('نشست منقضی یا باطل شده است',401);
+  $u=Http::directAccessUser((string)$CONFIG['jwt_secret'],'ape');
   if(empty($u['is_admin']))ape('دسترسی مدیریتی لازم است',403);
   return $u;
 }
 function punchAudit($uid,$jdate,$id,$action,$actor,$before,$after){
-  Db::run("INSERT INTO attendance_change_audit(user_id,jdate,punch_id,action,actor_id,before_json,after_json) VALUES(?,?,?,?,?,?,?)",[$uid,$jdate,$id,$action,$actor,$before===null?null:json_encode($before,JSON_UNESCAPED_UNICODE),json_encode($after,JSON_UNESCAPED_UNICODE)]);
+  Db::run("INSERT INTO attendance_change_audit(user_id,jdate,punch_id,action,actor_id,before_json,after_json) VALUES(?,?,?,?,?,?,?)",[$uid,$jdate,$id,$action,$actor,$before===null?null:json_encode($before,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR),$after===null?null:json_encode($after,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]);
 }
 function ensurePunchAudit(){
-  Db::run("CREATE TABLE IF NOT EXISTS attendance_change_audit (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,user_id INT NOT NULL,jdate VARCHAR(10) NOT NULL,punch_id BIGINT NULL,action VARCHAR(40) NOT NULL,actor_id INT NOT NULL,before_json JSON NULL,after_json JSON NULL,created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,INDEX idx_attendance_audit_person_day(user_id,jdate,created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  // Never execute DDL on an attendance request or inside a write transaction.
+  Db::run("SELECT id,user_id,jdate,punch_id,action,actor_id,before_json,after_json,created_at FROM attendance_change_audit LIMIT 0");
 }
 function punchJdate(DateTimeInterface $date){
   // Find the Jalali date using the existing calendar conversion, without requiring Intl.
@@ -72,12 +57,14 @@ function punchJdate(DateTimeInterface $date){
   }
   throw new RuntimeException('Punch date conversion failed');
 }
+$pdo=null;
 try{
   $actor=authAdmin();
-  $method=$_SERVER['REQUEST_METHOD'];
+  $method=$_SERVER['REQUEST_METHOD']??'';
+  if(!in_array($method,['POST','PUT','DELETE'],true)){header('Allow: POST, PUT, DELETE');ape('روش درخواست پشتیبانی نمی‌شود',405);}
   $body=Http::body();
   $path=rtrim(parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH),'/');
-  if($method==='POST'){
+  if($method==='POST'&&!preg_match('#/api/admin/attendance-punch/\\d+$#',$path)){
     $uid=(int)($body['user_id']??0);
     $jdate=IranCalendar::normalize($body['jdate']??'');
     $ci=normalizeTime($body['check_in']??'');
@@ -100,21 +87,26 @@ try{
       if($checkOut<=$checkIn)ape('ساعت خروج باید بعد از ورود باشد',422);
     }
     ensurePunchAudit();
-    Db::pdo()->beginTransaction();
+    $pdo=Db::pdo(false);$pdo->beginTransaction();
     $id=Db::insert("INSERT INTO staff_attendance
       (user_id,check_in,check_out,method,client_check_in,client_check_out,offline_synced,auto_closed)
       VALUES(?,?,?,?,?,?,1,0)",
       [$uid,$checkIn,$checkOut,'manual',$checkIn,$checkOut]);
     punchAudit($uid,$jdate,$id,'punch_add',(int)$actor['id'],null,['check_in'=>$checkIn,'check_out'=>$checkOut,'method'=>'manual']);
-    Db::pdo()->commit();
+    $pdo->commit();
     apj(['ok'=>true,'id'=>(int)$id,'user_id'=>$uid,'jdate'=>$jdate,'check_in'=>$ci,'check_out'=>$co,'method'=>'manual'],201);
   }
   if(preg_match('#/api/admin/attendance-punch/(\d+)$#',$path,$mm)){
     $id=(int)$mm[1];
-    $row=Db::one("SELECT id,user_id,check_in,check_out FROM staff_attendance WHERE id=? LIMIT 1",[$id]);
-    if(!$row)ape('تردد پیدا نشد',404);
+    ensurePunchAudit();
+    $pdo=Db::pdo(false);$pdo->beginTransaction();
+    $row=Db::one("SELECT id,user_id,check_in,check_out FROM staff_attendance WHERE id=? LIMIT 1 FOR UPDATE",[$id]);
+    if(!$row){$pdo->rollBack();ape('تردد پیدا نشد',404);}
     if($method==='DELETE'){
+      $jdate=punchJdate(new DateTime($row['check_in'],new DateTimeZone('Asia/Tehran')));
       Db::run("DELETE FROM staff_attendance WHERE id=?",[$id]);
+      punchAudit((int)$row['user_id'],$jdate,$id,'punch_delete',(int)$actor['id'],$row,null);
+      $pdo->commit();
       apj(['ok'=>true,'id'=>$id]);
     }
     if($method==='PUT'){
@@ -133,23 +125,21 @@ try{
         if($coMin<=$ciMin)$checkOut=addOneDay($checkOut);
         if($checkOut<=$checkIn)ape('ساعت خروج باید بعد از ورود باشد',422);
       }
-      ensurePunchAudit();
-      Db::pdo()->beginTransaction();
       Db::run("UPDATE staff_attendance SET check_in=?,check_out=?,client_check_in=?,client_check_out=?,method='manual',auto_closed=0 WHERE id=?",
         [$checkIn,$checkOut,$checkIn,$checkOut,$id]);
       punchAudit((int)$row['user_id'],punchJdate($base),$id,'punch_edit',(int)$actor['id'],$row,['check_in'=>$checkIn,'check_out'=>$checkOut]);
-      Db::pdo()->commit();
+      $pdo->commit();
       apj(['ok'=>true,'id'=>$id,'check_in'=>$ci,'check_out'=>$co,'method'=>'manual']);
     }
   }
   ape('روش درخواست پشتیبانی نمی‌شود',405);
 }catch(Throwable $e){
-  try{if(Db::pdo()->inTransaction())Db::pdo()->rollBack();}catch(Throwable $ignored){}
+  try{if($pdo&&$pdo->inTransaction())$pdo->rollBack();}catch(Throwable $ignored){}
   $mysqlCode=$e instanceof PDOException?(int)($e->errorInfo[1]??0):0;
   if($mysqlCode===1203||($e instanceof PDOException&&stripos($e->getMessage(),'max_user_connections')!==false)){
     error_log('admin-attendance-punch: database connection capacity reached');
     header('Retry-After: 3');
-    ape('تعداد ارتباط‌های هم‌زمان سرور زیاد است. کمی بعد با همان درخواست دوباره تلاش کنید.',503);
+    ape('تعداد ارتباط‌های هم‌زمان سرور زیاد است. ابتدا وضعیت تردد را بررسی کنید و سپس دوباره تلاش کنید.',503);
   }
   error_log('admin-attendance-punch: '.get_class($e).' @ '.basename($e->getFile()).':'.$e->getLine());
   ape('خطای داخلی ثبت تردد؛ لطفاً وضعیت تردد را بررسی کنید و سپس دوباره تلاش کنید.',500);
