@@ -1,12 +1,18 @@
 <?php
 class Db {
-  static $received=false,$telemetry=false,$netTable=true,$sql='';
-  static function one($sql,$params=[]){if(str_starts_with($sql,'SHOW TABLES'))return self::$netTable?['Tables_in_db'=>'user_net_state']:null;return self::$received?['Field'=>'received_at']:null;}
+  static $received=false,$telemetry=false,$netTable=true,$sql='',$metadataReads=0;
+  static function one($sql,$params=[]){throw new LogicException('Live map metadata must use a single combined read');}
   static function all($sql,$params=[]){
-    if(str_starts_with($sql,'SHOW COLUMNS FROM location_pings')){
-      return array_map(static fn($name)=>['Field'=>$name],array_merge(['synced_at'],self::$received?['received_at']:[],self::$telemetry?['via_gsm']:[]));
+    if(str_contains($sql,'information_schema.COLUMNS')){
+      self::$metadataReads++;
+      $ping=array_merge(['synced_at'],self::$received?['received_at']:[],self::$telemetry?['via_gsm']:[]);
+      $net=self::$netTable?array_merge(['user_id'],self::$telemetry?['ip_country','vpn_on','battery_level','battery_charging','last_ip']:[]):[];
+      return array_merge(
+        array_map(static fn($name)=>['table_name'=>'location_pings','column_name'=>$name],$ping),
+        array_map(static fn($name)=>['table_name'=>'user_net_state','column_name'=>$name],$net)
+      );
     }
-    if(str_starts_with($sql,'SHOW COLUMNS'))return self::$telemetry ? array_map(static fn($name)=>['Field'=>$name],['ip_country','vpn_on','battery_level','battery_charging','last_ip']) : [];
+    if(str_starts_with($sql,'SHOW '))throw new LogicException('Unexpected separate metadata read');
     self::$sql=$sql;return [];
   }
   static function run($sql,$params=[]){throw new LogicException('Read path must not change schema');}
@@ -21,7 +27,8 @@ function check($condition,$message){if(!$condition)throw new LogicException($mes
 foreach([false,true] as $received){foreach([false,true] as $shift){foreach([false,true] as $telemetry){foreach([false,true] as $netTable){
   Db::$netTable=$netTable;
   Db::$telemetry=$telemetry;
-  Db::$received=$received;$_GET=$shift?['shift_only'=>1]:[];$handler([],[],['id'=>1]);
+  Db::$received=$received;Db::$metadataReads=0;$_GET=$shift?['shift_only'=>1]:[];$handler([],[],['id'=>1]);
+  check(Db::$metadataReads===1,'Live map must read both schemas in one query');
   check(!str_contains(Db::$sql,'GROUP BY'),'Live query must not group the full ping history');
   check(str_contains(Db::$sql,'last_ping.user_id=u.id'),'Latest point lookup must be scoped to one user');
   check(str_contains(Db::$sql,'MAX(last_ping.id)'),'Current ping should use server insertion sequence without a per-user filesort');
