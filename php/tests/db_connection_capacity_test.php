@@ -33,4 +33,17 @@ $routes=file_get_contents(__DIR__.'/../lib/routes.php');
 $mediaStart=strpos($routes,"route('GET', '/api/media'");
 $mediaBlock=substr($routes,$mediaStart,800);
 assertCapacity(strpos($mediaBlock,'Db::releaseIdle();')!==false && strpos($mediaBlock,'Db::releaseIdle();')<strpos($mediaBlock,'Media::serve($rel);'),'media releases connection before streaming');
+foreach([1040,1203,1205,1213,2002,2003,2006,2013,3024] as $code)
+  assertCapacity(Db::isTransientReadError(driverException($code)),'transient read code '.$code);
+foreach([1045,1054,1062,1064,1146] as $code)
+  assertCapacity(!Db::isTransientReadError(driverException($code)),'nontransient error '.$code);
+assertCapacity(!Db::isTransientReadError(new RuntimeException('timeout')),'non PDO timeout');
+$dispatch=strpos($entry,'foreach ($routes as $r)');
+$parse=strpos($entry,'$body = Http::body(false);');
+$auth=strpos($entry,'$tok = Http::bearer();',$dispatch);
+$reserve=strpos($entry,'Http::reserveClientRequest($body,$user)',$dispatch);
+assertCapacity($dispatch!==false&&$auth!==false&&$parse!==false&&$reserve!==false&&$dispatch<$auth&&$auth<$parse&&$parse<$reserve,'route/auth before body and receipt');
+assertCapacity(str_contains($entry,'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS'),'CORS method parity');
+assertCapacity(str_contains($routes,"JSON_EXTRACT(CASE WHEN JSON_VALID(data) THEN data ELSE '{}' END,'$.type')"),'dashboard malformed JSON guard');
+assertCapacity(str_contains($routes,'count($lineIds)>8) throw $e;'),'bounded visit fallback');
 echo "PASS capacity classification, retry bounds and API entry points\n";
