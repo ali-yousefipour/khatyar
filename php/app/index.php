@@ -546,19 +546,26 @@ foreach ($routes as $r) {
       Http::error('توکن منقضی یا نامعتبر است', 401);
     }
     Http::$currentToken = $tok;
-    // Optional user columns differ across older shared-host installations.
-    // Hydrate the existing user row without referencing optional columns in SQL;
-    // their absence must not break every authenticated API request.
-    $user = Db::one("SELECT u.*,r.title AS role_title,r.level,r.is_admin FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=?", [$payload['sub']]);
-    if (!$user || !$user['is_active']) Http::error('کاربر نامعتبر', 401); $dt = $payload['dt'] ?? 'web'; $tokenDeviceId = (string)($payload['device_id'] ?? '');
-    if (!in_array($dt, ['web','android'], true) || !(int)$user['allow_'.$dt]) Http::error('دسترسی این دستگاه غیرفعال شده است', 403);
-    // Match the exact device session. Looking up only by user/device_type can select another
-    // browser's session and incorrectly reject a valid token when the user has multiple sessions.
-    if ($tokenDeviceId !== '') {
-      $sess = Db::one("SELECT device_id,revoked_at FROM user_sessions WHERE user_id=? AND device_type=? AND device_id=? LIMIT 1", [$user['id'], $dt, $tokenDeviceId]);
-    } else {
-      $sess = Db::one("SELECT device_id,revoked_at FROM user_sessions WHERE user_id=? AND device_type=? LIMIT 1", [$user['id'], $dt]);
-    }
+    // Read the user and exact session in one indexed query. LEFT JOIN keeps
+    // the distinction between an inactive user, a disabled device and a revoked
+    // or missing session. No session status is cached across requests.
+    $dt = $payload['dt'] ?? 'web';
+    $tokenDeviceId = (string)($payload['device_id'] ?? '');
+    if (!in_array($dt, ['web','android'], true)) Http::error('دسترسی این دستگاه غیرفعال شده است', 403);
+    $sessionMatch = $tokenDeviceId !== '' ? ' AND s.device_id=?' : '';
+    $authParams = $tokenDeviceId !== '' ? [$dt,$tokenDeviceId,$payload['sub']] : [$dt,$payload['sub']];
+    $user = Db::one("SELECT u.*,r.title AS role_title,r.level,r.is_admin,
+      s.user_id AS __auth_session_user_id,s.device_id AS __auth_session_device_id,s.revoked_at AS __auth_session_revoked_at
+      FROM users u JOIN roles r ON r.id=u.role_id
+      LEFT JOIN user_sessions s ON s.user_id=u.id AND s.device_type=?".$sessionMatch."
+      WHERE u.id=? LIMIT 1", $authParams);
+    if (!$user || !$user['is_active']) Http::error('کاربر نامعتبر', 401);
+    if (!(int)$user['allow_'.$dt]) Http::error('دسترسی این دستگاه غیرفعال شده است', 403);
+    $sess = $user['__auth_session_user_id'] === null ? null : [
+      'device_id'=>$user['__auth_session_device_id'],
+      'revoked_at'=>$user['__auth_session_revoked_at'],
+    ];
+    unset($user['__auth_session_user_id'],$user['__auth_session_device_id'],$user['__auth_session_revoked_at']);
     $unlimitedRole = $dt === 'web' && in_array($user['role_title']??'', ['مدیر کل', 'رییس اداره بازرسی', 'نیروی اداری ارشد'], true);
     if (!$sess || $sess['revoked_at'] || (!$unlimitedRole && $sess['device_id'] !== ($payload['device_id'] ?? ''))) Http::error('نشست این دستگاه توسط مدیر باطل شده یا دستگاه دیگری جایگزین شده است', 401);
     $user['device_id'] = $payload['device_id'] ?? null; $user['device_type'] = $dt; $user['web_idle']=$payload['web_idle']??null;
