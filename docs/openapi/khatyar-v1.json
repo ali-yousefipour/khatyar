@@ -1,0 +1,1769 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Khatyar API — critical contract baseline",
+    "version": "1.0.0",
+    "description": "Verified source-based baseline for critical session, bootstrap and attendance endpoints. Incremental coverage; not the full route inventory."
+  },
+  "servers": [
+    {
+      "url": "https://khat-yar.ir"
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "paths": {
+    "/api/live": {
+      "get": {
+        "operationId": "getLive",
+        "tags": [
+          "Health"
+        ],
+        "description": "PHP liveness without a database connection.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Successful JSON response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Live"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/health": {
+      "get": {
+        "operationId": "getHealth",
+        "tags": [
+          "Health"
+        ],
+        "description": "Existing wire contract.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Successful JSON response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database unavailable: ok and db are false; readiness intentionally uses the health shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/session/web-login-config": {
+      "get": {
+        "operationId": "getWebLoginConfig",
+        "tags": [
+          "Session"
+        ],
+        "description": "Existing wire contract.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Successful JSON response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebLoginConfig"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/session/app-login-config": {
+      "get": {
+        "operationId": "getAndroidLoginConfig",
+        "tags": [
+          "Session"
+        ],
+        "description": "Existing wire contract.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Successful JSON response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AndroidLoginConfig"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/session/start": {
+      "post": {
+        "operationId": "startSession",
+        "tags": [
+          "Session"
+        ],
+        "description": "Password login when enabled by platform policy; OTP flows are documented separately in later coverage.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "X-Khatyar-Cookie-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "Browser opts out of refresh credential in JSON; secure HttpOnly cookie is used."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful JSON response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/auth/login": {
+      "post": {
+        "operationId": "legacyLogin",
+        "tags": [
+          "Session"
+        ],
+        "description": "Compatibility alias of session/start.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "X-Khatyar-Cookie-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "Browser opts out of refresh credential in JSON; secure HttpOnly cookie is used."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful JSON response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/session/renew": {
+      "post": {
+        "operationId": "renewSession",
+        "tags": [
+          "Session"
+        ],
+        "description": "Android signed refresh credential or same-origin browser HttpOnly refresh cookie; revoked device sessions are rejected.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "X-Khatyar-Cookie-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "Browser opts out of refresh credential in JSON; secure HttpOnly cookie is used."
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenewRequest"
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/RenewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful JSON response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Tokens"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/auth/refresh": {
+      "post": {
+        "operationId": "legacyRefresh",
+        "tags": [
+          "Session"
+        ],
+        "description": "Compatibility alias of session/renew.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "X-Khatyar-Cookie-Session",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "Browser opts out of refresh credential in JSON; secure HttpOnly cookie is used."
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenewRequest"
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "$ref": "#/components/schemas/RenewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful JSON response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Tokens"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/auth/me": {
+      "get": {
+        "operationId": "getCurrentUser",
+        "tags": [
+          "Session"
+        ],
+        "description": "Existing wire contract.",
+        "responses": {
+          "200": {
+            "description": "Successful JSON response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthMe"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/my/mobile-bootstrap": {
+      "get": {
+        "operationId": "getMobileBootstrap",
+        "tags": [
+          "Bootstrap"
+        ],
+        "description": "Existing wire contract.",
+        "parameters": [
+          {
+            "name": "partial",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "Negotiate optional profile and shift failures. Required configuration and permissions fail closed."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful JSON response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Bootstrap"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/my/checkin-config": {
+      "get": {
+        "operationId": "getCheckinConfig",
+        "tags": [
+          "Attendance"
+        ],
+        "description": "Returns permitted lines, geofences, identifiers and the open session; server may close a stale session.",
+        "responses": {
+          "200": {
+            "description": "Successful JSON response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckinConfig"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/my/checkin": {
+      "post": {
+        "operationId": "checkIn",
+        "tags": [
+          "Attendance"
+        ],
+        "description": "Supply a durable client_uuid for replay; GPS requires coordinates; Wi-Fi/GSM require proof. Do not replay a mutation solely because of a transient status.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckinRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful JSON response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckinReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/my/checkout": {
+      "post": {
+        "operationId": "checkOut",
+        "tags": [
+          "Attendance"
+        ],
+        "description": "GPS coordinates required for new checkout; explicit attendance_id or checkin_client_uuid identifies an existing session. Closed-session receipts may be acknowledged.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckoutRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful JSON response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckoutReply"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error"
+          },
+          "422": {
+            "$ref": "#/components/responses/Error"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/api/my/work-timer": {
+      "get": {
+        "operationId": "getWorkTimer",
+        "tags": [
+          "Attendance"
+        ],
+        "description": "Daily accumulated attendance; server may auto-close an overdue session.",
+        "responses": {
+          "200": {
+            "description": "Successful JSON response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkTimer"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "error_code": {
+            "type": "string",
+            "minLength": 1
+          },
+          "request_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "retryable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "error",
+          "error_code",
+          "request_id",
+          "retryable"
+        ]
+      },
+      "Live": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "const": true
+          },
+          "live": {
+            "const": true
+          }
+        },
+        "required": [
+          "ok",
+          "live"
+        ]
+      },
+      "Health": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "installed": {
+            "type": "boolean"
+          },
+          "db": {
+            "type": "boolean"
+          },
+          "site_version": {
+            "type": "string"
+          },
+          "app_version": {
+            "type": "string"
+          },
+          "api_build": {
+            "type": "string"
+          },
+          "release_notes": {
+            "type": "object",
+            "properties": {
+              "version": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "download_url": {
+                "type": "string"
+              },
+              "release_url": {
+                "type": "string"
+              },
+              "apk_asset": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "version",
+              "title",
+              "items",
+              "download_url",
+              "release_url",
+              "apk_asset"
+            ]
+          }
+        },
+        "required": [
+          "ok",
+          "installed",
+          "db",
+          "site_version",
+          "app_version",
+          "api_build",
+          "release_notes"
+        ]
+      },
+      "WebLoginConfig": {
+        "type": "object",
+        "properties": {
+          "method": {
+            "type": "string",
+            "enum": [
+              "password",
+              "sms_otp",
+              "bale_otp"
+            ]
+          }
+        },
+        "required": [
+          "method"
+        ]
+      },
+      "AndroidLoginConfig": {
+        "type": "object",
+        "properties": {
+          "method": {
+            "type": "string",
+            "enum": [
+              "password",
+              "sms_otp",
+              "bale_otp"
+            ]
+          },
+          "sms_auto_mode": {
+            "type": "string",
+            "enum": [
+              "retriever",
+              "consent"
+            ]
+          }
+        },
+        "required": [
+          "method",
+          "sms_auto_mode"
+        ]
+      },
+      "LoginRequest": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string",
+            "writeOnly": true
+          },
+          "device_id": {
+            "type": "string",
+            "minLength": 6
+          },
+          "device_type": {
+            "type": "string",
+            "enum": [
+              "web",
+              "android"
+            ]
+          },
+          "device_model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "vpn_on": {
+            "type": [
+              "boolean",
+              "string"
+            ]
+          },
+          "dev_options_on": {
+            "type": [
+              "boolean",
+              "string"
+            ]
+          },
+          "mock_location": {
+            "type": [
+              "boolean",
+              "string"
+            ]
+          },
+          "gps_on": {
+            "type": [
+              "boolean",
+              "string"
+            ]
+          }
+        },
+        "required": [
+          "username",
+          "password",
+          "device_id"
+        ]
+      },
+      "LoginUser": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "username": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "role_id": {
+            "type": "integer"
+          },
+          "level": {
+            "type": "integer"
+          },
+          "is_admin": {
+            "type": "boolean"
+          },
+          "must_change_pw": {
+            "type": "boolean"
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "photo": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "security_exempt": {
+            "type": "boolean"
+          },
+          "can_send_sms": {
+            "type": "boolean"
+          },
+          "rank_stars": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "username",
+          "name",
+          "role",
+          "role_id",
+          "level",
+          "is_admin",
+          "must_change_pw",
+          "email",
+          "photo",
+          "security_exempt",
+          "can_send_sms",
+          "rank_stars"
+        ]
+      },
+      "AuthMe": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "username": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "role": {
+                "type": "string"
+              },
+              "role_id": {
+                "type": "integer"
+              },
+              "level": {
+                "type": "integer"
+              },
+              "is_admin": {
+                "type": "boolean"
+              },
+              "must_change_pw": {
+                "type": "boolean"
+              },
+              "email": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "photo": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "security_exempt": {
+                "type": "boolean"
+              },
+              "can_send_sms": {
+                "type": "boolean"
+              },
+              "must_setup": {
+                "type": "boolean"
+              },
+              "must_renew": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "username",
+              "name",
+              "role",
+              "role_id",
+              "level",
+              "is_admin",
+              "must_change_pw",
+              "email",
+              "photo",
+              "security_exempt",
+              "can_send_sms",
+              "must_setup",
+              "must_renew"
+            ]
+          }
+        },
+        "required": [
+          "user"
+        ]
+      },
+      "Tokens": {
+        "type": "object",
+        "properties": {
+          "access": {
+            "type": "string"
+          },
+          "refresh": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "access"
+        ]
+      },
+      "LoginReply": {
+        "type": "object",
+        "properties": {
+          "access": {
+            "type": "string"
+          },
+          "refresh": {
+            "type": "string"
+          },
+          "user": {
+            "$ref": "#/components/schemas/LoginUser"
+          }
+        },
+        "required": [
+          "access",
+          "user"
+        ]
+      },
+      "RenewRequest": {
+        "type": "object",
+        "properties": {
+          "refresh": {
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": []
+      },
+      "Line": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1
+              },
+              {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              }
+            ]
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "origin": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "destination": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "code",
+          "origin",
+          "destination",
+          "status"
+        ]
+      },
+      "CheckinConfig": {
+        "type": "object",
+        "properties": {
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^[0-9]+$"
+                    }
+                  ]
+                },
+                "code": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "origin": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "destination": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "checkin_methods": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "geofences": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                },
+                "idents": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "line_id": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^[0-9]+$"
+                          }
+                        ]
+                      },
+                      "kind": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "line_id",
+                      "kind",
+                      "value",
+                      "label"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "code",
+                "origin",
+                "destination",
+                "checkin_methods",
+                "geofences",
+                "idents"
+              ]
+            }
+          },
+          "open": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^[0-9]+$"
+                      }
+                    ]
+                  },
+                  "line_id": {
+                    "anyOf": [
+                      {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^[0-9]+$"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "check_in": {
+                    "type": "string",
+                    "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$"
+                  },
+                  "method": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "line_id",
+                  "check_in",
+                  "method"
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "lines",
+          "open"
+        ]
+      },
+      "BootstrapData": {
+        "type": "object",
+        "properties": {
+          "app_config": {
+            "type": "object"
+          },
+          "app_items": {
+            "type": "object",
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "items"
+            ]
+          },
+          "school_access": {
+            "type": "object"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Line"
+            }
+          },
+          "checkin_config": {
+            "$ref": "#/components/schemas/CheckinConfig"
+          },
+          "shift_schedule": {
+            "type": [
+              "object",
+              "array",
+              "null"
+            ]
+          },
+          "profile": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "app_config",
+          "app_items",
+          "school_access",
+          "lines",
+          "checkin_config"
+        ]
+      },
+      "Bootstrap": {
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "const": 1
+          },
+          "user_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "generated_at": {
+            "type": "integer"
+          },
+          "data": {
+            "$ref": "#/components/schemas/BootstrapData"
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "unavailable": {
+            "type": "object",
+            "properties": {
+              "shift_schedule": {
+                "const": "temporary_unavailable"
+              },
+              "profile": {
+                "const": "temporary_unavailable"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "schema_version",
+          "user_id",
+          "revision",
+          "generated_at",
+          "data"
+        ]
+      },
+      "CheckinRequest": {
+        "type": "object",
+        "properties": {
+          "client_uuid": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{12,120}$"
+          },
+          "client_time": {
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "client_timestamp_ms": {
+            "type": "number"
+          },
+          "line_id": {
+            "type": "integer"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "gps",
+              "wifi",
+              "gsm"
+            ]
+          },
+          "lat": {
+            "type": "number"
+          },
+          "lng": {
+            "type": "number"
+          },
+          "accuracy": {
+            "type": "number"
+          },
+          "proof": {
+            "type": "string"
+          }
+        },
+        "required": []
+      },
+      "CheckinReply": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "const": true
+          },
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "check_in": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$"
+          },
+          "duplicate": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "id",
+          "check_in"
+        ]
+      },
+      "CheckoutRequest": {
+        "type": "object",
+        "properties": {
+          "client_uuid": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{12,120}$"
+          },
+          "client_time": {
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "client_timestamp_ms": {
+            "type": "number"
+          },
+          "attendance_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "checkin_client_uuid": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{12,120}$"
+          },
+          "lat": {
+            "type": "number"
+          },
+          "lng": {
+            "type": "number"
+          },
+          "accuracy": {
+            "type": "number"
+          }
+        },
+        "required": []
+      },
+      "CheckoutReply": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "const": true
+          },
+          "attendance_id": {
+            "type": "integer"
+          },
+          "check_out": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "duplicate": {
+            "type": "boolean"
+          },
+          "already_closed": {
+            "type": "boolean"
+          },
+          "auto_closed": {
+            "type": "boolean"
+          },
+          "auto_close_reason": {
+            "type": "string"
+          },
+          "checkout_line_id": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "checkout_line_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "checkout_station": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "ok",
+          "attendance_id",
+          "check_out"
+        ]
+      },
+      "WorkTimer": {
+        "type": "object",
+        "properties": {
+          "open": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^[0-9]+$"
+                      }
+                    ]
+                  },
+                  "line_id": {
+                    "anyOf": [
+                      {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          {
+                            "type": "string",
+                            "pattern": "^[0-9]+$"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "check_in": {
+                    "type": "string",
+                    "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$"
+                  },
+                  "check_out": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "line_id",
+                  "check_in",
+                  "check_out"
+                ]
+              }
+            ]
+          },
+          "auto_closed": {
+            "type": "boolean"
+          },
+          "auto_closed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "auto_close_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "gps_work_required": {
+            "type": "boolean"
+          },
+          "role_title": {
+            "type": "string"
+          },
+          "shift_title": {
+            "type": "string"
+          },
+          "expected_min": {
+            "type": "integer"
+          },
+          "ot_cap_min": {
+            "type": "integer"
+          },
+          "elapsed_min": {
+            "type": "integer"
+          },
+          "elapsed_sec": {
+            "type": "integer"
+          },
+          "worked_min": {
+            "type": "integer"
+          },
+          "worked_sec": {
+            "type": "integer"
+          },
+          "completed_min": {
+            "type": "integer"
+          },
+          "completed_sec": {
+            "type": "integer"
+          },
+          "open_elapsed_sec": {
+            "type": "integer"
+          },
+          "session_count": {
+            "type": "integer"
+          },
+          "remaining_min": {
+            "type": "integer"
+          },
+          "overtime_min": {
+            "type": "integer"
+          },
+          "surplus_min": {
+            "type": "integer"
+          },
+          "phase": {
+            "type": "string",
+            "enum": [
+              "unassigned",
+              "duty",
+              "overtime",
+              "surplus"
+            ]
+          },
+          "jdate": {
+            "type": "string"
+          },
+          "server_now": {
+            "type": "string"
+          },
+          "server_now_ts": {
+            "type": "integer"
+          },
+          "check_in_ts": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "check_in_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "night_start": {
+            "type": "string"
+          },
+          "night_end": {
+            "type": "string"
+          },
+          "next_sync_sec": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "open",
+          "auto_closed",
+          "auto_closed_at",
+          "auto_close_reason",
+          "gps_work_required",
+          "role_title",
+          "shift_title",
+          "expected_min",
+          "ot_cap_min",
+          "elapsed_min",
+          "elapsed_sec",
+          "worked_min",
+          "worked_sec",
+          "completed_min",
+          "completed_sec",
+          "open_elapsed_sec",
+          "session_count",
+          "remaining_min",
+          "overtime_min",
+          "surplus_min",
+          "phase",
+          "jdate",
+          "server_now",
+          "server_now_ts",
+          "check_in_ts",
+          "check_in_at",
+          "night_start",
+          "night_end",
+          "next_sync_sec"
+        ]
+      }
+    },
+    "responses": {
+      "Error": {
+        "description": "API error; HTTP status is authoritative, retryable does not authorize mutation replay.",
+        "headers": {
+          "Retry-After": {
+            "schema": {
+              "type": "string"
+            }
+          },
+          "X-Request-ID": {
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    }
+  }
+}
