@@ -16,12 +16,13 @@ on:
   push:
     branches:
       - "main"
+      - "build/api-acceptance-20261214"
     paths:
       - 'mobile/**'
       - '.github/workflows/build-android-myket.yml'
 
 permissions:
-  contents: write
+  contents: read
   actions: read
 
 concurrency:
@@ -67,7 +68,7 @@ jobs:
           node .github/scripts/test-android-artifact-only.cjs
 
       - name: Verify public releases publishing permission is configured
-        if: github.event_name != 'workflow_dispatch' || !inputs.artifact_only
+        if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || !inputs.artifact_only)
         shell: bash
         env:
           RELEASES_TOKEN: ${{ secrets.KHATYAR_RELEASES_TOKEN }}
