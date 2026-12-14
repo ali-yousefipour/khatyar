@@ -17,7 +17,7 @@ Db::$connection=new PDO($dsn,getenv('OPERATIONAL_SCHEMA_TEST_USER'),getenv('OPER
 ]);
 checkSchema(Db::pdo()->query('SELECT DATABASE()')->fetchColumn()==='operational_schema_test','unexpected test database');
 $src=file_get_contents(__DIR__.'/../lib/routes.php');
-$names=['_kh_operational_schema_contract','_kh_operational_schema_key','_kh_operational_schema_verified','_kh_operational_schema_verify','_kh_operational_schema_require','_kh_operational_migration_authorized','_kh_migrate_operational_schemas','_ensure_reports_index','_kh_migrate_reports','_v191_mission_tables','_kh_migrate_mission','_v195_scoring_tables','_kh_migrate_scoring','_v217_visit_schema','_kh_migrate_visit','_v197_badge_tables','_kh_migrate_badges'];
+$names=['_kh_operational_schema_contract','_kh_operational_schema_key','_kh_operational_schema_verified','_kh_operational_schema_verify','_kh_operational_schema_require','_kh_operational_migration_authorized','_kh_migrate_operational_schemas','_ensure_reports_index','_kh_migrate_reports','_v191_mission_tables','_kh_migrate_mission','_v195_scoring_tables','_kh_migrate_scoring','_v217_visit_schema','_kh_migrate_visit','_v197_badge_tables','_kh_migrate_badges','_v182_health_tables','_kh_migrate_health','_v183_visit_tables','_kh_migrate_legacy_visit'];
 foreach($names as $name){
   $start=strpos($src,'function '.$name.'(');
   $end=$start===false?false:strpos($src,"\n}",$start);
@@ -34,7 +34,7 @@ try{_v191_mission_tables();throw new RuntimeException('missing schema accepted')
 checkSchema(!array_filter(Db::$queries,fn($s)=>!preg_match('/^SELECT\b/i',$s)),'request attempted DDL or writes');
 define('KHATYAR_OPERATIONAL_SCHEMA_DEPLOY',true);
 _kh_migrate_operational_schemas();
-foreach(['reports','mission','scoring','visit','badges'] as $g)checkSchema(_kh_operational_schema_verified($g),'missing verified marker '.$g);
+foreach(['reports','mission','scoring','visit','badges','health','legacy_visit'] as $g)checkSchema(_kh_operational_schema_verified($g),'missing verified marker '.$g);
 checkSchema((int)Db::one('SELECT COUNT(*) n FROM mission_templates')['n']===5,'default mission templates missing');
 checkSchema((int)Db::one('SELECT COUNT(*) n FROM mission_metric_catalog')['n']===8,'default metric catalog missing');
 checkSchema((int)Db::one('SELECT COUNT(*) n FROM score_rules')['n']===11,'default rules missing');
@@ -49,9 +49,9 @@ checkSchema((float)Db::one("SELECT base_points FROM score_rules WHERE rule_key='
 // is read-only verified instead of issuing DDL or blocking a healthy route.
 Db::run("DELETE FROM app_settings WHERE `key`='operational_schema_badges_v1'");
 Db::$queries=[];
-_ensure_reports_index();_v191_mission_tables();_v195_scoring_tables();_v217_visit_schema();_v197_badge_tables();
+_ensure_reports_index();_v191_mission_tables();_v195_scoring_tables();_v217_visit_schema();_v197_badge_tables();_v182_health_tables();_v183_visit_tables();
 checkSchema(!array_filter(Db::$queries,fn($s)=>!preg_match('/^SELECT\b/i',$s)),'runtime attempted write');
 $count=count(Db::$queries);
-_ensure_reports_index();_v191_mission_tables();_v195_scoring_tables();_v217_visit_schema();_v197_badge_tables();
+_ensure_reports_index();_v191_mission_tables();_v195_scoring_tables();_v217_visit_schema();_v197_badge_tables();_v182_health_tables();_v183_visit_tables();
 checkSchema(count(Db::$queries)===$count,'repeated readiness checks within same request');
 echo "PASS operational schema: deployment-only DDL, fresh install, repeat migration, preserved rules, read-only rolling verification\n";

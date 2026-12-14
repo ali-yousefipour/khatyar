@@ -3386,6 +3386,7 @@ route('POST', '/api/my/shift-handover/accept', function($p,$b,$u){
 route('GET', '/api/my/work-timer', function($p,$b,$u){
   _ensure_attendance_phase1_schema();
   $autoClosed = _attendance_auto_close_stale((int)$u['id']);
+  return WorkReportReadScope::run(static function()use($u,$autoClosed){
 
   // تایمر روزانه بر اساس مجموع همهٔ بازه‌های حضور همان روز است؛
   // بنابراین خروج و ورود مجدد در میانهٔ روز، زمان قبلی را از بین نمی‌برد.
@@ -3446,6 +3447,7 @@ route('GET', '/api/my/work-timer', function($p,$b,$u){
     'jdate'=>$jdate,'server_now'=>date('c'),'server_now_ts'=>time(),'check_in_ts'=>$checkInTs,'check_in_at'=>$open['check_in']??null,
     'night_start'=>$shift['night_start']??'22:00','night_end'=>$shift['night_end']??'06:00','next_sync_sec'=>60
   ];
+  });
 });
 
 // تاریخچهٔ ثبت حضور شخصی
@@ -11181,6 +11183,15 @@ function _kh_operational_schema_contract(string $group): array {
     ],
     'visit'=>['mission_visit_sessions'=>'start_photo_path,finish_photo_path,start_accuracy,finish_accuracy,start_provider,finish_provider,checked_count,attendance_count,notice_count,coverage_percent'],
     'badges'=>['mission_badges'=>'id,user_id,badge_key,period_type,period_key,rank,points,awarded_at'],
+    'health'=>[
+      'mobile_device_health'=>'id,user_id,device_key,app_version,build_version,android_sdk,manufacturer,model_name,device_name,app_state,reason,battery_level,battery_state,low_power_mode,network_connected,internet_reachable,network_type,local_ip,total_memory_bytes,free_disk_bytes,total_disk_bytes,api_ok,api_latency_ms,api_status,monitor_uptime_seconds,captured_at,received_at,raw_payload',
+      'mobile_device_health_latest'=>'user_id,device_key,health_id,app_version,android_sdk,manufacturer,model_name,battery_level,free_disk_bytes,api_ok,api_latency_ms,network_connected,internet_reachable,app_state,captured_at,updated_at',
+    ],
+    'legacy_visit'=>[
+      'inspector_modes'=>'user_id,mode,is_active,updated_by,updated_at',
+      'line_visit_reports'=>'id,user_id,line_id,visit_type,started_at,finished_at,lat,lng,declared_present_count,actual_present_count,total_line_vehicles,expired_present_count,present_notice_count,supervisor_user_id,supervisor_score,supervisor_note,report_text,photo_path,status,created_at',
+      'subordinate_daily_reviews'=>'id,reviewer_id,subject_user_id,review_date,line_id,attendance_score,checklist_score,notice_score,coverage_score,quality_score,total_score,note,created_at,updated_at',
+    ],
   ];
   if(!isset($groups[$group]))throw new InvalidArgumentException('Unknown operational schema');
   return $groups[$group];
@@ -11218,7 +11229,7 @@ function _kh_migrate_operational_schemas(): void {
   if((int)$lock->fetchColumn()!==1)throw new RuntimeException('Operational schema migration lock unavailable');
   try {
     $pdo->exec('SET SESSION lock_wait_timeout=5');
-    foreach(['reports','mission','scoring','visit','badges'] as $group){
+    foreach(['reports','mission','scoring','visit','badges','health','legacy_visit'] as $group){
       if(!_kh_operational_schema_verified($group)){
         $migrate='_kh_migrate_'.$group;
         $migrate();
@@ -17022,7 +17033,10 @@ function _khatyar_hotpath_schema_ready(array $tables): bool {
   return true;
 }
 function _v182_health_tables(){
-  if(_khatyar_hotpath_schema_ready(['mobile_device_health','mobile_device_health_latest']))return;
+  _kh_operational_schema_require('health');
+}
+function _kh_migrate_health(){
+  _kh_operational_migration_authorized();
   Db::run("CREATE TABLE IF NOT EXISTS mobile_device_health (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     user_id BIGINT NOT NULL,
@@ -17124,8 +17138,10 @@ route('GET','/api/admin/device-health/{user_id}/history',function($p,$b,$u){
 
 /* ================= v183: برنامه بازدید و پوشش خطوط ================= */
 function _v183_visit_tables(){
-  static $done=false; if($done) return; $done=true;
-  if(_khatyar_hotpath_schema_ready(['inspector_modes','line_visit_reports','subordinate_daily_reviews']))return;
+  _kh_operational_schema_require('legacy_visit');
+}
+function _kh_migrate_legacy_visit(){
+  _kh_operational_migration_authorized();
   Db::run("CREATE TABLE IF NOT EXISTS inspector_modes (
     user_id BIGINT PRIMARY KEY,
     mode VARCHAR(30) NOT NULL DEFAULT 'auto',
@@ -17200,14 +17216,13 @@ function _v183_role_mode($userId){
 function _v183_line_snapshot($lineId){
   $lineId=(int)$lineId;
   $total=(int)(Db::one("SELECT COUNT(*) n FROM vehicles WHERE line_id=?",[$lineId])['n']??0);
-  $present=(int)(Db::one("SELECT COUNT(DISTINCT a.driver_id) n FROM attendances a WHERE a.line_id=? AND DATE(a.created_at)=CURDATE()",[$lineId])['n']??0);
+  $present=(int)(Db::one("SELECT COUNT(DISTINCT a.driver_id) n FROM attendances a WHERE a.line_id=? AND a.created_at>=CURDATE() AND a.created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY)",[$lineId])['n']??0);
   $declared=$present;
-  $expired=(int)(Db::one("SELECT COUNT(DISTINCT a.driver_id) n FROM attendances a JOIN drivers d ON d.id=a.driver_id LEFT JOIN vehicle_drivers vd ON vd.driver_id=d.id LEFT JOIN vehicles v ON v.id=vd.vehicle_id WHERE a.line_id=? AND DATE(a.created_at)=CURDATE() AND (COALESCE(d.taxi_lic_status,'') LIKE '%منقض%' OR COALESCE(d.op_lic_status,'') LIKE '%منقض%' OR COALESCE(v.tech_inspection_expire,'')<>'' AND v.tech_inspection_expire < DATE_FORMAT(CURDATE(),'%Y/%m/%d') OR COALESCE(v.insurance_expire,'')<>'' AND v.insurance_expire < DATE_FORMAT(CURDATE(),'%Y/%m/%d'))",[$lineId])['n']??0);
-  $noticeCount=(int)(Db::one("SELECT COUNT(*) n FROM notices n JOIN attendances a ON a.driver_id=n.driver_id WHERE a.line_id=? AND DATE(a.created_at)=CURDATE() AND n.created_at>=DATE_SUB(NOW(),INTERVAL 30 DAY)",[$lineId])['n']??0);
+  $expired=(int)(Db::one("SELECT COUNT(DISTINCT a.driver_id) n FROM attendances a JOIN drivers d ON d.id=a.driver_id LEFT JOIN vehicle_drivers vd ON vd.driver_id=d.id LEFT JOIN vehicles v ON v.id=vd.vehicle_id WHERE a.line_id=? AND a.created_at>=CURDATE() AND a.created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY) AND (COALESCE(d.taxi_lic_status,'') LIKE '%منقض%' OR COALESCE(d.op_lic_status,'') LIKE '%منقض%' OR COALESCE(v.tech_inspection_expire,'')<>'' AND v.tech_inspection_expire < DATE_FORMAT(CURDATE(),'%Y/%m/%d') OR COALESCE(v.insurance_expire,'')<>'' AND v.insurance_expire < DATE_FORMAT(CURDATE(),'%Y/%m/%d'))",[$lineId])['n']??0);
+  $noticeCount=(int)(Db::one("SELECT COUNT(*) n FROM notices n JOIN attendances a ON a.driver_id=n.driver_id WHERE a.line_id=? AND a.created_at>=CURDATE() AND a.created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY) AND n.created_at>=DATE_SUB(NOW(),INTERVAL 30 DAY)",[$lineId])['n']??0);
   $line=Db::one("SELECT id,code,origin,destination FROM `lines` WHERE id=?",[$lineId]);
   $supervisors=Db::all("SELECT u.id,TRIM(CONCAT(COALESCE(u.first_name,''),' ',COALESCE(u.last_name,''))) name,r.title role_title FROM user_lines ul JOIN users u ON u.id=ul.user_id LEFT JOIN roles r ON r.id=u.role_id WHERE ul.line_id=? AND (r.title LIKE '%ناظر خط%' OR r.title LIKE '%بازرس مقیم%')",[$lineId]);
-  $today=Db::one("SELECT COUNT(DISTINCT a.driver_id) attendance_count FROM attendances a WHERE a.line_id=? AND DATE(a.created_at)=CURDATE()",[$lineId]);
-  return ['line'=>$line,'total_line_vehicles'=>$total,'current_present_count'=>$present,'declared_present_count'=>$declared,'expired_present_count'=>$expired,'present_notice_count'=>$noticeCount,'today_attendance_count'=>(int)($today['attendance_count']??0),'supervisors'=>$supervisors];
+  return ['line'=>$line,'total_line_vehicles'=>$total,'current_present_count'=>$present,'declared_present_count'=>$declared,'expired_present_count'=>$expired,'present_notice_count'=>$noticeCount,'today_attendance_count'=>$present,'supervisors'=>$supervisors];
 }
 function _v191_line_snapshots(array $lineIds,$userId=null){
   $ids=array_values(array_unique(array_map('intval',$lineIds)));
