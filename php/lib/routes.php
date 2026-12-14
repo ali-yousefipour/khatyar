@@ -11204,7 +11204,13 @@ function _kh_migrate_operational_schemas(): void {
         $migrate='_kh_migrate_'.$group;
         $migrate();
       }
-      _kh_operational_schema_verify($group);
+      try {
+        _kh_operational_schema_verify($group);
+      } catch (Throwable $e) {
+        // Never publish or retain a positive marker for a failed verification.
+        Db::run("DELETE FROM app_settings WHERE `key`=?",[_kh_operational_schema_key($group)]);
+        throw $e;
+      }
       Db::run("INSERT INTO app_settings (`key`,value) VALUES (?,'true') ON DUPLICATE KEY UPDATE value=VALUES(value)",[_kh_operational_schema_key($group)]);
     }
   } finally {
@@ -17505,7 +17511,7 @@ function _kh_migrate_visit(){
     'checked_count'=>"INT NOT NULL DEFAULT 0",'attendance_count'=>"INT NOT NULL DEFAULT 0",
     'notice_count'=>"INT NOT NULL DEFAULT 0",'coverage_percent'=>"DECIMAL(6,2) NOT NULL DEFAULT 0"
   ];
-  foreach($adds as $c=>$def){ if(!_v217_col_exists('mission_visit_sessions',$c)) Db::run("ALTER TABLE mission_visit_sessions ADD COLUMN `$c` $def"); }
+  foreach($adds as $c=>$def){ if(!Db::one("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='mission_visit_sessions' AND COLUMN_NAME=?",[$c])) Db::run("ALTER TABLE mission_visit_sessions ADD COLUMN `$c` $def"); }
   if(!Db::one("SELECT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='mission_visit_sessions' AND INDEX_NAME='idx_mvs_day_status'")){
     Db::run("ALTER TABLE mission_visit_sessions ADD INDEX idx_mvs_day_status(user_id,line_id,started_at,status)");
   }
