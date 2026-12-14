@@ -275,7 +275,7 @@ jobs:
                   $v['capacity_errors']+=(int)$m[9];$v['connection_attempts']+=(int)$m[8];$v['wrapper_calls']+=(int)$m[11];$v['wrapper_ms']+=(int)$m[12];$v['connection_held_ms']+=(int)$m[14];
                   $v['max_elapsed_ms']=max($v['max_elapsed_ms'],(int)$m[7]);$v['max_wrapper_ms']=max($v['max_wrapper_ms'],(int)$m[13]);unset($v);
                   $operation=$m[15]??'other';
-                  $allowed=['liveness','readiness','app_login_config','web_login_config','admin_settings','auth_me','attendance_report','users_full_report','mobile_bootstrap','inbox_sync','checkin','checkout','presence_check','shift_schedule','work_timer','app_config','my_lines','app_items','full_profile','location','telemetry','device_health','radio_poll','radio_poll-all','radio_channels','radio_policy','radio_presence','radio_bootstrap','radio_state','radio_monitor','radio_archive','radio_audio','radio_monitor-audio','radio_responsible-recent','radio_latest-three','radio_channel-list','radio_access','radio_take','radio_release','radio_send','radio_settings','radio_shift-limit-get','radio_shift-limit-set'];
+                  $allowed=['liveness','readiness','app_login_config','web_login_config','admin_settings','auth_me','attendance_report','users_full_report','mobile_bootstrap','inbox_sync','checkin','checkout','presence_check','shift_schedule','work_timer','app_config','my_lines','app_items','full_profile','location','telemetry','device_health','dashboard','notifications','unread_counts','messages','my_mission','visit_program','operations_dashboard','auth_login','session_start','session_renew','media','checklist','reports','delivery_receipt','public_stats','radio_poll','radio_poll-all','radio_channels','radio_policy','radio_presence','radio_bootstrap','radio_state','radio_monitor','radio_archive','radio_audio','radio_monitor-audio','radio_responsible-recent','radio_latest-three','radio_channel-list','radio_access','radio_take','radio_release','radio_send','radio_settings','radio_shift-limit-get','radio_shift-limit-set'];
                   if(!in_array($operation,$allowed,true))$operation='other';
                   $key=$family.'/'.$operation;
                   if(!isset($operations[$key]))$operations[$key]=['samples'=>0,'503'=>0,'capacity_errors'=>0,'wrapper_calls'=>0,'connection_held_ms'=>0,'max_elapsed_ms'=>0];
@@ -371,7 +371,12 @@ jobs:
           }
           if (!isset($out['checks']['php_log_readable'])) $out['checks']['php_log_readable'] = false;
           $out['checks']['php_log_files_read']=$readablePhpLogs;
-          $out['checks']['php_api_audit_sample']=$bestSample??khApiAuditAggregate('',time());
+          $privateAudit=['tail'=>'','files'=>0,'bytes'=>0,'limited'=>false];
+          if(class_exists('Db')&&method_exists('Db','readApiAuditTail'))$privateAudit=Db::readApiAuditTail();
+          $privateSample=khApiAuditAggregate($privateAudit['tail'],time());
+          $out['checks']['api_audit_storage']=['files'=>$privateAudit['files'],'bytes'=>$privateAudit['bytes'],'limited'=>$privateAudit['limited'],'available'=>$privateSample['available']];
+          // Prefer the dedicated ring without double-counting mirrored fallback logs.
+          $out['checks']['php_api_audit_sample']=$privateSample['available']?$privateSample:($bestSample??khApiAuditAggregate('',time()));
           function khTrafficSample(array $files, int $now, int $cap=8388608): array {
               $minutes=[];$hours=[];$sources=[];$families=[];$codes=[];$agents=[];$routes503=[];$auth=[];$valid=0;$skipped=0;$bytes=0;$earliest=null;$latest=null;$readFiles=0;$truncated=0;$seen=[];
               // Only predefined categories are emitted. Never output URI, IP, UA, referrer or headers.
