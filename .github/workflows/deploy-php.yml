@@ -920,6 +920,12 @@ jobs:
               if(!class_exists('PresenceChallengeGuard',false)||!is_callable(['PresenceChallengeGuard','validate']))throw new RuntimeException('Presence challenge guard unavailable in canonical PHP lib');
               $stage = 'discipline_cache_smoke';
               require_once $libRoot.'/routes.php';
+              $stage = 'operational_schema_migration';
+              // Run additive DDL and one-time seeds in the authenticated
+              // installer, never in live API requests. Mark only verified schemas.
+              define('KHATYAR_OPERATIONAL_SCHEMA_DEPLOY',true);
+              _kh_migrate_operational_schemas();
+
               $stage = 'smart_substitute_shift_seed';
               // Avoid taking an eight-second advisory lock for every normal
               // publish when the smart shift is already installed. Creation

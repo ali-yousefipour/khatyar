@@ -1,0 +1,46 @@
+name: Operational schema migration MySQL
+on:
+  pull_request:
+    paths:
+      - 'php/lib/routes.php'
+      - 'php/tests/operational_schema_mysql_test.php'
+      - '.github/workflows/operational-schema-mysql.yml'
+      - '.github/workflows/deploy-php.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'php/lib/routes.php'
+      - 'php/tests/operational_schema_mysql_test.php'
+      - '.github/workflows/operational-schema-mysql.yml'
+      - '.github/workflows/deploy-php.yml'
+permissions:
+  contents: read
+jobs:
+  mysql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: operational-test
+          MYSQL_DATABASE: operational_schema_test
+        ports:
+          - 3306:3306
+        options: --health-cmd="mysqladmin ping -h localhost" --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_mysql
+          coverage: none
+      - name: Verify migration and read-only runtime
+        env:
+          OPERATIONAL_SCHEMA_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=operational_schema_test;charset=utf8mb4
+          OPERATIONAL_SCHEMA_TEST_USER: root
+          OPERATIONAL_SCHEMA_TEST_PASS: operational-test
+        run: |
+          php -l php/lib/routes.php
+          php -l php/tests/operational_schema_mysql_test.php
+          php php/tests/operational_schema_mysql_test.php

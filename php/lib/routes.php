@@ -11132,11 +11132,100 @@ route('GET', '/api/my/managers', function($p,$b,$u){
 
 // اطمینان از وجود ایندکس روی sender_id/created_at جدول reports؛ نبود آن باعث می‌شد
 // بررسی سقف روزانه و فاصلهٔ زمانی بین دو گزارش (اسکن کامل جدول) با رشد داده‌ها کند شود
-function _ensure_reports_index(){
-  static $done = false; if ($done) return; $done = true;
+// Versioned, read-only readiness checks for frequently called API modules.
+// Deployment is the only writer of the verified marker. A legacy installation
+// without a marker can still serve existing schemas during a rolling upload.
+function _kh_operational_schema_contract(string $group): array {
+  $groups=[
+    'reports'=>[
+      'reports'=>'id,sender_id,deleted_at,deleted_by,updated_at,priority,read_at,read_by,rejected_at,rejected_by,reject_reason,confidential_history',
+      'report_deletions'=>'report_id,user_id,reason,created_at','report_edits'=>'id,report_id,editor_id,old_subject,old_body,new_subject,new_body,created_at',
+      'report_attachments'=>'id,report_id,file_name,file_path,thumbnail_path,mime_type,created_at','report_audit'=>'id,report_id,actor_id,action,note,meta,created_at',
+      'report_reads'=>'report_id,user_id,created_at','report_cc'=>'id,report_id,to_user_id,added_by,note,created_at','report_archives'=>'report_id,user_id',
+    ],
+    'mission'=>[
+      'mission_metric_catalog'=>'metric_key,title,unit,applicable_roles,description,is_active,sort_order',
+      'mission_templates'=>'id,title,role_key,period,zone_id,is_default,is_active,effective_from,effective_to,created_by,created_at,updated_at',
+      'mission_template_targets'=>'id,template_id,metric_key,target_percent,weight,is_required,minimum_count,config',
+      'user_mission_overrides'=>'id,user_id,period,title,is_active,effective_from,effective_to,created_by,created_at,updated_at',
+      'user_mission_override_targets'=>'id,override_id,metric_key,target_percent,weight,is_required,minimum_count,config',
+      'mission_visit_sessions'=>'id,user_id,line_id,role_mode,started_at,finished_at,start_lat,start_lng,finish_lat,finish_lng,start_photo_data,finish_photo_data,report_text,actual_present_count,status,validated,validation_percent,validation_details,created_at,updated_at',
+      'mission_daily_progress'=>'id,user_id,progress_date,role_key,mission_source,mission_id,assigned_lines_count,visited_lines_count,validated_lines_count,target_json,actual_json,progress_json,weighted_achievement,updated_at',
+      'mission_timeline_events'=>'id,user_id,line_id,visit_session_id,event_type,target_type,target_id,title,details,lat,lng,occurred_at,created_at',
+      'mission_execution_settings'=>'setting_key,setting_value,updated_by,updated_at',
+    ],
+    'scoring'=>[
+      'score_rules'=>'rule_key,title,base_points,is_negative,is_active,updated_at',
+      'role_score_coefficients'=>'role_key,coefficient','line_score_coefficients'=>'line_id,coefficient,note,updated_at',
+      'mission_score_daily'=>'id,user_id,score_date,rule_key,role_key,count,base_points,role_coefficient,line_coefficient,points,updated_at,is_adjusted,adjustment_reason',
+      'mission_score_adjustments'=>'id,user_id,score_date,rule_key,original_points,adjusted_points,reason,adjusted_by,adjusted_at',
+    ],
+    'visit'=>['mission_visit_sessions'=>'start_photo_path,finish_photo_path,start_accuracy,finish_accuracy,start_provider,finish_provider,checked_count,attendance_count,notice_count,coverage_percent'],
+    'badges'=>['mission_badges'=>'id,user_id,badge_key,period_type,period_key,rank,points,awarded_at'],
+  ];
+  if(!isset($groups[$group]))throw new InvalidArgumentException('Unknown operational schema');
+  return $groups[$group];
+}
+function _kh_operational_schema_key(string $group): string {
+  return $group==='reports'?'report_schema_verified_v1':'operational_schema_'.$group.'_v1';
+}
+function _kh_operational_schema_verified(string $group): bool {
+  $row=Db::one("SELECT value FROM app_settings WHERE `key`=? LIMIT 1",[_kh_operational_schema_key($group)]);
+  return $row!==null && json_decode((string)$row['value'],true)===true;
+}
+function _kh_operational_schema_verify(string $group): void {
+  foreach(_kh_operational_schema_contract($group) as $table=>$cols){
+    // Fixed identifiers from the internal contract, not client input.
+    $projection=implode(',',array_map(static fn($c)=>'`'.$c.'`',explode(',',$cols)));
+    Db::run('SELECT '.$projection.' FROM `'.$table.'` LIMIT 0');
+  }
+}
+function _kh_operational_schema_require(string $group): void {
+  static $ready=[];
+  if(isset($ready[$group]))return;
+  if(!_kh_operational_schema_verified($group))_kh_operational_schema_verify($group);
+  $ready[$group]=true;
+}
+function _kh_operational_migration_authorized(): void {
+  if(!defined('KHATYAR_OPERATIONAL_SCHEMA_DEPLOY') || KHATYAR_OPERATIONAL_SCHEMA_DEPLOY!==true)
+    throw new LogicException('Operational schema migration is deployment-only');
+}
+function _kh_migrate_operational_schemas(): void {
+  _kh_operational_migration_authorized();
+  $pdo=Db::pdo();
+  if($pdo->inTransaction())throw new LogicException('Schema migration cannot run inside a transaction');
+  $lockName='kh_schema_'.substr(hash('sha256',(string)$pdo->query('SELECT DATABASE()')->fetchColumn()),0,32);
+  $lock=$pdo->prepare('SELECT GET_LOCK(?,5)');$lock->execute([$lockName]);
+  if((int)$lock->fetchColumn()!==1)throw new RuntimeException('Operational schema migration lock unavailable');
   try {
-    $verified=Db::one("SELECT value FROM app_settings WHERE `key`='report_schema_verified_v1' LIMIT 1");
-    if($verified&&json_decode((string)$verified['value'],true)===true)return;
+    $pdo->exec('SET SESSION lock_wait_timeout=5');
+    foreach(['reports','mission','scoring','visit','badges'] as $group){
+      if(!_kh_operational_schema_verified($group)){
+        $migrate='_kh_migrate_'.$group;
+        $migrate();
+      }
+      try {
+        _kh_operational_schema_verify($group);
+      } catch (Throwable $e) {
+        // Never publish or retain a positive marker for a failed verification.
+        Db::run("DELETE FROM app_settings WHERE `key`=?",[_kh_operational_schema_key($group)]);
+        throw $e;
+      }
+      Db::run("INSERT INTO app_settings (`key`,value) VALUES (?,'true') ON DUPLICATE KEY UPDATE value=VALUES(value)",[_kh_operational_schema_key($group)]);
+    }
+  } finally {
+    $unlock=$pdo->prepare('SELECT RELEASE_LOCK(?)');$unlock->execute([$lockName]);
+    Db::releaseIdle();
+  }
+}
+
+function _ensure_reports_index(){
+  _kh_operational_schema_require('reports');
+}
+// Deployment-only migration; never invoked by a route or cron handler.
+function _kh_migrate_reports(){
+  _kh_operational_migration_authorized();
+  static $done = false; if ($done) return; $done = true;
 
     if (!Db::one("SHOW INDEX FROM reports WHERE Key_name='idx_reports_sender_created'")) {
       Db::run("ALTER TABLE reports ADD INDEX idx_reports_sender_created (sender_id, created_at)");
@@ -11165,7 +11254,6 @@ function _ensure_reports_index(){
     // رونوشت گزارش: برخلاف ارجاع (forward)، مالکیت/کارتابل گزارش را تغییر نمی‌دهد؛
     // فقط یک نسخهٔ اطلاع‌رسانی برای شخص دیگری ثبت می‌کند تا در تب «رونوشت‌های من» ببیند.
     Db::run("CREATE TABLE IF NOT EXISTS report_cc (id INT AUTO_INCREMENT PRIMARY KEY, report_id INT NOT NULL, to_user_id INT NOT NULL, added_by INT NOT NULL, note TEXT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX idx_report_cc_report(report_id), INDEX idx_report_cc_to(to_user_id,created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
-  } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
 }
 function _report_audit($reportId,$actorId,$action,$note=null,$meta=null){
   try { Db::run("INSERT INTO report_audit(report_id,actor_id,action,note,meta) VALUES(?,?,?,?,?)", [(int)$reportId,(int)$actorId,$action,$note,$meta?json_encode($meta,JSON_UNESCAPED_UNICODE):null]); } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
@@ -17203,6 +17291,11 @@ route('POST','/api/subordinate-daily-reviews',function($p,$b,$u){
 
 /* ================= v191/v192: موتور مأموریت واقعی (هم‌گام با نسخهٔ Node) ================= */
 function _v191_mission_tables(){
+  _kh_operational_schema_require('mission');
+}
+// Deployment-only migration; never invoked by a route or cron handler.
+function _kh_migrate_mission(){
+  _kh_operational_migration_authorized();
   static $done=false; if($done) return; $done=true;
   Db::run("CREATE TABLE IF NOT EXISTS mission_metric_catalog (
     metric_key VARCHAR(100) NOT NULL,
@@ -17333,6 +17426,8 @@ function _v191_mission_tables(){
     PRIMARY KEY (setting_key)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
+  $seedPdo=Db::pdo(); $seedPdo->beginTransaction();
+  try {
   // بذر یک‌بارهٔ کاتالوگ معیارها (اگر خالی باشد)
   if (!Db::one("SELECT metric_key FROM mission_metric_catalog LIMIT 1")) {
     $metrics = [
@@ -17388,6 +17483,8 @@ function _v191_mission_tables(){
       'visit_photo_width'=>'1280','visit_photo_quality'=>'70'];
     foreach ($defs as $k=>$v) Db::run("INSERT INTO mission_execution_settings(setting_key,setting_value) VALUES(?,?) ON DUPLICATE KEY UPDATE setting_key=setting_key", [$k,$v]);
   }
+  $seedPdo->commit();
+  } catch (Throwable $e) { if($seedPdo->inTransaction())$seedPdo->rollBack(); throw $e; }
 }
 
 function _v191_setting($key,$fallback){
@@ -17401,6 +17498,12 @@ function _v217_col_exists($table,$column){
 }
 function _v217_visit_schema(){
   _v191_mission_tables();
+  _kh_operational_schema_require('visit');
+}
+// Deployment-only migration; never invoked by a route or cron handler.
+function _kh_migrate_visit(){
+  _kh_operational_migration_authorized();
+  // Base mission migration is performed first by the deployment runner.
   $adds=[
     'start_photo_path'=>"VARCHAR(500) NULL",'finish_photo_path'=>"VARCHAR(500) NULL",
     'start_accuracy'=>"DECIMAL(8,2) NULL",'finish_accuracy'=>"DECIMAL(8,2) NULL",
@@ -17408,7 +17511,7 @@ function _v217_visit_schema(){
     'checked_count'=>"INT NOT NULL DEFAULT 0",'attendance_count'=>"INT NOT NULL DEFAULT 0",
     'notice_count'=>"INT NOT NULL DEFAULT 0",'coverage_percent'=>"DECIMAL(6,2) NOT NULL DEFAULT 0"
   ];
-  foreach($adds as $c=>$def){ if(!_v217_col_exists('mission_visit_sessions',$c)) Db::run("ALTER TABLE mission_visit_sessions ADD COLUMN `$c` $def"); }
+  foreach($adds as $c=>$def){ if(!Db::one("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='mission_visit_sessions' AND COLUMN_NAME=?",[$c])) Db::run("ALTER TABLE mission_visit_sessions ADD COLUMN `$c` $def"); }
   if(!Db::one("SELECT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='mission_visit_sessions' AND INDEX_NAME='idx_mvs_day_status'")){
     Db::run("ALTER TABLE mission_visit_sessions ADD INDEX idx_mvs_day_status(user_id,line_id,started_at,status)");
   }
@@ -17860,6 +17963,11 @@ route('DELETE','/api/admin/user-mission-overrides/{user_id}',function($p,$b,$u){
 
 /* ================= v195: موتور امتیازدهی واقعی (فاز ۳ عملیات میدانی) ================= */
 function _v195_scoring_tables(){
+  _kh_operational_schema_require('scoring');
+}
+// Deployment-only migration; never invoked by a route or cron handler.
+function _kh_migrate_scoring(){
+  _kh_operational_migration_authorized();
   static $done=false; if($done) return; $done=true;
   Db::run("CREATE TABLE IF NOT EXISTS score_rules(
     rule_key VARCHAR(64) PRIMARY KEY, title VARCHAR(190) NOT NULL, base_points DECIMAL(6,2) NOT NULL DEFAULT 1,
@@ -17880,8 +17988,8 @@ function _v195_scoring_tables(){
     points DECIMAL(9,2) NOT NULL DEFAULT 0, updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     UNIQUE KEY uq_user_date_rule(user_id,score_date,rule_key)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
-  try { if (!Db::one("SHOW COLUMNS FROM mission_score_daily WHERE Field='is_adjusted'")) Db::run("ALTER TABLE mission_score_daily ADD COLUMN is_adjusted TINYINT(1) NOT NULL DEFAULT 0"); } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
-  try { if (!Db::one("SHOW COLUMNS FROM mission_score_daily WHERE Field='adjustment_reason'")) Db::run("ALTER TABLE mission_score_daily ADD COLUMN adjustment_reason VARCHAR(300) NULL"); } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
+  if (!Db::one("SHOW COLUMNS FROM mission_score_daily WHERE Field='is_adjusted'")) Db::run("ALTER TABLE mission_score_daily ADD COLUMN is_adjusted TINYINT(1) NOT NULL DEFAULT 0");
+  if (!Db::one("SHOW COLUMNS FROM mission_score_daily WHERE Field='adjustment_reason'")) Db::run("ALTER TABLE mission_score_daily ADD COLUMN adjustment_reason VARCHAR(300) NULL");
   Db::run("CREATE TABLE IF NOT EXISTS mission_score_adjustments(
     id INT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL, score_date DATE NOT NULL, rule_key VARCHAR(64) NOT NULL,
     original_points DECIMAL(9,2) NOT NULL, adjusted_points DECIMAL(9,2) NOT NULL, reason VARCHAR(300) NOT NULL,
@@ -18199,6 +18307,11 @@ route('GET','/api/operations/my-dashboard',function($p,$b,$u){
 
 /* ================= v197: رتبه‌بندی و نشان‌ها (فاز ۵ عملیات میدانی) ================= */
 function _v197_badge_tables(){
+  _kh_operational_schema_require('badges');
+}
+// Deployment-only migration; never invoked by a route or cron handler.
+function _kh_migrate_badges(){
+  _kh_operational_migration_authorized();
   static $done=false; if($done) return; $done=true;
   Db::run("CREATE TABLE IF NOT EXISTS mission_badges(
     id INT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL, badge_key VARCHAR(32) NOT NULL,
