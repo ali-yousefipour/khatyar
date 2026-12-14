@@ -17,6 +17,7 @@ on:
       - 'php/lib/GpsWorkIntervals.php'
       - 'php/lib/Db.php'
       - 'php/tests/remaining_load_audit_test.php'
+      - 'php/tests/location_hotpath_regression_test.php'
       - 'php/tests/public_stats_load_test.php'
       - 'php/tests/radio_entry_settings_load_test.cjs'
       - 'mobile/src/radio/RadioContext.js'
@@ -44,6 +45,7 @@ on:
       - 'php/lib/GpsWorkIntervals.php'
       - 'php/lib/Db.php'
       - 'php/tests/remaining_load_audit_test.php'
+      - 'php/tests/location_hotpath_regression_test.php'
       - 'php/tests/public_stats_load_test.php'
       - 'php/tests/radio_entry_settings_load_test.cjs'
       - 'mobile/src/radio/RadioContext.js'
@@ -91,6 +93,7 @@ jobs:
           php php/tests/radio_live_test.php
           php php/tests/radio_startup_test.php
           php php/tests/mysql_hotpath_schema_guard_test.php
+          php php/tests/location_hotpath_regression_test.php
           php php/tests/attendance_read_ddl_guard_test.php
           php php/tests/api_periodic_audit_filter_test.php
       - name: Remaining software load audit regressions
