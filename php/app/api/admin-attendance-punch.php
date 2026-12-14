@@ -14,7 +14,7 @@ require_once $ROOT.'/lib/Http.php';
 require_once $ROOT.'/lib/IranCalendar.php';
 $CONFIG=require_once $ROOT.'/config.php';
 
-function apj($v,$status=200){http_response_code($status);echo json_encode($v,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);exit;}
+function apj($v,$status=200){ Http::directJson($v,(int)$status); }
 function ape($m,$s=400){apj(['error'=>$m],$s);}
 function digitsLatin($v){
   return strtr(trim((string)$v),['۰'=>'0','۱'=>'1','۲'=>'2','۳'=>'3','۴'=>'4','۵'=>'5','۶'=>'6','۷'=>'7','۸'=>'8','۹'=>'9','٠'=>'0','١'=>'1','٢'=>'2','٣'=>'3','٤'=>'4','٥'=>'5','٦'=>'6','٧'=>'7','٨'=>'8','٩'=>'9']);
