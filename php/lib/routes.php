@@ -4424,9 +4424,7 @@ function _shift_month_report_impl($jy, $jm, $throughJdate=null, $onlyUserId=null
     $tot['payable_regular_overtime']=$monthlyCap>0?min($tot['regular_overtime'],$monthlyCap):$tot['regular_overtime'];
     $tot['capped_overtime_minutes']=$tot['regular_overtime']-$tot['payable_regular_overtime'];
     $tot['payable_total_overtime']=$tot['payable_regular_overtime']+$tot['holiday_friday_overtime'];
-    $personRow=array_merge(['user_id'=>$a['user_id'],'name'=>$a['name'],'role'=>$a['role'],'shift'=>$shift['title'],'shift_type'=>$shift['type']??'auto','metric_details'=>$metricDetails], $tot, $reqAgg);
-    if($includeAttendanceDetails)$personRow['attendance_details']=$attendanceDetailsByUser[$reportUid]??[];
-    $out[]=$personRow;
+    $out[] = array_merge(['user_id'=>$a['user_id'],'name'=>$a['name'],'role'=>$a['role'],'shift'=>$shift['title'],'shift_type'=>$shift['type']??'auto','metric_details'=>$metricDetails], $tot, $reqAgg, $includeAttendanceDetails?['attendance_details'=>$attendanceDetailsByUser[$reportUid]??[]]:[]);
   }
   return $out;
 }
