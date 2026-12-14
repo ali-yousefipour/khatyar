@@ -15,4 +15,26 @@ $out=Http::normalizeError($custom,422,'POST',$id);
 check($out['error_code']==='invalid_jpeg'&&$out['request_id']==='existing'&&$out['ok']===false,'Domain codes retained');
 check(Http::normalizeError(['ok'=>true],200,'GET',$id)===['ok'=>true],'Success unchanged');
 check(Http::normalizeError(['items'=>[]],404,'GET',$id)===['items'=>[]],'Non-error legacy schema unchanged');
+// Run the real terminating JSON writer in isolated PHP subprocesses.
+function directResponse($payload,$status,$method){
+  $src='require '.var_export(realpath(__DIR__.'/../lib/Http.php'),true).';'.
+    '$_SERVER["REQUEST_METHOD"]='.var_export($method,true).';'.
+    'Http::directJson('.var_export($payload,true).','.$status.');';
+  exec(escapeshellarg(PHP_BINARY).' -r '.escapeshellarg($src),$lines,$exit);
+  check($exit===0,'Direct JSON process completed');
+  $result=json_decode(implode("\n",$lines),true,512,JSON_THROW_ON_ERROR);
+  return $result;
+}
+$success=['ok'=>true,'rows'=>[['path'=>'/uploads/a.jpg']]];
+check(directResponse($success,200,'GET')===$success,'Standalone success payload unchanged');
+foreach(['GET','POST'] as $method){
+  $response=directResponse(['ok'=>false,'error'=>'busy'],503,$method);
+  check($response['error']==='busy'&&$response['ok']===false&&$response['error_code']==='SERVICE_UNAVAILABLE','Standalone error compatibility');
+  check(preg_match('/^[a-f0-9]{24}$/D',$response['request_id'])===1,'Opaque standalone request ID');
+  check($response['retryable']===false,'Standalone operation is not assumed safe to replay');
+}
+$root=__DIR__.'/../app/';
+foreach(['radio-api.php','radio-api-v2.php','radio-admin-api.php','station-wizard-api.php','station-capture-report.php','line-station-api-v2.php','api/company-request-support.php','api/admin-attendance-punch.php','api/admin-attendance-report.php','station-missing-line-api.php'] as $path){
+  check(str_contains(file_get_contents($root.$path),'Http::directJson('),'Standalone response contract: '.$path);
+}
 echo "PASS additive API error contract and safe retry advice\n";
