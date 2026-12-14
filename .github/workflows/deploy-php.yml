@@ -445,7 +445,15 @@ jobs:
                 printf 'mkdir -p %s\n' "${remote_dir}"
               fi
               printf 'echo Uploading %s\n' "${rel}"
+              # Never stream PHP bytes over a live executable entry point.
+              # RNTO must replace the old file atomically; do not delete the old file on failure.
+              if [[ "$rel" == *.php ]]; then
+                remote_tmp="${remote_dir}/.khatyar-deploy-${GITHUB_SHA}-$(basename "${rel}")"
+                printf 'put %s -o %s\n' "${local_file}" "${remote_tmp}"
+                printf 'mv %s %s\n' "${remote_tmp}" "${remote_file}"
+              else
               printf 'put %s -o %s\n' "${local_file}" "${remote_file}"
+              fi
             done < <(find deploy-payload -type f -print | sort)
 
             echo 'bye'
@@ -535,32 +543,52 @@ jobs:
               'complaints_routes_extra.php' => 'complaints_routes_extra.php',
           ];
           \$result = [];
-          foreach (\$files as \$name => \$canonical) {
-              \$src = __DIR__ . '/.attendance-deploy-' . \$name;
-              \$dst = dirname(__DIR__, 2) . '/lib/' . \$canonical;
-              if (!is_file(\$src)) continue;
-              \$targetWritable = is_file(\$dst) ? is_writable(\$dst) : is_writable(dirname(\$dst));
-              if (!\$targetWritable) {
-                  http_response_code(500);
-                  exit('target ' . \$canonical . ' is not writable by PHP');
+          \$prepared = [];
+          \$manifest = json_decode((string)(\$_POST['manifest'] ?? ''), true);
+          try {
+              if (!is_array(\$manifest) || !\$manifest) throw new RuntimeException('invalid manifest');
+              foreach (\$manifest as \$name => \$expected) {
+                  if (!isset(\$files[\$name]) || !is_string(\$expected) || !preg_match('/^[a-f0-9]{64}\$/D', \$expected)) throw new RuntimeException('invalid manifest entry');
               }
-              if (!copy(\$src, \$dst)) {
-                  http_response_code(500);
-                  exit('copy to canonical ' . \$canonical . ' failed');
+              foreach (\$files as \$name=>\$canonical) {
+                  if (!isset(\$manifest[\$name])) continue;
+                  \$expected=\$manifest[\$name];
+                  \$src = __DIR__ . '/.attendance-deploy-' . \$name;
+                  \$dst = dirname(__DIR__, 2) . '/lib/' . \$canonical;
+                  \$dir = dirname(\$dst);
+                  if (!is_file(\$src) || is_link(\$src) || is_link(\$dst) || !is_writable(\$dir)) throw new RuntimeException('unsafe staging or target: '.\$canonical);
+                  \$srcSha = hash_file('sha256', \$src);
+                  if (!\$srcSha || !hash_equals(\$expected,\$srcSha)) throw new RuntimeException('staged checksum mismatch: '.\$canonical);
+                  \$tmp = tempnam(\$dir, '.khatyar-deploy-');
+                  if (!\$tmp || dirname(\$tmp)!==\$dir) {
+                      if (\$tmp) @unlink(\$tmp);
+                      throw new RuntimeException('temporary file unavailable: '.\$canonical);
+                  }
+                  \$prepared[\$canonical] = ['tmp'=>\$tmp,'src'=>\$src,'dst'=>\$dst,'sha'=>\$expected];
+                  \$mode = is_file(\$dst) ? fileperms(\$dst) : 0644;
+                  if (\$mode===false || !copy(\$src,\$tmp) || !chmod(\$tmp,\$mode & 0777)) throw new RuntimeException('temporary copy failed: '.\$canonical);
+                  \$tmpSha=hash_file('sha256',\$tmp);
+                  if (!\$tmpSha || !hash_equals(\$expected,\$tmpSha)) throw new RuntimeException('temporary checksum mismatch: '.\$canonical);
               }
-              \$srcSha = hash_file('sha256', \$src);
-              \$dstSha = hash_file('sha256', \$dst);
-              if (!\$srcSha || !\$dstSha || !hash_equals(\$srcSha, \$dstSha)) {
-                  http_response_code(500);
-                  exit(\$canonical . ' checksum mismatch after host-side copy');
+              // Publish only after ALL staged files pass preflight. Each rename is atomic.
+              foreach (\$prepared as \$canonical=>\$item) {
+                  if (!rename(\$item['tmp'],\$item['dst'])) throw new RuntimeException('atomic rename failed: '.\$canonical);
+                  if (function_exists('opcache_invalidate')) @opcache_invalidate(\$item['dst'],true);
+                  \$dstSha=hash_file('sha256',\$item['dst']);
+                  if (!\$dstSha || !hash_equals(\$item['sha'],\$dstSha)) throw new RuntimeException('published checksum mismatch: '.\$canonical);
+                  \$result[\$canonical]=\$dstSha;
+                  @unlink(\$item['src']);
               }
-              // The installer runs in the same web PHP SAPI as the API. Reload
-              // protected modules even when OPcache does not check timestamps.
-              if (function_exists('opcache_invalidate')) {
-                  @opcache_invalidate(\$dst, true);
-              }
-              \$result[\$canonical] = \$dstSha;
-              @unlink(\$src);
+          } catch (Throwable \$e) {
+              http_response_code(500);
+              error_log('Protected deployment: '.\$e->getMessage());
+              header('Content-Type: application/json; charset=utf-8');
+              echo json_encode(['ok'=>false,'error'=>'protected atomic publish failed','files'=>\$result]);
+              foreach (\$prepared as \$item) if (is_file(\$item['tmp'])) @unlink(\$item['tmp']);
+              @unlink(__FILE__);
+              exit;
+          } finally {
+              foreach (\$prepared as \$item) if (is_file(\$item['tmp'])) @unlink(\$item['tmp']);
           }
           @unlink(__FILE__);
           header('Content-Type: application/json; charset=utf-8');
@@ -602,9 +630,11 @@ jobs:
 
             echo "Installing protected attendance PHP libraries through the host PHP process..."
             install_url="https://khat-yar.ir/assets/${INSTALLER_NAME}"
+            manifest="$(php -r '$m=[]; foreach(glob("deploy-payload/lib/*") as $p) if(is_file($p)) $m[basename($p)]=hash_file("sha256",$p); echo json_encode($m,JSON_THROW_ON_ERROR);')"
             response="$(curl --fail --silent --show-error --max-time 30 \
               -X POST \
               --data-urlencode "token=${ROUTES_TOKEN}" \
+              --data-urlencode "manifest=${manifest}" \
               "${install_url}")"
             echo "${response}"
             echo "${response}" | grep -q '"ok":true'
