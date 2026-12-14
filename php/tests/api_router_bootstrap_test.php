@@ -32,7 +32,7 @@ foreach(['/api/a/{id}','/api/a/fixed','/api/a/{id}/part','/api/a/file.php','/api
 }
 // Critical fast paths must precede the optional class loader and route registration.
 $autoload=strpos($src,'spl_autoload_register(');
-foreach(["if ($path === '/api/live'", "if ($path === '/health'", "if ($path === '/api/session/web-activity'", "if (strpos($path, '/api') !== 0)"] as $marker)
+foreach(["if (\$path === '/api/live'", "if (\$path === '/health'", "if (\$path === '/api/session/web-activity'", "if (strpos(\$path, '/api') !== 0)"] as $marker)
  check(strpos($src,$marker)!==false&&strpos($src,$marker)<$autoload,'Early fast path '.$marker);
 check(strpos($src,'require "$ROOT/lib/routes.php"')>$autoload,'Core route bootstrap order');
 check(str_contains($src,"'school_complaints_routes.php'=>['/api/school-complaints']"),'Scoped school complaints module');
