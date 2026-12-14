@@ -97,7 +97,6 @@ export async function clearTokens(){revocationReported=false;accessToken=null;co
 // monitors, queue workers and screen reads immediately retry an overloaded host.
 let capacityPauseUntil=0,capacityPauseStatus=503;
 let capacityFailures=0,capacityLastFailure=0;
-const isCapacityStatus=status=>[429,502,503,504].includes(status);
 let connectionObservation=null;
 const connectionListeners=new Set();
 function notifyConnectionObservation(){
@@ -214,6 +213,7 @@ function retryAfterMilliseconds(response,now=Date.now()){
   const date=Date.parse(v);
   return Number.isFinite(date)?Math.max(0,date-now):0;
 }
+function isCapacityStatus(status){return [429,502,503,504].includes(status);}
 function responseError(response,message,status=response.status){
   const pause=isCapacityStatus(response.status)?capacityError():null;
   return Object.assign(new Error(message),{status,httpStatus:response.status,retryAfterMs:Math.max(retryAfterMilliseconds(response),pause?.retryAfterMs||0)});
