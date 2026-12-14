@@ -573,9 +573,12 @@ jobs:
               // Publish only after ALL staged files pass preflight. Each rename is atomic.
               foreach (\$prepared as \$canonical=>\$item) {
                   if (!rename(\$item['tmp'],\$item['dst'])) throw new RuntimeException('atomic rename failed: '.\$canonical);
-                  if (function_exists('opcache_invalidate')) @opcache_invalidate(\$item['dst'],true);
-                  \$dstSha=hash_file('sha256',\$item['dst']);
-                  if (!\$dstSha || !hash_equals(\$item['sha'],\$dstSha)) throw new RuntimeException('published checksum mismatch: '.\$canonical);
+                  \$src = \$item['src'];
+                  \$dst = \$item['dst'];
+                  if (function_exists('opcache_invalidate')) @opcache_invalidate(\$dst, true);
+                  \$srcSha = hash_file('sha256', \$src);
+                  \$dstSha = hash_file('sha256', \$dst);
+                  if (!\$srcSha || !\$dstSha || !hash_equals(\$srcSha, \$dstSha) || !hash_equals(\$item['sha'], \$dstSha)) throw new RuntimeException('published checksum mismatch: '.\$canonical);
                   \$result[\$canonical]=\$dstSha;
                   @unlink(\$item['src']);
               }
