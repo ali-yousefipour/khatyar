@@ -305,8 +305,9 @@ if (strpos($path,'/api/admin/work-contracts')===0) {
 }
 // Keep optional feature registration out of unrelated HTTP requests. Only
 // known, fixed module paths may be loaded; never construct paths from input.
+// Reverse geocoding is also called by presence handlers, so keep its helper registered.
+if(is_file("$ROOT/lib/presence_reverse_geocode.php"))require_once "$ROOT/lib/presence_reverse_geocode.php";
 $scopedRouteModules=[
-  'presence_reverse_geocode.php'=>['/api/my/reverse-geocode'],
   'subscription_invoice_routes.php'=>['/api/admin/invoice-signers','/api/admin/subscription-customers','/api/admin/subscription-invoices'],
   'complaints_routes_extra.php'=>['/api/complaints','/api/admin/complaints'],
   'school_complaints_routes.php'=>['/api/school-complaints'],
