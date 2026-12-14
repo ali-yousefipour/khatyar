@@ -5079,14 +5079,7 @@ function _attendance_report_impl($userId,$fromJ,$toJ,$ownedByEntry=false){
   }
   return ['user'=>$u,'shift'=>$shift?['title'=>$shift['title']]:null,'from'=>$fromJ,'to'=>$toJ,'days'=>$days];
 }
-route('GET', '/api/admin/attendance-report', function($p,$b,$u){
-  $uid=(int)($_GET['user_id']??0);
-  $from=trim($_GET['from']??''); $to=trim($_GET['to']??'');
-  if(!$uid||!$from||!$to) Http::error('پرسنل و بازهٔ تاریخ را مشخص کنید',400);
-  require_once (is_file(__DIR__.'/../app/api/admin-attendance-report-owned.php')?__DIR__.'/../app/api/admin-attendance-report-owned.php':__DIR__.'/../khat-yar.ir/api/admin-attendance-report-owned.php');
-  if(!Db::one('SELECT id FROM users WHERE id=? AND is_active=1',[$uid]))Http::error('پرسنل فعال یافت نشد',404);
-  return attendance_report_owned_by_entry_date($uid,$from,$to);
-}, false, ADMIN);
+// The canonical attendance-report route is registered in app/index.php.
 
 route('GET', '/api/admin/seniority', function($p,$b,$u){
   return Seniority::listRows();

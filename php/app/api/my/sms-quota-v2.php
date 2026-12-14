@@ -10,6 +10,7 @@ require_once __DIR__ . '/../../../lib/Jwt.php';
 require_once __DIR__ . '/../../../lib/Http.php';
 require_once __DIR__ . '/../../../lib/Sms.php';
 $CONFIG = require __DIR__ . '/../../../config.php';
+if (method_exists("Db","installApiExceptionHandler")) Db::installApiExceptionHandler(false);
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
 
@@ -23,13 +24,7 @@ function smsq_setting($key, $default = null) {
 }
 function smsq_user() {
     global $CONFIG;
-    $token = Http::bearer();
-    $p = $token ? Jwt::verify($token, $CONFIG['jwt_secret']) : null;
-    if (!$p || empty($p['sub'])) Http::error('توکن منقضی یا نامعتبر است', 401);
-    Http::$currentToken = $token;
-    $u = Db::one("SELECT u.id,u.role_id,u.is_active,r.level,r.is_admin,r.title role_title FROM users u LEFT JOIN roles r ON r.id=u.role_id WHERE u.id=? LIMIT 1", [(int)$p['sub']]);
-    if (!$u || !(int)$u['is_active']) Http::error('کاربر نامعتبر', 401);
-    return $u;
+    return Http::directAccessUser((string)$CONFIG['jwt_secret'],[Http::class,'error']);
 }
 function smsq_can_send($u) {
     if (!empty($u['is_admin'])) return true;

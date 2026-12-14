@@ -2,9 +2,10 @@
 ini_set('display_errors','0'); error_reporting(E_ALL); date_default_timezone_set('Asia/Tehran');
 header('Content-Type: application/json; charset=utf-8'); header('Cache-Control: no-store');
 $R=__DIR__.'/..'; require "$R/lib/Db.php"; require "$R/lib/Http.php"; require "$R/lib/Jwt.php"; require "$R/lib/LineImageCompressor.php"; $C=require "$R/config.php";
+if (method_exists("Db","installApiExceptionHandler")) Db::installApiExceptionHandler(false);
 function sw_json($x,$s=200){http_response_code($s);echo json_encode($x,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);exit;}
 function sw_err($m,$s=400){sw_json(['error'=>$m],$s);}
-function sw_user(){global $C;$h=$_SERVER['HTTP_AUTHORIZATION']??'';if(!preg_match('/Bearer\s+(.+)/i',$h,$m))sw_err('توکن نامعتبر است',401);$p=Jwt::verify(trim($m[1]),$C['jwt_secret']);if(!$p)sw_err('توکن منقضی یا نامعتبر است',401);$u=Db::one("SELECT u.id,u.role_id,u.is_active,r.title role_title,r.is_admin FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=?",[$p['sub']]);if(!$u||!$u['is_active'])sw_err('کاربر نامعتبر است',401);return $u;}
+function sw_user(){global $C;return Http::directAccessUser((string)$C['jwt_secret'],'sw_err');}
 function sw_admin($u){return !empty($u['is_admin'])||in_array($u['role_title']??'', ['مدیر کل','رییس اداره بازرسی','نیروی اداری ارشد'],true);}
 function sw_okline($u,$id){if(sw_admin($u))return true;return !!Db::one('SELECT 1 FROM user_lines WHERE user_id=? AND line_id=?',[$u['id'],$id]);}
 function sw_dist($a,$b,$c,$d){$p=M_PI/180;$x=sin(($c-$a)*$p/2)**2+cos($a*$p)*cos($c*$p)*sin(($d-$b)*$p/2)**2;return 6371000*2*asin(min(1,sqrt($x)));}

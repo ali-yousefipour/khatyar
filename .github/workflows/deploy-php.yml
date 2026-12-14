@@ -544,6 +544,7 @@ jobs:
           ];
           \$result = [];
           \$prepared = [];
+          \$published = [];
           \$manifest = json_decode((string)(\$_POST['manifest'] ?? ''), true);
           try {
               if (!is_array(\$manifest) || !\$manifest) throw new RuntimeException('invalid manifest');
@@ -569,10 +570,25 @@ jobs:
                   if (\$mode===false || !copy(\$src,\$tmp) || !chmod(\$tmp,\$mode & 0777)) throw new RuntimeException('temporary copy failed: '.\$canonical);
                   \$tmpSha=hash_file('sha256',\$tmp);
                   if (!\$tmpSha || !hash_equals(\$expected,\$tmpSha)) throw new RuntimeException('temporary checksum mismatch: '.\$canonical);
+                  // Preserve every existing version before any live rename.
+                  \$prepared[\$canonical]['backup']=null;
+                  \$prepared[\$canonical]['old_sha']=null;
+                  if (is_file(\$dst)) {
+                      \$backup=tempnam(\$dir,'.khatyar-rollback-');
+                      if (!\$backup || dirname(\$backup)!==\$dir) {
+                          if (\$backup) @unlink(\$backup);
+                          throw new RuntimeException('rollback staging unavailable: '.\$canonical);
+                      }
+                      \$prepared[\$canonical]['backup']=\$backup;
+                      \$oldSha=hash_file('sha256',\$dst);
+                      if (!\$oldSha || !copy(\$dst,\$backup) || !chmod(\$backup,\$mode & 0777) || !hash_equals(\$oldSha,(string)hash_file('sha256',\$backup))) throw new RuntimeException('rollback copy failed: '.\$canonical);
+                      \$prepared[\$canonical]['old_sha']=\$oldSha;
+                  }
               }
               // Publish only after ALL staged files pass preflight. Each rename is atomic.
               foreach (\$prepared as \$canonical=>\$item) {
                   if (!rename(\$item['tmp'],\$item['dst'])) throw new RuntimeException('atomic rename failed: '.\$canonical);
+                  \$published[]=\$canonical;
                   \$src = \$item['src'];
                   \$dst = \$item['dst'];
                   if (function_exists('opcache_invalidate')) @opcache_invalidate(\$dst, true);
@@ -580,14 +596,36 @@ jobs:
                   \$dstSha = hash_file('sha256', \$dst);
                   if (!\$srcSha || !\$dstSha || !hash_equals(\$srcSha, \$dstSha) || !hash_equals(\$item['sha'], \$dstSha)) throw new RuntimeException('published checksum mismatch: '.\$canonical);
                   \$result[\$canonical]=\$dstSha;
+              }
+              foreach (\$prepared as \$item) {
                   @unlink(\$item['src']);
+                  if (!empty(\$item['backup'])) @unlink(\$item['backup']);
               }
           } catch (Throwable \$e) {
+              \$rollbackFailed=[];
+              foreach (array_reverse(\$published) as \$canonical) {
+                  \$item=\$prepared[\$canonical];
+                  \$dst=\$item['dst'];
+                  try {
+                      if (!empty(\$item['backup'])) {
+                          if (!rename(\$item['backup'],\$dst) || !hash_equals(\$item['old_sha'],(string)hash_file('sha256',\$dst))) throw new RuntimeException('rollback checksum failed');
+                      } elseif (is_file(\$dst)) {
+                          if (!hash_equals(\$item['sha'],(string)hash_file('sha256',\$dst)) || !unlink(\$dst)) throw new RuntimeException('new file rollback failed');
+                      }
+                      if (function_exists('opcache_invalidate')) @opcache_invalidate(\$dst,true);
+                  } catch (Throwable \$rollbackError) {
+                      \$rollbackFailed[]=\$canonical;
+                      error_log('Protected rollback failed: '.\$canonical);
+                  }
+              }
+              foreach (\$prepared as \$canonical=>\$item) {
+                  if (is_file(\$item['tmp'])) @unlink(\$item['tmp']);
+                  if (!empty(\$item['backup']) && !in_array(\$canonical,\$rollbackFailed,true)) @unlink(\$item['backup']);
+              }
               http_response_code(500);
               error_log('Protected deployment: '.\$e->getMessage());
               header('Content-Type: application/json; charset=utf-8');
-              echo json_encode(['ok'=>false,'error'=>'protected atomic publish failed','files'=>\$result]);
-              foreach (\$prepared as \$item) if (is_file(\$item['tmp'])) @unlink(\$item['tmp']);
+              echo json_encode(['ok'=>false,'error'=>'protected atomic publish failed','files'=>\$result,'rollback_failed'=>\$rollbackFailed]);
               @unlink(__FILE__);
               exit;
           } finally {
@@ -1103,6 +1141,9 @@ jobs:
               try{$queryIndexStatus=OperationalQueryIndexes::install($pdo);}
               catch(Throwable $e){$queryIndexStatus=['installer'=>'deferred_metadata'];}
               error_log('kh_operational_indexes '.json_encode($queryIndexStatus));
+              try{$queryPlanStatus=OperationalQueryIndexes::explain($pdo);}
+              catch(Throwable $e){$queryPlanStatus=['status'=>'deferred_metadata'];}
+              error_log('kh_operational_query_plans '.json_encode($queryPlanStatus));
               
               // Avoid runtime SHOW/CREATE TABLE on every inbox read once
               // the complete legacy report schema is verified. Older installs
@@ -1218,7 +1259,7 @@ jobs:
                   (user_id, check_out, check_in)");
               }
               @unlink(__FILE__);
-              echo json_encode(['ok'=>true, 'employment_columns'=>2, 'attendance_schema'=>true, 'school_complaints_schema'=>true,'discipline_cache_schema'=>true,'discipline_cache_reader'=>true,'work_report_template_schema'=>true,'operational_query_indexes'=>$queryIndexStatus]);
+              echo json_encode(['ok'=>true, 'employment_columns'=>2, 'attendance_schema'=>true, 'school_complaints_schema'=>true,'discipline_cache_schema'=>true,'discipline_cache_reader'=>true,'work_report_template_schema'=>true,'operational_query_indexes'=>$queryIndexStatus,'operational_query_plans'=>$queryPlanStatus]);
           } catch (Throwable $error) {
               http_response_code(500);
               error_log('Employment schema deployment ['.$stage.']: '.$error->getMessage());

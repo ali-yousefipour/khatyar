@@ -3,7 +3,7 @@
 // and representative overlapping literal/dynamic routes.
 $src=file_get_contents(__DIR__.'/../app/index.php');
 $a=strpos($src,'function kh_route_params(');
-$b=strpos($src,'foreach ($routes as $r)', $a);
+$b=strpos($src,'$registry=new KhatyarRouteRegistry($routes);', $a);
 if($a===false||$b===false)throw new RuntimeException('Missing router matcher');
 eval(substr($src,$a,$b-$a));
 function legacyParams($pattern,$path){
@@ -30,6 +30,37 @@ foreach(['/api/a/{id}','/api/a/fixed','/api/a/{id}/part','/api/a/file.php','/api
  foreach(['/api/a/fixed','/api/a/1/part','/api/a/fileXphp','/api/a/regex7','/api/a/fixed'.chr(10)] as $path)
    check(kh_route_params($pattern,$path)===legacyParams($pattern,$path),'Synthetic pattern parity');
 }
+// Verify complete resolution, not just individual patterns: order, parameters,
+ // metadata and first-wins duplicate behavior must remain unchanged.
+function legacyResolve(array $routes,string $method,string $path): ?array {
+  foreach($routes as $r){
+    if($r['m']!==$method)continue;
+    $params=legacyParams($r['p'],$path);
+    if($params!==null)return [$r,$params];
+  }
+  return null;
+}
+$registered=[];
+foreach($patterns as $i=>[$method,$pattern])
+  $registered[]=['m'=>$method,'p'=>$pattern,'fn'=>$i,'public'=>false,'minLevel'=>3];
+$registry=new KhatyarRouteRegistry($registered);
+foreach($patterns as [$method,$pattern]){
+  $path=preg_replace('/\\{\\w+\\}/','sample-123',$pattern);
+  foreach([$path,$path."\n",$path.'/extra'] as $candidate)
+    check($registry->resolve($method,$candidate)===legacyResolve($registered,$method,$candidate),'Registry precedence '.$method.' '.$pattern);
+}
+$fixture=[
+ ['m'=>'GET','p'=>'/api/a/{id}','fn'=>'dynamic','public'=>false,'minLevel'=>3],
+ ['m'=>'GET','p'=>'/api/a/fixed','fn'=>'literal','public'=>true,'minLevel'=>99],
+ ['m'=>'GET','p'=>'/api/a/{id}','fn'=>'duplicate','public'=>true,'minLevel'=>99],
+ ['m'=>'POST','p'=>'/api/a/fixed','fn'=>'post','public'=>false,'minLevel'=>3]
+];
+$registry=new KhatyarRouteRegistry($fixture);
+check($registry->duplicates()===['GET /api/a/{id}'],'Duplicate inventory');
+foreach(['GET','POST','DELETE'] as $method)
+ foreach(['/api/a/fixed','/api/a/fixed'."\n",'/api/a/1','/api/a/missing/extra'] as $path)
+   check($registry->resolve($method,$path)===legacyResolve($fixture,$method,$path),'Registry overlap and permission parity');
+check(count(array_filter($patterns,static fn($r)=>$r===['GET','/api/admin/attendance-report']))===1,'Exactly one canonical attendance report registration');
 // Critical fast paths must precede the optional class loader and route registration.
 $autoload=strpos($src,'spl_autoload_register(');
 foreach(["if (\$path === '/api/live'", "if (\$path === '/health'", "if (\$path === '/api/session/web-activity'", "if (strpos(\$path, '/api') !== 0)"] as $marker)

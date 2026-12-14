@@ -12,6 +12,11 @@ on:
         description: Apply log expiry after independent backup and restore verification
         type: boolean
         default: false
+      table:
+        description: "One raw-log table for a manually approved apply"
+        type: choice
+        options: [location_pings, user_activity, station_exits, vpn_events, mobile_device_health, activity_logs]
+        default: location_pings
   schedule:
     - cron: '7,22,37,52 * * * *'
 permissions:
@@ -64,7 +69,8 @@ jobs:
           FTP_HOST: 2870352177.cloudylink.com
           FTP_USER: ${{ secrets.FTP_USERNAME }}
           FTP_PASS: ${{ secrets.FTP_PASSWORD }}
-          APPLY: ${{ vars.KHATYAR_LOG_RETENTION_ENABLED == 'true' && (github.event_name == 'schedule' || inputs.apply == true) }}
+          APPLY: ${{ vars.KHATYAR_LOG_RETENTION_ENABLED == 'true' && github.event_name == 'workflow_dispatch' && inputs.apply == true }}
+          APPLY_TABLE: ${{ inputs.table }}
         run: |
           set -euo pipefail
           command -v lftp >/dev/null || sudo apt-get install -y -qq lftp
@@ -102,9 +108,18 @@ jobs:
             require_once dirname(__DIR__,2).'/lib/Db.php';
             $db=Db::pdo(false);
             $apply='__MODE__'==='apply';
+            // The repository flag is not backup evidence. Fail closed using
+            // the private host manifest already used by the CLI maintenance job.
+            $backup=null;
+            if($apply){
+              $manifest=getenv('KHATYAR_LOG_RETENTION_BACKUP_MANIFEST');
+              if(!$manifest)throw new RuntimeException('verified_backup_required');
+              $backup=DatabaseLogRetention::verifyBackup($db,$manifest);
+            }
             $result=DatabaseLogRetention::run($db,$apply,$apply?2000:200,$apply?20:1,'__SECTION__');
             $size=$db->query("SELECT TABLE_NAME,COALESCE(TABLE_ROWS,0) estimated_rows,COALESCE(DATA_LENGTH,0) data_bytes,COALESCE(INDEX_LENGTH,0) index_bytes,COALESCE(DATA_FREE,0) reported_free_bytes FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('location_pings','user_activity','station_exits','vpn_events','mobile_device_health','activity_logs','api_client_requests_v2','offline_sync_logs')")->fetchAll(PDO::FETCH_ASSOC);
             $result['allocation_estimates']=$size;
+            if($backup!==null)$result['backup_verified_at']=$backup['verified_at_epoch'];
           }catch(Throwable $e){$result=['ok'=>false,'type'=>get_class($e),'driver_code'=>$e instanceof PDOException?(int)($e->errorInfo[1]??0):null];}
           echo json_encode($result,JSON_UNESCAPED_SLASHES);
           PHP
@@ -119,6 +134,12 @@ jobs:
           }
           for section in location_pings user_activity station_exits vpn_events mobile_device_health activity_logs; do
             run_one preview "$section"
-            if [ "$APPLY" = true ]; then run_one apply "$section"; fi
           done
-          if [ "$APPLY" != true ]; then echo 'Preview only: verified backup and KHATYAR_LOG_RETENTION_ENABLED are required for deletion.'; fi
+          if [ "$APPLY" = true ]; then
+            case "$APPLY_TABLE" in
+              location_pings|user_activity|station_exits|vpn_events|mobile_device_health|activity_logs) run_one apply "$APPLY_TABLE" ;;
+              *) echo 'Invalid retention table'; exit 1 ;;
+            esac
+          else
+            echo 'Scheduled preview only; apply requires a fresh private manifest and explicit single-table approval.'
+          fi

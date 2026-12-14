@@ -89,4 +89,14 @@ $r=OperationalQueryIndexes::install(Db::$pdo,2);
 check($r['idx_att_line_created_driver']==='created_verified'&&$r['idx_notifications_user_read']==='created_verified','online index installation');
 $r=OperationalQueryIndexes::install(Db::$pdo,0);
 check($r['idx_att_line_created_driver']==='present'&&$r['idx_notifications_user_read']==='present'&&$r['idx_notifications_user_created']==='deferred_budget','idempotent index budget');
+$audit=OperationalQueryIndexes::explain(Db::$pdo);
+check($audit['status']==='complete'&&count($audit['plans'])===8,'all eight bounded plan probes');
+foreach($audit['plans'] as $name=>$plan){
+  check($plan['status']==='explained','valid EXPLAIN '.$name);
+  check(isset($plan['access_type'])&&is_int($plan['estimated_rows']),'plan estimates '.$name);
+}
+check($audit['plans']['idx_att_line_created_driver']['target_prefix_present'],'installed attendance prefix');
+check($audit['plans']['idx_notifications_user_read']['target_prefix_present'],'installed unread prefix');
+check(!$audit['plans']['idx_notifications_user_created']['target_prefix_present'],'missing date index reported');
+check(!$audit['plans']['idx_notifications_user_created']['target_prefix_selected'],'missing date index never claimed selected');
 echo "PASS real MySQL: scoped inbox parity, dashboard counts and query budget, mission aggregates, online index install and idempotency\n";

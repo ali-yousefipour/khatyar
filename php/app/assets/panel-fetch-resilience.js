@@ -35,7 +35,7 @@
   }
   function deferred(now){
     const seconds=Math.max(1,Math.ceil((pauseUntil-now)/1000));
-    return new win.Response(JSON.stringify({ok:false,error:'سرور موقتاً شلوغ است؛ کمی بعد دوباره تلاش کنید.'}),{
+    return new win.Response(JSON.stringify({ok:false,error:'سرور موقتاً شلوغ است؛ کمی بعد دوباره تلاش کنید.',error_code:'LOCAL_BACKPRESSURE',request_id:null,retryable:true}),{
       status:lastStatus,headers:{'Content-Type':'application/json; charset=utf-8','Retry-After':String(seconds),'Cache-Control':'no-store','X-Khatyar-Backpressure':'local'}
     });
   }
