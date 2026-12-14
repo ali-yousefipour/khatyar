@@ -11189,6 +11189,13 @@ function _kh_operational_schema_contract(string $group): array {
       'mobile_device_health'=>'id,user_id,device_key,app_version,build_version,android_sdk,manufacturer,model_name,device_name,app_state,reason,battery_level,battery_state,low_power_mode,network_connected,internet_reachable,network_type,local_ip,total_memory_bytes,free_disk_bytes,total_disk_bytes,api_ok,api_latency_ms,api_status,monitor_uptime_seconds,captured_at,received_at,raw_payload',
       'mobile_device_health_latest'=>'user_id,device_key,health_id,app_version,android_sdk,manufacturer,model_name,battery_level,free_disk_bytes,api_ok,api_latency_ms,network_connected,internet_reachable,app_state,captured_at,updated_at',
     ],
+    'station_capture'=>[
+      'line_station_locations'=>'id,line_id,station_code,station_status,station_name,latitude,longitude,accuracy_m,physical_address,street,location_photo_path,captured_by,captured_at,updated_at',
+      'line_station_signs'=>'id,station_location_id,sign_type_id,photo_path,created_at',
+      'station_sign_types'=>'id,title,code,is_active,sort_order,created_at,updated_at',
+      'lines'=>'id,latitude,longitude,location_accuracy_m,station_name,location_photo_path,location_updated_by,location_updated_at,station_location_id,station_physical_address,station_street',
+      'geofences'=>'id,station_location_id,station_code,purpose,base_radius_m,edge_tolerance_m',
+    ],
     'location_monitoring'=>[
       'user_station_state'=>'user_id,geofence_id,line_id,updated_at,outside_count,last_outside_at',
       'user_net_state'=>'user_id,vpn_on,last_ip,updated_at,ip_country,battery_level,battery_charging',
@@ -11246,7 +11253,7 @@ function _kh_migrate_operational_schemas(): void {
   if((int)$lock->fetchColumn()!==1)throw new RuntimeException('Operational schema migration lock unavailable');
   try {
     $pdo->exec('SET SESSION lock_wait_timeout=5');
-    foreach(['reports','mission','scoring','visit','badges','health','legacy_visit','temp_drivers','work_rules','location_monitoring'] as $group){
+    foreach(['reports','mission','scoring','visit','badges','health','legacy_visit','temp_drivers','work_rules','location_monitoring','station_capture'] as $group){
       if(!_kh_operational_schema_verified($group)){
         $migrate='_kh_migrate_'.$group;
         $migrate();
@@ -11264,6 +11271,22 @@ function _kh_migrate_operational_schemas(): void {
     $unlock=$pdo->prepare('SELECT RELEASE_LOCK(?)');$unlock->execute([$lockName]);
     Db::releaseIdle();
   }
+}
+
+function _kh_migrate_station_capture(){
+  _kh_operational_migration_authorized();
+  $addColumn=static function($table,$column,$definition){
+    if(!Db::one("SHOW COLUMNS FROM `$table` WHERE Field=?",[$column]))
+      Db::run("ALTER TABLE `$table` ADD COLUMN `$column` ".$definition);
+  };
+
+ Db::run("CREATE TABLE IF NOT EXISTS line_station_locations (id BIGINT AUTO_INCREMENT PRIMARY KEY,line_id INT NOT NULL,station_code VARCHAR(80) NULL,station_status VARCHAR(30) NOT NULL DEFAULT 'registered',station_name VARCHAR(190) NULL,latitude DECIMAL(10,7) NOT NULL,longitude DECIMAL(10,7) NOT NULL,accuracy_m DECIMAL(10,2) NULL,physical_address TEXT NULL,street VARCHAR(190) NULL,location_photo_path VARCHAR(500) NULL,captured_by INT NOT NULL,captured_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,INDEX idx_lsl_line(line_id),INDEX idx_lsl_captured(captured_by,captured_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+ foreach([['station_code','VARCHAR(80) NULL'],['station_status',"VARCHAR(30) NOT NULL DEFAULT 'registered'"],['station_name','VARCHAR(190) NULL'],['physical_address','TEXT NULL'],['street','VARCHAR(190) NULL'],['location_photo_path','VARCHAR(500) NULL'],['updated_at','DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP']] as $x)$addColumn('line_station_locations',$x[0],$x[1]);
+ Db::run("CREATE TABLE IF NOT EXISTS line_station_signs (id BIGINT AUTO_INCREMENT PRIMARY KEY,station_location_id BIGINT NOT NULL,sign_type_id INT NOT NULL,photo_path VARCHAR(500) NOT NULL,created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,INDEX idx_lss_station(station_location_id),INDEX idx_lss_type(sign_type_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+ foreach([['latitude','DECIMAL(10,7) NULL'],['longitude','DECIMAL(10,7) NULL'],['location_accuracy_m','DECIMAL(10,2) NULL'],['station_name','VARCHAR(190) NULL'],['location_photo_path','VARCHAR(500) NULL'],['location_updated_by','INT NULL'],['location_updated_at','DATETIME NULL'],['station_location_id','BIGINT NULL'],['station_physical_address','TEXT NULL'],['station_street','VARCHAR(190) NULL']] as $x)$addColumn('lines',$x[0],$x[1]);
+ Db::run("CREATE TABLE IF NOT EXISTS station_sign_types(id INT AUTO_INCREMENT PRIMARY KEY,title VARCHAR(190) NOT NULL,code VARCHAR(80) NULL,is_active TINYINT(1) NOT NULL DEFAULT 1,sort_order INT NOT NULL DEFAULT 0,created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,UNIQUE KEY uq_sst_code(code)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+ foreach([['تابلو ایستگاه تاکسی ساده','simple',1],['تابلو ایستگاه تاکسی دارای بارکرد','barcard',2],['تابلو ایستگاه تاکسی حمل با جرثقیل','crane',3],['تابلو ایستگاه دارای دوربین نظارتی پلیس','police_camera',4]] as $t)Db::run('INSERT IGNORE INTO station_sign_types(title,code,is_active,sort_order) VALUES(?,?,1,?)',$t);
+  foreach([['station_location_id','BIGINT NULL'],['station_code','VARCHAR(80) NULL'],['purpose',"VARCHAR(40) NOT NULL DEFAULT 'station_attendance'"],['base_radius_m','INT NOT NULL DEFAULT 100'],['edge_tolerance_m','INT NOT NULL DEFAULT 0']] as $x)$addColumn('geofences',$x[0],$x[1]);
 }
 
 function _kh_migrate_location_monitoring(){
