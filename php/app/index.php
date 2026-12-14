@@ -588,10 +588,49 @@ function kh_route_params(string $pattern,string $path): ?array {
   if(!preg_match($regex,$path,$matches))return null;
   return array_filter($matches,'is_string',ARRAY_FILTER_USE_KEY);
 }
-foreach ($routes as $r) {
-  if ($r['m'] !== $method) continue;
-  $params = kh_route_params((string)$r['p'],$path);
-  if($params===null)continue;
+// Compile after all optional modules, compatibility overrides and bootstrap
+// registration have finished. Preserve the historical first-match order,
+// including dynamic patterns that precede a matching literal route.
+final class KhatyarRouteRegistry {
+  private array $exact=[];
+  private array $dynamic=[];
+  private array $duplicates=[];
+  public function __construct(array $routes) {
+    $seen=[];
+    $ordinal=0;
+    foreach($routes as $route) {
+      $order=$ordinal++;
+      $method=$route['m'];
+      $pattern=(string)$route['p'];
+      // Duplicate registrations cannot win under first-match dispatch.
+      // Record them for diagnostics instead of silently changing precedence.
+      if(isset($seen[$method][$pattern])){
+        $this->duplicates[$method.' '.$pattern]=true;
+        continue;
+      }
+      $seen[$method][$pattern]=true;
+      if($pattern!==''&&$pattern[0]==='/'&&strspn($pattern,'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789/_-')===strlen($pattern))
+        $this->exact[$method][$pattern]=[$order,$route];
+      else
+        $this->dynamic[$method][]=[$order,$route];
+    }
+  }
+  public function duplicates(): array {return array_keys($this->duplicates);}
+  public function resolve(string $method,string $path): ?array {
+    $key=str_ends_with($path,"\n")?substr($path,0,-1):$path;
+    $literal=$this->exact[$method][$key]??null;
+    foreach($this->dynamic[$method]??[] as [$order,$route]){
+      if($literal!==null&&$order>$literal[0])break;
+      $params=kh_route_params((string)$route['p'],$path);
+      if($params!==null)return [$route,$params];
+    }
+    return $literal===null?null:[$literal[1],[]];
+  }
+}
+$registry=new KhatyarRouteRegistry($routes);
+$resolved=$registry->resolve($method,$path);
+if($resolved!==null){
+  [$r,$params]=$resolved;
   $user = null;
   try {
   if (!$r['public']) {
