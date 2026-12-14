@@ -8209,8 +8209,24 @@ function ShiftList(){
 
 function ShiftEdit({shift,onClose}){
   const [s,setS]=useState(shift);
-  const set=(patch)=>setS({...s,...patch});
-  const saveMeta=async()=>{ await db.updateShift(s.id,{title:s.title,float_minutes:s.float_minutes,allow_offday:s.allow_offday?1:0,daily_ot_cap:s.daily_ot_cap||null,monthly_ot_cap:s.monthly_ot_cap||null,night_calc:s.night_calc?1:0,friday_calc:s.friday_calc?1:0,holiday_calc:s.holiday_calc?1:0,weekly:s.type==="simple"?(s.weekly||{}):undefined,advanced:s.type==="rotating"?(s.advanced||{}):undefined}); alert("ذخیره شد."); };
+  const [saving,setSaving]=useState(false),[saveError,setSaveError]=useState(''),[saveStatus,setSaveStatus]=useState('');
+  const set=(patch)=>setS(current=>({...current,...patch}));
+  const saveMeta=async()=>{
+    if(saving)return;
+    setSaving(true);setSaveError('');setSaveStatus('');
+    const nullableNumber=value=>value===''||value===null||value===undefined?null:Number(value);
+    const payload={title:s.title,float_minutes:nullableNumber(s.float_minutes),allow_offday:s.allow_offday?1:0,
+      daily_ot_cap:nullableNumber(s.daily_ot_cap),monthly_ot_cap:nullableNumber(s.monthly_ot_cap),
+      night_calc:s.night_calc?1:0,friday_calc:s.friday_calc?1:0,holiday_calc:s.holiday_calc?1:0,
+      weekly:s.type==="simple"?(s.weekly||{}):undefined,advanced:s.type==="rotating"?(s.advanced||{}):undefined};
+    try{
+      const saved=await db.updateShift(s.id,payload);
+      if(!saved||Number(saved.id)!==Number(s.id))throw new Error('پاسخ ذخیره‌سازی با شیفت ویرایش‌شده تطبیق ندارد.');
+      setS(current=>({...current,...saved}));
+      setSaveStatus('تنظیمات ذخیره و از سرور بازخوانی شد.');
+    }catch(error){setSaveError(error.message||'ذخیرهٔ تنظیمات شیفت ناموفق بود.');}
+    finally{setSaving(false);}
+  };
   return(<div>
     <button className="btn g" style={{marginBottom:12}} onClick={onClose}>‹ بازگشت به فهرست</button>
     <div className="card-p" style={{marginBottom:14}}>
@@ -8229,7 +8245,9 @@ function ShiftEdit({shift,onClose}){
         <div><label className="label">سقف اضافه‌کار روزانه (دقیقه)</label><input className="input" type="number" style={{maxWidth:130}} value={s.daily_ot_cap||""} onChange={e=>set({daily_ot_cap:+e.target.value||null})}/></div>
         <div><label className="label">سقف اضافه‌کار ماهانه (دقیقه)</label><input className="input" type="number" style={{maxWidth:130}} value={s.monthly_ot_cap||""} onChange={e=>set({monthly_ot_cap:+e.target.value||null})}/></div>
       </div>
-      <button className="btn p" style={{marginTop:12}} onClick={saveMeta}>ذخیرهٔ تنظیمات شیفت</button>
+      {saveError&&<p role="alert" className="sm-status-error" style={{marginTop:10}}>{saveError}</p>}
+      {saveStatus&&<p role="status" style={{marginTop:10,color:'var(--ok)',fontWeight:700}}>{saveStatus}</p>}
+      <button className="btn p" style={{marginTop:12}} disabled={saving} onClick={saveMeta}>{saving?'در حال ذخیره و بررسی…':'ذخیرهٔ تنظیمات شیفت'}</button>
     </div>
     {s.type==="simple"&&<SimpleWeekly s={s} set={set}/>}
     {s.type==="advanced"&&<AdvancedCalendar shift={s}/>}
