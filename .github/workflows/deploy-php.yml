@@ -1062,6 +1062,14 @@ jobs:
               }
 
 
+              // Optional query indexes: do not fail an otherwise healthy release
+              // because the shared host is saturated or a large index needs maintenance.
+              $stage = 'operational_query_indexes';
+              require_once $libRoot.'/OperationalQueryIndexes.php';
+              try{$queryIndexStatus=OperationalQueryIndexes::install($pdo);}
+              catch(Throwable $e){$queryIndexStatus=['installer'=>'deferred_metadata'];}
+              error_log('kh_operational_indexes '.json_encode($queryIndexStatus));
+              
               // Avoid runtime SHOW/CREATE TABLE on every inbox read once
               // the complete legacy report schema is verified. Older installs
               // continue their existing schema fallback until verified.
@@ -1176,7 +1184,7 @@ jobs:
                   (user_id, check_out, check_in)");
               }
               @unlink(__FILE__);
-              echo json_encode(['ok'=>true, 'employment_columns'=>2, 'attendance_schema'=>true, 'school_complaints_schema'=>true,'discipline_cache_schema'=>true,'discipline_cache_reader'=>true,'work_report_template_schema'=>true]);
+              echo json_encode(['ok'=>true, 'employment_columns'=>2, 'attendance_schema'=>true, 'school_complaints_schema'=>true,'discipline_cache_schema'=>true,'discipline_cache_reader'=>true,'work_report_template_schema'=>true,'operational_query_indexes'=>$queryIndexStatus]);
           } catch (Throwable $error) {
               http_response_code(500);
               error_log('Employment schema deployment ['.$stage.']: '.$error->getMessage());

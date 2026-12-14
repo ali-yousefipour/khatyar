@@ -10,6 +10,8 @@ class Db {
     static function one($sql,$args){
         self::$queries[]=$sql;
         if(str_contains($sql,'FROM notifications')&&str_contains($sql,'COUNT(*)')&&!str_contains($sql,'JSON_EXTRACT'))return ['n'=>self::$count];
+        if(str_contains($sql,' unread_messages'))return ['today'=>0,'checklists'=>0,'notices'=>0,'reports'=>0,'unread_messages'=>0];
+        if(str_contains($sql,'COUNT(CASE WHEN is_read=0'))return ['total'=>0,'unread'=>0];
         return ['n'=>0,'value'=>json_encode(['at'=>time()])];
     }
 }
@@ -17,6 +19,7 @@ $source=file_get_contents(__DIR__.'/../lib/routes.php');
 $helperStart=strpos($source,'function _notification_visibility_scope(');
 $helperEnd=strpos($source,"route('GET', '/api/my/notifications'",$helperStart);
 eval(substr($source,$helperStart,$helperEnd-$helperStart));
+$a=strpos($source,'function _my_inbox_report_count(');$b=strpos($source,"\nroute(",$a);eval(substr($source,$a,$b-$a));
 foreach([['/api/my/notifications','/api/my/expiry-notification-settings'],['/api/my/dashboard','/api/admin/attendance']] as [$path,$next]){
     $a=strpos($source,"route('GET', '$path'");$b=strpos($source,"\nroute(",$a+1);eval(substr($source,$a,$b-$a));
 }

@@ -10296,8 +10296,8 @@ route('POST', '/api/devices/push-token', function($p, $b, $u) {
   Db::run("INSERT INTO push_tokens(user_id,token,platform) VALUES(?,?,?) ON DUPLICATE KEY UPDATE updated_at=NOW()",
     [$u['id'], $b['token'] ?? '', $b['platform'] ?? null]); return ['ok'=>true];
 });
-function _notification_visibility_scope($u){
-  $types=expiry_notification_settings((int)$u['id'])['types']??[];
+function _notification_visibility_scope($u,$cfg=null){
+  $types=($cfg??expiry_notification_settings((int)$u['id']))['types']??[];
   $disabled=[];
   foreach(['taxi_license','operation_license','technical_inspection','third_party_insurance'] as $key){
     if(($types[$key]??true)===false)$disabled[]=$key;
@@ -10326,12 +10326,13 @@ function _notification_visible_unread_count($u,$scope=null){
   return (int)(Db::one("SELECT COUNT(*) n FROM notifications WHERE $where AND is_read=0",$args)['n']??0);
 }
 route('GET', '/api/my/notifications', function($p, $b, $u) {
-  $scope=_notification_visibility_scope($u);[$where,$args]=$scope;
+  $cfg=expiry_notification_settings((int)$u['id']);
+  $scope=_notification_visibility_scope($u,$cfg);[$where,$args]=$scope;
   $rows = Db::all("SELECT id,title,body,data,is_read,created_at FROM notifications WHERE $where ORDER BY created_at DESC LIMIT 100", $args);
   foreach ($rows as &$r) { $r['data'] = $r['data'] ? json_decode($r['data'], true) : null; $r['is_read'] = (bool)$r['is_read']; }
   // هشدارهای زندهٔ انقضا فقط برای رانندگان/خودروهای خطوط مجاز کاربر.
   // هشدار خوانده‌شده تا پایان دورهٔ تکرار تنظیم‌شده دوباره ساخته نمی‌شود.
-  $alerts = expiry_alerts($u);
+  $alerts = expiry_alerts($u,$cfg);
   $items = array_merge($alerts, $rows);
   $unreadRows = _notification_visible_unread_count($u,$scope);
   return ['unread'=>$unreadRows + count($alerts), 'items'=>$items, 'alerts'=>$alerts];
@@ -10603,43 +10604,56 @@ route('PUT', '/api/admin/tracking-windows', function($p,$b,$u){
   Db::run("INSERT INTO app_settings(`key`,value) VALUES('tracking_windows',?) ON DUPLICATE KEY UPDATE value=VALUES(value)", [json_encode($all, JSON_UNESCAPED_UNICODE)]);
   return ['ok'=>true];
 }, false, ADMIN);
+// Start with routes belonging to the authenticated recipient, not a global
+// GROUP BY over the entire routing history. A later route to anyone supersedes it.
+function _my_inbox_report_count(int $uid,bool $unreadOnly=false): int {
+  $sql="SELECT COUNT(*) n FROM report_routes rr JOIN reports r ON r.id=rr.report_id
+    WHERE rr.to_user_id=? AND r.deleted_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM report_routes newer WHERE newer.report_id=rr.report_id AND newer.id>rr.id)
+    AND NOT EXISTS (SELECT 1 FROM report_archives ra WHERE ra.report_id=r.id AND ra.user_id=?)
+    AND NOT EXISTS (SELECT 1 FROM report_deletions rd WHERE rd.report_id=r.id AND rd.user_id=?)";
+  $args=[$uid,$uid,$uid];
+  if($unreadOnly){
+    $sql.=" AND NOT EXISTS (SELECT 1 FROM report_reads rd WHERE rd.report_id=r.id AND rd.user_id=?)";
+    $args[]=$uid;
+  }
+  return (int)(Db::one($sql,$args)['n']??0);
+}
 route('GET', '/api/my/unread-counts', function($p,$b,$u){
-  $uid=(int)$u['id']; $messages=0; $reports=0;
-  try { $messages=(int)(Db::one("SELECT COUNT(*) n FROM message_recipients WHERE user_id=? AND read_at IS NULL",[$uid])['n']??0); } catch(\Throwable $e) { error_log('unread messages count: '.$e->getMessage()); }
-  try {
-    _ensure_reports_index();
-    $sql="SELECT COUNT(*) n FROM reports r JOIN (SELECT rr.report_id,rr.to_user_id FROM report_routes rr JOIN (SELECT report_id,MAX(id) mx FROM report_routes GROUP BY report_id) lm ON lm.report_id=rr.report_id AND lm.mx=rr.id) lr ON lr.report_id=r.id LEFT JOIN report_reads rd ON rd.report_id=r.id AND rd.user_id=? WHERE lr.to_user_id=? AND r.deleted_at IS NULL AND rd.report_id IS NULL";
-    $params=[$uid,$uid];
-    $hasArchives=false; $hasDeletions=false;
-    try { $hasArchives=(bool)Db::one("SHOW TABLES LIKE 'report_archives'"); } catch(\Throwable $e) {}
-    try { $hasDeletions=(bool)Db::one("SHOW TABLES LIKE 'report_deletions'"); } catch(\Throwable $e) {}
-    if($hasArchives){$sql.=" AND NOT EXISTS(SELECT 1 FROM report_archives ra WHERE ra.report_id=r.id AND ra.user_id=?)";$params[]=$uid;}
-    if($hasDeletions){$sql.=" AND NOT EXISTS(SELECT 1 FROM report_deletions rx WHERE rx.report_id=r.id AND rx.user_id=?)";$params[]=$uid;}
-    $reports=(int)(Db::one($sql,$params)['n']??0);
-  } catch(\Throwable $e) { error_log('unread reports count: '.$e->getMessage()); }
+  $uid=(int)$u['id'];
+  _ensure_reports_index();
+  // Infrastructure errors must reach the router, not masquerade as zero unread.
+  $messages=(int)(Db::one("SELECT COUNT(*) n FROM message_recipients WHERE user_id=? AND read_at IS NULL",[$uid])['n']??0);
+  $reports=_my_inbox_report_count($uid,true);
   return ['messages'=>$messages,'reports'=>$reports,'total'=>$messages+$reports];
 });
 
 route('GET', '/api/my/dashboard', function($p, $b, $u) {
   _ensure_reports_index();
-  $i = fn($sql) => (int)Db::one($sql, [$u['id']])['n'];
-  // هشدارهای انقضا برای خطوط مجاز کاربر → به‌صورت اعلان شمرده می‌شوند
-  $alerts = expiry_alerts($u);
-  $alertCount = $alerts ? count($alerts) : 0;
+  $uid=(int)$u['id'];
+  $cfg=expiry_notification_settings($uid);
+  $alerts=expiry_alerts($u,$cfg);
+  $scope=_notification_visibility_scope($u,$cfg);
+  // Independent indexed scalar counts share one network round trip.
+  $counts=Db::one("SELECT
+    (SELECT COUNT(*) FROM attendances WHERE user_id=? AND created_at>=CURDATE() AND created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY)) today,
+    (SELECT COUNT(*) FROM checklist_submissions WHERE user_id=? AND created_at>=DATE_SUB(CURDATE(),INTERVAL (DAYOFMONTH(CURDATE())-1) DAY) AND created_at<DATE_ADD(LAST_DAY(CURDATE()),INTERVAL 1 DAY)) checklists,
+    (SELECT COUNT(*) FROM notices WHERE user_id=? AND created_at>=CURDATE() AND created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY)) notices,
+    (SELECT COUNT(*) FROM reports WHERE sender_id=?) reports,
+    (SELECT COUNT(*) FROM message_recipients WHERE user_id=? AND read_at IS NULL) unread_messages",array_fill(0,5,$uid));
   $faType = "JSON_UNQUOTE(JSON_EXTRACT(CASE WHEN JSON_VALID(data) THEN data ELSE '{}' END,'$.type'))";
+  // The same field-alert predicate is evaluated in a single user-scoped scan.
+  $field=Db::one("SELECT COUNT(*) total,COUNT(CASE WHEN is_read=0 THEN 1 END) unread FROM notifications WHERE user_id=? AND $faType IN ('station_exit','station_enter','vpn_on','gps_off','attendance_checkin','attendance_checkout')",[$uid]);
   return [
-    'today'=>$i("SELECT COUNT(*) n FROM attendances WHERE user_id=? AND created_at>=CURDATE() AND created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY)"),
-    'checklists'=>$i("SELECT COUNT(*) n FROM checklist_submissions WHERE user_id=? AND created_at>=DATE_SUB(CURDATE(),INTERVAL (DAYOFMONTH(CURDATE())-1) DAY) AND created_at<DATE_ADD(LAST_DAY(CURDATE()),INTERVAL 1 DAY)"),
-    'notices'=>$i("SELECT COUNT(*) n FROM notices WHERE user_id=? AND created_at>=CURDATE() AND created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY)"),
-    'reports'=>$i("SELECT COUNT(*) n FROM reports WHERE sender_id=?"),
-    'unread'=>_notification_visible_unread_count($u) + $alertCount,
-    'unread_messages'=>$i("SELECT COUNT(*) n FROM message_recipients WHERE user_id=? AND read_at IS NULL"),
-    'inbox_reports'=>(int)Db::one("SELECT COUNT(*) n FROM reports r JOIN (SELECT rr.report_id, rr.to_user_id FROM report_routes rr JOIN (SELECT report_id, MAX(id) mx FROM report_routes GROUP BY report_id) m ON m.report_id=rr.report_id AND m.mx=rr.id) lr ON lr.report_id=r.id WHERE lr.to_user_id=? AND (r.deleted_at IS NULL) AND NOT EXISTS (SELECT 1 FROM report_archives ra WHERE ra.report_id=r.id AND ra.user_id=?) AND NOT EXISTS (SELECT 1 FROM report_deletions rd WHERE rd.report_id=r.id AND rd.user_id=?)", [$u['id'],$u['id'],$u['id']])['n'],
-    // «هشدارهای میدانی» (خروج از خط/VPN/GPS): شمارش جدا از پیام‌های عمومی تا
-    // آیتم اختصاصی «هشدارها» در اپ فقط برای کسانی که واقعاً این هشدارها را
-    // دریافت کرده‌اند (یعنی به‌عنوان مسئول پیکربندی شده‌اند) نمایش داده شود.
-    'field_alerts_total'=>$i("SELECT COUNT(*) n FROM notifications WHERE user_id=? AND $faType IN ('station_exit','station_enter','vpn_on','gps_off','attendance_checkin','attendance_checkout')"),
-    'field_alerts_unread'=>$i("SELECT COUNT(*) n FROM notifications WHERE user_id=? AND is_read=0 AND $faType IN ('station_exit','station_enter','vpn_on','gps_off','attendance_checkin','attendance_checkout')"),
+    'today'=>(int)$counts['today'],
+    'checklists'=>(int)$counts['checklists'],
+    'notices'=>(int)$counts['notices'],
+    'reports'=>(int)$counts['reports'],
+    'unread'=>_notification_visible_unread_count($u,$scope)+count($alerts),
+    'unread_messages'=>(int)$counts['unread_messages'],
+    'inbox_reports'=>_my_inbox_report_count($uid),
+    'field_alerts_total'=>(int)$field['total'],
+    'field_alerts_unread'=>(int)$field['unread'],
   ];
 });
 
@@ -14517,9 +14531,9 @@ function expiry_dismiss_alerts($userId, $fingerprints) {
     ['dismissed_expiry_alerts_'.(int)$userId, json_encode($map, JSON_UNESCAPED_UNICODE)]);
 }
 
-function expiry_alerts($u) {
+function expiry_alerts($u,$cfg=null) {
   $uid = (int)($u['id'] ?? 0);
-  $cfg = expiry_notification_settings($uid);
+  $cfg = $cfg??expiry_notification_settings($uid);
   $enabled = $cfg['types'];
   // No expiry categories enabled: avoid line, dismissal and fleet queries.
   if (!array_filter($enabled)) return [];
@@ -17598,7 +17612,7 @@ function _v191_mission_line_counters(array $lineIds){
     'expired_present_count'=>"SELECT a.line_id,COUNT(DISTINCT a.driver_id) n FROM attendances a JOIN drivers d ON d.id=a.driver_id LEFT JOIN vehicle_drivers vd ON vd.driver_id=d.id LEFT JOIN vehicles v ON v.id=vd.vehicle_id
       WHERE a.line_id IN ($q) AND a.created_at>=CURDATE() AND a.created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY) AND (COALESCE(d.taxi_lic_status,'') LIKE '%منقض%' OR COALESCE(d.op_lic_status,'') LIKE '%منقض%' OR COALESCE(v.tech_inspection_expire,'')<>'' AND v.tech_inspection_expire<DATE_FORMAT(CURDATE(),'%Y/%m/%d') OR COALESCE(v.insurance_expire,'')<>'' AND v.insurance_expire<DATE_FORMAT(CURDATE(),'%Y/%m/%d')) GROUP BY a.line_id",
     'debt_count'=>"SELECT a.line_id,COUNT(DISTINCT a.driver_id) n FROM attendances a JOIN drivers d ON d.id=a.driver_id WHERE a.line_id IN ($q) AND a.created_at>=CURDATE() AND a.created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY)
-      AND EXISTS(SELECT 1 FROM bills b WHERE (b.driver_id=d.id OR b.national_id=d.national_id) AND (b.status IS NULL OR b.status NOT LIKE '%پرداخت%')) GROUP BY a.line_id"
+      AND (EXISTS(SELECT 1 FROM bills b WHERE b.driver_id=d.id AND (b.status IS NULL OR b.status NOT LIKE '%پرداخت%')) OR EXISTS(SELECT 1 FROM bills b WHERE b.national_id=d.national_id AND (b.status IS NULL OR b.status NOT LIKE '%پرداخت%'))) GROUP BY a.line_id"
   ];
   foreach($queries as $key=>$sql){
     foreach(Db::all($sql,$ids) as $row){
@@ -17620,15 +17634,19 @@ function _v191_actual_metrics($u){
     $expiredTotal += (int)$snap['expired_present_count'];
     $debtTotal += (int)$snap['debt_count'];
   }
-  $att = (int)(Db::one("SELECT COUNT(DISTINCT driver_id) n FROM attendances WHERE user_id=? AND DATE(created_at)=CURDATE()", [$uid])['n'] ?? 0);
-  $checks = (int)(Db::one("SELECT COUNT(DISTINCT COALESCE(vehicle_id,driver_id)) n FROM checklist_submissions WHERE user_id=? AND DATE(created_at)=CURDATE()", [$uid])['n'] ?? 0);
-  $notices = (int)(Db::one("SELECT COUNT(*) n FROM notices WHERE user_id=? AND DATE(created_at)=CURDATE()", [$uid])['n'] ?? 0);
-  $expiredNotices = (int)(Db::one("SELECT COUNT(*) n FROM notices WHERE user_id=? AND DATE(created_at)=CURDATE() AND (body LIKE '%منقض%' OR body LIKE '%اعتبار%')", [$uid])['n'] ?? 0);
-  $debtNotices = (int)(Db::one("SELECT COUNT(*) n FROM notices WHERE user_id=? AND DATE(created_at)=CURDATE() AND (body LIKE '%آبونمان%' OR body LIKE '%بدهکار%')", [$uid])['n'] ?? 0);
-  $visits = (int)(Db::one("SELECT COUNT(DISTINCT line_id) n FROM mission_visit_sessions WHERE user_id=? AND DATE(started_at)=CURDATE() AND status='submitted'", [$uid])['n'] ?? 0);
-  $validVisits = (int)(Db::one("SELECT COUNT(DISTINCT line_id) n FROM mission_visit_sessions WHERE user_id=? AND DATE(started_at)=CURDATE() AND validated=1", [$uid])['n'] ?? 0);
+  $att = (int)(Db::one("SELECT COUNT(DISTINCT driver_id) n FROM attendances WHERE user_id=? AND created_at>=CURDATE() AND created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY)", [$uid])['n'] ?? 0);
+  $checks = (int)(Db::one("SELECT COUNT(DISTINCT COALESCE(vehicle_id,driver_id)) n FROM checklist_submissions WHERE user_id=? AND created_at>=CURDATE() AND created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY)", [$uid])['n'] ?? 0);
+  $noticeCounts=Db::one("SELECT COUNT(*) n,
+    COUNT(CASE WHEN body LIKE '%منقض%' OR body LIKE '%اعتبار%' THEN 1 END) expired,
+    COUNT(CASE WHEN body LIKE '%آبونمان%' OR body LIKE '%بدهکار%' THEN 1 END) debt
+    FROM notices WHERE user_id=? AND created_at>=CURDATE() AND created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY)",[$uid]);
+  $notices=(int)$noticeCounts['n'];$expiredNotices=(int)$noticeCounts['expired'];$debtNotices=(int)$noticeCounts['debt'];
+  $visitCounts=Db::one("SELECT COUNT(DISTINCT CASE WHEN status='submitted' THEN line_id END) submitted,
+    COUNT(DISTINCT CASE WHEN validated=1 THEN line_id END) validated
+    FROM mission_visit_sessions WHERE user_id=? AND started_at>=CURDATE() AND started_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY)",[$uid]);
+  $visits=(int)$visitCounts['submitted'];$validVisits=(int)$visitCounts['validated'];
   $reviews = (int)(Db::one("SELECT COUNT(DISTINCT subject_user_id) n FROM subordinate_daily_reviews WHERE reviewer_id=? AND review_date=CURDATE()", [$uid])['n'] ?? 0);
-  $reports = (int)(Db::one("SELECT COUNT(*) n FROM reports WHERE sender_id=? AND DATE(created_at)=CURDATE() AND (subject LIKE '%پایان شیفت%' OR body LIKE '%پایان شیفت%')", [$uid])['n'] ?? 0);
+  $reports = (int)(Db::one("SELECT COUNT(*) n FROM reports WHERE sender_id=? AND created_at>=CURDATE() AND created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY) AND (subject LIKE '%پایان شیفت%' OR body LIKE '%پایان شیفت%')", [$uid])['n'] ?? 0);
   $subs = _v191_subordinate_count($uid);
   $denominators = [
     'driver_attendance_percent'=>$presentTotal ?: $totalVehicles,
