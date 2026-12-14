@@ -10,6 +10,7 @@ import {readAllowedLines,refreshAllowedLines} from '../allowedLinesCache';
 import {faNum} from '../num';
 import {C,FONT} from '../theme';
 import DetailPageHeader from '../components/DetailPageHeader';
+import TaxiPlate from '../components/TaxiPlate';
 
 
 function allowedLinesMapHtml(lines){
@@ -37,6 +38,21 @@ export default function MyAllowedLinesScreen({navigation}){
   const{user}=useAuth();
   const [members,setMembers]=useState(null),[memberRows,setMemberRows]=useState([]),[memberBusy,setMemberBusy]=useState(false),[memberError,setMemberError]=useState(''),[memberMore,setMemberMore]=useState(false);
   const memberEpoch=useRef(0),lineEpoch=useRef(0);
+  const memberOpening=useRef(false);
+  const openMember=async row=>{
+    if(memberOpening.current)return;
+    const query=members?.kind==='fleet'&&row.plate?'plate='+encodeURIComponent(row.plate):row.id?'driver_id='+encodeURIComponent(row.id):null;
+    if(!query){setMemberError('اطلاعات لازم برای باز کردن این مورد موجود نیست.');return;}
+    memberOpening.current=true;const epoch=memberEpoch.current;
+    try{
+      const result=await request('/search?'+query,{noStore:true});
+      if(epoch!==memberEpoch.current)return;
+      if(result?.driver?.id){closeMembers();navigation.navigate('Driver',{driver:result.driver,vehicle:result.vehicle||{},warnings:Array.isArray(result.warnings)?result.warnings:[],temp_lines:Array.isArray(result.temp_lines)?result.temp_lines:[]});}
+      else if(result?.vehicle?.id){closeMembers();navigation.navigate('Vehicle',{vehicle:result.vehicle,drivers:Array.isArray(result.drivers)?result.drivers:[]});}
+      else setMemberError('اطلاعات تاکسیران دریافت نشد؛ دوباره تلاش کنید.');
+    }catch(error){if(epoch===memberEpoch.current)setMemberError(error.message||'دریافت اطلاعات ناموفق بود.');}
+    finally{memberOpening.current=false;}
+  };
   useEffect(()=>()=>{memberEpoch.current++;},[]);
   const closeMembers=()=>{memberEpoch.current++;setMembers(null);};
   const openMembers=async(line,kind,label,page=1)=>{
@@ -87,7 +103,7 @@ export default function MyAllowedLinesScreen({navigation}){
       <View style={{flex:1,justifyContent:'center',padding:20,backgroundColor:'rgba(0,0,0,.45)'}}><View style={{backgroundColor:'#fff',borderRadius:18,padding:18,maxHeight:'85%'}}>
         <Text style={s.lineTitle}>{members?.label} — خط {faNum(members?.line?.code||'')}</Text>
         <TouchableOpacity accessibilityRole="button" onPress={closeMembers} style={s.retry}><Text style={s.retryText}>بستن</Text></TouchableOpacity>
-        <ScrollView>{memberBusy?<Text style={s.hint}>در حال دریافت…</Text>:memberError?<Text style={s.noticeText}>{memberError}</Text>:memberRows.length===0?<Text style={s.hint}>موردی ثبت نشده است.</Text>:memberRows.map(row=><View key={row.id} style={s.detail}><Text style={s.route}>{members?.kind==='fleet'?[row.plate,row.model_name].filter(Boolean).join(' — '):[row.first_name,row.last_name].filter(Boolean).join(' ')}</Text></View>)}</ScrollView>
+        <ScrollView>{memberBusy?<Text style={s.hint}>در حال دریافت…</Text>:memberError?<Text style={s.noticeText}>{memberError}</Text>:memberRows.length===0?<Text style={s.hint}>موردی ثبت نشده است.</Text>:memberRows.map(row=><TouchableOpacity key={row.id} accessibilityRole="button" onPress={()=>openMember(row)} style={s.detail}>{members?.kind==='fleet'?<><TaxiPlate plate={row.plate} compact/><Text style={s.route}>{row.model_name||'مدل خودرو ثبت نشده است'}</Text></>:<Text style={s.route}>{[row.first_name,row.last_name].filter(Boolean).join(' ')||'نام ثبت نشده است'}</Text>}</TouchableOpacity>)}</ScrollView>
         {members&&<View style={s.stats}><TouchableOpacity style={s.retry} disabled={memberBusy||members.page<=1} onPress={()=>openMembers(members.line,members.kind,members.label,members.page-1)}><Text style={s.retryText}>قبلی</Text></TouchableOpacity><TouchableOpacity style={s.retry} disabled={memberBusy||!memberMore} onPress={()=>openMembers(members.line,members.kind,members.label,members.page+1)}><Text style={s.retryText}>بعدی</Text></TouchableOpacity>{memberError&&<TouchableOpacity style={s.retry} onPress={()=>openMembers(members.line,members.kind,members.label,members.page)}><Text style={s.retryText}>تلاش مجدد</Text></TouchableOpacity>}</View>}
       </View></View>
     </Modal>

@@ -8415,17 +8415,26 @@ route('GET', '/api/search', function($p, $b, $u) {
     if (_driver_in_temp_lines($driverId, $allowedLineIds, $allowedCodes)) return true;
     return false;
   };
-  if (!empty($_GET['national_id'])) {
+  $driverLookupId = null;
+  if (array_key_exists('driver_id', $_GET)) {
+    $driverLookupId = filter_var($_GET['driver_id'], FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+    if ($driverLookupId === false) Http::error('شناسه راننده نامعتبر است', 400);
+    $d = Db::one('SELECT * FROM drivers WHERE id=? LIMIT 1', [(int)$driverLookupId]);
+  } elseif (!empty($_GET['national_id'])) {
     $nid = _digits_only($_GET['national_id']);
     if ($nid === '') Http::error('کد ملی نامعتبر است', 400);
     $d = Db::one("SELECT * FROM drivers WHERE "._driver_national_where_sql('drivers'), _driver_national_args($nid));
+  } else {
+    $d = null;
+  }
+  if ($d) {
     if ($d && empty($d['national_id']) && !empty($d['national_code'])) $d['national_id'] = $d['national_code'];
     if (!$d) Http::error('راننده یافت نشد', 404);
     if (!$driverInLines($d['id'])) Http::error('این راننده در خطوط شما نمی‌باشد', 403);
     $w = [];
     if ($d['taxi_lic_status'] && $d['taxi_lic_status'] !== 'فعال') $w[] = 'پروانه تاکسیرانی نامعتبر است';
     if ($d['op_lic_status'] && $d['op_lic_status'] !== 'فعال') $w[] = 'پروانه بهره‌برداری نامعتبر است';
-    if ($w) {
+    if ($w && $driverLookupId === null) {
       $rec = [$u['id']];
       $ln = Db::one("SELECT l.id FROM vehicle_drivers vd JOIN vehicles v ON v.id=vd.vehicle_id JOIN `lines` l ON l.id=v.line_id WHERE vd.driver_id=? LIMIT 1", [$d['id']]);
       if ($ln) foreach (Db::all("SELECT user_id FROM user_lines WHERE line_id=?", [$ln['id']]) as $f) $rec[] = $f['user_id'];
@@ -8491,7 +8500,8 @@ route('GET', '/api/search', function($p, $b, $u) {
     unset($dd);
     return ['type'=>'vehicle','vehicle'=>$v,'drivers'=>$drv];
   }
-  Http::error('national_id یا plate لازم است', 400);
+  if (array_key_exists('driver_id', $_GET) || !empty($_GET['national_id'])) Http::error('راننده یافت نشد', 404);
+  Http::error('driver_id، national_id یا plate لازم است', 400);
 });
 
 /* ==================== رانندگان موقت خطوط ویژه ==================== */
