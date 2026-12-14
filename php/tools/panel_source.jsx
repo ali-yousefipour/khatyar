@@ -6373,14 +6373,14 @@ function Officials(){
 function Messages(){
   const [tab,setTab]=useState("compose"); const [list,setList]=useState([]); const [users,setUsers]=useState([]); const [zones,setZones]=useState([]);
   const [target,setTarget]=useState("all"); const [zoneId,setZoneId]=useState(""); const [sel,setSel]=useState([]);
-  const [title,setTitle]=useState(""); const [body,setBody]=useState(""); const [receipts,setReceipts]=useState(null); const [sending,setSending]=useState(false); const [att,setAtt]=useState(null); const [alsoSms,setAlsoSms]=useState(false); const [alsoBale,setAlsoBale]=useState(false);
+  const [title,setTitle]=useState(""); const [body,setBody]=useState(""); const [receipts,setReceipts]=useState(null); const [messageDetail,setMessageDetail]=useState(null); const [sendResult,setSendResult]=useState(null); const [sending,setSending]=useState(false); const [att,setAtt]=useState(null); const [alsoSms,setAlsoSms]=useState(false); const [alsoBale,setAlsoBale]=useState(false);
   const [dataError,setDataError]=useState('');const [dataBusy,setDataBusy]=useState(false);const [dataRetry,setDataRetry]=useState(0);
   const reload=()=>setDataRetry(n=>n+1);
   useEffect(()=>{const source=tab==='sent'?'messages':target==='selected'?'users':target==='zone'?'zones':null;setDataError('');setDataBusy(!!source);if(!source)return;let live=true;const job=source==='messages'?db.messages():source==='users'?GET('/admin/messages/recipient-options',{ttl:60000}):db.zones();job.then(rows=>{if(!live)return;if(!Array.isArray(rows))throw new Error('پاسخ فهرست معتبر نیست');if(source==='messages')setList(rows);else if(source==='users')setUsers(rows);else setZones(rows);}).catch(e=>{if(live)setDataError(e.message||'دریافت اطلاعات ناموفق بود');}).finally(()=>{if(live)setDataBusy(false);});return()=>{live=false;};},[tab,target,dataRetry]);
-  const send=async()=>{ if(!body.trim())return alert("متن پیام را وارد کنید.");if(target==='zone'&&!zoneId||target==='selected'&&!sel.length)return alert('گیرندگان را انتخاب کنید.'); setSending(true);
+  const send=async()=>{ if(!body.trim())return alert("متن پیام را وارد کنید.");if(target==='zone'&&!zoneId||target==='selected'&&!sel.length)return alert('گیرندگان را انتخاب کنید.'); setSending(true);setSendResult(null);
     try{ const r=await db.sendMessage({title,body,target_type:target,zone_id:zoneId?+zoneId:null,user_ids:sel,attachment_name:att?.name,attachment_data:att?.data,also_sms:alsoSms,also_bale:alsoBale,also_messengers:alsoBale});
-      alert(`پیام به ${fa(r.recipients||0)} نفر ارسال شد.`+(alsoSms?` پیامک به ${fa(r.sms_sent||0)} شماره ارسال شد.`:"")+(alsoBale?` ربات‌ها: ${fa(r.messenger_sent||r.bale_sent||0)} ارسال، ${fa(r.messenger_not_connected||r.bale_not_connected||0)} متصل‌نشده.`:"")); setTitle("");setBody("");setSel([]);setAtt(null);setAlsoSms(false);setAlsoBale(false);setTab("sent");reload();
-    }catch(e){alert(e.message);} setSending(false); };
+      setSendResult({recipients:Number(r.recipients)||0,smsEnabled:alsoSms,baleEnabled:alsoBale,smsSent:Number(r.sms_sent)||0,messengerSent:Number(r.messenger_sent??r.bale_sent)||0,messengerNotConnected:Number(r.messenger_not_connected??r.bale_not_connected)||0}); setTitle("");setBody("");setSel([]);setAtt(null);setAlsoSms(false);setAlsoBale(false);setTab("sent");reload();
+    }catch(e){alert(e.message);} finally{setSending(false);} };
   const showReceipts=async m=>{setReceipts({m,rows:null});try{const rows=await db.receipts(m.id);setReceipts(current=>current?.m?.id===m.id?{m,rows}:current);}catch(e){setReceipts(current=>current?.m?.id===m.id?{m,rows:null,error:e.message||'دریافت رسید ناموفق بود'}:current);}};
   const toggleU=id=>setSel(s=>s.includes(id)?s.filter(x=>x!==id):[...s,id]);
   return(<div className="panel admin-workspace-page admin-form-page"><h3>پیام‌رسانی به نیروها
@@ -6388,6 +6388,7 @@ function Messages(){
       <button className={"btn "+(tab==="sent"?"p":"g")} onClick={()=>setTab("sent")}>پیام‌های ارسالی</button></span></h3>
     {dataBusy&&<p role="status" className="muted">در حال دریافت فهرست موردنیاز…</p>}{dataError&&<p role="alert">{dataError} <button className="btn g" onClick={reload}>تلاش مجدد</button></p>}
     {tab==="compose"?<div>
+      {sending&&<div role="status" aria-live="polite" style={{display:'flex',alignItems:'center',gap:12,margin:'12px 0',padding:'12px 14px',border:'1px solid #9ed5c4',borderRadius:12,background:'#effaf5',color:'#075c49'}}><span aria-hidden="true" style={{width:22,height:22,border:'3px solid #b7dfd2',borderTopColor:'#08795e',borderRadius:'50%',display:'inline-block',animation:'khatyarMessageSpin .8s linear infinite',flex:'0 0 auto'}}/><span><strong>در حال ثبت و پردازش ارسال پیام</strong><br/><small>{target==='selected'?`گیرندگان انتخاب‌شده: ${fa(sel.length)} نفر`:target==='zone'?'گیرندگان منطقه پس از پاسخ سرور مشخص می‌شوند':'گیرندگان فعال پس از پاسخ سرور مشخص می‌شوند'}؛ نتیجهٔ دقیق ارسال بلافاصله پس از تکمیل نمایش داده می‌شود.</small></span><style>{'@keyframes khatyarMessageSpin{to{transform:rotate(360deg)}}'}</style></div>}
       <label className="label">گیرندگان</label>
       <div className="row" style={{gap:8}}>
         {[["all","همهٔ نیروها"],["zone","یک منطقه"],["selected","انتخاب نیروها"]].map(([v,t])=>
@@ -6404,10 +6405,11 @@ function Messages(){
       <label className="label">پیوست (اختیاری)</label><input type="file" onChange={async e=>{const file=e.target.files[0]; if(!file)return; const data=await compressImage(file); if(data.length>4000000){alert("حجم فایل پس از فشرده‌سازی هم زیاد است");return;} setAtt({name:file.name,data});}}/>{att&&<p className="muted">پیوست: {att.name}</p>}
       <label className="row" style={{gap:8,marginTop:12}}><input type="checkbox" checked={alsoSms} onChange={e=>setAlsoSms(e.target.checked)}/>همین متن به‌صورت پیامک هم برای گیرندگان ارسال شود (نیازمند فعال‌بودن سرویس پیامک و وجود موبایل کاربران)</label>
       <label className="row" style={{gap:8,marginTop:8}}><input type="checkbox" checked={alsoBale} onChange={e=>setAlsoBale(e.target.checked)}/>همین متن از طریق ربات‌های بله، تلگرام و ایتا برای کاربران متصل ارسال شود</label>
-      <button className="btn p" style={{marginTop:14}} onClick={send} disabled={sending||(target!=='all'&&(dataBusy||!!dataError))}>{sending?"در حال ارسال…":"ارسال پیام"}</button>
+      <button className="btn p" style={{marginTop:14}} onClick={send} disabled={sending||(target!=='all'&&(dataBusy||!!dataError))}>{sending?<><span aria-hidden="true" style={{display:'inline-block',width:13,height:13,marginInlineEnd:7,verticalAlign:'-2px',border:'2px solid rgba(255,255,255,.55)',borderTopColor:'#fff',borderRadius:'50%',animation:'khatyarMessageSpin .8s linear infinite'}}/>در حال ارسال…</>:"ارسال پیام"}</button>
     </div>:<div>
+      {sendResult&&<div role="status" aria-live="polite" className="card-p" style={{marginBottom:12,border:'1px solid #9ed5c4',background:'#effaf5'}}><strong>ارسال تکمیل شد</strong><div>پیام برای {fa(sendResult.recipients)} گیرنده ثبت شد.</div>{sendResult.smsEnabled&&<div>پیامک ارسال‌شده: {fa(sendResult.smsSent)} شماره</div>}{sendResult.baleEnabled&&<div>پیام‌رسان‌ها: {fa(sendResult.messengerSent)} ارسال موفق، {fa(sendResult.messengerNotConnected)} کاربر متصل‌نشده</div>}</div>}
       <table><thead><tr><th>عنوان/متن</th><th>فرستنده</th><th>زمان</th><th>خوانده‌شده</th><th></th></tr></thead>
-      <tbody>{list.map(m=><tr key={m.id}><td>{m.title||m.body.slice(0,40)}</td><td>{m.sender}</td><td>{fj(m.created_at)}</td>
+      <tbody>{list.map(m=><tr key={m.id}><td><button type="button" className="btn g" onClick={()=>setMessageDetail(m)}>{m.title||String(m.body||'').slice(0,40)||'مشاهدهٔ پیام'}</button></td><td>{m.sender}</td><td>{fj(m.created_at)}</td>
         <td><span className={"badge "+(m.read_count===m.total?"b-ok":"b-w")}>{fa(m.read_count)} از {fa(m.total)}</span></td>
         <td><button className="btn g" onClick={()=>showReceipts(m)}>چه کسانی خواندند</button></td></tr>)}</tbody></table>
     </div>}
@@ -6425,6 +6427,7 @@ function Messages(){
       <tbody>{receipts.rows.map(r=><tr key={r.id}><td>{r.name}</td><td>{r.role}</td>
         <td><span className={"badge "+(r.read_at?"b-ok":"b-no")}>{r.read_at?("خوانده — "+fj(r.read_at)):"خوانده‌نشده"}</span></td></tr>)}</tbody></table></>}
     </Modal>}
+    {messageDetail&&<Modal title={messageDetail.title||'متن پیام ارسالی'} onClose={()=>setMessageDetail(null)}><div className="card-p" style={{display:'grid',gap:10}}><div className="muted">فرستنده: {messageDetail.sender||'—'} · زمان ارسال: {fj(messageDetail.created_at)}</div><div style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',lineHeight:2,padding:12,border:'1px solid var(--line)',borderRadius:10}}>{messageDetail.body||'متنی برای این پیام ثبت نشده است.'}</div><div className="muted">وضعیت خواندن: {fa(messageDetail.read_count||0)} از {fa(messageDetail.total||0)} گیرنده</div></div></Modal>}
   </div>);
 }
 
@@ -9959,9 +9962,62 @@ function VehicleDutyReport(){
   </div>;
 }
 
+function AttendanceFindingsReport({kind}){
+  const today=todayJ(),yesterdayDate=new Date(today[0],today[1]-1,today[2]-1),yesterday=gregToJalali(yesterdayDate.getFullYear(),yesterdayDate.getMonth()+1,yesterdayDate.getDate());
+  const end=`${yesterday[0]}/${String(yesterday[1]).padStart(2,'0')}/${String(yesterday[2]).padStart(2,'0')}`;
+  const start=`${yesterday[0]}/${String(yesterday[1]).padStart(2,'0')}/01`;
+  const [from,setFrom]=useState(start),[to,setTo]=useState(end),[zone,setZone]=useState(''),[role,setRole]=useState('');
+  const [zones,setZones]=useState([]),[roles,setRoles]=useState([]),[rows,setRows]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[applied,setApplied]=useState(null),[detail,setDetail]=useState(null);
+  const req=useRef(0),matches=applied&&applied.from===from&&applied.to===to&&applied.zone===zone&&applied.role===role;
+  useEffect(()=>{let active=true;Promise.all([db.zones(),db.roles()]).then(([z,r])=>{if(active){setZones(Array.isArray(z)?z:[]);setRoles(Array.isArray(r)?r:[]);}}).catch(()=>{if(active)setError('دریافت فهرست مناطق و سمت‌ها ناموفق بود.');});return()=>{active=false;req.current++;};},[]);
+  const load=async()=>{
+    const valid=v=>/^\d{4}\/\d{2}\/\d{2}$/.test(v)&&Boolean(jalaliToGreg(...v.split('/').map(Number)));
+    if(!valid(from)||!valid(to)||from>to){setRows(null);setError('بازهٔ شروع و پایان را با تقویم شمسی بررسی کنید.');return;}
+    if(to>end){setRows(null);setError('برای جلوگیری از ثبت غیبت پیش از پایان شیفت، تاریخ پایان باید حداکثر تا دیروز باشد.');return;}
+    const generation=++req.current;setBusy(true);setError('');setRows(null);setApplied(null);
+    const q=new URLSearchParams({from,to,include_attendance_details:'1',...(zone?{zone_id:zone}:{}),...(role?{role_id:role}:{})});
+    try{const data=await GET('/admin/shift-report/range?'+q.toString());if(generation===req.current){setRows(Array.isArray(data.rows)?data.rows:[]);setApplied({from,to,zone,role});}}
+    catch(e){if(generation===req.current)setError(e.message||'دریافت گزارش ناموفق بود.');}
+    finally{if(generation===req.current)setBusy(false);}
+  };
+  const findings=[];
+  if(matches&&rows)rows.forEach(person=>(person.attendance_details||[]).forEach(day=>{
+    const punches=Array.isArray(day.punches)?day.punches:[];
+    if(kind==='absent'&&Number(day.absent)>0)findings.push({person,day,type:'absent'});
+    if(kind==='incomplete'&&punches.some(p=>!p.out_full))findings.push({person,day,type:'incomplete'});
+  }));
+  const fmtTime=v=>v?faPlain(String(v).slice(11,16)):'ثبت نشده';
+  const applyRange=(mode)=>{
+    const [gy,gm,gd]=jalaliToGreg(...today.map(Number));
+    const endDate=new Date(gy,gm-1,gd-1);
+    const startDate=new Date(endDate);if(mode==='week')startDate.setDate(startDate.getDate()-6);else if(mode==='month')startDate.setDate(1);else if(mode==='previous'){startDate.setDate(1);startDate.setMonth(startDate.getMonth()-1);endDate.setDate(0);}
+    const startJ=gregToJalali(startDate.getFullYear(),startDate.getMonth()+1,startDate.getDate());
+    setFrom(`${startJ[0]}/${String(startJ[1]).padStart(2,'0')}/${String(startJ[2]).padStart(2,'0')}`);
+    const actualEnd=mode==='previous'?endDate:new Date(gy,gm-1,gd-1),actualEndJ=gregToJalali(actualEnd.getFullYear(),actualEnd.getMonth()+1,actualEnd.getDate());
+    setTo(`${actualEndJ[0]}/${String(actualEndJ[1]).padStart(2,'0')}/${String(actualEndJ[2]).padStart(2,'0')}`);
+  };
+  return <section className="card-p" style={{marginTop:8}}>
+    <h3 style={{marginTop:0}}>{kind==='absent'?'گزارش‌گیری غایبین':'ترددهای ناقص'}</h3>
+    <p className="muted">{kind==='absent'?'غیبت فقط از خروجی مرجع شیفت همان روز و پس از پایان روز محاسبه می‌شود؛ جمعه، تعطیل، مرخصی تأییدشده و روز بدون موظفی غیبت محسوب نمی‌شوند.':'جلسهٔ ورودِ بدون خروج نمایش داده می‌شود؛ خروج خودکار سامانه چون زمان خروج معتبر دارد ناقص علامت نمی‌خورد.'}</p>
+    <div className="row" style={{gap:8,flexWrap:'wrap',marginBottom:10}}>{[['week','۷ روز گذشته'],['month','ماه جاری تا دیروز'],['previous','ماه قبل']].map(([m,label])=><button type="button" className="btn g" key={m} onClick={()=>applyRange(m)}>{label}</button>)}</div>
+    <div className="row" style={{gap:10,flexWrap:'wrap',alignItems:'end'}}>
+      <label className="label">منطقه<select className="input" value={zone} onChange={e=>setZone(e.target.value)}><option value="">همهٔ مناطق</option>{zones.map(z=><option key={z.id} value={z.id}>{z.name}</option>)}</select></label>
+      <label className="label">سمت<select className="input" value={role} onChange={e=>setRole(e.target.value)}><option value="">همهٔ سمت‌ها</option>{roles.map(r=><option key={r.id} value={r.id}>{r.title||r.name}</option>)}</select></label>
+      <label className="label">از تاریخ<JDate value={from} onChange={setFrom} jalali/></label><label className="label">تا تاریخ<JDate value={to} onChange={setTo} jalali/></label>
+      <button className="btn p" type="button" disabled={busy} onClick={load}>{busy?'در حال بررسی شیفت‌ها…':'تهیهٔ گزارش'}</button>
+    </div>
+    {busy&&<div role="status" className="card-p" style={{marginTop:12}}>در حال تطبیق ترددها با شیفت مؤثر، تقویم و مرخصی‌های تأییدشده…</div>}
+    {!busy&&error&&<div role="alert" className="card-p" style={{marginTop:12,color:'var(--danger)'}}>{error} <button type="button" className="btn g" onClick={load}>تلاش دوباره</button></div>}
+    {!busy&&rows&&!matches&&<p role="status" className="muted">فیلترها تغییر کرده‌اند؛ برای دریافت نتیجهٔ تازه گزارش را تهیه کنید.</p>}
+    {!busy&&matches&&rows&&<><p role="status">{kind==='absent'?'روزهای غیبت':'جلسه‌های ناقص'}: {fa(findings.length)} · افراد: {fa(new Set(findings.map(x=>x.person.user_id)).size)}</p>{!findings.length?<p className="muted">موردی در بازهٔ انتخاب‌شده یافت نشد.</p>:<div style={{overflowX:'auto',maxHeight:'65vh'}}><table style={{minWidth:900,width:'100%'}}><thead><tr><th>پرسنل</th><th>تاریخ</th><th>شیفت</th><th>موظفی</th><th>ورود / خروج</th><th>جزئیات</th></tr></thead><tbody>{findings.map(({person,day},i)=><tr key={`${person.user_id}-${day.jdate}-${i}`}><td><button className="btn g" type="button" onClick={()=>setDetail({id:person.user_id,name:person.name})}>{person.name}</button><div className="muted">{person.role||'—'}</div></td><td>{faPlain(day.jdate)}</td><td>{person.shift||'—'}</td><td>{day.expected||'00:00'}</td><td>{(day.punches||[]).map((p,n)=><div key={n} dir="ltr">{fmtTime(p.in_full)} — {p.out_full?fmtTime(p.out_full):'خروج ثبت نشده'}</div>)}</td><td>{kind==='absent'?'موظفی انجام نشده':'جلسه هنوز خروج معتبر ندارد'}</td></tr>)}</tbody></table></div>}</>}
+    {detail&&<div role="dialog" aria-modal="true" aria-label={'گزارش تردد '+detail.name} style={{position:'fixed',inset:0,zIndex:9900,background:'rgba(0,0,0,.65)',display:'flex',alignItems:'center',justifyContent:'center',padding:12}}><div className="card-p" style={{width:'min(98vw,1500px)',maxHeight:'94vh',overflow:'auto'}}><div className="row" style={{justifyContent:'space-between'}}><strong>{detail.name}</strong><button className="btn g" type="button" onClick={()=>setDetail(null)}>بستن ×</button></div><AttendanceDailyReport initialUserId={detail.id} initialName={detail.name} initialFrom={applied?.from||from} initialTo={applied?.to||to}/></div></div>}
+  </section>;
+}
+
 function AttendanceReport(props){
   const [tab,setTab]=useState('daily');
-  return <div><div className="tabbar" role="tablist" aria-label="بخش‌های گزارش تردد" style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:12}}><button type="button" role="tab" aria-selected={tab==='daily'} className={'tabbtn'+(tab==='daily'?' on':'')} onClick={()=>setTab('daily')}>گزارش تردد</button><button type="button" role="tab" aria-selected={tab==='work'} className={'tabbtn'+(tab==='work'?' on':'')} onClick={()=>setTab('work')}>بررسی کارکرد</button><button type="button" role="tab" aria-selected={tab==='vehicle'} className={'tabbtn'+(tab==='vehicle'?' on':'')} onClick={()=>setTab('vehicle')}>گزارش محاسبه خودرویی و موتوری</button></div>{tab==='daily'?<AttendanceDailyReport {...props}/>:tab==='vehicle'?<VehicleDutyReport/>:<WorkReviewReport/>}</div>;
+  const tabs=[['daily','گزارش تردد'],['work','بررسی کارکرد'],['incomplete','ترددهای ناقص'],['absent','گزارش‌گیری غایبین'],['vehicle','گزارش محاسبه خودرویی و موتوری']];
+  return <div><div className="tabbar" role="tablist" aria-label="بخش‌های گزارش تردد" style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:12}}>{tabs.map(([key,label])=><button key={key} type="button" role="tab" aria-selected={tab===key} className={'tabbtn'+(tab===key?' on':'')} onClick={()=>setTab(key)}>{label}</button>)}</div>{tab==='daily'?<AttendanceDailyReport {...props}/>:tab==='vehicle'?<VehicleDutyReport/>:tab==='work'?<WorkReviewReport/>:<AttendanceFindingsReport key={tab} kind={tab}/>}</div>;
 }
 
 function MonthlyMetricDetails({detail,onClose}){

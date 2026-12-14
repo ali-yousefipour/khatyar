@@ -11366,6 +11366,8 @@ function Messages() {
     const [title, setTitle] = useState("");
     const [body, setBody] = useState("");
     const [receipts, setReceipts] = useState(null);
+    const [messageDetail, setMessageDetail] = useState(null);
+    const [sendResult, setSendResult] = useState(null);
     const [sending, setSending] = useState(false);
     const [att, setAtt] = useState(null);
     const [alsoSms, setAlsoSms] = useState(false);
@@ -11386,14 +11388,16 @@ function Messages() {
         setDataError(e.message || 'دریافت اطلاعات ناموفق بود'); }).finally(() => { if (live)
         setDataBusy(false); }); return () => { live = false; }; }, [tab, target, dataRetry]);
     const send = async () => {
+        var _a, _b;
         if (!body.trim())
             return alert("متن پیام را وارد کنید.");
         if (target === 'zone' && !zoneId || target === 'selected' && !sel.length)
             return alert('گیرندگان را انتخاب کنید.');
         setSending(true);
+        setSendResult(null);
         try {
             const r = await db.sendMessage({ title, body, target_type: target, zone_id: zoneId ? +zoneId : null, user_ids: sel, attachment_name: att === null || att === void 0 ? void 0 : att.name, attachment_data: att === null || att === void 0 ? void 0 : att.data, also_sms: alsoSms, also_bale: alsoBale, also_messengers: alsoBale });
-            alert(`پیام به ${fa(r.recipients || 0)} نفر ارسال شد.` + (alsoSms ? ` پیامک به ${fa(r.sms_sent || 0)} شماره ارسال شد.` : "") + (alsoBale ? ` ربات‌ها: ${fa(r.messenger_sent || r.bale_sent || 0)} ارسال، ${fa(r.messenger_not_connected || r.bale_not_connected || 0)} متصل‌نشده.` : ""));
+            setSendResult({ recipients: Number(r.recipients) || 0, smsEnabled: alsoSms, baleEnabled: alsoBale, smsSent: Number(r.sms_sent) || 0, messengerSent: Number((_a = r.messenger_sent) !== null && _a !== void 0 ? _a : r.bale_sent) || 0, messengerNotConnected: Number((_b = r.messenger_not_connected) !== null && _b !== void 0 ? _b : r.bale_not_connected) || 0 });
             setTitle("");
             setBody("");
             setSel([]);
@@ -11406,7 +11410,9 @@ function Messages() {
         catch (e) {
             alert(e.message);
         }
-        setSending(false);
+        finally {
+            setSending(false);
+        }
     };
     const showReceipts = async (m) => { setReceipts({ m, rows: null }); try {
         const rows = await db.receipts(m.id);
@@ -11428,6 +11434,15 @@ function Messages() {
             " ",
             React.createElement("button", { className: "btn g", onClick: reload }, "\u062A\u0644\u0627\u0634 \u0645\u062C\u062F\u062F")),
         tab === "compose" ? React.createElement("div", null,
+            sending && React.createElement("div", { role: "status", "aria-live": "polite", style: { display: 'flex', alignItems: 'center', gap: 12, margin: '12px 0', padding: '12px 14px', border: '1px solid #9ed5c4', borderRadius: 12, background: '#effaf5', color: '#075c49' } },
+                React.createElement("span", { "aria-hidden": "true", style: { width: 22, height: 22, border: '3px solid #b7dfd2', borderTopColor: '#08795e', borderRadius: '50%', display: 'inline-block', animation: 'khatyarMessageSpin .8s linear infinite', flex: '0 0 auto' } }),
+                React.createElement("span", null,
+                    React.createElement("strong", null, "\u062F\u0631 \u062D\u0627\u0644 \u062B\u0628\u062A \u0648 \u067E\u0631\u062F\u0627\u0632\u0634 \u0627\u0631\u0633\u0627\u0644 \u067E\u06CC\u0627\u0645"),
+                    React.createElement("br", null),
+                    React.createElement("small", null,
+                        target === 'selected' ? `گیرندگان انتخاب‌شده: ${fa(sel.length)} نفر` : target === 'zone' ? 'گیرندگان منطقه پس از پاسخ سرور مشخص می‌شوند' : 'گیرندگان فعال پس از پاسخ سرور مشخص می‌شوند',
+                        "\u061B \u0646\u062A\u06CC\u062C\u0647\u0654 \u062F\u0642\u06CC\u0642 \u0627\u0631\u0633\u0627\u0644 \u0628\u0644\u0627\u0641\u0627\u0635\u0644\u0647 \u067E\u0633 \u0627\u0632 \u062A\u06A9\u0645\u06CC\u0644 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F.")),
+                React.createElement("style", null, '@keyframes khatyarMessageSpin{to{transform:rotate(360deg)}}')),
             React.createElement("label", { className: "label" }, "\u06AF\u06CC\u0631\u0646\u062F\u06AF\u0627\u0646"),
             React.createElement("div", { className: "row", style: { gap: 8 } }, [["all", "همهٔ نیروها"], ["zone", "یک منطقه"], ["selected", "انتخاب نیروها"]].map(([v, t]) => React.createElement("span", { key: v, className: "chip" + (target === v ? " on" : ""), style: { cursor: "pointer" }, onClick: () => setTarget(v) }, t))),
             target === "zone" && React.createElement("select", { className: "input", style: { marginTop: 10 }, value: zoneId, onChange: e => setZoneId(e.target.value) },
@@ -11463,7 +11478,25 @@ function Messages() {
             React.createElement("label", { className: "row", style: { gap: 8, marginTop: 8 } },
                 React.createElement("input", { type: "checkbox", checked: alsoBale, onChange: e => setAlsoBale(e.target.checked) }),
                 "\u0647\u0645\u06CC\u0646 \u0645\u062A\u0646 \u0627\u0632 \u0637\u0631\u06CC\u0642 \u0631\u0628\u0627\u062A\u200C\u0647\u0627\u06CC \u0628\u0644\u0647\u060C \u062A\u0644\u06AF\u0631\u0627\u0645 \u0648 \u0627\u06CC\u062A\u0627 \u0628\u0631\u0627\u06CC \u06A9\u0627\u0631\u0628\u0631\u0627\u0646 \u0645\u062A\u0635\u0644 \u0627\u0631\u0633\u0627\u0644 \u0634\u0648\u062F"),
-            React.createElement("button", { className: "btn p", style: { marginTop: 14 }, onClick: send, disabled: sending || (target !== 'all' && (dataBusy || !!dataError)) }, sending ? "در حال ارسال…" : "ارسال پیام")) : React.createElement("div", null,
+            React.createElement("button", { className: "btn p", style: { marginTop: 14 }, onClick: send, disabled: sending || (target !== 'all' && (dataBusy || !!dataError)) }, sending ? React.createElement(React.Fragment, null,
+                React.createElement("span", { "aria-hidden": "true", style: { display: 'inline-block', width: 13, height: 13, marginInlineEnd: 7, verticalAlign: '-2px', border: '2px solid rgba(255,255,255,.55)', borderTopColor: '#fff', borderRadius: '50%', animation: 'khatyarMessageSpin .8s linear infinite' } }),
+                "\u062F\u0631 \u062D\u0627\u0644 \u0627\u0631\u0633\u0627\u0644\u2026") : "ارسال پیام")) : React.createElement("div", null,
+            sendResult && React.createElement("div", { role: "status", "aria-live": "polite", className: "card-p", style: { marginBottom: 12, border: '1px solid #9ed5c4', background: '#effaf5' } },
+                React.createElement("strong", null, "\u0627\u0631\u0633\u0627\u0644 \u062A\u06A9\u0645\u06CC\u0644 \u0634\u062F"),
+                React.createElement("div", null,
+                    "\u067E\u06CC\u0627\u0645 \u0628\u0631\u0627\u06CC ",
+                    fa(sendResult.recipients),
+                    " \u06AF\u06CC\u0631\u0646\u062F\u0647 \u062B\u0628\u062A \u0634\u062F."),
+                sendResult.smsEnabled && React.createElement("div", null,
+                    "\u067E\u06CC\u0627\u0645\u06A9 \u0627\u0631\u0633\u0627\u0644\u200C\u0634\u062F\u0647: ",
+                    fa(sendResult.smsSent),
+                    " \u0634\u0645\u0627\u0631\u0647"),
+                sendResult.baleEnabled && React.createElement("div", null,
+                    "\u067E\u06CC\u0627\u0645\u200C\u0631\u0633\u0627\u0646\u200C\u0647\u0627: ",
+                    fa(sendResult.messengerSent),
+                    " \u0627\u0631\u0633\u0627\u0644 \u0645\u0648\u0641\u0642\u060C ",
+                    fa(sendResult.messengerNotConnected),
+                    " \u06A9\u0627\u0631\u0628\u0631 \u0645\u062A\u0635\u0644\u200C\u0646\u0634\u062F\u0647")),
             React.createElement("table", null,
                 React.createElement("thead", null,
                     React.createElement("tr", null,
@@ -11473,7 +11506,8 @@ function Messages() {
                         React.createElement("th", null, "\u062E\u0648\u0627\u0646\u062F\u0647\u200C\u0634\u062F\u0647"),
                         React.createElement("th", null))),
                 React.createElement("tbody", null, list.map(m => React.createElement("tr", { key: m.id },
-                    React.createElement("td", null, m.title || m.body.slice(0, 40)),
+                    React.createElement("td", null,
+                        React.createElement("button", { type: "button", className: "btn g", onClick: () => setMessageDetail(m) }, m.title || String(m.body || '').slice(0, 40) || 'مشاهدهٔ پیام')),
                     React.createElement("td", null, m.sender),
                     React.createElement("td", null, fj(m.created_at)),
                     React.createElement("td", null,
@@ -11506,7 +11540,21 @@ function Messages() {
                     React.createElement("td", null, r.name),
                     React.createElement("td", null, r.role),
                     React.createElement("td", null,
-                        React.createElement("span", { className: "badge " + (r.read_at ? "b-ok" : "b-no") }, r.read_at ? ("خوانده — " + fj(r.read_at)) : "خوانده‌نشده"))))))))));
+                        React.createElement("span", { className: "badge " + (r.read_at ? "b-ok" : "b-no") }, r.read_at ? ("خوانده — " + fj(r.read_at)) : "خوانده‌نشده")))))))),
+        messageDetail && React.createElement(Modal, { title: messageDetail.title || 'متن پیام ارسالی', onClose: () => setMessageDetail(null) },
+            React.createElement("div", { className: "card-p", style: { display: 'grid', gap: 10 } },
+                React.createElement("div", { className: "muted" },
+                    "\u0641\u0631\u0633\u062A\u0646\u062F\u0647: ",
+                    messageDetail.sender || '—',
+                    " \u00B7 \u0632\u0645\u0627\u0646 \u0627\u0631\u0633\u0627\u0644: ",
+                    fj(messageDetail.created_at)),
+                React.createElement("div", { style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', lineHeight: 2, padding: 12, border: '1px solid var(--line)', borderRadius: 10 } }, messageDetail.body || 'متنی برای این پیام ثبت نشده است.'),
+                React.createElement("div", { className: "muted" },
+                    "\u0648\u0636\u0639\u06CC\u062A \u062E\u0648\u0627\u0646\u062F\u0646: ",
+                    fa(messageDetail.read_count || 0),
+                    " \u0627\u0632 ",
+                    fa(messageDetail.total || 0),
+                    " \u06AF\u06CC\u0631\u0646\u062F\u0647")))));
 }
 // تعیین روش‌های مجاز ثبت حضور برای یک خط
 function LineMethods({ line, onClose }) {
@@ -17808,14 +17856,150 @@ function VehicleDutyReport() {
                             cols.map(([key]) => React.createElement("th", { key: key }, fa(data.totals[key]))),
                             React.createElement("td", null)))))));
 }
+function AttendanceFindingsReport({ kind }) {
+    const today = todayJ(), yesterdayDate = new Date(today[0], today[1] - 1, today[2] - 1), yesterday = gregToJalali(yesterdayDate.getFullYear(), yesterdayDate.getMonth() + 1, yesterdayDate.getDate());
+    const end = `${yesterday[0]}/${String(yesterday[1]).padStart(2, '0')}/${String(yesterday[2]).padStart(2, '0')}`;
+    const start = `${yesterday[0]}/${String(yesterday[1]).padStart(2, '0')}/01`;
+    const [from, setFrom] = useState(start), [to, setTo] = useState(end), [zone, setZone] = useState(''), [role, setRole] = useState('');
+    const [zones, setZones] = useState([]), [roles, setRoles] = useState([]), [rows, setRows] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState(''), [applied, setApplied] = useState(null), [detail, setDetail] = useState(null);
+    const req = useRef(0), matches = applied && applied.from === from && applied.to === to && applied.zone === zone && applied.role === role;
+    useEffect(() => { let active = true; Promise.all([db.zones(), db.roles()]).then(([z, r]) => { if (active) {
+        setZones(Array.isArray(z) ? z : []);
+        setRoles(Array.isArray(r) ? r : []);
+    } }).catch(() => { if (active)
+        setError('دریافت فهرست مناطق و سمت‌ها ناموفق بود.'); }); return () => { active = false; req.current++; }; }, []);
+    const load = async () => {
+        const valid = v => /^\d{4}\/\d{2}\/\d{2}$/.test(v) && Boolean(jalaliToGreg(...v.split('/').map(Number)));
+        if (!valid(from) || !valid(to) || from > to) {
+            setRows(null);
+            setError('بازهٔ شروع و پایان را با تقویم شمسی بررسی کنید.');
+            return;
+        }
+        if (to > end) {
+            setRows(null);
+            setError('برای جلوگیری از ثبت غیبت پیش از پایان شیفت، تاریخ پایان باید حداکثر تا دیروز باشد.');
+            return;
+        }
+        const generation = ++req.current;
+        setBusy(true);
+        setError('');
+        setRows(null);
+        setApplied(null);
+        const q = new URLSearchParams({ from, to, include_attendance_details: '1', ...(zone ? { zone_id: zone } : {}), ...(role ? { role_id: role } : {}) });
+        try {
+            const data = await GET('/admin/shift-report/range?' + q.toString());
+            if (generation === req.current) {
+                setRows(Array.isArray(data.rows) ? data.rows : []);
+                setApplied({ from, to, zone, role });
+            }
+        }
+        catch (e) {
+            if (generation === req.current)
+                setError(e.message || 'دریافت گزارش ناموفق بود.');
+        }
+        finally {
+            if (generation === req.current)
+                setBusy(false);
+        }
+    };
+    const findings = [];
+    if (matches && rows)
+        rows.forEach(person => (person.attendance_details || []).forEach(day => {
+            const punches = Array.isArray(day.punches) ? day.punches : [];
+            if (kind === 'absent' && Number(day.absent) > 0)
+                findings.push({ person, day, type: 'absent' });
+            if (kind === 'incomplete' && punches.some(p => !p.out_full))
+                findings.push({ person, day, type: 'incomplete' });
+        }));
+    const fmtTime = v => v ? faPlain(String(v).slice(11, 16)) : 'ثبت نشده';
+    const applyRange = (mode) => {
+        const [gy, gm, gd] = jalaliToGreg(...today.map(Number));
+        const endDate = new Date(gy, gm - 1, gd - 1);
+        const startDate = new Date(endDate);
+        if (mode === 'week')
+            startDate.setDate(startDate.getDate() - 6);
+        else if (mode === 'month')
+            startDate.setDate(1);
+        else if (mode === 'previous') {
+            startDate.setDate(1);
+            startDate.setMonth(startDate.getMonth() - 1);
+            endDate.setDate(0);
+        }
+        const startJ = gregToJalali(startDate.getFullYear(), startDate.getMonth() + 1, startDate.getDate());
+        setFrom(`${startJ[0]}/${String(startJ[1]).padStart(2, '0')}/${String(startJ[2]).padStart(2, '0')}`);
+        const actualEnd = mode === 'previous' ? endDate : new Date(gy, gm - 1, gd - 1), actualEndJ = gregToJalali(actualEnd.getFullYear(), actualEnd.getMonth() + 1, actualEnd.getDate());
+        setTo(`${actualEndJ[0]}/${String(actualEndJ[1]).padStart(2, '0')}/${String(actualEndJ[2]).padStart(2, '0')}`);
+    };
+    return React.createElement("section", { className: "card-p", style: { marginTop: 8 } },
+        React.createElement("h3", { style: { marginTop: 0 } }, kind === 'absent' ? 'گزارش‌گیری غایبین' : 'ترددهای ناقص'),
+        React.createElement("p", { className: "muted" }, kind === 'absent' ? 'غیبت فقط از خروجی مرجع شیفت همان روز و پس از پایان روز محاسبه می‌شود؛ جمعه، تعطیل، مرخصی تأییدشده و روز بدون موظفی غیبت محسوب نمی‌شوند.' : 'جلسهٔ ورودِ بدون خروج نمایش داده می‌شود؛ خروج خودکار سامانه چون زمان خروج معتبر دارد ناقص علامت نمی‌خورد.'),
+        React.createElement("div", { className: "row", style: { gap: 8, flexWrap: 'wrap', marginBottom: 10 } }, [['week', '۷ روز گذشته'], ['month', 'ماه جاری تا دیروز'], ['previous', 'ماه قبل']].map(([m, label]) => React.createElement("button", { type: "button", className: "btn g", key: m, onClick: () => applyRange(m) }, label))),
+        React.createElement("div", { className: "row", style: { gap: 10, flexWrap: 'wrap', alignItems: 'end' } },
+            React.createElement("label", { className: "label" },
+                "\u0645\u0646\u0637\u0642\u0647",
+                React.createElement("select", { className: "input", value: zone, onChange: e => setZone(e.target.value) },
+                    React.createElement("option", { value: "" }, "\u0647\u0645\u0647\u0654 \u0645\u0646\u0627\u0637\u0642"),
+                    zones.map(z => React.createElement("option", { key: z.id, value: z.id }, z.name)))),
+            React.createElement("label", { className: "label" },
+                "\u0633\u0645\u062A",
+                React.createElement("select", { className: "input", value: role, onChange: e => setRole(e.target.value) },
+                    React.createElement("option", { value: "" }, "\u0647\u0645\u0647\u0654 \u0633\u0645\u062A\u200C\u0647\u0627"),
+                    roles.map(r => React.createElement("option", { key: r.id, value: r.id }, r.title || r.name)))),
+            React.createElement("label", { className: "label" },
+                "\u0627\u0632 \u062A\u0627\u0631\u06CC\u062E",
+                React.createElement(JDate, { value: from, onChange: setFrom, jalali: true })),
+            React.createElement("label", { className: "label" },
+                "\u062A\u0627 \u062A\u0627\u0631\u06CC\u062E",
+                React.createElement(JDate, { value: to, onChange: setTo, jalali: true })),
+            React.createElement("button", { className: "btn p", type: "button", disabled: busy, onClick: load }, busy ? 'در حال بررسی شیفت‌ها…' : 'تهیهٔ گزارش')),
+        busy && React.createElement("div", { role: "status", className: "card-p", style: { marginTop: 12 } }, "\u062F\u0631 \u062D\u0627\u0644 \u062A\u0637\u0628\u06CC\u0642 \u062A\u0631\u062F\u062F\u0647\u0627 \u0628\u0627 \u0634\u06CC\u0641\u062A \u0645\u0624\u062B\u0631\u060C \u062A\u0642\u0648\u06CC\u0645 \u0648 \u0645\u0631\u062E\u0635\u06CC\u200C\u0647\u0627\u06CC \u062A\u0623\u06CC\u06CC\u062F\u0634\u062F\u0647\u2026"),
+        !busy && error && React.createElement("div", { role: "alert", className: "card-p", style: { marginTop: 12, color: 'var(--danger)' } },
+            error,
+            " ",
+            React.createElement("button", { type: "button", className: "btn g", onClick: load }, "\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647")),
+        !busy && rows && !matches && React.createElement("p", { role: "status", className: "muted" }, "\u0641\u06CC\u0644\u062A\u0631\u0647\u0627 \u062A\u063A\u06CC\u06CC\u0631 \u06A9\u0631\u062F\u0647\u200C\u0627\u0646\u062F\u061B \u0628\u0631\u0627\u06CC \u062F\u0631\u06CC\u0627\u0641\u062A \u0646\u062A\u06CC\u062C\u0647\u0654 \u062A\u0627\u0632\u0647 \u06AF\u0632\u0627\u0631\u0634 \u0631\u0627 \u062A\u0647\u06CC\u0647 \u06A9\u0646\u06CC\u062F."),
+        !busy && matches && rows && React.createElement(React.Fragment, null,
+            React.createElement("p", { role: "status" },
+                kind === 'absent' ? 'روزهای غیبت' : 'جلسه‌های ناقص',
+                ": ",
+                fa(findings.length),
+                " \u00B7 \u0627\u0641\u0631\u0627\u062F: ",
+                fa(new Set(findings.map(x => x.person.user_id)).size)),
+            !findings.length ? React.createElement("p", { className: "muted" }, "\u0645\u0648\u0631\u062F\u06CC \u062F\u0631 \u0628\u0627\u0632\u0647\u0654 \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F.") : React.createElement("div", { style: { overflowX: 'auto', maxHeight: '65vh' } },
+                React.createElement("table", { style: { minWidth: 900, width: '100%' } },
+                    React.createElement("thead", null,
+                        React.createElement("tr", null,
+                            React.createElement("th", null, "\u067E\u0631\u0633\u0646\u0644"),
+                            React.createElement("th", null, "\u062A\u0627\u0631\u06CC\u062E"),
+                            React.createElement("th", null, "\u0634\u06CC\u0641\u062A"),
+                            React.createElement("th", null, "\u0645\u0648\u0638\u0641\u06CC"),
+                            React.createElement("th", null, "\u0648\u0631\u0648\u062F / \u062E\u0631\u0648\u062C"),
+                            React.createElement("th", null, "\u062C\u0632\u0626\u06CC\u0627\u062A"))),
+                    React.createElement("tbody", null, findings.map(({ person, day }, i) => React.createElement("tr", { key: `${person.user_id}-${day.jdate}-${i}` },
+                        React.createElement("td", null,
+                            React.createElement("button", { className: "btn g", type: "button", onClick: () => setDetail({ id: person.user_id, name: person.name }) }, person.name),
+                            React.createElement("div", { className: "muted" }, person.role || '—')),
+                        React.createElement("td", null, faPlain(day.jdate)),
+                        React.createElement("td", null, person.shift || '—'),
+                        React.createElement("td", null, day.expected || '00:00'),
+                        React.createElement("td", null, (day.punches || []).map((p, n) => React.createElement("div", { key: n, dir: "ltr" },
+                            fmtTime(p.in_full),
+                            " \u2014 ",
+                            p.out_full ? fmtTime(p.out_full) : 'خروج ثبت نشده'))),
+                        React.createElement("td", null, kind === 'absent' ? 'موظفی انجام نشده' : 'جلسه هنوز خروج معتبر ندارد'))))))),
+        detail && React.createElement("div", { role: "dialog", "aria-modal": "true", "aria-label": 'گزارش تردد ' + detail.name, style: { position: 'fixed', inset: 0, zIndex: 9900, background: 'rgba(0,0,0,.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 12 } },
+            React.createElement("div", { className: "card-p", style: { width: 'min(98vw,1500px)', maxHeight: '94vh', overflow: 'auto' } },
+                React.createElement("div", { className: "row", style: { justifyContent: 'space-between' } },
+                    React.createElement("strong", null, detail.name),
+                    React.createElement("button", { className: "btn g", type: "button", onClick: () => setDetail(null) }, "\u0628\u0633\u062A\u0646 \u00D7")),
+                React.createElement(AttendanceDailyReport, { initialUserId: detail.id, initialName: detail.name, initialFrom: (applied === null || applied === void 0 ? void 0 : applied.from) || from, initialTo: (applied === null || applied === void 0 ? void 0 : applied.to) || to }))));
+}
 function AttendanceReport(props) {
     const [tab, setTab] = useState('daily');
+    const tabs = [['daily', 'گزارش تردد'], ['work', 'بررسی کارکرد'], ['incomplete', 'ترددهای ناقص'], ['absent', 'گزارش‌گیری غایبین'], ['vehicle', 'گزارش محاسبه خودرویی و موتوری']];
     return React.createElement("div", null,
-        React.createElement("div", { className: "tabbar", role: "tablist", "aria-label": "\u0628\u062E\u0634\u200C\u0647\u0627\u06CC \u06AF\u0632\u0627\u0631\u0634 \u062A\u0631\u062F\u062F", style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 } },
-            React.createElement("button", { type: "button", role: "tab", "aria-selected": tab === 'daily', className: 'tabbtn' + (tab === 'daily' ? ' on' : ''), onClick: () => setTab('daily') }, "\u06AF\u0632\u0627\u0631\u0634 \u062A\u0631\u062F\u062F"),
-            React.createElement("button", { type: "button", role: "tab", "aria-selected": tab === 'work', className: 'tabbtn' + (tab === 'work' ? ' on' : ''), onClick: () => setTab('work') }, "\u0628\u0631\u0631\u0633\u06CC \u06A9\u0627\u0631\u06A9\u0631\u062F"),
-            React.createElement("button", { type: "button", role: "tab", "aria-selected": tab === 'vehicle', className: 'tabbtn' + (tab === 'vehicle' ? ' on' : ''), onClick: () => setTab('vehicle') }, "\u06AF\u0632\u0627\u0631\u0634 \u0645\u062D\u0627\u0633\u0628\u0647 \u062E\u0648\u062F\u0631\u0648\u06CC\u06CC \u0648 \u0645\u0648\u062A\u0648\u0631\u06CC")),
-        tab === 'daily' ? React.createElement(AttendanceDailyReport, { ...props }) : tab === 'vehicle' ? React.createElement(VehicleDutyReport, null) : React.createElement(WorkReviewReport, null));
+        React.createElement("div", { className: "tabbar", role: "tablist", "aria-label": "\u0628\u062E\u0634\u200C\u0647\u0627\u06CC \u06AF\u0632\u0627\u0631\u0634 \u062A\u0631\u062F\u062F", style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 } }, tabs.map(([key, label]) => React.createElement("button", { key: key, type: "button", role: "tab", "aria-selected": tab === key, className: 'tabbtn' + (tab === key ? ' on' : ''), onClick: () => setTab(key) }, label))),
+        tab === 'daily' ? React.createElement(AttendanceDailyReport, { ...props }) : tab === 'vehicle' ? React.createElement(VehicleDutyReport, null) : tab === 'work' ? React.createElement(WorkReviewReport, null) : React.createElement(AttendanceFindingsReport, { key: tab, kind: tab }));
 }
 function MonthlyMetricDetails({ detail, onClose }) {
     var _a;

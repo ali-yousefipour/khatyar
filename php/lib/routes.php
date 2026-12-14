@@ -4184,10 +4184,10 @@ function _work_employment_windows(): array {
 function _work_employment_contains(array $window,string $date): bool {
   return (empty($window['start'])||$date>=$window['start'])&&(empty($window['end'])||$date<=$window['end']);
 }
-function _shift_month_report($jy, $jm, $throughJdate=null, $onlyUserId=null, $fromJdate=null, $allowedUserIds=null, $organization=false) {
-  return WorkReportReadScope::run(static fn()=>_shift_month_report_impl($jy,$jm,$throughJdate,$onlyUserId,$fromJdate,$allowedUserIds,$organization));
+function _shift_month_report($jy, $jm, $throughJdate=null, $onlyUserId=null, $fromJdate=null, $allowedUserIds=null, $organization=false, $includeAttendanceDetails=false) {
+  return WorkReportReadScope::run(static fn()=>_shift_month_report_impl($jy,$jm,$throughJdate,$onlyUserId,$fromJdate,$allowedUserIds,$organization,$includeAttendanceDetails));
 }
-function _shift_month_report_impl($jy, $jm, $throughJdate=null, $onlyUserId=null, $fromJdate=null, $allowedUserIds=null, $organization=false) {
+function _shift_month_report_impl($jy, $jm, $throughJdate=null, $onlyUserId=null, $fromJdate=null, $allowedUserIds=null, $organization=false, $includeAttendanceDetails=false) {
   // Restricted work review must not calculate every employee before applying filters.
   if ($allowedUserIds !== null && !$allowedUserIds) return [];
   // رکوردهای بازِ قدیمی باید قبل از گزارش مطابق سیاست Auto-Close بسته شوند؛
@@ -4247,6 +4247,7 @@ function _shift_month_report_impl($jy, $jm, $throughJdate=null, $onlyUserId=null
   $progressUsers=count(array_unique(array_column($assigns,'user_id')));
   $progressMax=in_array($GLOBALS['kh_work_progress']['mode']??'',['organization','template-preview'],true)?55:96;
   $employmentWindows=_work_employment_windows();
+  $attendanceDetailsByUser=[];
   foreach ($assigns as $a) {
     // Several shift assignments can overlap one month; calculate each user only once.
     $reportUid=(int)$a['user_id'];
@@ -4389,6 +4390,7 @@ function _shift_month_report_impl($jy, $jm, $throughJdate=null, $onlyUserId=null
         require_once (is_file(__DIR__.'/../app/api/admin-attendance-report-owned.php')?__DIR__.'/../app/api/admin-attendance-report-owned.php':__DIR__.'/../khat-yar.ir/api/admin-attendance-report-owned.php');
         $monthlyTo=$prefix.str_pad($lastDay,2,'0',STR_PAD_LEFT);
         $dailyReport=WorkReportReadScope::totals(static fn()=>attendance_report_owned_by_entry_date($reportUid,$fromJdate,$monthlyTo,true));
+        if($includeAttendanceDetails&&isset($dailyReport['days'])&&is_array($dailyReport['days']))$attendanceDetailsByUser[$reportUid]=array_values(array_filter($dailyReport['days'],static function($day)use($employment){$date=ShiftCalc::normJdate($day['jdate']??$day['date']??'');return $date&&_work_employment_contains($employment,$date);}));
         $dailyTotals=_work_month_daily_attendance_totals($dailyReport,max(0,$lastDay-$firstIncludedDay+1));
         if ($dailyTotals !== null) {
           foreach ($dailyTotals as $field=>$minutes) $tot[$field]=$minutes;
@@ -4422,7 +4424,9 @@ function _shift_month_report_impl($jy, $jm, $throughJdate=null, $onlyUserId=null
     $tot['payable_regular_overtime']=$monthlyCap>0?min($tot['regular_overtime'],$monthlyCap):$tot['regular_overtime'];
     $tot['capped_overtime_minutes']=$tot['regular_overtime']-$tot['payable_regular_overtime'];
     $tot['payable_total_overtime']=$tot['payable_regular_overtime']+$tot['holiday_friday_overtime'];
-    $out[] = array_merge(['user_id'=>$a['user_id'],'name'=>$a['name'],'role'=>$a['role'],'shift'=>$shift['title'],'shift_type'=>$shift['type']??'auto','metric_details'=>$metricDetails], $tot, $reqAgg);
+    $personRow=array_merge(['user_id'=>$a['user_id'],'name'=>$a['name'],'role'=>$a['role'],'shift'=>$shift['title'],'shift_type'=>$shift['type']??'auto','metric_details'=>$metricDetails], $tot, $reqAgg);
+    if($includeAttendanceDetails)$personRow['attendance_details']=$attendanceDetailsByUser[$reportUid]??[];
+    $out[]=$personRow;
   }
   return $out;
 }
@@ -4667,6 +4671,7 @@ route('GET', '/api/admin/shift-report/range', function($p,$b,$u){
   if($fy<1300||$ty>1500||($ty-$fy)*12+$tm-$fm>11)Http::error('حداکثر بازه گزارش ۱۲ ماه است',422);
   $zoneId=filter_var($_GET['zone_id']??0,FILTER_VALIDATE_INT);
   $roleId=filter_var($_GET['role_id']??0,FILTER_VALIDATE_INT);
+  $includeAttendanceDetails=($_GET['include_attendance_details']??'')==='1';
   if($zoneId===false||$roleId===false||$zoneId<0||$roleId<0)Http::error('فیلتر منطقه یا سمت نامعتبر است',422);
   $people=Db::all('SELECT id,zone_id,role_id FROM users WHERE is_active=1');
   $allowed=[];
@@ -4676,6 +4681,7 @@ route('GET', '/api/admin/shift-report/range', function($p,$b,$u){
     $allowed[(int)$person['id']]=true;
   }
   if (!$allowed) return ['from'=>$from,'to'=>$to,'rows'=>[]];
+  $employmentWindows=$includeAttendanceDetails?_work_employment_windows():[];
   $rows=[];
   for($year=$fy,$month=$fm;$year<$ty||($year===$ty&&$month<=$tm);){
     $monthStart=sprintf('%04d-%02d-01',$year,$month);
@@ -4683,14 +4689,33 @@ route('GET', '/api/admin/shift-report/range', function($p,$b,$u){
     $partFrom=max($from,$monthStart);$partTo=min($to,$monthEnd);
     $complete=$partFrom===$monthStart&&$partTo===$monthEnd;
     $final=_final_work_month($year,$month);
-    if(!$complete&&$final)Http::error('برای بازهٔ جزئی از ماه نهایی‌شده، کارکرد ماه کامل را انتخاب کنید؛ باز‌محاسبهٔ تاریخچه مجاز نیست',422);
-    $monthly=$final?_work_only_active_users(_work_snapshot_decode($final['monthly_json']))
-      :_shift_month_report($year,$month,$complete?null:$partTo,null,$complete?null:$partFrom,$allowed);
+    if(!$complete&&$final&&!$includeAttendanceDetails)Http::error('برای بازهٔ جزئی از ماه نهایی‌شده، کارکرد ماه کامل را انتخاب کنید؛ باز‌محاسبهٔ تاریخچه مجاز نیست',422);
+    if($final){
+      $monthly=_work_only_active_users(_work_snapshot_decode($final['monthly_json']));
+      if($includeAttendanceDetails){
+        $daily=_work_snapshot_decode($final['daily_json']);
+        foreach($monthly as &$person){
+          $report=$daily[(int)($person['user_id']??0)]??[];
+          $personId=(int)($person['user_id']??0);$employment=$employmentWindows[$personId]??[];
+          $person['attendance_details']=array_values(array_filter($report['days']??[],static function($day)use($partFrom,$partTo,$employment){$date=ShiftCalc::normJdate($day['jdate']??$day['date']??'');return $date&&$date>=$partFrom&&$date<=$partTo&&_work_employment_contains($employment,$date);}));
+        }
+        unset($person);
+      }
+    }else{
+      $monthly=_shift_month_report($year,$month,$complete?null:$partTo,null,$complete?null:$partFrom,$allowed,false,$includeAttendanceDetails);
+      if($includeAttendanceDetails){
+        foreach($monthly as &$person){
+          $person['attendance_details']=array_values(array_filter($person['attendance_details']??[],static function($day)use($partFrom,$partTo){$date=ShiftCalc::normJdate($day['jdate']??$day['date']??'');return $date&&$date>=$partFrom&&$date<=$partTo;}));
+        }
+        unset($person);
+      }
+    }
     foreach($monthly as $person){
       $id=(int)($person['user_id']??0);
       if(!isset($allowed[$id]))continue;
       if(!isset($rows[$id])){$rows[$id]=$person;continue;}
       foreach($person as $key=>$value){
+        if($includeAttendanceDetails&&$key==='attendance_details'){$rows[$id][$key]=array_merge($rows[$id][$key]??[],$value);continue;}
         if(is_numeric($value)&&!in_array($key,['user_id','monthly_ot_cap'],true))$rows[$id][$key]=(int)($rows[$id][$key]??0)+(int)$value;
       }
     }
@@ -13981,9 +14006,10 @@ route('GET', '/api/admin/messages/recipient-options', fn($p,$b,$u)=>Db::all("SEL
 
 route('GET', '/api/admin/messages', fn($p,$b,$u) => Db::all(
   "SELECT m.id, m.title, m.body, m.target_type, m.created_at, CONCAT(s.first_name,' ',s.last_name) sender,
-          CAST(COUNT(mr.user_id) AS UNSIGNED) total, CAST(SUM(mr.read_at IS NOT NULL) AS UNSIGNED) read_count
-   FROM messages m JOIN users s ON s.id=m.sender_id LEFT JOIN message_recipients mr ON mr.message_id=m.id
-   GROUP BY m.id ORDER BY m.created_at DESC LIMIT 200"), false, ADMIN);
+          CAST(COALESCE(r.total,0) AS UNSIGNED) total, CAST(COALESCE(r.read_count,0) AS UNSIGNED) read_count
+   FROM messages m JOIN users s ON s.id=m.sender_id
+   LEFT JOIN (SELECT message_id,COUNT(*) total,SUM(read_at IS NOT NULL) read_count FROM message_recipients GROUP BY message_id) r ON r.message_id=m.id
+   ORDER BY m.created_at DESC,m.id DESC LIMIT 200"), false, ADMIN);
 
 route('GET', '/api/admin/messages/{id}/receipts', fn($p,$b,$u) => Db::all(
   "SELECT u.id, CONCAT(u.first_name,' ',u.last_name) name, r.title role, mr.read_at
