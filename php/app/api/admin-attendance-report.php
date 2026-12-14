@@ -325,20 +325,13 @@ try {
   if (is_file("$ROOT/lib/DeliveryQueue.php")) require_once "$ROOT/lib/DeliveryQueue.php";
   $CONFIG = require_once "$ROOT/config.php";
 
+  if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') { header('Allow: GET'); aar_error('متد درخواست مجاز نیست',405); }
+  $u = Http::directAccessUser((string)$CONFIG['jwt_secret'],'aar_error');
+  if (empty($u['is_admin'])) aar_error('دسترسی مدیریتی لازم است', 403);
+
   if (!function_exists('route')) { function route($m, $p, $fn, $public = false, $minLevel = 99) {} }
   require_once "$ROOT/lib/routes.php";
 
-  $token = Http::bearer();
-  $payload = $token ? Jwt::verify($token, $CONFIG['jwt_secret']) : null;
-  if (!$payload || empty($payload['sub'])) aar_error('توکن منقضی یا نامعتبر است', 401);
-
-  $u = Db::one(
-    "SELECT u.id,u.is_active,u.role_id,r.level,r.is_admin AS is_admin,r.title AS role_title
-       FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=? LIMIT 1",
-    [$payload['sub']]
-  );
-  if (!$u || !(int)($u['is_active'] ?? 0)) aar_error('کاربر نامعتبر', 401);
-  if (empty($u['is_admin'])) aar_error('دسترسی مدیریتی لازم است', 403);
 
   $uid = (int)($_GET['user_id'] ?? 0);
   $from = trim((string)($_GET['from'] ?? ''));
@@ -353,7 +346,10 @@ try {
   }
   $report = aar_reconcile_day_totals($report);
   aar_json($report);
-} catch (Throwable $e) {
-  error_log('admin-attendance-report: ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
-  aar_error('خطای داخلی: ' . get_class($e) . ': ' . $e->getMessage() . ' (فایل: ' . basename($e->getFile()) . ' خط ' . $e->getLine() . ')', 500);
+ } catch (Throwable $e) {
+  $capacity=class_exists('Db',false)&&Db::capacityResponse($e);
+  $driverCode=$e instanceof PDOException?(int)($e->errorInfo[1]??0):0;
+  error_log('admin-attendance-report error type='.get_class($e).' driver_code='.$driverCode);
+  if($capacity){header('Retry-After: 3');aar_error('سرور موقتاً شلوغ است؛ کمی بعد دوباره تلاش کنید.',503);}
+  aar_error('خطای داخلی سرور',500);
 }
