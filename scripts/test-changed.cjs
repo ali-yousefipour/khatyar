@@ -67,6 +67,13 @@ const groups = [
       'php/tests/team_avatar_contract_test.cjs',
     ],
   ],
+  [
+    /health_release_version_contract|test-release-version|package(?:-lock)?\.json|app\.config\.js/i,
+    [
+      'php/tests/health_release_version_contract.cjs',
+      'mobile/scripts/test-release-version.cjs',
+    ],
+  ],
 ];
 function selectTests(files, forceAll = false) {
   const all =
