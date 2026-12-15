@@ -192,6 +192,15 @@ foreach([['08:00','16:00',30],['07:00','15:00',30],['08:00','15:00',60],['07:30'
 same('internal gap',30,ShiftCalc::dayWork($fixed,$date,$slot,[$session('07:30','11:00'),$session('11:30','15:30')],false)['shortage']);
 same('overlapping punches cannot hide gap',30,ShiftCalc::dayWork($fixed,$date,$slot,[$session('08:00','12:00'),$session('10:00','15:30')],false)['shortage']);
 same('configured late grace',20,ShiftCalc::dayWork($fixed,$date,$slot+['day_config'=>['late_ok'=>10]],[$session('08:00','16:00')],false)['shortage']);
+$splitDay=ShiftCalc::dayWork($fixed,$date,
+  ['segments'=>[['s'=>'10:00','e'=>'14:00'],['s'=>'17:00','e'=>'20:33']],
+   'day_config'=>['duty_min'=>453,'early_ok'=>1]],
+  [$session('09:57','14:01')],false);
+same('split-shift morning attendance is credited only inside its segment',240,$splitDay['in_shift']);
+same('split-shift intermission is not early departure',0,$splitDay['early_out']);
+same('split-shift shortage excludes the break between segments',213,$splitDay['shortage']);
+$approvedAfternoonLeave=min($splitDay['expected'],240);
+same('approved four-hour afternoon leave clears split-shift shortage',0,max(0,$splitDay['shortage']-$approvedAfternoonLeave));
 same('night late despite later checkout',30,ShiftCalc::dayWork($fixed,$date,['segments'=>[['s'=>'23:00','e'=>'07:00']]], [['in'=>strtotime($base.'23:30'),'out'=>strtotime($nextBase.'07:30')]],false)['shortage']);
 same('automatic duration only',0,ShiftCalc::dayWork(['type'=>'auto','auto_expected_min'=>480],$date,null,[$session('08:00','16:00')],false)['shortage']);
 same('floating duration only',0,ShiftCalc::dayWork(['type'=>'floating','float_minutes'=>480],$date,null,[$session('08:00','16:00')],false)['shortage']);

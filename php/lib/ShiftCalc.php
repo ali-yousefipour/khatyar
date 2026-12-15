@@ -196,19 +196,19 @@ class ShiftCalc
         $segs=$durationOnly?[]:self::daySegments($shift,$jdate,$dayRow);
         $inShift=0;$late=0;$early=0;$graceCredit=0;
         $jTs=self::jdateToTs($jdate);
-        $windows=[];$covered=[];
+        $windows=[];$covered=[];$coveredByWindow=[];
         if(!$durationOnly&&$jTs!==null&&$segs){
             foreach($segs as $seg){
                 $win=self::segmentWindow($seg,$jTs);
                 if(!$win)continue;
-                [$ss,$ee]=$win;$windows[]=$win;
+                [$ss,$ee]=$win;$windowIndex=count($windows);$windows[]=$win;$coveredByWindow[$windowIndex]=[];
                 foreach($sessions as $sx){
                     if(empty($sx['in']))continue;
                     $rawSo=!empty($sx['out'])?(int)$sx['out']:(self::normJdate($jdate)===$todayJ?$now:null);
                     if(!$rawSo)continue;
                     foreach(self::validSessionParts($sx,$rawSo) as [$si,$so]){
                         $left=max($si,$ss);$right=min($so,$ee);
-                        if($right>$left)$covered[]=[$left,$right];
+                        if($right>$left){$covered[]=[$left,$right];$coveredByWindow[$windowIndex][]=[$left,$right];}
                     }
                 }
             }
@@ -223,10 +223,18 @@ class ShiftCalc
             if($left!==null)$seconds+=$right-$left;
             $inShift=(int)floor($seconds/60);
             if($windows&&$inMin!==null&&$outMax!==null){
-                $first=min(array_column($windows,0));$last=max(array_column($windows,1));
-                // Bound edge gaps to scheduled duration; no grace for a full absence.
-                $rawLate=max(0,(int)floor((min($inMin,$last)-$first)/60));
-                $rawEarly=max(0,(int)floor(($last-max($outMax,$first))/60));
+                // Measure edge gaps inside each scheduled segment. Using the
+                // first start and last end as one continuous window wrongly
+                // counts breaks between split shifts as early departure.
+                $rawLate=0;$rawEarly=0;
+                foreach($windows as $index=>[$ss,$ee]){
+                    $parts=$coveredByWindow[$index]??[];
+                    if(!$parts)continue; // A fully missed segment is already in expected - inShift.
+                    $firstCovered=min(array_column($parts,0));
+                    $lastCovered=max(array_column($parts,1));
+                    $rawLate+=max(0,(int)floor(($firstCovered-$ss)/60));
+                    $rawEarly+=max(0,(int)floor(($ee-$lastCovered)/60));
+                }
                 $lateGrace=min($rawLate,max(0,(int)($cfg['late_ok']??$shift['late_ok']??0)));
                 $earlyGrace=min($rawEarly,max(0,(int)($cfg['early_ok']??$shift['early_ok']??0)));
                 $late=$rawLate-$lateGrace;$early=$rawEarly-$earlyGrace;
