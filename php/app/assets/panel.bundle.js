@@ -712,7 +712,7 @@ const db = {
     usersLite: (attendanceSearch = false) => GET('/admin/users-lite' + (attendanceSearch ? '?attendance_search=1' : '')),
     userActivity: (uid, date) => GET('/admin/user-activity?user_id=' + uid + '&date=' + date),
     presence: () => GET('/admin/presence'),
-    verificationAiDashboard: () => GET('/admin/verification-ai/dashboard', { ttl: 0 }),
+    verificationAiDashboard: (query = '') => GET('/admin/verification-ai/dashboard' + (query ? '?' + query : ''), { ttl: 0 }),
     verificationAiCases: (query = '') => GET('/admin/verification-ai/cases' + (query ? '?' + query : ''), { ttl: 0 }),
     verificationAiCase: (id) => GET('/admin/verification-ai/cases/' + encodeURIComponent(id), { ttl: 0 }),
     verificationAiReview: (id, body) => SEND('POST', '/admin/verification-ai/cases/' + encodeURIComponent(id) + '/review', body),
@@ -21024,7 +21024,11 @@ function VerificationAiPanel() {
     var _a, _b, _c, _e, _f, _g, _h;
     const [tab, setTab] = useState('cases'), [dashboard, setDashboard] = useState(null), [items, setItems] = useState([]);
     const [loading, setLoading] = useState(true), [error, setError] = useState(''), [status, setStatus] = useState('pending');
-    const [from, setFrom] = useState(''), [to, setTo] = useState(''), [detail, setDetail] = useState(null), [note, setNote] = useState('');
+    const [from, setFrom] = useState(() => { let day = todayJ(); for (let i = 0; i < 29; i++)
+        day = previousJalaliDay(day); return `${day[0]}/${String(day[1]).padStart(2, '0')}/${String(day[2]).padStart(2, '0')}`; }), [to, setTo] = useState(() => todayJStr());
+    const [queryText, setQueryText] = useState(''), [zone, setZone] = useState(''), [slot, setSlot] = useState(''), [priority, setPriority] = useState(''), [location, setLocation] = useState(''), [reason, setReason] = useState(''), [lineId, setLineId] = useState(''), [station, setStation] = useState(''), [reviewer, setReviewer] = useState(''), [modelVersion, setModelVersion] = useState('');
+    const [page, setPage] = useState(1), [total, setTotal] = useState(0), [exportBusy, setExportBusy] = useState(false);
+    const [detail, setDetail] = useState(null), [note, setNote] = useState('');
     const loadVersion = useRef(0), detailVersion = useRef(0);
     const [busy, setBusy] = useState(false), [settings, setSettings] = useState(null), [settingsAllowed, setSettingsAllowed] = useState(true);
     const [settingsBusy, setSettingsBusy] = useState(false), [settingsMessage, setSettingsMessage] = useState('');
@@ -21050,7 +21054,18 @@ function VerificationAiPanel() {
         possible_selfie_reuse: 'احتمال تکرار سلفی',
         possible_station_image_reuse: 'احتمال تکرار تصویر ایستگاه'
     };
-    const load = async () => {
+    const buildQuery = (pageToLoad = page) => {
+        const query = new URLSearchParams({ status, page: String(pageToLoad), page_size: '50' });
+        if (from)
+            query.set('from', isoFromJ(...from.split('/').map(Number)));
+        if (to)
+            query.set('to', isoFromJ(...to.split('/').map(Number)));
+        for (const [key, value] of Object.entries({ q: queryText, zone, slot, priority, location, reason, line_id: lineId, station, reviewer, model_version: modelVersion }))
+            if (String(value || '').trim())
+                query.set(key, String(value).trim());
+        return query;
+    };
+    const load = async (pageToLoad = page) => {
         const version = ++loadVersion.current;
         setLoading(true);
         setError('');
@@ -21060,15 +21075,17 @@ function VerificationAiPanel() {
                 setLoading(false);
                 return;
             }
-            const query = new URLSearchParams({ status, page: '1', page_size: '50' });
+            const query = buildQuery(pageToLoad), dateQuery = new URLSearchParams();
             if (from)
-                query.set('from', isoFromJ(...from.split('/').map(Number)));
+                dateQuery.set('from', isoFromJ(...from.split('/').map(Number)));
             if (to)
-                query.set('to', isoFromJ(...to.split('/').map(Number)));
-            const [d, c] = await Promise.all([db.verificationAiDashboard(), db.verificationAiCases(query.toString())]);
+                dateQuery.set('to', isoFromJ(...to.split('/').map(Number)));
+            const [d, c] = await Promise.all([db.verificationAiDashboard(dateQuery.toString()), db.verificationAiCases(query.toString())]);
             if (version === loadVersion.current) {
                 setDashboard(d || {});
                 setItems(Array.isArray(c === null || c === void 0 ? void 0 : c.items) ? c.items : []);
+                setTotal(Number(c === null || c === void 0 ? void 0 : c.total) || 0);
+                setPage(Number(c === null || c === void 0 ? void 0 : c.page) || pageToLoad);
             }
         }
         catch (e) {
@@ -21121,6 +21138,19 @@ function VerificationAiPanel() {
     finally {
         setSettingsBusy(false);
     } };
+    const exportCases = async () => { setExportBusy(true); setError(''); try {
+        const query = buildQuery(1);
+        query.delete('page');
+        query.delete('page_size');
+        await downloadProtectedFile('/admin/verification-ai/cases/export?' + query.toString(), 'verification-ai-cases.xlsx');
+    }
+    catch (e) {
+        setError((e === null || e === void 0 ? void 0 : e.message) || 'خروجی Excel دریافت نشد.');
+    }
+    finally {
+        setExportBusy(false);
+    } };
+    const printCases = () => { const escape = value => String(value !== null && value !== void 0 ? value : '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); const rows = items.map(row => `<tr><td>${escape(row.name)}</td><td>${escape(row.employee_code)}</td><td>${escape(row.captured_at ? fj(row.captured_at) : '')}</td><td>${escape(row.slot || '')}</td><td>${escape(row.zone_name)}</td><td>${escape(row.nearest_fence_name || '')}</td><td>${escape((row.authorized_line_ids || []).join('، '))}</td><td>${escape(locationLabel(row.location_state))}</td><td>${escape(reasonText(row.reason_codes))}</td><td>${escape(row.review_status)}</td></tr>`).join(''); const body = '<table style="width:100%;border-collapse:collapse;font-size:10px" border="1"><thead><tr>' + ['نام', 'کد پرسنلی', 'زمان', 'شیفت', 'منطقه', 'ایستگاه', 'شناسه خطوط', 'وضعیت مکان', 'دلیل بررسی', 'رسیدگی'].map(x => '<th>' + x + '</th>').join('') + '</tr></thead><tbody>' + rows + '</tbody></table>'; printLetterhead('گزارش بررسی هوشمند صحت‌سنجی', body, { subtitle: `بازه ${from || '—'} تا ${to || '—'} · صفحه ${fa(page)} از ${fa(Math.max(1, Math.ceil(total / 50)))} · ${fa(items.length)} پرونده` }); };
     const toggleSetting = key => setSettings(s => ({ ...s, [key]: !(s === null || s === void 0 ? void 0 : s[key]) }));
     const setNumeric = (key, value) => setSettings(s => ({ ...s, [key]: value === '' ? '' : Number(value) }));
     const reasonText = codes => (codes || []).map(code => reasonLabel[code] || code).join('، ') || 'بدون دلیل ثبت‌شده';
@@ -21137,19 +21167,25 @@ function VerificationAiPanel() {
         React.createElement("div", { className: "row", style: { justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' } },
             React.createElement("div", null,
                 React.createElement("h2", { style: { margin: 0 } }, "\u0628\u0631\u0631\u0633\u06CC \u0647\u0648\u0634\u0645\u0646\u062F \u0635\u062D\u062A\u200C\u0633\u0646\u062C\u06CC"),
-                React.createElement("p", { className: "muted", style: { margin: '6px 0 0' } }, "\u062A\u062D\u0644\u06CC\u0644 \u0642\u0648\u0627\u0639\u062F\u06CC \u062F\u0631 \u0635\u0641 \u067E\u0633\u200C\u0632\u0645\u06CC\u0646\u0647\u061B \u0646\u062A\u06CC\u062C\u0647 \u0641\u0642\u0637 \u0628\u0631\u0627\u06CC \u0628\u0631\u0631\u0633\u06CC \u0627\u0646\u0633\u0627\u0646\u06CC \u0627\u0633\u062A.")),
+                React.createElement("p", { className: "muted", style: { margin: '6px 0 0' } }, "\u062A\u062D\u0644\u06CC\u0644 \u0642\u0648\u0627\u0639\u062F\u06CC \u062F\u0631 \u0635\u0641 \u067E\u0633\u200C\u0632\u0645\u06CC\u0646\u0647\u061B \u0646\u062A\u06CC\u062C\u0647 \u0641\u0642\u0637 \u0628\u0631\u0627\u06CC \u0628\u0631\u0631\u0633\u06CC \u0627\u0646\u0633\u0627\u0646\u06CC \u0627\u0633\u062A. \u0645\u062F\u0644 \u0686\u0647\u0631\u0647 \u0648 \u062A\u0634\u062E\u06CC\u0635 \u0635\u062D\u0646\u0647\u0654 \u0627\u06CC\u0633\u062A\u06AF\u0627\u0647 \u063A\u06CC\u0631\u0641\u0639\u0627\u0644\u200C\u0627\u0646\u062F.")),
             React.createElement("div", { className: "row", style: { gap: 8 } },
                 React.createElement("button", { className: "btn", onClick: () => setTab('cases') }, "\u067E\u0631\u0648\u0646\u062F\u0647\u200C\u0647\u0627"),
                 settingsAllowed && React.createElement("button", { className: "btn", onClick: () => setTab('settings') }, "\u062A\u0646\u0638\u06CC\u0645\u0627\u062A"),
-                React.createElement("button", { className: "btn p", onClick: load, disabled: loading }, loading ? 'در حال دریافت…' : 'به‌روزرسانی'))),
+                React.createElement("button", { className: "btn p", onClick: () => load(), disabled: loading }, loading ? 'در حال دریافت…' : 'به‌روزرسانی'))),
         !!error && React.createElement("div", { role: "alert", className: "card-p", style: { borderColor: '#d68b8b', color: '#9b2d2d', marginTop: 12 } }, error),
         React.createElement("div", { className: "row", style: { display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 14 } },
-            card('کل پرونده‌ها', dashboard === null || dashboard === void 0 ? void 0 : dashboard.total),
+            card('کل صحت‌سنجی‌ها', dashboard === null || dashboard === void 0 ? void 0 : dashboard.total),
+            card('تحلیل‌شده', dashboard === null || dashboard === void 0 ? void 0 : dashboard.analyzed),
+            card('بدون هشدار', dashboard === null || dashboard === void 0 ? void 0 : dashboard.no_alert),
+            card('در صف تحلیل', dashboard === null || dashboard === void 0 ? void 0 : dashboard.queued, '#3b6fc1'),
             card('در انتظار بررسی', dashboard === null || dashboard === void 0 ? void 0 : dashboard.pending, '#b36b00'),
             card('بررسی‌شده', dashboard === null || dashboard === void 0 ? void 0 : dashboard.reviewed),
-            card('در صف تحلیل', dashboard === null || dashboard === void 0 ? void 0 : dashboard.queued, '#3b6fc1'),
-            card('خطای پردازش', dashboard === null || dashboard === void 0 ? void 0 : dashboard.failed, '#ad3d3d'),
-            card('خارج از محدودهٔ فعلی', dashboard === null || dashboard === void 0 ? void 0 : dashboard.outside_candidate, '#ad3d3d')),
+            card('خارج از محدودهٔ فعلی', dashboard === null || dashboard === void 0 ? void 0 : dashboard.outside_candidate, '#ad3d3d'),
+            card('تکرار سلفی', dashboard === null || dashboard === void 0 ? void 0 : dashboard.selfie_reuse, '#ad3d3d'),
+            card('تکرار تصویر ایستگاه', dashboard === null || dashboard === void 0 ? void 0 : dashboard.station_reuse, '#ad3d3d'),
+            card('کیفیت/فایل تصویر', dashboard === null || dashboard === void 0 ? void 0 : dashboard.image_quality_issue, '#b36b00'),
+            card('مرجع مکانی ناکافی', dashboard === null || dashboard === void 0 ? void 0 : dashboard.reference_missing, '#b36b00'),
+            card('خطای پردازش', dashboard === null || dashboard === void 0 ? void 0 : dashboard.failed, '#ad3d3d')),
         tab === 'cases' && React.createElement("div", { className: "card-p", style: { marginTop: 14, padding: 14 } },
             React.createElement("div", { className: "row", style: { display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'end' } },
                 React.createElement("label", null,
@@ -21161,39 +21197,104 @@ function VerificationAiPanel() {
                         React.createElement("option", { value: "awaiting_explanation" }, "\u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u062A\u0648\u0636\u06CC\u062D"),
                         React.createElement("option", { value: "escalated" }, "\u0627\u0631\u062C\u0627\u0639\u200C\u0634\u062F\u0647"),
                         React.createElement("option", { value: "closed" }, "\u0628\u0633\u062A\u0647"))),
+                React.createElement("label", null,
+                    "\u0627\u0648\u0644\u0648\u06CC\u062A",
+                    React.createElement("select", { className: "input", value: priority, onChange: e => setPriority(e.target.value) },
+                        React.createElement("option", { value: "" }, "\u0647\u0645\u0647"),
+                        React.createElement("option", { value: "normal" }, "\u0639\u0627\u062F\u06CC"),
+                        React.createElement("option", { value: "attention" }, "\u062A\u0648\u062C\u0647"),
+                        React.createElement("option", { value: "review" }, "\u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0628\u0631\u0631\u0633\u06CC"),
+                        React.createElement("option", { value: "high" }, "\u0628\u0627\u0644\u0627"))),
+                React.createElement("label", null,
+                    "\u0648\u0636\u0639\u06CC\u062A \u0645\u06A9\u0627\u0646",
+                    React.createElement("select", { className: "input", value: location, onChange: e => setLocation(e.target.value) },
+                        React.createElement("option", { value: "" }, "\u0647\u0645\u0647"),
+                        React.createElement("option", { value: "inside" }, "\u062F\u0627\u062E\u0644 \u0645\u062D\u062F\u0648\u062F\u0647"),
+                        React.createElement("option", { value: "near_boundary" }, "\u0646\u0632\u062F\u06CC\u06A9 \u0645\u0631\u0632"),
+                        React.createElement("option", { value: "outside_candidate" }, "\u062E\u0627\u0631\u062C \u0627\u0632 \u0645\u062D\u062F\u0648\u062F\u0647"),
+                        React.createElement("option", { value: "needs_review" }, "\u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u0628\u0631\u0631\u0633\u06CC"),
+                        React.createElement("option", { value: "accuracy_insufficient" }, "\u062F\u0642\u062A \u0646\u0627\u06A9\u0627\u0641\u06CC"),
+                        React.createElement("option", { value: "stale_or_invalid" }, "\u0642\u062F\u06CC\u0645\u06CC/\u0646\u0627\u0645\u0639\u062A\u0628\u0631"))),
+                React.createElement("label", { style: { minWidth: 190 } },
+                    "\u067E\u0631\u0633\u0646\u0644 \u06CC\u0627 \u06A9\u062F \u067E\u0631\u0633\u0646\u0644\u06CC",
+                    React.createElement("input", { className: "input", value: queryText, onChange: e => setQueryText(e.target.value), maxLength: 160 })),
+                React.createElement("label", { style: { minWidth: 150 } },
+                    "\u0645\u0646\u0637\u0642\u0647",
+                    React.createElement("input", { className: "input", value: zone, onChange: e => setZone(e.target.value), maxLength: 120 })),
+                React.createElement("label", null,
+                    "\u0634\u06CC\u0641\u062A \u0635\u062D\u062A\u200C\u0633\u0646\u062C\u06CC",
+                    React.createElement("input", { className: "input", value: slot, onChange: e => setSlot(e.target.value), placeholder: "\u0645\u062B\u0644\u0627\u064B 08:30", maxLength: 80 })),
                 React.createElement("div", { style: { minWidth: 150 } },
                     React.createElement("label", { className: "label" }, "\u0627\u0632 \u062A\u0627\u0631\u06CC\u062E \u0634\u0645\u0633\u06CC"),
                     React.createElement(JDate, { value: from, jalali: true, onChange: setFrom, portal: true })),
                 React.createElement("div", { style: { minWidth: 150 } },
                     React.createElement("label", { className: "label" }, "\u062A\u0627 \u062A\u0627\u0631\u06CC\u062E \u0634\u0645\u0633\u06CC"),
                     React.createElement(JDate, { value: to, jalali: true, onChange: setTo, portal: true })),
-                React.createElement("button", { className: "btn p", onClick: load }, "\u0627\u0639\u0645\u0627\u0644 \u0641\u06CC\u0644\u062A\u0631")),
-            loading ? React.createElement("p", { role: "status", className: "muted" }, "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0627\u0631\u06AF\u0630\u0627\u0631\u06CC \u067E\u0631\u0648\u0646\u062F\u0647\u200C\u0647\u0627\u2026") : !items.length ? React.createElement("p", { className: "muted", style: { textAlign: 'center', padding: 24 } }, "\u067E\u0631\u0648\u0646\u062F\u0647\u200C\u0627\u06CC \u062F\u0631 \u0627\u06CC\u0646 \u0641\u06CC\u0644\u062A\u0631 \u0646\u06CC\u0633\u062A.") : React.createElement("div", { style: { overflowX: 'auto', marginTop: 12 } },
-                React.createElement("table", { className: "table" },
-                    React.createElement("thead", null,
-                        React.createElement("tr", null,
-                            React.createElement("th", null, "\u067E\u0631\u0633\u0646\u0644"),
-                            React.createElement("th", null, "\u0632\u0645\u0627\u0646"),
-                            React.createElement("th", null, "\u0645\u0646\u0637\u0642\u0647"),
-                            React.createElement("th", null, "\u0645\u0648\u0642\u0639\u06CC\u062A"),
-                            React.createElement("th", null, "\u0627\u0648\u0644\u0648\u06CC\u062A"),
-                            React.createElement("th", null, "\u0648\u0636\u0639\u06CC\u062A \u0631\u0633\u06CC\u062F\u06AF\u06CC"),
-                            React.createElement("th", null, "\u062F\u0644\u06CC\u0644"),
-                            React.createElement("th", null))),
-                    React.createElement("tbody", null, items.map(row => React.createElement("tr", { key: row.alert_id },
-                        React.createElement("td", null,
-                            row.name || '—',
-                            React.createElement("div", { className: "muted" }, row.employee_code || '—')),
-                        React.createElement("td", null, row.captured_at ? fj(row.captured_at) : '—'),
-                        React.createElement("td", null, row.zone_name || '—'),
-                        React.createElement("td", null,
-                            locationLabel(row.location_state),
-                            row.nearest_distance_m != null ? ' · ' + fa(Math.round(Number(row.nearest_distance_m))) + ' متر' : ''),
-                        React.createElement("td", null, row.priority === 'high' ? 'بالا' : row.priority === 'review' ? 'نیازمند بررسی' : row.priority === 'attention' ? 'توجه' : 'عادی'),
-                        React.createElement("td", null, row.review_status === 'pending' ? 'در انتظار' : row.review_status === 'closed' ? 'بسته' : row.review_status === 'escalated' ? 'ارجاع‌شده' : row.review_status === 'awaiting_explanation' ? 'نیازمند توضیح' : 'بررسی‌شده'),
-                        React.createElement("td", null, reasonText(row.reason_codes)),
-                        React.createElement("td", null,
-                            React.createElement("button", { className: "btn", onClick: () => openCase(row.alert_id) }, "\u062C\u0632\u0626\u06CC\u0627\u062A")))))))),
+                React.createElement("label", null,
+                    "\u0634\u0646\u0627\u0633\u0647 \u062E\u0637 \u062F\u0631 \u062A\u062D\u0644\u06CC\u0644",
+                    React.createElement("input", { className: "input", type: "number", min: "1", value: lineId, onChange: e => setLineId(e.target.value) })),
+                React.createElement("label", { style: { minWidth: 160 } },
+                    "\u0627\u06CC\u0633\u062A\u06AF\u0627\u0647 \u06CC\u0627 \u0634\u0646\u0627\u0633\u0647\u0654 \u0622\u0646",
+                    React.createElement("input", { className: "input", value: station, onChange: e => setStation(e.target.value), maxLength: 120 })),
+                React.createElement("label", { style: { minWidth: 160 } },
+                    "\u0645\u0633\u0626\u0648\u0644 \u0628\u0631\u0631\u0633\u06CC \u06CC\u0627 \u0634\u0646\u0627\u0633\u0647",
+                    React.createElement("input", { className: "input", value: reviewer, onChange: e => setReviewer(e.target.value), maxLength: 120 })),
+                React.createElement("label", null,
+                    "\u0646\u0648\u0639 \u0647\u0634\u062F\u0627\u0631",
+                    React.createElement("select", { className: "input", value: reason, onChange: e => setReason(e.target.value) },
+                        React.createElement("option", { value: "" }, "\u0647\u0645\u0647"),
+                        Object.entries(reasonLabel).map(([code, label]) => React.createElement("option", { key: code, value: code }, label)))),
+                React.createElement("label", { style: { minWidth: 180 } },
+                    "\u0646\u0633\u062E\u0647\u0654 \u0645\u062F\u0644",
+                    React.createElement("input", { className: "input", value: modelVersion, onChange: e => setModelVersion(e.target.value), maxLength: 80 })),
+                React.createElement("button", { className: "btn p", onClick: () => { setPage(1); load(1); }, disabled: loading }, "\u0627\u0639\u0645\u0627\u0644 \u0641\u06CC\u0644\u062A\u0631"),
+                React.createElement("button", { className: "btn", onClick: exportCases, disabled: exportBusy || loading }, exportBusy ? 'در حال ساخت Excel…' : 'خروجی Excel'),
+                React.createElement("button", { className: "btn", onClick: printCases, disabled: !items.length }, "\u0686\u0627\u067E \u0635\u0641\u062D\u0647")),
+            loading ? React.createElement("p", { role: "status", className: "muted" }, "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0627\u0631\u06AF\u0630\u0627\u0631\u06CC \u067E\u0631\u0648\u0646\u062F\u0647\u200C\u0647\u0627\u2026") : !items.length ? React.createElement("p", { className: "muted", style: { textAlign: 'center', padding: 24 } }, "\u067E\u0631\u0648\u0646\u062F\u0647\u200C\u0627\u06CC \u062F\u0631 \u0627\u06CC\u0646 \u0641\u06CC\u0644\u062A\u0631 \u0646\u06CC\u0633\u062A.") : React.createElement(React.Fragment, null,
+                React.createElement("div", { style: { overflowX: 'auto', marginTop: 12 } },
+                    React.createElement("table", { className: "table" },
+                        React.createElement("thead", null,
+                            React.createElement("tr", null,
+                                React.createElement("th", null, "\u067E\u0631\u0633\u0646\u0644"),
+                                React.createElement("th", null, "\u0632\u0645\u0627\u0646 / \u0634\u06CC\u0641\u062A"),
+                                React.createElement("th", null, "\u0645\u0646\u0637\u0642\u0647"),
+                                React.createElement("th", null, "\u0627\u06CC\u0633\u062A\u06AF\u0627\u0647 / \u0634\u0646\u0627\u0633\u0647 \u062E\u0637\u0648\u0637"),
+                                React.createElement("th", null, "\u0645\u0648\u0642\u0639\u06CC\u062A"),
+                                React.createElement("th", null, "\u0627\u0648\u0644\u0648\u06CC\u062A"),
+                                React.createElement("th", null, "\u0648\u0636\u0639\u06CC\u062A \u0631\u0633\u06CC\u062F\u06AF\u06CC"),
+                                React.createElement("th", null, "\u062F\u0644\u06CC\u0644"),
+                                React.createElement("th", null))),
+                        React.createElement("tbody", null, items.map(row => React.createElement("tr", { key: row.alert_id },
+                            React.createElement("td", null,
+                                row.name || '—',
+                                React.createElement("div", { className: "muted" }, row.employee_code || '—')),
+                            React.createElement("td", null,
+                                row.captured_at ? fj(row.captured_at) : '—',
+                                React.createElement("div", { className: "muted" }, row.slot || '—')),
+                            React.createElement("td", null, row.zone_name || '—'),
+                            React.createElement("td", null,
+                                row.nearest_fence_name || '—',
+                                React.createElement("div", { className: "muted" },
+                                    "\u0634\u0646\u0627\u0633\u0647 \u062E\u0637\u0648\u0637 \u0647\u0646\u06AF\u0627\u0645 \u062A\u062D\u0644\u06CC\u0644: ",
+                                    Array.isArray(row.authorized_line_ids) && row.authorized_line_ids.length ? row.authorized_line_ids.map(fa).join('، ') : '—')),
+                            React.createElement("td", null,
+                                locationLabel(row.location_state),
+                                row.nearest_distance_m != null ? ' · ' + fa(Math.round(Number(row.nearest_distance_m))) + ' متر' : ''),
+                            React.createElement("td", null, row.priority === 'high' ? 'بالا' : row.priority === 'review' ? 'نیازمند بررسی' : row.priority === 'attention' ? 'توجه' : 'عادی'),
+                            React.createElement("td", null, row.review_status === 'pending' ? 'در انتظار' : row.review_status === 'closed' ? 'بسته' : row.review_status === 'escalated' ? 'ارجاع‌شده' : row.review_status === 'awaiting_explanation' ? 'نیازمند توضیح' : 'بررسی‌شده'),
+                            React.createElement("td", null, reasonText(row.reason_codes)),
+                            React.createElement("td", null,
+                                React.createElement("button", { className: "btn", onClick: () => openCase(row.alert_id) }, "\u062C\u0632\u0626\u06CC\u0627\u062A"))))))),
+                React.createElement("div", { className: "row", style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginTop: 12 } },
+                    React.createElement("span", { className: "muted" },
+                        fa(total),
+                        " \u067E\u0631\u0648\u0646\u062F\u0647 \u00B7 \u0635\u0641\u062D\u0647 ",
+                        fa(page),
+                        " \u0627\u0632 ",
+                        fa(Math.max(1, Math.ceil(total / 50)))),
+                    React.createElement("div", { className: "row", style: { display: 'flex', gap: 8 } },
+                        React.createElement("button", { className: "btn", disabled: loading || page <= 1, onClick: () => load(page - 1) }, "\u0642\u0628\u0644\u06CC"),
+                        React.createElement("button", { className: "btn", disabled: loading || page >= Math.ceil(total / 50), onClick: () => load(page + 1) }, "\u0628\u0639\u062F\u06CC"))))),
         tab === 'settings' && settingsAllowed && React.createElement("div", { className: "card-p", style: { marginTop: 14, padding: 16 } }, !settings ? React.createElement("p", { className: "muted" }, "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u062A\u0646\u0638\u06CC\u0645\u0627\u062A\u2026") : React.createElement(React.Fragment, null,
             React.createElement("div", { className: "row", style: { display: 'flex', gap: 10, flexWrap: 'wrap' } },
                 flag('enabled', 'موتور قواعدی فعال'),

@@ -99,17 +99,23 @@ final class VerificationAi {
         elseif ((float)$accuracy > (float)($settings['minimum_gps_accuracy_m'] ?? 100)) $reasons[] = 'gps_accuracy_insufficient';
         if (!empty($input['mocked_location'])) $reasons[] = 'possible_mock_location';
         if (!$fences) $reasons[] = 'authorized_station_reference_missing';
-        if ($reasons) return ['state'=>in_array('gps_fix_stale',$reasons,true)?'stale_or_invalid':(in_array('gps_accuracy_insufficient',$reasons,true)||in_array('gps_accuracy_missing',$reasons,true)?'accuracy_insufficient':(in_array('possible_mock_location',$reasons,true)?'possible_tampering':'needs_review')),
-            'nearest_distance_m'=>null,'boundary_distance_m'=>null,'reasons'=>$reasons];
-
         $distances = [];
         foreach ($fences as $fence) {
             $signed = self::signedFenceDistance((float)$lat, (float)$lng, $fence);
             if ($signed !== null && is_finite($signed)) $distances[] = ['signed'=>$signed,'fence_id'=>(int)($fence['id']??0),'name'=>(string)($fence['name']??'')];
         }
-        if (!$distances) return ['state'=>'needs_review','nearest_distance_m'=>null,'boundary_distance_m'=>null,'reasons'=>['authorized_station_reference_invalid']];
+        if (!$distances) {
+            if (!in_array('authorized_station_reference_invalid',$reasons,true)) $reasons[]='authorized_station_reference_invalid';
+            $state=in_array('gps_fix_stale',$reasons,true)?'stale_or_invalid':(in_array('gps_accuracy_insufficient',$reasons,true)||in_array('gps_accuracy_missing',$reasons,true)?'accuracy_insufficient':(in_array('possible_mock_location',$reasons,true)?'possible_tampering':'needs_review'));
+            return ['state'=>$state,'nearest_distance_m'=>null,'boundary_distance_m'=>null,'reasons'=>$reasons];
+        }
         usort($distances, static fn($a,$b)=>abs($a['signed'])<=>abs($b['signed']));
         $nearest = $distances[0];
+        $distanceDetails=['nearest_distance_m'=>round(max(0.0,$nearest['signed']),1),'boundary_distance_m'=>round(abs($nearest['signed']),1),'nearest_fence_id'=>$nearest['fence_id'],'nearest_fence_name'=>$nearest['name']];
+        if ($reasons) {
+            $state=in_array('gps_fix_stale',$reasons,true)?'stale_or_invalid':(in_array('gps_accuracy_insufficient',$reasons,true)||in_array('gps_accuracy_missing',$reasons,true)?'accuracy_insufficient':(in_array('possible_mock_location',$reasons,true)?'possible_tampering':'needs_review'));
+            return ['state'=>$state]+$distanceDetails+['reasons'=>$reasons];
+        }
         $accuracy = (float)$accuracy;
         $tolerance = max(0.0, (float)($settings['boundary_tolerance_m'] ?? 20));
         foreach ($distances as $distance) if ($distance['signed'] < -max($tolerance, $accuracy))
@@ -185,7 +191,7 @@ final class VerificationAi {
         $lines=Db::all('SELECT l.id FROM user_lines ul JOIN `lines` l ON l.id=ul.line_id WHERE ul.user_id=?',[(int)$check['user_id']]);
         $lineIds=array_values(array_unique(array_filter(array_map(static fn($r)=>(int)$r['id'],$lines))));
         $fences=[];
-        if($lineIds){$marks=implode(',',array_fill(0,count($lineIds),'?'));$fences=Db::all("SELECT id,line_id,name,type,center_lat,center_lng,radius_m,polygon FROM geofences WHERE line_id IN ($marks)",$lineIds);}
+        if($lineIds){$marks=implode(',',array_fill(0,count($lineIds),'?'));$fences=Db::all("SELECT id,line_id,name,type,center_lat,center_lng,radius_m,polygon FROM geofences WHERE line_id IN ($marks) AND (purpose='station_attendance' OR purpose IS NULL OR purpose='')",$lineIds);}
         $radiusOverride=(int)($settings['station_radius_override_m']??0);
         if($radiusOverride>0)foreach($fences as &$fence)if(strtolower((string)($fence['type']??''))!=='polygon'&&isset($fence['radius_m']))$fence['radius_m']=$radiusOverride;unset($fence);
         $locationInput=$source+['lat'=>$check['lat'],'lng'=>$check['lng']];
@@ -248,15 +254,25 @@ final class VerificationAi {
     }
 
     public static function deliverNotices(int $limit=20): int {
-        $settings=self::settings();if(empty($settings['notifications_enabled'])||!empty($settings['shadow_mode']))return 0;
-        $rows=Db::all("SELECT o.id,o.alert_id,o.recipient_id FROM verification_ai_notification_outbox o WHERE o.status='queued' AND o.available_at<=NOW() ORDER BY o.id LIMIT ".max(1,min(50,$limit)));
+        $settings=self::settings();if((array_key_exists('enabled',$settings)&&$settings['enabled']===false)||empty($settings['notifications_enabled'])||!empty($settings['shadow_mode']))return 0;
+        Db::run("UPDATE verification_ai_notification_outbox SET status='retry',locked_at=NULL,available_at=NOW(),last_error_code='worker_lease_expired' WHERE status='sending' AND locked_at<DATE_SUB(NOW(),INTERVAL 10 MINUTE)");
+        $rows=Db::all("SELECT o.id,o.alert_id,o.recipient_id,o.attempts FROM verification_ai_notification_outbox o WHERE o.status IN ('queued','retry') AND o.available_at<=NOW() ORDER BY o.id LIMIT ".max(1,min(50,$limit)));
         $sent=0;
         foreach($rows as $row){
-            $claimed=Db::run("UPDATE verification_ai_notification_outbox SET status='sending',attempts=attempts+1 WHERE id=? AND status='queued'",[(int)$row['id']]);if(!$claimed)continue;
+            $claimed=Db::exec("UPDATE verification_ai_notification_outbox SET status='sending',attempts=attempts+1,locked_at=NOW() WHERE id=? AND status IN ('queued','retry') AND available_at<=NOW()",[(int)$row['id']]);if($claimed!==1)continue;
+            $alertId=(int)$row['alert_id'];$recipientId=(int)$row['recipient_id'];
             try{
-                Push::notify([(int)$row['recipient_id']],'پروندهٔ صحت‌سنجی نیازمند بررسی است','یک صحت‌سنجی در محدودهٔ مسئولیت شما نیازمند بررسی انسانی است.',['type'=>'verification_ai_review','alert_id'=>(int)$row['alert_id'],'screen'=>'VerificationAiCase']);
-                Db::run("UPDATE verification_ai_notification_outbox SET status='sent',sent_at=NOW() WHERE id=?",[(int)$row['id']]);$sent++;
-            }catch(Throwable $e){Db::run("UPDATE verification_ai_notification_outbox SET status='failed' WHERE id=?",[(int)$row['id']]);error_log('verification_ai_notice_failed id='.(int)$row['id'].' exception='.get_class($e));}
+                $data=['type'=>'verification_ai_review','alert_id'=>$alertId,'screen'=>'VerificationAiCase'];
+                $existing=Db::one("SELECT id FROM notifications WHERE user_id=? AND JSON_UNQUOTE(JSON_EXTRACT(data,'$.type'))=? AND JSON_UNQUOTE(JSON_EXTRACT(data,'$.alert_id'))=? LIMIT 1",[$recipientId,'verification_ai_review',(string)$alertId]);
+                if($existing)Push::send([$recipientId],'پروندهٔ صحت‌سنجی نیازمند بررسی است','یک صحت‌سنجی در محدودهٔ مسئولیت شما نیازمند بررسی انسانی است.',$data);
+                else Push::notify([$recipientId],'پروندهٔ صحت‌سنجی نیازمند بررسی است','یک صحت‌سنجی در محدودهٔ مسئولیت شما نیازمند بررسی انسانی است.',$data);
+                Db::run("UPDATE verification_ai_notification_outbox SET status='sent',sent_at=NOW(),locked_at=NULL,last_error_code=NULL WHERE id=? AND status='sending'",[(int)$row['id']]);$sent++;
+            }catch(Throwable $e){
+                $attempts=(int)($row['attempts']??0)+1;$maxAttempts=max(1,(int)($settings['max_attempts']??5));
+                $delay=min(3600,30*(2**min(7,max(0,$attempts-1))));$terminal=$attempts>=$maxAttempts;
+                Db::run("UPDATE verification_ai_notification_outbox SET status=?,available_at=DATE_ADD(NOW(),INTERVAL ".(int)$delay." SECOND),locked_at=NULL,last_error_code='notification_delivery_failed' WHERE id=? AND status='sending'",[$terminal?'dead':'retry',(int)$row['id']]);
+                error_log('verification_ai_notice_failed id='.(int)$row['id'].' exception='.get_class($e));
+            }
         }
         return $sent;
     }

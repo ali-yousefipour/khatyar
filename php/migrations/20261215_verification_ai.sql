@@ -167,7 +167,9 @@ CREATE TABLE IF NOT EXISTS verification_ai_notification_outbox (
   status VARCHAR(16) NOT NULL DEFAULT 'queued',
   attempts SMALLINT UNSIGNED NOT NULL DEFAULT 0,
   available_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  locked_at DATETIME NULL,
   sent_at DATETIME NULL,
+  last_error_code VARCHAR(64) NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uq_verification_ai_notice (alert_id,recipient_id),
   KEY idx_verification_ai_notice_due (status,available_at,id)

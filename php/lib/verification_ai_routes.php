@@ -8,11 +8,87 @@ function _verification_ai_require_schema(): void {
     catch(Throwable $e){Http::error('ساختار پایگاه دادهٔ بررسی هوشمند نصب نشده است.',503);}
 }
 
-function _verification_ai_scope_sql(array $actor): array {
+function _verification_ai_scope_sql(array $actor,string $column='a.user_id'): array {
+    if(!in_array($column,['a.user_id','u.id'],true))throw new InvalidArgumentException('invalid_scope_column');
     $ids=VerificationAi::visibleUserIds($actor);
     if($ids===null)return ['',[]];
     if(!$ids)return [' AND 1=0',[]];
-    return [' AND a.user_id IN ('.implode(',',array_fill(0,count($ids),'?')).')',$ids];
+    return [' AND '.$column.' IN ('.implode(',',array_fill(0,count($ids),'?')).')',$ids];
+}
+
+function _verification_ai_date_range(): array {
+    $from=trim((string)($_GET['from']??''));$to=trim((string)($_GET['to']??''));
+    $today=new DateTimeImmutable('today',new DateTimeZone('Asia/Tehran'));
+    foreach(['from'=>$from,'to'=>$to] as $label=>$date)if($date!==''){
+        if(!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/',$date,$m)||!checkdate((int)$m[2],(int)$m[3],(int)$m[1]))Http::error('بازهٔ تاریخ معتبر نیست',422);
+    }
+    if($from===''&&$to===''){$to=$today->format('Y-m-d');$from=$today->modify('-29 days')->format('Y-m-d');}
+    elseif($from==='')$from=(new DateTimeImmutable($to,new DateTimeZone('Asia/Tehran')))->modify('-29 days')->format('Y-m-d');
+    elseif($to==='')$to=$today->format('Y-m-d');
+    foreach(['from'=>$from,'to'=>$to] as $label=>$date){
+        if(!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/',$date,$m)||!checkdate((int)$m[2],(int)$m[3],(int)$m[1]))Http::error('بازهٔ تاریخ معتبر نیست',422);
+    }
+    if($from>$to)Http::error('ابتدای بازه باید قبل از پایان آن باشد.',422);
+    if((strtotime($to)-strtotime($from))>366*86400)Http::error('بازهٔ گزارش حداکثر یک سال است.',422);
+    return [$from,$to];
+}
+
+function _verification_ai_like(string $value): string {
+    return '%'.strtr($value,['!'=>'!!','%'=>'!%','_'=>'!_']).'%';
+}
+
+function _verification_ai_case_filters(array $actor): array {
+    [$scope,$params]=_verification_ai_scope_sql($actor,'a.user_id');
+    $where=' WHERE 1=1'.$scope;[$from,$to]=_verification_ai_date_range();
+    $where.=' AND pc.captured_at>=? AND pc.captured_at<DATE_ADD(?,INTERVAL 1 DAY)';$params[]=$from;$params[]=$to;
+    $status=trim((string)($_GET['status']??''));
+    if($status!==''){if(!in_array($status,['pending','reviewed','closed','escalated','awaiting_explanation'],true))Http::error('وضعیت بررسی معتبر نیست',422);$where.=' AND a.review_status=?';$params[]=$status;}
+    $priority=trim((string)($_GET['priority']??''));
+    if($priority!==''){if(!in_array($priority,['normal','attention','review','high'],true))Http::error('اولویت معتبر نیست',422);$where.=' AND a.priority=?';$params[]=$priority;}
+    $reason=trim((string)($_GET['reason']??''));
+    if($reason!==''){if(!preg_match('/^[a-z0-9_]{2,64}$/',$reason))Http::error('نوع هشدار معتبر نیست',422);$where.=' AND JSON_CONTAINS(a.reason_codes,JSON_QUOTE(?))=1';$params[]=$reason;}
+    $location=trim((string)($_GET['location']??''));
+    if($location!==''){if(!in_array($location,['inside','near_boundary','outside_candidate','invalid_location','stale_or_invalid','accuracy_insufficient','possible_tampering','needs_review','disabled'],true))Http::error('وضعیت مکانی معتبر نیست',422);$where.=" AND JSON_UNQUOTE(JSON_EXTRACT(r.location_json,'$.state'))=?";$params[]=$location;}
+    $query=substr(trim((string)($_GET['q']??'')),0,160);
+    if($query!==''){$like=_verification_ai_like($query);$where.=" AND (CONCAT_WS(' ',u.first_name,u.last_name) LIKE ? ESCAPE '!' OR COALESCE(u.personnel_code,'') LIKE ? ESCAPE '!' OR COALESCE(u.username,'') LIKE ? ESCAPE '!')";array_push($params,$like,$like,$like);}
+    $zone=substr(trim((string)($_GET['zone']??'')),0,120);
+    if($zone!==''){$where.=" AND z.name LIKE ? ESCAPE '!'";$params[]=_verification_ai_like($zone);}
+    $slot=substr(trim((string)($_GET['slot']??'')),0,80);
+    if($slot!==''){$where.=' AND pc.slot=?';$params[]=$slot;}
+    $lineId=trim((string)($_GET['line_id']??''));
+    if($lineId!==''){if(!ctype_digit($lineId)||(int)$lineId<=0)Http::error('شناسهٔ خط معتبر نیست',422);$where.=" AND JSON_CONTAINS(r.location_json,CONCAT('[',CAST(? AS UNSIGNED),']'),'$.authorized_line_ids')=1";$params[]=$lineId;}
+    $station=substr(trim((string)($_GET['station']??'')),0,120);
+    if($station!==''){
+        if(ctype_digit($station)){$where.=" AND CAST(JSON_UNQUOTE(JSON_EXTRACT(r.location_json,'$.nearest_fence_id')) AS UNSIGNED)=?";$params[]=(int)$station;}
+        else{$where.=" AND JSON_UNQUOTE(JSON_EXTRACT(r.location_json,'$.nearest_fence_name')) LIKE ? ESCAPE '!'";$params[]=_verification_ai_like($station);}
+    }
+    $reviewer=substr(trim((string)($_GET['reviewer']??'')),0,120);
+    if($reviewer!==''){
+        if(ctype_digit($reviewer)){$where.=' AND a.reviewed_by=?';$params[]=(int)$reviewer;}
+        else{$where.=" AND CONCAT_WS(' ',rv.first_name,rv.last_name) LIKE ? ESCAPE '!'";$params[]=_verification_ai_like($reviewer);}
+    }
+    $model=substr(trim((string)($_GET['model_version']??'')),0,80);
+    if($model!==''){$where.=' AND r.model_version=?';$params[]=$model;}
+    return [$where,$params,$from,$to];
+}
+
+function _verification_ai_case_from_sql(): string {
+    return ' FROM verification_ai_alerts a JOIN presence_checks pc ON pc.id=a.check_id JOIN users u ON u.id=a.user_id LEFT JOIN zones z ON z.id=u.zone_id LEFT JOIN users rv ON rv.id=a.reviewed_by LEFT JOIN verification_ai_results r ON r.check_id=a.check_id';
+}
+
+function _verification_ai_case_rows(string $where,array $params,int $limit,int $offset=0): array {
+    $limit=max(1,min(5000,$limit));$offset=max(0,$offset);
+    $items=Db::all("SELECT a.id alert_id,a.check_id,a.user_id,a.priority,a.reason_codes,a.review_status,a.reviewed_by,a.created_at,
+        pc.slot,pc.slot_date,pc.captured_at,COALESCE(NULLIF(u.personnel_code,''),u.username) employee_code,CONCAT(u.first_name,' ',u.last_name) name,z.name zone_name,
+        CONCAT_WS(' ',rv.first_name,rv.last_name) reviewer_name,r.model_version,r.selfie_state,r.station_image_state,
+        JSON_UNQUOTE(JSON_EXTRACT(r.location_json,'$.state')) location_state,
+        JSON_EXTRACT(r.location_json,'$.nearest_distance_m') nearest_distance_m,
+        JSON_UNQUOTE(JSON_EXTRACT(r.location_json,'$.nearest_fence_id')) nearest_fence_id,
+        JSON_UNQUOTE(JSON_EXTRACT(r.location_json,'$.nearest_fence_name')) nearest_fence_name,
+        JSON_EXTRACT(r.location_json,'$.authorized_line_ids') authorized_line_ids
+        ". _verification_ai_case_from_sql()." $where ORDER BY FIELD(a.priority,'high','review','attention','normal'),a.created_at DESC,a.id DESC LIMIT $limit OFFSET $offset",$params);
+    foreach($items as &$item){$item['reason_codes']=json_decode((string)$item['reason_codes'],true)?:[];$item['authorized_line_ids']=json_decode((string)($item['authorized_line_ids']??''),true)?:[];}unset($item);
+    return $items;
 }
 
 function _verification_ai_case_detail(int $alertId,array $actor): array {
@@ -43,40 +119,48 @@ function _verification_ai_case_detail(int $alertId,array $actor): array {
 
 route('GET','/api/admin/verification-ai/dashboard',function($p,$b,$u){
     _verification_ai_require_schema();
-    [$scope,$args]=_verification_ai_scope_sql($u);
-    $zero=['total'=>0,'pending'=>0,'reviewed'=>0,'queued'=>0,'failed'=>0,'inside'=>0,'outside_candidate'=>0,'face_model_disabled'=>true,'station_model_disabled'=>true];
+    [$scope,$args]=_verification_ai_scope_sql($u,'u.id');[$from,$to]=_verification_ai_date_range();
+    $where=' WHERE 1=1'.$scope.' AND pc.captured_at>=? AND pc.captured_at<DATE_ADD(?,INTERVAL 1 DAY)';$args[]=$from;$args[]=$to;
+    $zero=['from'=>$from,'to'=>$to,'total'=>0,'analyzed'=>0,'queued'=>0,'no_alert'=>0,'pending'=>0,'reviewed'=>0,'inside'=>0,'outside_candidate'=>0,'selfie_reuse'=>0,'station_reuse'=>0,'image_quality_issue'=>0,'reference_missing'=>0,'failed'=>0,'face_model_disabled'=>true,'station_model_disabled'=>true];
     if($scope===' AND 1=0')return $zero;
-    $a=Db::one("SELECT COUNT(*) total,SUM(a.review_status='pending') pending,SUM(a.review_status IN ('reviewed','closed','escalated','awaiting_explanation')) reviewed,
-        SUM(JSON_CONTAINS(a.reason_codes,JSON_QUOTE('outside_current_authorized_geofences'))=1) outside_candidate
-        FROM verification_ai_alerts a WHERE 1=1 $scope",$args)?:[];
-    $q=Db::one("SELECT SUM(status IN ('queued','retry','processing')) queued,SUM(status='dead') failed FROM verification_ai_jobs WHERE 1=1".str_replace('a.user_id','user_id',$scope),$args)?:[];
-    $r=Db::one("SELECT SUM(JSON_UNQUOTE(JSON_EXTRACT(r.location_json,'$.state'))='inside') inside FROM verification_ai_results r WHERE 1=1".str_replace('a.user_id','user_id',$scope),$args)?:[];
-    return array_merge($zero,['total'=>(int)($a['total']??0),'pending'=>(int)($a['pending']??0),'reviewed'=>(int)($a['reviewed']??0),'outside_candidate'=>(int)($a['outside_candidate']??0),'queued'=>(int)($q['queued']??0),'failed'=>(int)($q['failed']??0),'inside'=>(int)($r['inside']??0)]);
+    $row=Db::one("SELECT COUNT(*) total,SUM(r.check_id IS NOT NULL) analyzed,
+        SUM(j.status IN ('queued','retry','processing')) queued,SUM(j.status='dead') failed,
+        SUM(r.check_id IS NOT NULL AND a.id IS NULL) no_alert,SUM(a.review_status='pending') pending,
+        SUM(a.review_status IN ('reviewed','closed','escalated','awaiting_explanation')) reviewed,
+        SUM(JSON_UNQUOTE(JSON_EXTRACT(r.location_json,'$.state'))='inside') inside,
+        SUM(JSON_CONTAINS(a.reason_codes,JSON_QUOTE('outside_current_authorized_geofences'))=1) outside_candidate,
+        SUM(JSON_CONTAINS(a.reason_codes,JSON_QUOTE('possible_selfie_reuse'))=1) selfie_reuse,
+        SUM(JSON_CONTAINS(a.reason_codes,JSON_QUOTE('possible_station_image_reuse'))=1) station_reuse,
+        SUM(r.selfie_state IN ('low_resolution','invalid','unavailable') OR r.station_image_state IN ('low_resolution','invalid','unavailable')) image_quality_issue,
+        SUM(JSON_CONTAINS(r.location_json,JSON_QUOTE('authorized_station_reference_missing'),'$.reasons')=1) reference_missing
+        FROM presence_checks pc JOIN users u ON u.id=pc.user_id
+        LEFT JOIN verification_ai_results r ON r.check_id=pc.id LEFT JOIN verification_ai_jobs j ON j.check_id=pc.id LEFT JOIN verification_ai_alerts a ON a.check_id=pc.id $where",$args)?:[];
+    foreach(array_keys($zero) as $key)if(isset($row[$key]))$zero[$key]=(int)$row[$key];
+    return $zero;
 },false,4);
 
 route('GET','/api/admin/verification-ai/cases',function($p,$b,$u){
     _verification_ai_require_schema();
-    [$scope,$args]=_verification_ai_scope_sql($u);if($scope===' AND 1=0')return ['items'=>[],'total'=>0,'page'=>1,'page_size'=>50];
-    $where=' WHERE 1=1'.$scope;$params=$args;
-    $status=trim((string)($_GET['status']??''));if($status!==''){if(!in_array($status,['pending','reviewed','closed','escalated','awaiting_explanation'],true))Http::error('وضعیت بررسی معتبر نیست',422);$where.=' AND a.review_status=?';$params[]=$status;}
-    $priority=trim((string)($_GET['priority']??''));if($priority!==''){if(!in_array($priority,['normal','attention','review','high'],true))Http::error('اولویت معتبر نیست',422);$where.=' AND a.priority=?';$params[]=$priority;}
-    $reason=trim((string)($_GET['reason']??''));if($reason!==''){if(!preg_match('/^[a-z0-9_]{2,64}$/',$reason))Http::error('نوع هشدار معتبر نیست',422);$where.=' AND JSON_CONTAINS(a.reason_codes,JSON_QUOTE(?))=1';$params[]=$reason;}
-    $from=trim((string)($_GET['from']??''));$to=trim((string)($_GET['to']??''));
-    foreach(['from'=>$from,'to'=>$to] as $label=>$date)if($date!==''&&(!preg_match('/^\d{4}-\d{2}-\d{2}$/',$date)||!strtotime($date)))Http::error('بازهٔ تاریخ معتبر نیست',422);
-    if($from!==''){$where.=' AND DATE(pc.captured_at)>=?';$params[]=$from;}
-    if($to!==''){$where.=' AND DATE(pc.captured_at)<=?';$params[]=$to;}
-    $page=max(1,min(100000,(int)($_GET['page']??1)));$size=max(1,min(100,(int)($_GET['page_size']??50)));
-    $count=(int)(Db::one("SELECT COUNT(*) n FROM verification_ai_alerts a JOIN presence_checks pc ON pc.id=a.check_id $where",$params)['n']??0);
-    $listParams=$params;$listParams[]=$size;$listParams[]=($page-1)*$size;
-    $items=Db::all("SELECT a.id alert_id,a.check_id,a.user_id,a.priority,a.reason_codes,a.review_status,a.created_at,
-        pc.slot,pc.slot_date,pc.captured_at,COALESCE(NULLIF(u.personnel_code,''),u.username) employee_code,CONCAT(u.first_name,' ',u.last_name) name,z.name zone_name,
-        r.model_version,r.selfie_state,r.station_image_state,JSON_UNQUOTE(JSON_EXTRACT(r.location_json,'$.state')) location_state,
-        JSON_EXTRACT(r.location_json,'$.nearest_distance_m') nearest_distance_m
-        FROM verification_ai_alerts a JOIN presence_checks pc ON pc.id=a.check_id JOIN users u ON u.id=a.user_id
-        LEFT JOIN zones z ON z.id=u.zone_id LEFT JOIN verification_ai_results r ON r.check_id=a.check_id
-        $where ORDER BY FIELD(a.priority,'high','review','attention','normal'),a.created_at DESC,a.id DESC LIMIT ? OFFSET ?",$listParams);
-    foreach($items as &$item)$item['reason_codes']=json_decode((string)$item['reason_codes'],true)?:[];unset($item);
-    return ['items'=>$items,'total'=>$count,'page'=>$page,'page_size'=>$size];
+    [$where,$params,$from,$to]=_verification_ai_case_filters($u);
+    if(str_contains($where,' AND 1=0'))return ['items'=>[],'total'=>0,'page'=>1,'page_size'=>50,'from'=>$from,'to'=>$to];
+    $page=max(1,min(5000,(int)($_GET['page']??1)));$size=max(1,min(100,(int)($_GET['page_size']??50)));
+    $count=(int)(Db::one('SELECT COUNT(*) n'._verification_ai_case_from_sql().$where,$params)['n']??0);
+    $page=min($page,max(1,(int)ceil($count/$size)));
+    return ['items'=>_verification_ai_case_rows($where,$params,$size,($page-1)*$size),'total'=>$count,'page'=>$page,'page_size'=>$size,'from'=>$from,'to'=>$to];
+},false,4);
+
+route('GET','/api/admin/verification-ai/cases/export',function($p,$b,$u){
+    _verification_ai_require_schema();[$where,$params,$from,$to]=_verification_ai_case_filters($u);
+    $total=(int)(Db::one('SELECT COUNT(*) n'._verification_ai_case_from_sql().$where,$params)['n']??0);
+    if($total>5000)Http::error('برای خروجی Excel بازه یا فیلترها را محدود کنید؛ حداکثر ۵۰۰۰ ردیف مجاز است.',422);
+    $items=_verification_ai_case_rows($where,$params,max(1,$total));
+    require_once __DIR__.'/XlsxWriter.php';
+    $writer=new XlsxWriter(['ردیف','نام و نام خانوادگی','کد پرسنلی','زمان ثبت','شیفت','منطقه','ایستگاه','شناسه خطوط هنگام تحلیل','وضعیت مکانی','فاصله از محدوده (متر)','اولویت','وضعیت رسیدگی','دلایل بررسی','مسئول بررسی','نسخه تحلیل']);
+    $writer->setProfessionalStyle(true);$writer->setFontName('Vazirmatn');$writer->setTextCol(2);$writer->setReportHeading('گزارش بررسی هوشمند صحت‌سنجی','بازه '.$from.' تا '.$to,'تعداد پرونده‌ها: '.$total.' · خروجی محدود به دامنهٔ دسترسی گزارش‌گیرنده است.');
+    $locationLabels=['inside'=>'داخل محدوده مجاز','near_boundary'=>'نزدیک مرز','outside_candidate'=>'خارج از محدوده فعلی','invalid_location'=>'موقعیت نامعتبر','stale_or_invalid'=>'موقعیت قدیمی یا نامعتبر','accuracy_insufficient'=>'دقت GPS ناکافی','possible_tampering'=>'احتمال دست‌کاری موقعیت','needs_review'=>'نیازمند بررسی انسانی','disabled'=>'تحلیل غیرفعال'];
+    foreach($items as $index=>$item){$when=function_exists('fa_datetime')?fa_datetime($item['captured_at']):(string)$item['captured_at'];$writer->addRow([$index+1,$item['name'],$item['employee_code'],$when,$item['slot'],$item['zone_name'],$item['nearest_fence_name'],implode('، ',$item['authorized_line_ids']),$locationLabels[$item['location_state']]??'نامشخص',$item['nearest_distance_m'],$item['priority'],$item['review_status'],implode('، ',$item['reason_codes']),$item['reviewer_name'],$item['model_version']]);}
+    Db::run('INSERT INTO verification_ai_audit_logs(actor_id,action,detail_json) VALUES(?,?,?)',[(int)$u['id'],'export_cases',json_encode(['from'=>$from,'to'=>$to,'filters'=>array_intersect_key($_GET,array_flip(['status','priority','reason','location','q','zone','slot','line_id','station','reviewer','model_version'])),'count'=>$total],JSON_UNESCAPED_UNICODE)]);
+    $writer->output('verification-ai-cases-'.$from.'-'.$to.'.xlsx','پرونده‌های بررسی');
 },false,4);
 
 route('GET','/api/admin/verification-ai/cases/{id}',function($p,$b,$u){
