@@ -47,3 +47,25 @@ assert.match(native,/handler\.postDelayed\(expiry/,'native foreground alarm stop
 assert.match(native,/USAGE_NOTIFICATION_EVENT/,'native sound honors notification interruption policy');
 assert.match(patch,/putExtra\("presence_deadline", deadlineMs\)/,'notification carries deadline to native service');
 console.log('PASS presence wizard lifecycle: immediate alert, readiness handshake, stable deadline, native expiry and inline camera');
+
+assert.match(wizard,/onPress=\{startPresence\}/);
+assert.match(wizard,/if\(!isCurrent\(\)\)return;/,'late auth must not launch the camera');
+assert.match(wizard,/startBusyRef\.current\|\|step!=='intro'/,'duplicate presses must not start another prompt');
+assert.match(rear,/onFix\?\.\(\{lat,lng,accuracy\}\)/,'GPS fix is retained before geocoding');
+assert.match(wizard,/gps_accuracy_m:/,'accuracy accompanies the original submission');
+const authenticate=new Function(wizard.slice(wizard.indexOf('async function authenticatePresenceStart'),wizard.indexOf('export default function PresenceCheckWizard'))+';return authenticatePresenceStart;')();
+(async()=>{
+ let prompts=0;
+ const A={AuthenticationType:{FINGERPRINT:1},hasHardwareAsync:async()=>true,supportedAuthenticationTypesAsync:async()=>[1],isEnrolledAsync:async()=>true,authenticateAsync:async options=>{prompts++;assert.equal(options.disableDeviceFallback,true);assert.equal(options.biometricsSecurityLevel,'strong');return {success:true};}};
+ assert.equal(await authenticate({...A,hasHardwareAsync:async()=>false}),'unsupported');
+ assert.equal(await authenticate({...A,supportedAuthenticationTypesAsync:async()=>[2]}),'unsupported');
+ assert.equal(await authenticate({...A,isEnrolledAsync:async()=>false}),'not_enrolled');
+ assert.equal(await authenticate(A,()=>false),'stale');
+ assert.equal(prompts,0);
+ assert.equal(await authenticate(A),'authenticated');
+ assert.equal(prompts,1);
+ for(const error of ['user_cancel','authentication_failed','lockout','system_cancel']){
+   assert.equal(await authenticate({...A,authenticateAsync:async()=>({success:false,error})}),'retry');
+ }
+ console.log('PASS presence biometric start, unsupported devices, cancellation, lockout and stale challenge');
+})().catch(e=>{console.error(e);process.exitCode=1;});

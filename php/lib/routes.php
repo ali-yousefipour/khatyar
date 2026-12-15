@@ -941,11 +941,14 @@ route('GET', '/api/my/presence-random-schedule', function($p,$b,$u){
 
 // Notify responsible levels 1-4 only when a saved verification is genuinely outside
 // every configured geofence of the submitting user's assigned lines.
-function _presence_outside_lines_bale_alert($checkId,$userId,$lat,$lng,$slot) {
+function _presence_outside_lines_bale_alert($checkId,$userId,$lat,$lng,$slot,$accuracy=null,$capturedAt=null) {
   try {
     if (!is_numeric($lat) || !is_numeric($lng)) return;
     $lat=(float)$lat; $lng=(float)$lng;
     if (!is_finite($lat) || !is_finite($lng) || $lat < -90 || $lat > 90 || $lng < -180 || $lng > 180 || ($lat == 0.0 && $lng == 0.0)) return;
+    // Preserve the 150 m buffer for old clients. A reported fix less precise
+    // than that buffer is insufficient evidence for an outside alert.
+    if ($accuracy!==null && (!is_numeric($accuracy) || !is_finite((float)$accuracy) || (float)$accuracy<0 || (float)$accuracy>150)) return;
     // The verification scope is ALL lines assigned for viewing, not the narrower
     // user_line_checkin_permissions subset used for check-in/check-out.
     $lineIds=array_values(array_unique(array_filter(array_map('intval',array_column(Db::all('SELECT line_id FROM user_lines WHERE user_id=?',[(int)$userId]),'line_id')),fn($id)=>$id>0)));
@@ -956,11 +959,8 @@ function _presence_outside_lines_bale_alert($checkId,$userId,$lat,$lng,$slot) {
     $placeholders=implode(',',array_fill(0,count($lineIds),'?'));
     $fenceCount=Db::one("SELECT COUNT(*) AS n FROM geofences WHERE line_id IN ($placeholders)",$lineIds);
     if ((int)($fenceCount['n']??0)===0 || station_at_point($lat,$lng,$lineIds,150)!==null) return;
-    // A station geofence is not the entire taxi line. Absence from all station
-    // polygons does NOT prove that a person is outside their permitted line.
-    // Only report when the position positively matches a different line's fence.
-    $matchedElsewhere=station_at_point($lat,$lng,null,150);
-    if (!$matchedElsewhere || (int)($matchedElsewhere['line_id']??0)<=0 || in_array((int)$matchedElsewhere['line_id'],$lineIds,true)) return;
+    // Outside all assigned stations is review evidence even if no other line
+    // matches. This is a warning only, never a rejection of attendance.
     Db::run("CREATE TABLE IF NOT EXISTS presence_outside_bale_alerts (check_id BIGINT NOT NULL PRIMARY KEY, user_id INT NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
     // A unique check ID prevents a repeated submission from messaging management again.
     $inserted=Db::exec('INSERT IGNORE INTO presence_outside_bale_alerts(check_id,user_id) VALUES(?,?)',[(int)$checkId,(int)$userId]);
@@ -968,7 +968,7 @@ function _presence_outside_lines_bale_alert($checkId,$userId,$lat,$lng,$slot) {
     $staff=Db::one('SELECT first_name,last_name FROM users WHERE id=?',[(int)$userId]);
     $name=trim((string)($staff['first_name']??'').' '.(string)($staff['last_name']??''));
     if ($name==='') $name='شناسه '.(int)$userId;
-    $time=date('H:i');
+    $time=$capturedAt!==null?substr((string)$capturedAt,11,5):date('H:i');
     $mapUrl='https://www.google.com/maps?q='.sprintf('%.6F',$lat).','.sprintf('%.6F',$lng);
     $managers=Db::all('SELECT u.id FROM users u JOIN roles r ON r.id=u.role_id WHERE u.is_active=1 AND r.level BETWEEN 1 AND 4');
     $recipients=array_values(array_unique(array_map('intval',array_column($managers,'id'))));
@@ -1180,12 +1180,8 @@ route('POST', '/api/my/presence-check', function($p,$b,$u){
   }
   // Notifications/geofencing are best-effort and must never reverse a durable save.
   try {
-    $modeRow=Db::one("SELECT value FROM app_settings WHERE `key`='presence_check'");
-    $mode=$modeRow?json_decode($modeRow['value'],true):[];
-    // Bale outside-line alerts only apply to fixed scheduled checks.
-    if(empty($mode['random_enabled']) && empty($b['random']) && empty($b['immediate'])) {
-      _presence_outside_lines_bale_alert($id,(int)$u['id'],$b['lat']??null,$b['lng']??null,$slot);
-    }
+    // Evaluate all saved checks, including random, immediate and offline replay.
+    _presence_outside_lines_bale_alert($id,(int)$u['id'],$b['lat']??null,$b['lng']??null,$slot,$b['gps_accuracy_m']??null,$capturedAt);
   }
   catch(Throwable $notificationError){error_log('presence-check auxiliary alert failed: '.get_class($notificationError));}
   return ['ok'=>true,'id'=>$id];
