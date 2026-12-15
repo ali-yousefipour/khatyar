@@ -6,7 +6,7 @@ on:
       - 'php/lib/routes.php'
       - 'php/migrations/20261216_search_cache_revisions.sql'
       - 'php/tests/search_cache_access_test.php'
-      - 'php/tests/search_cache_revision_mysql_test.php'
+      - 'php/tests/search_cache_revision_mysql.integration.php'
       - 'mobile/src/api.js'
       - 'mobile/src/linecache.js'
       - 'mobile/src/readRequestDeduper.js'
@@ -18,7 +18,7 @@ on:
       - 'php/lib/routes.php'
       - 'php/migrations/20261216_search_cache_revisions.sql'
       - 'php/tests/search_cache_access_test.php'
-      - 'php/tests/search_cache_revision_mysql_test.php'
+      - 'php/tests/search_cache_revision_mysql.integration.php'
       - 'mobile/src/api.js'
       - 'mobile/src/linecache.js'
       - 'mobile/src/readRequestDeduper.js'
@@ -55,6 +55,6 @@ jobs:
           php -l php/lib/Http.php
           php -l php/lib/routes.php
           php -l php/tests/search_cache_access_test.php
-          php -l php/tests/search_cache_revision_mysql_test.php
+          php -l php/tests/search_cache_revision_mysql.integration.php
           php php/tests/search_cache_access_test.php
-          php php/tests/search_cache_revision_mysql_test.php
+          php php/tests/search_cache_revision_mysql.integration.php

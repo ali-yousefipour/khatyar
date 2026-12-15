@@ -65,10 +65,10 @@ function user_line_ids(array $user):?array{return $GLOBALS['searchCacheLines'];}
 function _taxi12_plate_norm($value):string{return (string)$value;}
 function _digits_only($value):string{return preg_replace('/\D/','',(string)$value);}
 Db::$connection=$db;
-$db->exec("INSERT INTO drivers VALUES(11,'0012345678','A','Primary','555','x',NULL),(12,'0098765432','B','Temp with outside vehicle','777','x',NULL),(13,'0033333333','C','Other line temp','888','x',NULL)");
-$db->exec("INSERT INTO vehicles VALUES(22,'12T345-12','Taxi','2020','blue',1,NULL),(23,'12T678-12','Taxi','2021','red',2,NULL)");
-$db->exec("INSERT INTO vehicle_drivers VALUES(32,22,11,'driver','day'),(33,23,12,'driver','day')");
-$db->exec("INSERT INTO temp_line_drivers VALUES(43,12,1,1,'T1','note'),(44,13,2,1,'T2','note')");
+$db->exec("INSERT INTO drivers VALUES(111,'0012345678','A','Primary','555','x',NULL),(112,'0098765432','B','Temp with outside vehicle','777','x',NULL),(113,'0033333333','C','Other line temp','888','x',NULL)");
+$db->exec("INSERT INTO vehicles VALUES(122,'12T345-12','Taxi','2020','blue',1,NULL),(123,'12T678-12','Taxi','2021','red',2,NULL)");
+$db->exec("INSERT INTO vehicle_drivers VALUES(132,122,111,'driver','day'),(133,123,112,'driver','day')");
+$db->exec("INSERT INTO temp_line_drivers VALUES(143,112,1,1,'T1','note'),(144,113,2,1,'T2','note')");
 $source=file_get_contents(__DIR__.'/../lib/routes.php');
 $start=strpos($source,"route('GET', '/api/my/search-cache'");$end=strpos($source,"route('GET', '/api/my/checkin-config'",$start);
 if($start===false||$end===false)throw new RuntimeException('Search-cache route anchors missing');
@@ -79,8 +79,8 @@ if($emptyScope['lines']!==[]||$emptyScope['drivers']!==[]||$emptyScope['vehicles
 $GLOBALS['searchCacheLines']=[1];$_SERVER['HTTP_IF_NONE_MATCH']=$emptyScope['etag'];
 $lineOne=$search([],[],['id'=>71,'role_id'=>4,'level'=>2,'is_admin'=>0,'role_title'=>'line user','zone_id'=>9]);
 $driverIds=array_values(array_unique(array_map('intval',array_column($lineOne['drivers'],'id'))));sort($driverIds);
-if($lineOne['scope']===$emptyScope['scope']||$driverIds!==[11,12]||array_map('intval',array_column($lineOne['vehicles'],'id'))!==[22]||array_map('intval',array_column($lineOne['lines'],'id'))!==[1]||empty($lineOne['versioned']))throw new RuntimeException('Online cache must include only assigned-line and authorized temporary drivers');
-$temporary=null;foreach($lineOne['drivers'] as $row)if((int)$row['id']===12)$temporary=$row;
+if($lineOne['scope']===$emptyScope['scope']||$driverIds!==[111,112]||array_map('intval',array_column($lineOne['vehicles'],'id'))!==[122]||array_map('intval',array_column($lineOne['lines'],'id'))!==[1]||empty($lineOne['versioned']))throw new RuntimeException('Online cache must include only assigned-line and authorized temporary drivers');
+$temporary=null;foreach($lineOne['drivers'] as $row)if((int)$row['id']===112)$temporary=$row;
 if(!$temporary||$temporary['plate']!==null||$temporary['vehicle_id']!==null)throw new RuntimeException('Temporary driver row must not leak a vehicle from an unrelated line');
 $_SERVER['HTTP_IF_NONE_MATCH']=$lineOne['etag'];Db::$queries=[];
 try{$search([],[],['id'=>71,'role_id'=>4,'level'=>2,'is_admin'=>0,'role_title'=>'line user','zone_id'=>9]);throw new RuntimeException('Unchanged search cache did not return HTTP 304');}
@@ -88,7 +88,7 @@ catch(SearchCacheNotModified $e){if($e->etag!==$lineOne['etag'])throw $e;}
 foreach(Db::$queries as $sql)if(str_contains($sql,'SELECT DISTINCT d.id')||str_contains($sql,'SELECT v.id'))throw new RuntimeException('HTTP 304 performed full driver or vehicle reads');
 $_SERVER['HTTP_IF_NONE_MATCH']='';$GLOBALS['searchCacheLines']=[2];
 $lineTwo=$search([],[],['id'=>71,'role_id'=>4,'level'=>2,'is_admin'=>0,'role_title'=>'line user','zone_id'=>9]);
-if($lineTwo['scope']===$lineOne['scope']||array_map('intval',array_column($lineTwo['lines'],'id'))!==[2]||array_map('intval',array_column($lineTwo['vehicles'],'id'))!==[23])throw new RuntimeException('Permission scope change must change cache namespace and contents');
+if($lineTwo['scope']===$lineOne['scope']||array_map('intval',array_column($lineTwo['lines'],'id'))!==[2]||array_map('intval',array_column($lineTwo['vehicles'],'id'))!==[123])throw new RuntimeException('Permission scope change must change cache namespace and contents');
 unset($_SERVER['HTTP_IF_NONE_MATCH']);$GLOBALS['searchCacheLines']=null;
 $admin=$search([],[],['id'=>1,'role_id'=>1,'level'=>99,'is_admin'=>1,'role_title'=>'admin','zone_id'=>0]);
 if(count($admin['lines'])!==3||count($admin['vehicles'])!==2)throw new RuntimeException('Admin without assigned lines must receive the authorized organization-wide cache');

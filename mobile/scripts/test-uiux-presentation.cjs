@@ -4,6 +4,8 @@ const vm = require('node:vm');
 const babel = require('@babel/core');
 const path = require('node:path');
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+const deduperSource=read('src/readRequestDeduper.js').replace(/^export /gm,'');
+const {createSingleFlight,normalizeReadPath}=new Function(deduperSource+';return {createSingleFlight,normalizeReadPath};')();
 
 const numbers = {};
 vm.runInNewContext(read('src/num.js').replace(/export default faNum;/, '').replace(/export /g, '') + '\nthis.faNum=faNum;this.enNum=enNum;', numbers);
@@ -51,20 +53,24 @@ assert.equal(queue.items(items,null).length,0);
 
 async function cacheTests() {
   const source=read('src/api.js');
+  const keyingStart=source.indexOf('const requestConditionalTag=');
+  const keyingEnd=source.indexOf('// Cache only reference lists',keyingStart);
   const start=source.indexOf('const referenceTtls =');
   const end=source.indexOf('// Remove a stale GET snapshot',start);
+  assert.ok(keyingStart>=0&&keyingEnd>keyingStart&&start>keyingEnd&&end>start,'API cache and request key sources exist');
+  const region=source.slice(keyingStart,keyingEnd)+source.slice(start,end);
   let now=100000,calls=0,user={id:7,role_id:2},hold=null;
   const disk=new Map();
-  const context={Map,Set,Promise,JSON,Number,Date:{now:()=>now},userCacheEpoch:0,
+  const context={Map,Set,Promise,JSON,Number,Date:{now:()=>now},userCacheEpoch:0,accessToken:'test',attendanceMutationEpoch:{current:0},normalizeReadPath,isAttendanceRead:path=>path==='/my/checkin-config'||path==='/my/work-timer',
     pendingCacheWrites:new Set(),CACHE_MAX_AGE_MS:600000,
-    sharedReadPaths:new Set(),attendanceGetInflight:new Map(),
+    readSingleFlight:createSingleFlight(),
     readVerifiedUser:async()=>user,
     AsyncStorage:{getItem:async key=>disk.get(key)||null,setItem:async(key,value)=>disk.set(key,value),
       getAllKeys:async()=>[...disk.keys()],multiRemove:async keys=>keys.forEach(key=>disk.delete(key))},
     requestImpl:async(route,options)=>{calls++;if(hold)await hold;return options.method==='POST'?{ok:true}:[{code:12}];},
   };
   vm.createContext(context);
-  vm.runInContext(source.slice(start,end).replace(/export /g,'')+'\nthis.read=request;this.clear=clearReferenceReads;',context);
+  vm.runInContext(region.replace(/export /g,'')+'\nthis.read=request;this.clear=clearReferenceReads;',context);
   await Promise.all([context.read('/notice-reasons'),context.read('/notice-reasons')]);
   assert.equal(calls,1,'same-scope duplicate GETs coalesce');
   await context.read('/notice-reasons');assert.equal(calls,1,'fresh reference data avoids HTTP');

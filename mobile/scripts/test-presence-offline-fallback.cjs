@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const source=fs.readFileSync(path.join(__dirname,'../src/api.js'),'utf8');
 const start=source.indexOf('function isTransientPresenceDeliveryFailure(');
-const end=source.indexOf('// Avoid sending duplicate concurrent presence GETs',start);
+const end=source.indexOf('// Coalesce equivalent GET work for a single session.',start);
 assert.ok(start>0&&end>start,'presence fallback and request implementation exist');
 const decoder=source.slice(source.indexOf('function retryAfterMilliseconds('),source.indexOf('// Multiple polling requests'));
 const code=decoder+source.slice(start,end);
