@@ -254,6 +254,10 @@ jobs:
           node scripts/test-radio-live.cjs
           node scripts/test-radio-sfx.cjs
           node scripts/test-work-timer.cjs
+          node scripts/test-allowed-lines-cache.cjs
+          node scripts/test-allowed-lines-loading.cjs
+          node scripts/test-plate-driver-parity.cjs
+          node scripts/test-release-version.cjs
 
       # The Windows fast-build script reuses its generated native project when
       # package and native configuration hashes are unchanged. GitHub runners

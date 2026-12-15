@@ -1,0 +1,19 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const root = path.join(__dirname, '..');
+const pkg = require(path.join(root, 'package.json'));
+const lock = require(path.join(root, 'package-lock.json'));
+const app = require(path.join(root, 'app.config.js'))({ config: {} });
+const phpRoutes = fs.readFileSync(path.join(root, '../php/lib/routes.php'), 'utf8');
+const version = pkg.version.split('.').map(Number);
+const expectedAndroidCode = version[0] * 10000 + version[1] * 100 + version[2];
+
+assert.equal(lock.version, pkg.version, 'package-lock version must match package.json');
+assert.equal(lock.packages?.['']?.version, pkg.version, 'root lock entry must match package.json');
+assert.equal(app.version, pkg.version, 'Expo version must match package.json');
+assert.equal(app.android.versionCode, expectedAndroidCode, 'Android version code must match semantic version');
+assert.ok(phpRoutes.includes(`const SITE_VERSION = '${pkg.version}'`), 'PHP site version must match the release');
+assert.ok(phpRoutes.includes(`const APP_VERSION = '${pkg.version}'`), 'PHP app version must match the release');
+console.log(`PASS release version alignment: ${pkg.version} / ${app.android.versionCode}`);

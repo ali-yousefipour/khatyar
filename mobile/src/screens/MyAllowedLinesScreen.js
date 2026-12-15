@@ -71,7 +71,7 @@ export default function MyAllowedLinesScreen({navigation}){
   const refresh=async()=>{
     const epoch=++lineEpoch.current,isCurrent=()=>epoch===lineEpoch.current;
     setLoading(true);
-    try{const rows=await refreshAllowedLines(user?.id);if(!isCurrent())return;setLines(rows);setError(false);await readGeofences(isCurrent);}
+    try{const rows=await refreshAllowedLines(user?.id,{force:true});if(!isCurrent())return;setLines(rows);setError(false);await readGeofences(isCurrent);}
     catch(_){if(isCurrent())setError(true);}
     finally{if(isCurrent())setLoading(false);}
   };
