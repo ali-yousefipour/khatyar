@@ -7,7 +7,7 @@ $tasks = [
   'system-health'=>['POST','/api/cron/system-health-probe'],
 ];
 $task=$argv[1]??'';
-if ($task!=='--check' && !isset($tasks[$task])) { fwrite(STDERR,"Use presence-alert, delivery-queue, system-health or --check\n"); exit(2); }
+if ($task!=='--check' && $task!=='verification-ai' && !isset($tasks[$task])) { fwrite(STDERR,"Use presence-alert, delivery-queue, system-health, verification-ai or --check\n"); exit(2); }
 date_default_timezone_set('Asia/Tehran');
 $ROOT=dirname(__DIR__);
 foreach(['Db','Jwt','Http','Push','Sms','Bale','MessengerBots','ShiftCalc','Media','XlsxWriter','Backup','DeliveryQueue'] as $dependency) require_once "$ROOT/lib/$dependency.php";
@@ -19,7 +19,7 @@ function route($method,$path,$callback,$public=false,$minLevel=99) {
 }
 require_once "$ROOT/lib/routes.php";
 foreach($tasks as [$method,$path]) if(!isset($GLOBALS['background_cron_handlers'][$method.' '.$path])) { fwrite(STDERR,"Background handler missing\n");exit(1); }
-if($task==='--check'){echo "Background handlers available: presence-alert, delivery-queue, system-health\n";exit(0);}
+if($task==='--check'){echo "Background handlers available: presence-alert, delivery-queue, system-health; verification-ai worker available\n";exit(0);}
 $lock='khatyar-background:'.$task;$locked=false;$ok=false;
 try {
   $locked=(int)(Db::one('SELECT GET_LOCK(?,0) acquired',[$lock])['acquired']??0)===1;
@@ -28,8 +28,17 @@ try {
   $key=$row?json_decode($row['value'],true):null;
   if(!is_string($key)||$key==='')$key=getenv('CRON_KEY')?:'';
   if($key==='')throw new RuntimeException('Set cron_key before scheduling background tasks');
-  [$method,$path]=$tasks[$task];$_SERVER['REQUEST_METHOD']=$method;$_SERVER['REQUEST_URI']=$path;$_GET=['key'=>$key];
-  $result=($GLOBALS['background_cron_handlers'][$method.' '.$path])([],['key'=>$key,'limit'=>50],null);
+  if($task==='verification-ai'){
+    require_once "$ROOT/lib/VerificationAi.php";
+    $settings=VerificationAi::settings();
+    $limit=max(1,min(10,(int)($settings['worker_batch_size']??5)));
+    $batch=VerificationAi::processBatch($limit);
+    $notices=VerificationAi::deliverNotices(20);
+    $result=['ok'=>(int)($batch['errors']??0)===0,'processed'=>['ok'=>(int)($batch['errors']??0)===0]+$batch,'notifications_sent'=>$notices];
+  }else{
+    [$method,$path]=$tasks[$task];$_SERVER['REQUEST_METHOD']=$method;$_SERVER['REQUEST_URI']=$path;$_GET=['key'=>$key];
+    $result=($GLOBALS['background_cron_handlers'][$method.' '.$path])([],['key'=>$key,'limit'=>50],null);
+  }
   $ok=is_array($result)&&(!array_key_exists('ok',$result)||$result['ok']===true);
   if(isset($result['processed']['ok'])&&!$result['processed']['ok'])$ok=false;
   _cronlog_record($task,$ok?'ok':'error',$ok?'Background handler completed':'Background handler reported failure',true);

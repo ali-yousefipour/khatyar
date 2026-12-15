@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useState, useCallback, useRef } from 'react';
 import { faNum } from '../num';
-import { View, FlatList, StyleSheet } from 'react-native';
+import { View, FlatList, StyleSheet, Modal, Image, ScrollView } from 'react-native';
 import { Text, TouchableOpacity } from '../components/AppText';
 import { request } from '../api';
 import {useAuth} from '../auth';
@@ -23,6 +23,10 @@ export default function NotificationsScreen({ navigation }) {
   const [refreshing, setRefreshing] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [error, setError] = useState('');
+  const [aiCase,setAiCase]=useState(null);
+  const [aiCaseOpen,setAiCaseOpen]=useState(false);
+  const [aiCaseBusy,setAiCaseBusy]=useState(false);
+  const [aiCaseError,setAiCaseError]=useState('');
   const alive=useRef(false),epoch=useRef(0),loading=useRef(null),actionLock=useRef(false);
   const current=version=>alive.current&&epoch.current===version;
   const beginAction=()=>{
@@ -117,9 +121,31 @@ export default function NotificationsScreen({ navigation }) {
         if(!res?.driver||typeof res.driver!=='object'||!res.driver.id)throw new Error('اطلاعات راننده ناقص دریافت شد؛ دوباره تلاش کنید.');
         navigation.navigate('Driver', {driver:res.driver,vehicle:res.vehicle||{},warnings:Array.isArray(res.warnings)?res.warnings:[],temp_lines:Array.isArray(res.temp_lines)?res.temp_lines:[]});
       }
+      if(n.data?.type==='verification_ai_review'&&Number(n.data?.alert_id)>0){
+        setAiCase(null);setAiCaseBusy(true);setAiCaseError('');setAiCaseOpen(true);
+        const detail=await request('/admin/verification-ai/cases/'+Number(n.data.alert_id),{queueIfOffline:false,noStore:true,timeoutMs:15000});
+        if(!current(version))return;
+        setAiCase(detail);
+      }
       setError('');
-    } catch (e) { if(current(version))setError(e?.message || 'باز کردن اعلان ناموفق بود.'); }
-    finally { if(current(version)){actionLock.current=false;setOpening(false);} }
+    } catch (e) {
+      if(current(version)){
+        setError(e?.message || 'باز کردن اعلان ناموفق بود.');
+        if(n.data?.type==='verification_ai_review')setAiCaseError(e?.message||'دریافت پرونده ممکن نشد؛ سطح دسترسی یا اتصال را بررسی کنید.');
+      }
+    }
+    finally { if(current(version)){actionLock.current=false;setOpening(false);setAiCaseBusy(false);} }
+  }
+
+  async function reviewAiCase(action){
+    if(!aiCase?.alert_id||aiCaseBusy)return;
+    setAiCaseBusy(true);setAiCaseError('');
+    try{
+      await request('/admin/verification-ai/cases/'+Number(aiCase.alert_id)+'/review',{method:'POST',body:{action},queueIfOffline:false});
+      const detail=await request('/admin/verification-ai/cases/'+Number(aiCase.alert_id),{queueIfOffline:false,noStore:true,timeoutMs:15000});
+      setAiCase(detail);
+    }catch(e){setAiCaseError(e?.message||'ثبت نتیجهٔ بررسی انجام نشد.');}
+    finally{setAiCaseBusy(false);}
   }
 
   if (!data && refreshing) return <View style={s.center}><ActivityIndicator color={C.brand} /></View>;
@@ -169,14 +195,66 @@ export default function NotificationsScreen({ navigation }) {
               <Text style={s.body}>{item.body}</Text>
               {item.created_at ? <Text style={s.time}>{fj(item.created_at)}</Text> : null}
               {item.data?.national_id ? <Text style={s.hint}>برای مشاهدهٔ راننده ضربه بزنید ›</Text> : null}
+              {item.data?.type==='verification_ai_review' ? <Text style={s.hint}>برای مشاهده و بررسی پرونده ضربه بزنید ›</Text> : null}
               {item.id && !String(item.id).startsWith('expiry:') ? <TouchableOpacity style={s.delBtn} disabled={opening || actionBusy} onPress={(e) => { e.stopPropagation && e.stopPropagation(); remove(item); }} accessibilityRole="button"><Text style={s.delTxt}>حذف اعلان</Text></TouchableOpacity> : null}
             </TouchableOpacity>
           );
         }}
       />
+      <Modal visible={aiCaseOpen} animationType="slide" onRequestClose={()=>{if(!aiCaseBusy)setAiCaseOpen(false);}}>
+        <View style={s.aiPage}>
+          <View style={s.aiHeader}><Text style={s.aiTitle}>بررسی هوشمند صحت‌سنجی</Text><TouchableOpacity onPress={()=>setAiCaseOpen(false)} disabled={aiCaseBusy} style={s.aiClose}><Text style={s.aiCloseTxt}>بستن</Text></TouchableOpacity></View>
+          {aiCaseBusy&&!aiCase?<View style={s.aiLoading}><ActivityIndicator color={C.brand}/><Text style={s.aiBody}>در حال دریافت پرونده…</Text></View>:null}
+          {!!aiCaseError&&<Text style={s.aiError}>{aiCaseError}</Text>}
+          {aiCase&&<ScrollView contentContainerStyle={s.aiContent}>
+            <Text style={s.aiName}>{aiCase.name||'پرسنل'} · {aiCase.employee_code||'بدون کد'}</Text>
+            <Text style={s.aiBody}>{aiCase.zone_name||'منطقه نامشخص'} · {aiCase.role_title||'سمت نامشخص'}</Text>
+            <Text style={s.aiBody}>زمان صحت‌سنجی: {aiCase.captured_fa||aiCase.captured_at||'—'} · بازه: {aiCase.slot||'—'}</Text>
+            <View style={s.aiCard}><Text style={s.aiSection}>تحلیل موقعیت</Text>
+              <Text style={s.aiBody}>وضعیت: {aiLocationLabel(aiCase.location?.state)}</Text>
+              <Text style={s.aiBody}>فاصله تا نزدیک‌ترین محدوده: {aiCase.location?.nearest_distance_m==null?'نامشخص':faNum(Math.round(Number(aiCase.location.nearest_distance_m)))+' متر'}</Text>
+              <Text style={s.aiBody}>دقت GPS: {aiCase.location?.gps_accuracy_m==null?'نامشخص':faNum(Math.round(Number(aiCase.location.gps_accuracy_m)))+' متر'}</Text>
+              <Text style={s.aiBody}>گزارش Mock Location: {aiCase.location?.mocked_location_reported==null?'نامشخص':aiCase.location.mocked_location_reported?'گزارش شده':'گزارش نشده'}</Text>
+            </View>
+            <View style={s.aiCard}><Text style={s.aiSection}>سلفی</Text><Text style={s.aiBody}>تطابق چهره غیرفعال است؛ مجوز و مدل ارزیابی‌شده موجود نیست.</Text>
+              {aiCase.selfie_url?<AiImage path={aiCase.selfie_url}/>:<Text style={s.aiBody}>تصویر در دسترس نیست.</Text>}
+            </View>
+            <View style={s.aiCard}><Text style={s.aiSection}>تصویر ایستگاه</Text><Text style={s.aiBody}>تشخیص صحنه غیرفعال است؛ مجموعه‌مرجع ارزیابی‌شده موجود نیست.</Text>
+              {aiCase.station_image_url?<AiImage path={aiCase.station_image_url}/>:<Text style={s.aiBody}>تصویر در دسترس نیست.</Text>}
+            </View>
+            <View style={s.aiCard}><Text style={s.aiSection}>دلایل بررسی</Text><Text style={s.aiBody}>{(aiCase.reason_codes||[]).map(aiReasonLabel).join('، ')||'دلیلی ثبت نشده است'}</Text></View>
+            <View style={s.aiActions}>
+              {[['confirm_check','تأیید صحت‌سنجی'],['false_alert','هشدار اشتباه'],['request_explanation','ثبت نیاز به توضیح'],['escalate','ارجاع به مسئول بالاتر'],['close','بستن پرونده']].map(([action,label])=><TouchableOpacity key={action} disabled={aiCaseBusy} onPress={()=>reviewAiCase(action)} style={[s.aiAction,aiCaseBusy&&{opacity:.5}]}><Text style={s.aiActionTxt}>{label}</Text></TouchableOpacity>)}
+            </View>
+            <Text style={s.aiFoot}>این تحلیل صرفاً برای بررسی انسانی است و هیچ تغییری در ثبت حضور یا کارکرد ایجاد نمی‌کند.</Text>
+          </ScrollView>}
+          {aiCaseBusy&&aiCase?<View style={s.aiBusy}><ActivityIndicator color={C.brand}/></View>:null}
+        </View>
+      </Modal>
     </View>
   );
 }
+
+function AiImage({path}){
+  const {apiBase}=require('../config');
+  const uri=String(path).startsWith('http')?path:apiBase().replace(/\/api$/,'')+path;
+  return <Image source={{uri}} resizeMode="contain" style={s.aiImage} accessibilityLabel="تصویر صحت‌سنجی"/>;
+}
+function aiLocationLabel(value){return({inside:'داخل محدوده مجاز',near_boundary:'نزدیک مرز',outside_candidate:'خارج از محدوده فعلی',invalid_location:'موقعیت نامعتبر',stale_or_invalid:'موقعیت قدیمی یا نامعتبر',accuracy_insufficient:'دقت GPS ناکافی',possible_tampering:'احتمال دست‌کاری موقعیت',needs_review:'نیازمند بررسی انسانی',disabled:'تحلیل غیرفعال'})[value]||'نامشخص'}
+function aiReasonLabel(value){return({
+  outside_current_authorized_geofences:'خارج از محدوده خطوط فعلی',
+  gps_near_geofence_boundary:'نزدیک مرز محدوده',
+  gps_fix_stale:'موقعیت قدیمی',
+  gps_timestamp_missing:'زمان GPS موجود نیست',
+  gps_timestamp_invalid:'زمان GPS نامعتبر',
+  gps_accuracy_insufficient:'دقت GPS ناکافی',
+  gps_accuracy_missing:'دقت GPS موجود نیست',
+  gps_invalid:'مختصات نامعتبر',
+  possible_mock_location:'گزارش احتمالی Mock Location',
+  authorized_station_reference_missing:'محدوده مرجع موجود نیست',
+  authorized_station_reference_invalid:'محدوده مرجع ناقص است',
+  historical_assignment_unverified:'تخصیص خط در زمان ثبت قابل تأیید نیست'
+})[value]||value}
 
 const s = StyleSheet.create({
   pageHeading:{backgroundColor:'#dbf5e9',borderRadius:19,marginHorizontal:16,marginTop:16,padding:16,flexDirection:'row-reverse',alignItems:'center',gap:12,borderWidth:1,borderColor:'#b9e4d0',elevation:2},
@@ -209,4 +287,5 @@ const s = StyleSheet.create({
   title: { fontFamily: FONT.bold, color: C.ink, textAlign: 'right',flexShrink:1,fontSize:14 },
   body: { fontFamily: FONT.regular, color: C.ink, textAlign: 'right', marginTop: 4, fontSize: 13 },
   time: { fontFamily: FONT.regular, color: C.muted, fontSize: 11, textAlign: 'right', marginTop: 6 },
+  aiPage:{flex:1,backgroundColor:'#edf8f5'},aiHeader:{minHeight:62,backgroundColor:'#fff',paddingHorizontal:16,flexDirection:'row-reverse',alignItems:'center',justifyContent:'space-between',borderBottomWidth:1,borderBottomColor:'#cfe7dd'},aiTitle:{fontFamily:FONT.bold,color:C.brand,fontSize:17},aiClose:{minHeight:44,justifyContent:'center',paddingHorizontal:14},aiCloseTxt:{fontFamily:FONT.bold,color:C.brand},aiContent:{padding:16,paddingBottom:40},aiName:{fontFamily:FONT.bold,color:C.ink,fontSize:16,textAlign:'right'},aiBody:{fontFamily:FONT.regular,color:C.ink,fontSize:13,lineHeight:22,textAlign:'right',marginTop:4},aiSection:{fontFamily:FONT.bold,color:C.brand,fontSize:15,textAlign:'right'},aiCard:{backgroundColor:'#fff',borderColor:'#cfe7dd',borderWidth:1,borderRadius:14,padding:14,marginTop:12},aiImage:{width:'100%',height:250,marginTop:10,backgroundColor:'#e8f1ed',borderRadius:10},aiActions:{gap:8,marginTop:14},aiAction:{minHeight:46,backgroundColor:C.brand,borderRadius:11,alignItems:'center',justifyContent:'center',paddingHorizontal:12},aiActionTxt:{fontFamily:FONT.bold,color:'#fff',fontSize:13},aiFoot:{fontFamily:FONT.regular,color:C.muted,fontSize:12,lineHeight:20,textAlign:'right',marginTop:14},aiError:{fontFamily:FONT.regular,color:C.danger,textAlign:'right',padding:12},aiLoading:{flex:1,alignItems:'center',justifyContent:'center',gap:12},aiBusy:{position:'absolute',top:0,bottom:0,left:0,right:0,alignItems:'center',justifyContent:'center',backgroundColor:'rgba(255,255,255,.55)'},
 });

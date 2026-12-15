@@ -99,11 +99,14 @@ export default function VehiclesPhotoCapture({ onCapture, onCancel, station = nu
       });
       const lat = p?.coords?.latitude ?? null;
       const lng = p?.coords?.longitude ?? null;
-      if (lat == null || lng == null) return { lat: null, lng: null, street: '', dist: '' };
       const rawAccuracy=p?.coords?.accuracy;
       const accuracy=Number.isFinite(rawAccuracy)&&rawAccuracy>=0?rawAccuracy:null;
+      const locationMeta={accuracy,accuracy_m:accuracy,
+        timestamp_ms:p?.timestamp!=null&&Number.isFinite(Number(p.timestamp))?Number(p.timestamp):null,
+        mocked:typeof p?.mocked==='boolean'?p.mocked:null};
+      if (lat == null || lng == null) return { lat: null, lng: null, street: '', dist: '', ...locationMeta };
       // Preserve the GPS fix even when auxiliary street-name providers time out.
-      onFix?.({lat,lng,accuracy});
+      onFix?.({lat,lng,...locationMeta});
 
       let street = '';
       let source = '';
@@ -197,9 +200,9 @@ export default function VehiclesPhotoCapture({ onCapture, onCancel, station = nu
           dist = `فاصله تا ایستگاه: ${faNum(Math.round(edge))} متر`;
         } catch (_) {}
       }
-      return { lat, lng, accuracy, street, dist, source, lineName, nearestName };
+      return { lat, lng, street, dist, source, lineName, nearestName, ...locationMeta };
     } catch (_) {
-      return { lat: null, lng: null, street: '', dist: '' };
+      return { lat: null, lng: null, street: '', dist: '', accuracy:null, accuracy_m:null, timestamp_ms:null, mocked:null };
     }
   }
 
@@ -262,12 +265,16 @@ export default function VehiclesPhotoCapture({ onCapture, onCancel, station = nu
     // GPS and the street name are added to the captured image as before.
     let locationTimer, latestFix=null;
     Promise.race([readLocation(fix=>{latestFix=fix;}), new Promise(resolve => {
-      locationTimer = setTimeout(() => resolve({ ...(latestFix||{lat:null,lng:null,accuracy:null}), street: '', dist: '' }), 12000);
+      locationTimer = setTimeout(() => resolve({ ...(latestFix||{lat:null,lng:null,accuracy:null,accuracy_m:null,timestamp_ms:null,mocked:null}), street: '', dist: '' }), 12000);
     })]).then(loc => {
       if (generation !== captureGeneration.current) return;
       const fix=loc.lat!=null&&loc.lng!=null?loc:(latestFix||loc);
-      setCoords({ lat: fix.lat, lng: fix.lng, accuracy: fix.accuracy??null });
-      loc={...loc,lat:fix.lat,lng:fix.lng};
+      setCoords({ lat: fix.lat, lng: fix.lng, accuracy: fix.accuracy??fix.accuracy_m??null,
+        accuracy_m:fix.accuracy_m??fix.accuracy??null,timestamp_ms:fix.timestamp_ms??null,
+        mocked:typeof fix.mocked==='boolean'?fix.mocked:null });
+      loc={...loc,lat:fix.lat,lng:fix.lng,accuracy:fix.accuracy??fix.accuracy_m??null,
+        accuracy_m:fix.accuracy_m??fix.accuracy??null,timestamp_ms:fix.timestamp_ms??null,
+        mocked:typeof fix.mocked==='boolean'?fix.mocked:null};
       setStamp(prev => ({
         ...prev,
         coords: loc.lat != null && loc.lng != null

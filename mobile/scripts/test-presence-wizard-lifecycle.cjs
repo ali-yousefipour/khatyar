@@ -51,7 +51,10 @@ console.log('PASS presence wizard lifecycle: immediate alert, readiness handshak
 assert.match(wizard,/onPress=\{startPresence\}/);
 assert.match(wizard,/if\(!isCurrent\(\)\)return;/,'late auth must not launch the camera');
 assert.match(wizard,/startBusyRef\.current\|\|step!=='intro'/,'duplicate presses must not start another prompt');
-assert.match(rear,/onFix\?\.\(\{lat,lng,accuracy\}\)/,'GPS fix is retained before geocoding');
+assert.match(wizard,/if\(result==='authenticated'\)setStep\('selfie'\)/,'only successful phone biometric authentication opens the camera');
+assert.doesNotMatch(wizard,/result==='authenticated'\|\|result==='unsupported'\|\|result==='not_enrolled'/,'unsupported or unenrolled fingerprint cannot bypass authentication');
+assert.match(wizard,/هیچ روش احراز هویت زیست‌سنجی در گوشی ثبت نشده است/,'unenrolled local biometric explains how to recover');
+assert.match(rear,/onFix\?\.\(\{lat,lng,\.\.\.locationMeta\}\)/,'GPS fix and diagnostic metadata are retained before geocoding');
 assert.match(wizard,/gps_accuracy_m:/,'accuracy accompanies the original submission');
 const authenticate=new Function(wizard.slice(wizard.indexOf('async function authenticatePresenceStart'),wizard.indexOf('export default function PresenceCheckWizard'))+';return authenticatePresenceStart;')();
 (async()=>{
