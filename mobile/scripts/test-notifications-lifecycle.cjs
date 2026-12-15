@@ -5,7 +5,7 @@ const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve
 function fixture(){
  const effects=[],pending=[],writes=[],navigations=[];let data=null;
  const c={user:{id:7},Array,Number,String,Math,encodeURIComponent,useRef:v=>({current:v}),useCallback:fn=>fn,useEffect:fn=>effects.push(fn),readExpiryPreferences:async()=>null,refreshUnreadCounts:()=>{},request:(url,opts)=>{const d=deferred();pending.push({url,opts,...d});return d.promise;},navigation:{navigate:(...args)=>navigations.push(args)},setData:v=>{data=typeof v==='function'?v(data):v;writes.push(['data',data]);}};
- for(const name of ['setExpiryPrefs','setRefreshing','setAllRead','setError','setOpening','setActionBusy'])c[name]=v=>writes.push([name,v]);
+ for(const name of ['setExpiryPrefs','setRefreshing','setAllRead','setError','setOpening','setActionBusy','setAiCaseBusy'])c[name]=v=>writes.push([name,v]);
  vm.createContext(c);vm.runInContext(source.slice(a,b)+'\nthis.h={load,markRead,remove,open};',c);
  return {c,effects,pending,writes,navigations,get data(){return data;}};
 }

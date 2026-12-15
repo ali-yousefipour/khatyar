@@ -18,7 +18,6 @@ function route($method,$path,$callback,$public=false,$minLevel=99) {
   $id=$method.' '.$path;if(in_array($id,$allowed,true))$GLOBALS['background_cron_handlers'][$id]=$callback;
 }
 require_once "$ROOT/lib/routes.php";
-require_once "$ROOT/lib/VerificationAi.php";
 foreach($tasks as [$method,$path]) if(!isset($GLOBALS['background_cron_handlers'][$method.' '.$path])) { fwrite(STDERR,"Background handler missing\n");exit(1); }
 if($task==='--check'){echo "Background handlers available: presence-alert, delivery-queue, system-health; verification-ai worker available\n";exit(0);}
 $lock='khatyar-background:'.$task;$locked=false;$ok=false;
@@ -30,6 +29,7 @@ try {
   if(!is_string($key)||$key==='')$key=getenv('CRON_KEY')?:'';
   if($key==='')throw new RuntimeException('Set cron_key before scheduling background tasks');
   if($task==='verification-ai'){
+    require_once "$ROOT/lib/VerificationAi.php";
     $settings=VerificationAi::settings();
     $limit=max(1,min(10,(int)($settings['worker_batch_size']??5)));
     $batch=VerificationAi::processBatch($limit);
