@@ -2867,18 +2867,53 @@ route('GET', '/api/my/app-config', function($p,$b,$u){
 // دیتای سبک رانندگان خطوط کاربر برای کش روزانه و جستجوی آفلاین
 route('GET', '/api/my/search-cache', function($p,$b,$u){
   $ids = user_line_ids($u);
-  if (!is_array($ids) || !$ids) return ['drivers'=>[], 'lines'=>[]];
+  if ($ids === null) $ids = array_map('intval', array_column(Db::all("SELECT id FROM `lines` ORDER BY id"), 'id'));
+  $ids = array_values(array_unique(array_filter(array_map('intval',is_array($ids)?$ids:[]),static fn($id)=>$id>0)));
   $in = implode(',', array_fill(0, count($ids), '?'));
+  $etag=null;$scope=null;$revision=null;
+  try {
+    $revisionRows=$ids
+      ?Db::all("SELECT m.schema_version,r.line_id,r.revision FROM search_cache_revision_meta m LEFT JOIN search_cache_line_revisions r ON r.line_id IN ($in) WHERE m.id=1 ORDER BY r.line_id",$ids)
+      :Db::all("SELECT schema_version,NULL AS line_id,NULL AS revision FROM search_cache_revision_meta WHERE id=1");
+    $revisionPairs=[];$schemaReady=false;
+    foreach($revisionRows as $row){if((int)($row['schema_version']??0)!==1)continue;$schemaReady=true;if(isset($row['line_id']))$revisionPairs[]=[(int)$row['line_id'],(int)$row['revision']];}
+    if($schemaReady&&count($revisionPairs)===count($ids)){
+      $scopePayload=[(int)$u['id'],(int)($u['role_id']??0),(int)($u['level']??0),!empty($u['is_admin']),trim((string)($u['role_title']??'')),(int)($u['zone_id']??0),$ids];
+      $scope=hash('sha256',json_encode($scopePayload,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR));
+      $revision=hash('sha256',json_encode($revisionPairs,JSON_THROW_ON_ERROR));
+      $etag='"'.hash('sha256',$scope.':'.$revision).'"';
+      header('ETag: '.$etag);
+      header('Cache-Control: private, no-cache, must-revalidate');
+      header('Vary: Authorization, X-Access-Token');
+      $clientTags=(string)($_SERVER['HTTP_IF_NONE_MATCH']??'');
+      if(strlen($clientTags)<=4096){foreach(explode(',',$clientTags) as $tag){$tag=trim($tag);if($tag==='*'||$tag===$etag||$tag==='W/'.$etag)Http::notModified($etag);}}
+    }
+  } catch (PDOException $e) {
+    $info=$e->errorInfo??[];
+    $missing=(int)($info[1]??0)===1146||(string)$e->getCode()==='42S02';
+    if(!$missing||stripos($e->getMessage(),'search_cache_')===false)throw $e;
+  }
+  if(!$ids){$reply=['drivers'=>[],'vehicles'=>[],'lines'=>[],'cached_at'=>date('c')];if($etag!==null)$reply+=['versioned'=>true,'revision'=>$revision,'scope'=>$scope,'etag'=>$etag];return $reply;}
   $lines = Db::all("SELECT id,code,origin,destination FROM `lines` WHERE id IN ($in) ORDER BY code", $ids);
-  $drivers = Db::all(
-    "SELECT DISTINCT d.id, d.first_name, d.last_name, d.national_id, d.mobile, COALESCE(v.plate,d.plate) plate, v.id vehicle_id, l.code line_code
+  $driverSql=
+    "SELECT DISTINCT d.id, d.first_name, d.last_name, d.national_id, d.mobile, v.plate plate, v.id vehicle_id, l.code line_code
      FROM drivers d LEFT JOIN vehicle_drivers vd ON vd.driver_id=d.id
      LEFT JOIN vehicles v ON v.id=vd.vehicle_id LEFT JOIN `lines` l ON l.id=v.line_id
-     WHERE v.line_id IN ($in) LIMIT 5000", $ids);
+     WHERE v.line_id IN ($in)
+     UNION
+     SELECT DISTINCT d.id, d.first_name, d.last_name, d.national_id, d.mobile, NULL plate, NULL vehicle_id, l.code line_code
+     FROM temp_line_drivers t JOIN drivers d ON d.id=t.driver_id JOIN `lines` l ON l.id=t.line_id
+     WHERE t.line_id IN ($in) AND t.is_active=1
+       AND NOT EXISTS (SELECT 1 FROM vehicle_drivers vd2 JOIN vehicles v2 ON v2.id=vd2.vehicle_id WHERE vd2.driver_id=d.id AND v2.line_id IN ($in))
+     ORDER BY id,vehicle_id,line_code LIMIT 5000";
+  try{$drivers=Db::all($driverSql,array_merge($ids,$ids,$ids));}
+  catch(PDOException $e){$info=$e->errorInfo??[];$missing=(int)($info[1]??0)===1146||(string)$e->getCode()==='42S02';if(!$missing||stripos($e->getMessage(),'temp_line_drivers')===false)throw $e;$drivers=Db::all("SELECT DISTINCT d.id,d.first_name,d.last_name,d.national_id,d.mobile,v.plate plate,v.id vehicle_id,l.code line_code FROM drivers d JOIN vehicle_drivers vd ON vd.driver_id=d.id JOIN vehicles v ON v.id=vd.vehicle_id LEFT JOIN `lines` l ON l.id=v.line_id WHERE v.line_id IN ($in) ORDER BY d.id,v.id LIMIT 5000",$ids);}
   $vehicles = Db::all("SELECT v.id, v.plate, v.model_name, v.model_year, v.line_id, COALESCE(l.code,v.line_text) line_code FROM vehicles v LEFT JOIN `lines` l ON l.id=v.line_id WHERE v.line_id IN ($in) LIMIT 5000", $ids);
   foreach($drivers as &$dr){ $dr['plate_normalized']=_taxi12_plate_norm($dr['plate']??''); $dr['national_id_digits']=_digits_only($dr['national_id']??''); } unset($dr);
   foreach($vehicles as &$vv){ $vv['plate_normalized']=_taxi12_plate_norm($vv['plate']??''); } unset($vv);
-  return ['drivers'=>$drivers, 'vehicles'=>$vehicles, 'lines'=>$lines, 'cached_at'=>date('c')];
+  $reply=['drivers'=>$drivers, 'vehicles'=>$vehicles, 'lines'=>$lines, 'cached_at'=>date('c')];
+  if($etag!==null)$reply+=['versioned'=>true,'revision'=>$revision,'scope'=>$scope,'etag'=>$etag];
+  return $reply;
 });
 
 route('GET', '/api/my/checkin-config', function($p,$b,$u){
@@ -10174,7 +10209,12 @@ route('GET', '/api/admin/station-exits', function($p,$b,$u){
 // می‌پذیرد؛ اپ موبایل از قبل با هدر Authorization درخواست می‌دهد.
 route('GET', '/api/media', function($p,$b,$u){
   $rel = $_GET['path'] ?? '';
-  if (!$rel) Http::error('مسیر تصویر مشخص نیست', 400);
+  if (!is_string($rel) || $rel === '') Http::error('مسیر تصویر مشخص نیست', 400);
+  if (preg_match('#^uploads/driver-profiles/([0-9]{10})\.jpg$#D', $rel, $match)) {
+    $driver = Db::one('SELECT id FROM drivers WHERE national_id=? LIMIT 1', [$match[1]]);
+    if (!$driver) Http::error('راننده یافت نشد', 404);
+    _driver_photo_access((int)$driver['id'], $u);
+  }
   // Authentication is complete; file hashing and slow clients must not hold a MySQL slot.
   Db::releaseIdle();
   Media::serve($rel); // خروجی مستقیم فایل + exit

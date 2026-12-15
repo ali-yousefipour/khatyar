@@ -295,10 +295,15 @@ jobs:
             fi
           done
 
-          # Required receipt migrations must be present even after a failed
-          # deployment or when the original SQL falls outside the diff window.
-          for migration in 20261121_attendance_action_receipts.sql 20261130_checklist_action_receipts.sql 20261130_image_operation_receipts_v1.sql; do
-            test -s "deploy-payload/migrations/${migration}" || { echo "ERROR: Required receipt migration missing: ${migration}" >&2; exit 1; }
+          # Always ship the scoped search-cache revision migration, even outside the rolling diff window.
+          migration=20261216_search_cache_revisions.sql
+          test -s "php/migrations/${migration}" || { echo "ERROR: Required deployment migration missing: ${migration}" >&2; exit 1; }
+          mkdir -p deploy-payload/migrations
+          cp "php/migrations/${migration}" "deploy-payload/migrations/${migration}"
+
+          # Required production migrations must be present even when their SQL falls outside the rolling diff window.
+          for migration in 20261121_attendance_action_receipts.sql 20261130_checklist_action_receipts.sql 20261130_image_operation_receipts_v1.sql 20261216_search_cache_revisions.sql; do
+            test -s "deploy-payload/migrations/${migration}" || { echo "ERROR: Required deployment migration missing: ${migration}" >&2; exit 1; }
           done
 
           sort -u deploy-deletions.txt -o deploy-deletions.txt
@@ -1001,6 +1006,42 @@ jobs:
               // installer, never in live API requests. Mark only verified schemas.
               define('KHATYAR_OPERATIONAL_SCHEMA_DEPLOY',true);
               _kh_migrate_operational_schemas();
+
+              $stage = 'search_cache_revision_schema';
+              // Install line-scoped revision triggers only in this authenticated deployment task.
+              $revisionTriggers=['trg_search_cache_lines_ai','trg_search_cache_lines_au','trg_search_cache_lines_bd','trg_search_cache_vehicles_ai','trg_search_cache_vehicles_au','trg_search_cache_vehicles_bd','trg_search_cache_vehicle_drivers_ai','trg_search_cache_vehicle_drivers_au','trg_search_cache_vehicle_drivers_bd','trg_search_cache_drivers_ai','trg_search_cache_drivers_au','trg_search_cache_drivers_bd','trg_search_cache_temp_drivers_ai','trg_search_cache_temp_drivers_au','trg_search_cache_temp_drivers_bd'];
+              $revisionTriggerCount=static function()use($pdo,$revisionTriggers):int{
+                  $marks=implode(',',array_fill(0,count($revisionTriggers),'?'));
+                  $check=$pdo->prepare("SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME IN ($marks)");
+                  $check->execute($revisionTriggers);
+                  return (int)$check->fetchColumn();
+              };
+              $revisionReady=false;
+              try{
+                  $revisionVersion=(int)$pdo->query('SELECT schema_version FROM search_cache_revision_meta WHERE id=1')->fetchColumn();
+                  $revisionReady=$revisionVersion===1&&$revisionTriggerCount()===count($revisionTriggers);
+              }catch(PDOException $revisionCheckError){
+                  $mysqlError=(int)($revisionCheckError->errorInfo[1]??0);
+                  if($mysqlError!==1146&&(string)$revisionCheckError->getCode()!=='42S02')throw $revisionCheckError;
+              }
+              if(!$revisionReady){
+                  $revisionMigration=dirname(__DIR__,2).'/migrations/20261216_search_cache_revisions.sql';
+                  if(!is_file($revisionMigration))throw new RuntimeException('Search-cache revision migration missing');
+                  $revisionSql=file_get_contents($revisionMigration);
+                  if($revisionSql===false)throw new RuntimeException('Search-cache revision migration unreadable');
+                  $revisionSql=preg_replace('/^\s*--[^\r\n]*$/m','',$revisionSql);
+                  foreach(explode(';',$revisionSql) as $statement){
+                      $statement=trim($statement);
+                      if($statement==='')continue;
+                      if(preg_match('/\b(?:DROP\s+TABLE|TRUNCATE|ALTER)\b/i',$statement))throw new RuntimeException('Search-cache revision migration contains forbidden schema mutation');
+                      if(preg_match('/\bDROP\s+TRIGGER\b/i',$statement)&&!preg_match('/^DROP\s+TRIGGER\s+IF\s+EXISTS\s+trg_search_cache_[a-z_]+$/i',$statement))throw new RuntimeException('Search-cache migration contains an unexpected trigger removal');
+                      if(preg_match('/\bDELETE\s+FROM\b/i',$statement)&&!preg_match('/^DELETE\s+FROM\s+search_cache_revision_meta\s+WHERE\s+id=1$/i',$statement))throw new RuntimeException('Search-cache migration contains an unexpected data deletion');
+                      $pdo->exec($statement);
+                  }
+                  $revisionVersion=(int)$pdo->query('SELECT schema_version FROM search_cache_revision_meta WHERE id=1')->fetchColumn();
+                  if($revisionVersion!==1||$revisionTriggerCount()!==count($revisionTriggers))throw new RuntimeException('Search-cache revision schema verification failed');
+                  $pdo->query('SELECT line_id,revision FROM search_cache_line_revisions LIMIT 0');
+              }
 
               $stage = 'smart_substitute_shift_seed';
               // Avoid taking an eight-second advisory lock for every normal

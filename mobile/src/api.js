@@ -12,6 +12,7 @@ import {markManualRequestSynced} from './manualAttendance';
 import {prepareJpegUpload} from './photoUpload';
 import { setLastApi } from './crashReporter';
 import {clearPrivateImageCache} from './mediaCache';
+import {createSingleFlight,normalizeReadPath} from './readRequestDeduper';
 let latestApiObservation=null,transportPolicy=null;
 export function setImageTransportConfig(value){transportPolicy=value&&typeof value==='object'?value:null;}
 export function getLatestApiObservation(){return latestApiObservation;}
@@ -20,6 +21,7 @@ export function getConnectionObservation(){return connectionObservation;}
 export function subscribeConnectionObservation(listener){connectionListeners.add(listener);return()=>connectionListeners.delete(listener);}
 let accessToken=null;const memCache={};const CACHE_MAX_AGE_MS=10*60*1000;const pendingCacheWrites=new Set();
 let userCacheEpoch=0;
+const readSingleFlight=createSingleFlight();
 const isAttendanceRead=path=>path==='/my/checkin-config'||path==='/my/work-timer';
 export async function clearUserScopedApiCache(){
   referenceRevision++;referenceMemory.clear();
@@ -653,7 +655,7 @@ function isTransientPresenceDeliveryFailure(path,method,queueable,forceNetwork,s
 function isQueueableWrite(path,method){if(!['POST','PUT','PATCH','DELETE'].includes(String(method).toUpperCase()))return false;const p=String(path||'');if(/^\/session\//.test(p)||/^\/auth\//.test(p)||p.includes('radio-api-v2.php'))return false;return true}
 function eventBody(body){const now=Date.now();if(body&&typeof body==='object'&&!Array.isArray(body))return{...body,client_uuid:body.client_uuid||`q_${now.toString(36)}_${Math.random().toString(36).slice(2,10)}`,client_time:body.client_time||now,client_timestamp_ms:body.client_timestamp_ms||now};return body}
 async function queueWrite(path,body,method,error=null){const b=eventBody(body);const delay=Number(error?.retryAfterMs||0),retryAt=Number.isSafeInteger(delay)&&delay>0?Date.now()+delay:0;await enqueue({path,body:b,method,type:path,client_uuid:b?.client_uuid,client_time:b?.client_time,...(retryAt?{server_retry_at:retryAt,next_attempt_at:retryAt}:{})});return{queued:true,ok:true,id:b?.client_uuid||`queued_${Date.now()}`,client_uuid:b?.client_uuid,client_time:b?.client_time}}
-async function requestImpl(path,{method='GET',body,auth=true,retry=true,noStore=false,timeoutMs,queueIfOffline=true,forceNetwork=false}={}){const readEpoch=userCacheEpoch,readAttendanceEpoch=attendanceMutationEpoch.current,upper=String(method||'GET').toUpperCase(),headers={'content-type':'application/json',...(noStore?{'cache-control':'no-store, no-cache'}:{})};setLastApi({path,method:upper,started_at:new Date().toISOString()});if(auth&&accessToken){headers.Authorization=`Bearer ${accessToken}`;headers['X-Access-Token']=accessToken;}const cachePath=String(path)==='/my/shift-schedule'?'/my/shift-schedule?scope=current-month':'cache:'+path;const cacheKey=cachePath.startsWith('cache:')?cachePath:'cache:'+cachePath,hasImagePayload=body!==undefined&&containsEmbeddedImage(body),effectiveTimeout=timeoutMs||(hasImagePayload?60000:undefined),queueable=queueIfOffline&&isQueueableWrite(path,upper),sendBody=queueable?eventBody(body):body;let responseReceived=false,responseStatus=0;const startedMs=Date.now(),ensureSameAccount=()=>{if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');};try{if(queueable&&!forceNetwork){let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isConnected:true}}if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(net?.isConnected===false)return queueWrite(path,sendBody,upper)}const res=path==='/my/presence-check'&&upper==='POST'&&sendBody?.selfie&&sendBody?.vehicles_photo ? await sendPresenceJpegMultipart(path,sendBody,headers,effectiveTimeout||45000,ensureSameAccount) : sendBody!==undefined&&containsEmbeddedImage(sendBody) ? await sendImagePayloadMultipart(path,upper,sendBody,headers,effectiveTimeout||45000,ensureSameAccount) : await fetchTimeout(`${apiBase()}${path}`,{method:upper,headers,body:sendBody!==undefined?JSON.stringify(sendBody):undefined},effectiveTimeout);responseReceived=true;responseStatus=res.status;if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(readEpoch===userCacheEpoch)latestApiObservation={ok:res.ok,latency_ms:Date.now()-startedMs,status:res.status,observed_at:Date.now()};if(res.status===401&&auth&&retry&&((accessToken&&headers.Authorization&&headers.Authorization!=='Bearer '+accessToken)||await refreshAccess())){if(readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');return request(path,{method:upper,body:sendBody,auth,retry:false,noStore,timeoutMs,queueIfOffline,forceNetwork});}const data=await decodeApiResponse(res,{write:['POST','PUT','PATCH','DELETE'].includes(upper)});if(path==='/my/requests'&&upper==='POST'&&sendBody?.type==='manual'&&!(Number.isSafeInteger(Number(data?.id))&&Number(data.id)>0))throw Object.assign(new Error('رسید ثبت تردد دستی معتبر نیست.'),{status:502});if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(upper==='GET'&&(!noStore||forceNetwork&&String(path)==='/my/shift-schedule?scope=current-month'&&Array.isArray(data?.days))&&readEpoch===userCacheEpoch&&(!isAttendanceRead(path)||readAttendanceEpoch===attendanceMutationEpoch.current)){memCache[cacheKey]=data;const write=AsyncStorage.setItem(cacheKey,JSON.stringify({t:Date.now(),data})).catch(()=>{});pendingCacheWrites.add(write);write.finally(()=>pendingCacheWrites.delete(write)).catch(()=>{})}return data}catch(e){
+async function requestImpl(path,{method='GET',body,auth=true,retry=true,noStore=false,timeoutMs,queueIfOffline=true,forceNetwork=false,headers:requestHeaders=null}={}){const readEpoch=userCacheEpoch,readAttendanceEpoch=attendanceMutationEpoch.current,upper=String(method||'GET').toUpperCase(),headers={'content-type':'application/json',...(noStore?{'cache-control':'no-store, no-cache'}:{})};const conditionalTag=requestHeaders&&typeof requestHeaders==='object'?Object.entries(requestHeaders).find(([key])=>String(key).toLowerCase()==='if-none-match')?.[1]:null;if(typeof conditionalTag==='string'&&conditionalTag.length<=512)headers['If-None-Match']=conditionalTag;setLastApi({path,method:upper,started_at:new Date().toISOString()});if(auth&&accessToken){headers.Authorization=`Bearer ${accessToken}`;headers['X-Access-Token']=accessToken;}const cachePath=String(path)==='/my/shift-schedule'?'/my/shift-schedule?scope=current-month':'cache:'+path;const cacheKey=cachePath.startsWith('cache:')?cachePath:'cache:'+cachePath,hasImagePayload=body!==undefined&&containsEmbeddedImage(body),effectiveTimeout=timeoutMs||(hasImagePayload?60000:undefined),queueable=queueIfOffline&&isQueueableWrite(path,upper),sendBody=queueable?eventBody(body):body;let responseReceived=false,responseStatus=0;const startedMs=Date.now(),ensureSameAccount=()=>{if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');};try{if(queueable&&!forceNetwork){let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isConnected:true}}if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(net?.isConnected===false)return queueWrite(path,sendBody,upper)}const res=path==='/my/presence-check'&&upper==='POST'&&sendBody?.selfie&&sendBody?.vehicles_photo ? await sendPresenceJpegMultipart(path,sendBody,headers,effectiveTimeout||45000,ensureSameAccount) : sendBody!==undefined&&containsEmbeddedImage(sendBody) ? await sendImagePayloadMultipart(path,upper,sendBody,headers,effectiveTimeout||45000,ensureSameAccount) : await fetchTimeout(`${apiBase()}${path}`,{method:upper,headers,body:sendBody!==undefined?JSON.stringify(sendBody):undefined},effectiveTimeout);responseReceived=true;responseStatus=res.status;if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(readEpoch===userCacheEpoch)latestApiObservation={ok:res.ok||res.status===304,latency_ms:Date.now()-startedMs,status:res.status,observed_at:Date.now()};if(res.status===304&&upper==='GET')return{notModified:true,etag:res.headers?.get?.('etag')||headers['If-None-Match']||''};if(res.status===401&&auth&&retry&&((accessToken&&headers.Authorization&&headers.Authorization!=='Bearer '+accessToken)||await refreshAccess())){if(readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');return request(path,{method:upper,body:sendBody,auth,retry:false,noStore,timeoutMs,queueIfOffline,forceNetwork,headers:requestHeaders});}const data=await decodeApiResponse(res,{write:['POST','PUT','PATCH','DELETE'].includes(upper)});if(path==='/my/requests'&&upper==='POST'&&sendBody?.type==='manual'&&!(Number.isSafeInteger(Number(data?.id))&&Number(data.id)>0))throw Object.assign(new Error('رسید ثبت تردد دستی معتبر نیست.'),{status:502});if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(upper==='GET'&&(!noStore||forceNetwork&&String(path)==='/my/shift-schedule?scope=current-month'&&Array.isArray(data?.days))&&readEpoch===userCacheEpoch&&(!isAttendanceRead(path)||readAttendanceEpoch===attendanceMutationEpoch.current)){memCache[cacheKey]=data;const write=AsyncStorage.setItem(cacheKey,JSON.stringify({t:Date.now(),data})).catch(()=>{});pendingCacheWrites.add(write);write.finally(()=>pendingCacheWrites.delete(write)).catch(()=>{})}return data}catch(e){
     if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
     if(readEpoch===userCacheEpoch&&(!responseReceived||responseStatus>=200&&responseStatus<300))latestApiObservation={ok:false,latency_ms:Date.now()-startedMs,status:Number(e?.status)||responseStatus||0,observed_at:Date.now()};
     if(e?.capacityPaused)responseStatus=Number(e.status)||503;
@@ -675,14 +677,12 @@ async function requestImpl(path,{method='GET',body,auth=true,retry=true,noStore=
     if(queueable&&queueIfOffline&&(path==='/my/checkin'||path==='/my/checkout')&&(!responseReceived||responseStatus===408||responseStatus===429||responseStatus===409&&Number(e?.retryAfterMs||0)>0||responseStatus>=500&&responseStatus<=599)){
       try{return await queueWrite(path,sendBody,upper,e)}catch(_){}
     }if(upper==='GET'&&!noStore&&!forceNetwork&&responseStatus!==401&&responseStatus!==403&&readEpoch===userCacheEpoch&&(!isAttendanceRead(path)||readAttendanceEpoch===attendanceMutationEpoch.current)){try{const c=await AsyncStorage.getItem(cacheKey);if(readEpoch!==userCacheEpoch||isAttendanceRead(path)&&readAttendanceEpoch!==attendanceMutationEpoch.current)throw new Error('stale auth session cache');if(c){const j=JSON.parse(c);if(j&&Number.isFinite(Number(j.t))&&Date.now()-Number(j.t)<=CACHE_MAX_AGE_MS&&Date.now()>=Number(j.t))return j.data;}}catch(_){} }throw e}}
-// Avoid sending duplicate concurrent presence GETs from dashboard, check-in
-// and foreground refresh. Never merge writes or requests across auth sessions.
-const attendanceGetInflight = new Map();
-const sharedReadPaths = new Set(['/my/checkin-config','/my/work-timer','/me/full-profile','/my/app-items','/my/lines','/my/app-config','/school-service/access','/school-service/bootstrap','/weather.php','/my/inbox-sync','/my/inbox-reports','/my/inbox-reports/archived','/my/forwarded-reports','/my/cc-reports']);
+// Coalesce equivalent GET work for a single session. Writes are never merged.
+const requestConditionalTag=options=>{const headers=options?.headers;if(!headers||typeof headers!=='object')return '';const entry=Object.entries(headers).find(([key])=>String(key).toLowerCase()==='if-none-match');return typeof entry?.[1]==='string'?entry[1].slice(0,512):'';};const canonicalReadKey=(path,options)=>JSON.stringify([userCacheEpoch,String(accessToken||''),normalizeReadPath(path),options.auth!==false,!!options.noStore,!!options.forceNetwork,Number(options.timeoutMs)||0,options.retry!==false,options.queueIfOffline!==false,requestConditionalTag(options),isAttendanceRead(path)?attendanceMutationEpoch.current:0]);
 // Cache only reference lists; permissions, attendance, identity and financial reads stay live.
 const referenceTtls = {'/my/lines':60000,'/notice-reasons':900000,'/inventory/item-types':900000,'/my/cultural-types':900000,'/my/cultural-places':900000,'/my/welfare-items':900000,'/my/welfare-places':900000};
 const referenceMutation = path => /^\/admin\/(?:notice-reasons|cultural-(?:types|places)|welfare-(?:items|places)|inventory\/item-types|lines|users\/[^/]+\/(?:lines|checkin-lines))(?:\/|\?|$)/.test(String(path));
-const referenceMemory = new Map(), referenceInflight = new Map();
+const referenceMemory = new Map();
 let referenceRevision = 0;
 const referenceInvalidated=new Map();
 async function clearReferenceReads() {
@@ -698,8 +698,7 @@ async function referenceRead(path,options) {
   if(!user?.id)return requestImpl(path,options);
   const key='cache:reference:v1:'+JSON.stringify(['GET',path,user.id,user.role_id,user.level,user.is_admin,user.role_title]);
   const flightKey=JSON.stringify([epoch,revision,key,options.timeoutMs||0,options.retry!==false]);
-  if(referenceInflight.has(flightKey))return referenceInflight.get(flightKey);
-  const task=(async()=>{
+  return readSingleFlight('reference:'+flightKey,async()=>{
     let entry=referenceMemory.get(key);
     if(!entry)try{entry=JSON.parse(await AsyncStorage.getItem(key)||'null');}catch{}
     if(epoch!==userCacheEpoch||revision!==referenceRevision)throw new Error('کش تغییر کرده است');
@@ -712,9 +711,7 @@ async function referenceRead(path,options) {
       write.finally(()=>pendingCacheWrites.delete(write)).catch(()=>{});
     }
     return data;
-  })();
-  referenceInflight.set(flightKey,task);
-  try{return await task;}finally{if(referenceInflight.get(flightKey)===task)referenceInflight.delete(flightKey);}
+  });
 }
 export async function cachedReadSnapshot(path) {
   const epoch=userCacheEpoch;
@@ -725,21 +722,9 @@ export async function cachedReadSnapshot(path) {
 }
 export function request(path, options = {}) {
   const verb = String(options.method || 'GET').toUpperCase();
-  // Merge only requests with identical freshness/auth semantics. A forced or
-  // no-store read must never accidentally reuse a cached/offline fallback.
-  const key = verb === 'GET' && sharedReadPaths.has(path)
-    ? JSON.stringify([String(accessToken || ''),path,options.auth!==false,!!options.noStore,!!options.forceNetwork,options.timeoutMs||0,options.retry!==false,isAttendanceRead(path)?attendanceMutationEpoch.current:0])
-    : null;
   if(verb==='GET'&&referenceTtls[path]&&!options.noStore&&!options.forceNetwork&&options.auth!==false)return referenceRead(path,options);
-  if (!key) {const call=requestImpl(path, options);return verb==='GET'?call:call.then(data=>{if(!data?.queued&&referenceMutation(path))clearReferenceReads().catch(()=>{});return data;});}
-  const existing = attendanceGetInflight.get(key);
-  if (existing) return existing;
-  const call = requestImpl(path, options);
-  attendanceGetInflight.set(key, call);
-  call.finally(() => {
-    if (attendanceGetInflight.get(key) === call) attendanceGetInflight.delete(key);
-  }).catch(() => {});
-  return call;
+  if(verb==='GET')return readSingleFlight('http:'+canonicalReadKey(path,options),()=>requestImpl(path,options));
+  return requestImpl(path, options).then(data=>{if(!data?.queued&&referenceMutation(path))clearReferenceReads().catch(()=>{});return data;});
 }
 // Remove a stale GET snapshot after a successful attendance mutation.
 const BOOTSTRAP_TTL_MS=15*60*1000;

@@ -546,6 +546,14 @@ class Http {
     exit;
   }
   public static function error($msg, $code = 400) { self::json(['error' => $msg], $code); }
+  public static function notModified(string $etag): never {
+    if (!preg_match('/^"[a-f0-9]{64}"$/D', $etag)) throw new InvalidArgumentException('Invalid response ETag');
+    header('ETag: '.$etag);
+    header('Cache-Control: private, no-cache, must-revalidate');
+    header('Vary: Authorization, X-Access-Token');
+    http_response_code(304);
+    exit;
+  }
   // Standalone endpoints bypass index.php, but must enforce the same token
   // purpose, active account, device and session rules before any domain work.
   public static function directAccessUser(string $secret,callable $reject): array {

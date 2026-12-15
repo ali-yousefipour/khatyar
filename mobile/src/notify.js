@@ -8,6 +8,7 @@ import {readExpiryPreferences,expiryNoticeEnabled} from './expiryDisplayPreferen
 import {notificationUnreadCount} from './notificationCounts';
 
 let timer = null;
+let polling = false;
 let tickRunning=false, lastCommandCheckAt=0,lastInboxCheckAt=0,notifyOwner=null;
 let seenIds = new Set();
 let seenAlerts = new Set();
@@ -16,6 +17,19 @@ let primed = false;
 let primedMsg = false;
 // A new channel ID is required because Android does not update existing DND bypass settings.
 export const PRESENCE_ALARM_CHANNEL = 'presence_alarm_v2';
+const POLL_INTERVAL_MS = 120000;
+const POLL_START_JITTER_MS = 15000;
+const POLL_INTERVAL_JITTER_MS = 10000;
+
+function scheduleTick(delayMs) {
+  if (!polling) return;
+  timer = setTimeout(async () => {
+    timer = null;
+    try { await tick(); } catch (_) {}
+    const jitter = Math.floor(Math.random() * (POLL_INTERVAL_JITTER_MS * 2 + 1)) - POLL_INTERVAL_JITTER_MS;
+    scheduleTick(POLL_INTERVAL_MS + jitter);
+  }, delayMs);
+}
 
 export async function ensurePresenceChannel() {
   try {
@@ -104,13 +118,14 @@ async function tick() {
 }
 
 export function startNotifyPolling() {
-  if (timer) return;
+  if (polling) return;
+  polling = true;
   // Keep per-account seen state during foreground transitions.
   ensurePresenceChannel().catch(() => {});
-  tick();
-  timer = setInterval(tick, 120000);
+  scheduleTick(Math.floor(Math.random() * POLL_START_JITTER_MS));
 }
 
 export function stopNotifyPolling() {
-  if (timer) { clearInterval(timer); timer = null; }
+  polling = false;
+  if (timer) { clearTimeout(timer); timer = null; }
 }

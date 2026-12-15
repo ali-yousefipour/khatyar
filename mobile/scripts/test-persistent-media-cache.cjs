@@ -83,6 +83,13 @@ const src=(version='1',id=7)=>({uri:'https://khat-yar.ir/api/media?path=uploads%
  assert.equal(downloads.length,pausedStart+1,'media circuit prevents second download during server overload');
  now+=7000;reply={status:200,body:png('recovered'),headers:{'Content-Type':'image/png'}};
  assert.ok(await ctx.media.resolvePersistentImage(thumb),'media retries after cooldown');
+ // Driver portraits retain offline bytes only while the account's line scope check is recent.
+ const driverPortrait={uri:'https://khat-yar.ir/api/media?path=uploads%2Fdriver-profiles%2F0099999999.jpg&v=1',headers:src().headers};
+ reply={status:200,body:png('driver-scope'),headers:{'Content-Type':'image/png',ETag:'"driver-scope"'}};
+ const scopedPortrait=await ctx.media.resolvePersistentImage(driverPortrait);assert.ok(scopedPortrait?.uri);
+ now+=25*60*60*1000;reply={error:true};let exposedStalePortrait=false;
+ assert.equal(await ctx.media.resolvePersistentImage(driverPortrait,()=>{exposedStalePortrait=true;}),null,'portrait cache older than the 24-hour permission TTL is hidden offline');
+ assert.equal(exposedStalePortrait,false);assert.ok(files.has(scopedPortrait.uri),'permission expiry does not destructively delete cached image bytes');
  // Map tiles are independently cached, even with no active account.
  const m={FileSystem,AsyncStorage,Date:DateMock,Math,Promise,setTimeout,clearTimeout};
  vm.createContext(m);vm.runInContext(strip(read('src/mapCache.js'))+'\nthis.tile=resolveVisibleOsmTile;',m);
