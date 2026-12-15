@@ -4,7 +4,7 @@ import {readVerifiedUser} from './offlineSession';
 
 export const VIEWED_MEDIA_DIR='kh-viewed-media-v1';
 const PREFIX='kh_viewed_media_v1:';
-const FRESH_MS=5*60*1000,MAX_AGE=30*24*60*60*1000,MAX_BYTES=192*1024*1024,MAX_FILES=1200;
+const FRESH_MS=5*60*1000,MAX_AGE=30*24*60*60*1000,DRIVER_SCOPE_TTL_MS=24*60*60*1000,MAX_BYTES=192*1024*1024,MAX_FILES=1200;
 const ROOT=FileSystem.cacheDirectory?FileSystem.cacheDirectory+VIEWED_MEDIA_DIR+'/':null;
 let generation=0,writeTail=Promise.resolve(),active=0,clearing=false,mediaPauseUntil=0;
 const inflight=new Map(),listeners=new Set(),waiting=[];
@@ -106,9 +106,12 @@ export async function resolvePersistentImage(source,onLocal=()=>{},options={}){
   // Cached bytes can render immediately. A subsequent 304 never replaces them.
   // Station and vehicle permissions can change independently of the account.
   // Revalidate them before displaying cached bytes; never show revoked evidence.
-  const strict=key.startsWith('station:')||key.startsWith('vehicle:');
-  if(old&&!strict&&!force)onLocal({uri:old.uri});
   const now=Date.now();
+  const strict=key.startsWith('station:')||key.startsWith('vehicle:');
+  const driverPortrait=key.startsWith('uploads/driver-profiles/');
+  const driverScopeFresh=!driverPortrait||(Number.isFinite(Number(old?.checkedAt))&&now>=Number(old.checkedAt)&&now-Number(old.checkedAt)<=DRIVER_SCOPE_TTL_MS);
+  const canShowOld=!!old&&(!driverPortrait||driverScopeFresh);
+  if(canShowOld&&!strict&&!force)onLocal({uri:old.uri});
   if(!strict&&!force&&old&&old.version===source.uri&&now>=old.checkedAt&&now-old.checkedAt<FRESH_MS)return {uri:old.uri};
   const flightKey=epoch+':'+uid+':'+key;
   const previous=inflight.get(flightKey);
@@ -126,7 +129,7 @@ export async function resolvePersistentImage(source,onLocal=()=>{},options={}){
   const flight={version:source.uri,status:0,task:null};
   const task=withDownload(async()=>{
     if(!await stillCurrent())return null;
-    if(Date.now()<mediaPauseUntil){flight.status=503;onStatus(503);return old&&!strict&&!force?{uri:old.uri}:null;}
+    if(Date.now()<mediaPauseUntil){flight.status=503;onStatus(503);return canShowOld&&!strict&&!force?{uri:old.uri}:null;}
     const dir=ROOT+uid+'/';
     await FileSystem.makeDirectoryAsync(dir,{intermediates:true});
     const stamp=Date.now().toString(36)+'_'+Math.random().toString(36).slice(2);
@@ -157,12 +160,12 @@ export async function resolvePersistentImage(source,onLocal=()=>{},options={}){
         await serial(async()=>{if(epoch!==generation)return;const data=await index(uid);if(data[key]?.name===old.name){data[key]={...data[key],checkedAt:Date.now(),usedAt:Date.now(),version:source.uri};await writeIndex(uid,data);}});
         return {uri:old.uri};
       }
-      if(status!==200)return old&&!strict&&!force?{uri:old.uri}:null;
+      if(status!==200)return canShowOld&&!strict&&!force?{uri:old.uri}:null;
       const mime=String(header(response.headers,'content-type')).split(';')[0].trim().toLowerCase();
       const ext=({'image/jpeg':'jpg','image/png':'png','image/webp':'webp','image/gif':'gif'})[mime];
       const info=await FileSystem.getInfoAsync(tmp,{md5:true});
       const bytes=Number(info?.size||0),md5=String(response.md5||info?.md5||'');
-      if(!ext||!info?.exists||bytes<1||bytes>12*1024*1024||!/^([a-f0-9]{32})$/i.test(md5))return old&&!strict&&!force?{uri:old.uri}:null;
+      if(!ext||!info?.exists||bytes<1||bytes>12*1024*1024||!/^([a-f0-9]{32})$/i.test(md5))return canShowOld&&!strict&&!force?{uri:old.uri}:null;
       const etag=String(header(response.headers,'etag')).slice(0,200);
       const result=await serial(async()=>{
         if(epoch!==generation)return null;
@@ -180,9 +183,9 @@ export async function resolvePersistentImage(source,onLocal=()=>{},options={}){
         return saved;
       });
       return result;
-    }catch{return await stillCurrent()&&old&&!strict&&!force?{uri:old.uri}:null;}
+    }catch{return await stillCurrent()&&canShowOld&&!strict&&!force?{uri:old.uri}:null;}
     finally{await drop(tmp);await drop(newFile);}
-  }).catch(()=>old&&!strict&&!force&&epoch===generation?{uri:old.uri}:null).finally(()=>{if(inflight.get(flightKey)?.task===task)inflight.delete(flightKey);});
+  }).catch(()=>canShowOld&&!strict&&!force&&epoch===generation?{uri:old.uri}:null).finally(()=>{if(inflight.get(flightKey)?.task===task)inflight.delete(flightKey);});
   flight.task=task;inflight.set(flightKey,flight);
   return task;
 }

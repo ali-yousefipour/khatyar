@@ -1,0 +1,60 @@
+name: Search cache revision MySQL
+on:
+  pull_request:
+    paths:
+      - 'php/lib/Http.php'
+      - 'php/lib/routes.php'
+      - 'php/migrations/20261216_search_cache_revisions.sql'
+      - 'php/tests/search_cache_access_test.php'
+      - 'php/tests/search_cache_revision_mysql.integration.php'
+      - 'mobile/src/api.js'
+      - 'mobile/src/linecache.js'
+      - 'mobile/src/readRequestDeduper.js'
+      - '.github/workflows/search-cache-mysql.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'php/lib/Http.php'
+      - 'php/lib/routes.php'
+      - 'php/migrations/20261216_search_cache_revisions.sql'
+      - 'php/tests/search_cache_access_test.php'
+      - 'php/tests/search_cache_revision_mysql.integration.php'
+      - 'mobile/src/api.js'
+      - 'mobile/src/linecache.js'
+      - 'mobile/src/readRequestDeduper.js'
+      - '.github/workflows/search-cache-mysql.yml'
+permissions:
+  contents: read
+jobs:
+  mysql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: search-cache-test
+          MYSQL_DATABASE: search_cache_test
+        ports:
+          - 3306:3306
+        options: --health-cmd="mysqladmin ping -h localhost" --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_mysql
+          coverage: none
+      - name: Validate scoped response and run real InnoDB trigger tests
+        env:
+          SEARCH_CACHE_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=search_cache_test;charset=utf8mb4
+          SEARCH_CACHE_TEST_USER: root
+          SEARCH_CACHE_TEST_PASS: search-cache-test
+        run: |
+          set -euo pipefail
+          php -l php/lib/Http.php
+          php -l php/lib/routes.php
+          php -l php/tests/search_cache_access_test.php
+          php -l php/tests/search_cache_revision_mysql.integration.php
+          php php/tests/search_cache_access_test.php
+          php php/tests/search_cache_revision_mysql.integration.php

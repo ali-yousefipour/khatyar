@@ -14,6 +14,7 @@ import{startNotifyPolling,stopNotifyPolling}from'./notify';
 import{registerPush}from'./push';
 import{saveVerifiedUser,readVerifiedUser,clearVerifiedUser}from'./offlineSession';
 import{clearAccessCache}from'./accessCache';
+import{clearSearchCache}from'./linecache';
 import { invalidateAppItems } from './appItemPermissions';
 import{clearSchoolServiceCache}from'./schoolServiceCache';
 import {registerBackgroundQueue,unregisterBackgroundQueue} from './backgroundQueue';
@@ -45,6 +46,7 @@ else {setSecurityExempt(false);setOfflineSession(true);}}}}catch{}finally{setLoa
       const previousUser = await readVerifiedUser().catch(()=>null);
       await clearTokens().catch(()=>{});await clearAppConfigCache();
       await clearVerifiedUser().catch(()=>{});
+      if(previousUser?.id)await clearSearchCache(previousUser.id).catch(()=>{});
       await unregisterBackgroundQueue().catch(()=>{});
       await clearAccessCache().catch(()=>{});
       await clearSchoolServiceCache().catch(()=>{});
@@ -123,6 +125,7 @@ async function appLoginOtpVerify(username,code){const device_id=await getDeviceI
   try{await clearTokens()}finally{
     await clearAppConfigCache();
     await clearVerifiedUser().catch(()=>{});
+    if(user?.id)await clearSearchCache(user.id).catch(()=>{});
     await unregisterBackgroundQueue().catch(()=>{});
     await clearAccessCache().catch(()=>{});
     await clearSchoolServiceCache().catch(()=>{});
@@ -130,4 +133,4 @@ async function appLoginOtpVerify(username,code){const device_id=await getDeviceI
     await SecureStore.setItemAsync('remember','0').catch(()=>{});
     setUser(null);setOfflineSession(false);
   }
-}async function refreshUser(){try{const me=await request('/auth/me');const normalized=normalizeUser(me.user);if(user?.id===normalized?.id && (String(user.role_id)!==String(normalized.role_id)||String(user.level)!==String(normalized.level))){await invalidateAppItems(normalized.id);await clearUserScopedApiCache();}applySecurityExemption(normalized);setUser(normalized);setOfflineSession(false);await saveVerifiedUser(normalized);return normalized}catch{return null}}return <AuthCtx.Provider value={{user,loading,offlineSession,login,loginOtpRequest,loginOtpVerify,appLoginConfig,appLoginOtpRequest,appLoginOtpVerify,logout,refreshUser}}>{children}</AuthCtx.Provider>;}
+}async function refreshUser(){try{const me=await request('/auth/me');const normalized=normalizeUser(me.user);if(user?.id===normalized?.id && (String(user.role_id)!==String(normalized.role_id)||String(user.level)!==String(normalized.level))){await invalidateAppItems(normalized.id);await clearUserScopedApiCache();await clearSearchCache(normalized.id);}applySecurityExemption(normalized);setUser(normalized);setOfflineSession(false);await saveVerifiedUser(normalized);return normalized}catch{return null}}return <AuthCtx.Provider value={{user,loading,offlineSession,login,loginOtpRequest,loginOtpVerify,appLoginConfig,appLoginOtpRequest,appLoginOtpVerify,logout,refreshUser}}>{children}</AuthCtx.Provider>;}

@@ -2,6 +2,8 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
 const root=path.resolve(__dirname,'..');
+const deduperSource=fs.readFileSync(path.join(root,'src/readRequestDeduper.js'),'utf8').replace(/^export /gm,'');
+const {createSingleFlight,normalizeReadPath}=new Function(deduperSource+';return {createSingleFlight,normalizeReadPath};')();
 const stateSource=fs.readFileSync(path.join(root,'src/attendanceState.js'),'utf8').replace(/export /g,'');
 const {attendanceMutationEpoch,retainQueuedOpen,subscribeAttendanceChanges,publishAttendanceChange}=new Function(stateSource+';return {attendanceMutationEpoch,retainQueuedOpen,subscribeAttendanceChanges,publishAttendanceChange};')();
 let refreshes=0;const unsubscribe=subscribeAttendanceChanges(()=>refreshes++);publishAttendanceChange();assert.equal(refreshes,1,'New screen receives confirmation of an in-flight write from old screen');unsubscribe();publishAttendanceChange();assert.equal(refreshes,1);
@@ -17,7 +19,7 @@ const decoder=api.slice(api.indexOf('function retryAfterMilliseconds('),api.inde
 const fallback=api.slice(api.indexOf('function isTransientPresenceDeliveryFailure('),api.indexOf('function isQueueableWrite('));
 const region=(decoder+fallback+api.slice(begin,end)).replace(/export /g,'');
 const calls=[];const memCache={};const stored=new Map();
-const request=new Function('attendanceMutationEpoch','calls','memCache','stored',`
+const request=new Function('attendanceMutationEpoch','calls','memCache','stored','readSingleFlight','normalizeReadPath',`
 let userCacheEpoch=0,accessToken='test',latestApiObservation=null;
 const pendingCacheWrites=new Set(),CACHE_MAX_AGE_MS=600000;
 const isAttendanceRead=path=>path==='/my/checkin-config'||path==='/my/work-timer';
@@ -25,18 +27,22 @@ const setLastApi=()=>{},apiBase=()=> 'https://test.invalid',isQueueableWrite=()=
 const AsyncStorage={async setItem(k,v){stored.set(k,v)},async getItem(k){return stored.get(k)||null}};
 function fetchTimeout(url){return new Promise(resolve=>calls.push({url,resolve:data=>resolve({status:200,ok:true,async text(){return JSON.stringify(data)}})}));}
 ${region}
-return request;`)(attendanceMutationEpoch,calls,memCache,stored);
+return request;`)(attendanceMutationEpoch,calls,memCache,stored,createSingleFlight(),normalizeReadPath);
 (async()=>{
+  const flushStart=()=>new Promise(resolve=>setImmediate(resolve));
   const staleScreenEpoch=attendanceMutationEpoch.current;
   const old=request('/my/checkin-config',{noStore:true});
+  await flushStart();
   assert.equal(calls.length,1);
   attendanceMutationEpoch.current++; // Successful check-in, then screen remount.
   const fresh=request('/my/checkin-config',{noStore:true});
+  await flushStart();
   assert.equal(calls.length,2,'Remounted screen must not reuse a pre-check-in GET');
   calls[1].resolve({open:{id:71}});assert.equal((await fresh).open.id,71);
   calls[0].resolve({open:null});await old;
   assert.notEqual(staleScreenEpoch,attendanceMutationEpoch.current,'Old screen response is rejected across remount');
   const staleCache=request('/my/work-timer');
+  await flushStart();
   attendanceMutationEpoch.current++;
   calls[2].resolve({open:null,elapsed_sec:0});await staleCache;
   assert.equal(memCache['cache:/my/work-timer'],undefined,'Old response cannot repopulate attendance cache');
@@ -44,6 +50,7 @@ return request;`)(attendanceMutationEpoch,calls,memCache,stored);
   attendanceMutationEpoch.current++;
   const shared=request('/me/full-profile',{noStore:true});
   assert.equal(same,shared,'Unrelated GET deduplication is preserved');
+  await flushStart();
   calls[3].resolve({id:7});await same;
   const screen=fs.readFileSync(path.join(root,'src/screens/CheckInScreen.js'),'utf8');
   assert.match(screen,/const attendanceStateEpochRef = attendanceMutationEpoch/);
