@@ -46,6 +46,14 @@ checkFinding($offDay['shift_mismatch']&&!$offDay['duplicate_attendance'],'attend
 $noShift=_attendance_finding_day_metadata_for_shift($base+['punches'=>[['in_full'=>'2026-01-15 09:00:00','out_full'=>'2026-01-15 10:00:00']]],null);
 checkFinding($noShift['shift_mismatch'],'attendance without an effective shift is reported');
 
+$monthlyStart=strpos($source,'function _shift_month_report_impl(');
+$monthlyEnd=strpos($source,'// مجوز مستقل گزارش کارکرد ماهانه', $monthlyStart);
+if($monthlyStart===false||$monthlyEnd===false)throw new RuntimeException('monthly report implementation not found');
+$monthlySource=substr($source,$monthlyStart,$monthlyEnd-$monthlyStart);
+checkFinding(str_contains($monthlySource,'if ($lastDay > 0 && !$includeAttendanceDetails)'),'finding requests skip duplicate canonical daily reconciliation');
+checkFinding(str_contains($monthlySource,'if (!$dayShift) {')&&str_contains($monthlySource,'_attendance_finding_day_metadata_for_shift($findingDay,null,null)')&&str_contains($monthlySource,"\$findingDay['effective_shift_title']='بدون شیفت';"),'unassigned-shift punches remain visible and clearly labeled');
+checkFinding(str_contains($monthlySource,"'absence_shortage'=>_hm_min(\$dayAbsent)"),'daily absence details preserve leave-adjusted shortage');
+
 $panel=file_get_contents(__DIR__.'/../tools/panel_source.jsx');
 checkFinding(str_contains($panel,"const defaultStart=kind==='absent'&&start>absenceEnd?absenceEnd:start;"),'absence default remains a valid range on the first day of a month');
 checkFinding(str_contains($panel,'const yesterday=previousJalaliDay(today);'),'absence default derives yesterday from the current Jalali date');

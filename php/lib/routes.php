@@ -4347,7 +4347,25 @@ function _shift_month_report_impl($jy, $jm, $throughJdate=null, $onlyUserId=null
       // Resolve the effective assignment on each date, including substitute shifts.
       // A single month may span several shift assignments.
       $dayShift = _active_user_shift_assignment($a['user_id'], $jdate);
-      if (!$dayShift) continue;
+      if (!$dayShift) {
+        // A punch on a date with no effective shift is still an attendance
+        // finding even though it contributes no scheduled work or absence.
+        if($includeAttendanceDetails){
+          $unassignedRows=_attendance_rows_for_jdate($a['user_id'],$jdate,true,false,$batchRows);
+          if($unassignedRows){
+            $findingDay=['jdate'=>str_replace('-','/',$jdate),
+              'punches'=>array_values(array_map(static fn($row)=>[
+                'in_full'=>$row['check_in']??null,'out_full'=>$row['check_out']??null
+              ],$unassignedRows)),
+              'expected'=>'00:00','shortage'=>'00:00','absence_shortage'=>'00:00',
+              'absent'=>0,'late_in'=>'00:00','early_out'=>'00:00'];
+            $findingDay=_attendance_finding_day_metadata_for_shift($findingDay,null,null);
+            $findingDay['effective_shift_title']='بدون شیفت';
+            $attendanceDetailsByUser[$reportUid][]=$findingDay;
+          }
+        }
+        continue;
+      }
       $shift = $dayShift;
       // Monthly work owns the complete session on its check-in date, including next-day checkout.
       $rows = _attendance_rows_for_jdate($a['user_id'], $jdate, true, false,$batchRows);
@@ -4375,12 +4393,30 @@ function _shift_month_report_impl($jy, $jm, $throughJdate=null, $onlyUserId=null
         $dayAbsent=($isAsOfDay&&$elapsedExpected===null)?0:max(0,$dayExpected-$dayExempt);
         $tot['expected'] += $dayExpected;
         $tot['absent_min'] += $dayAbsent;
+        if($includeAttendanceDetails){
+          $absenceFlag=(!$isHol&&!ShiftCalc::isFriday($jdate)&&$dayExpected>0&&$dayExempt<=0)?1:0;
+          $findingDay=['jdate'=>str_replace('-','/',$jdate),'punches'=>[],
+            'expected'=>_hm_min($dayExpected),'shortage'=>_hm_min($dayAbsent),
+            'absence_shortage'=>_hm_min($dayAbsent),'absent'=>$absenceFlag,
+            'late_in'=>'00:00','early_out'=>'00:00'];
+          $attendanceDetailsByUser[$reportUid][]=_attendance_finding_day_metadata_for_shift($findingDay,$shift,$dr);
+        }
         continue;
       }
       if($hasOpenSession)$w['shortage']=0;
       if($hasOpenSession)$w['early_out']=0;
       $dayExempt=ShiftCalc::approvedLeaveCoverageMinutes($shift,$jdate,$dr,$leaveCoverageForDate($jdate));
       if($dayExempt>0)$w['shortage']=max(0,(int)($w['shortage']??0)-$dayExempt);
+      if($includeAttendanceDetails){
+        $findingPunches=array_values(array_map(static fn($row)=>[
+          'in_full'=>$row['check_in']??null,'out_full'=>$row['check_out']??null
+        ],$rows));
+        $findingDay=['jdate'=>str_replace('-','/',$jdate),'punches'=>$findingPunches,
+          'expected'=>_hm_min($w['expected']??0),'shortage'=>_hm_min($w['shortage']??0),
+          'absence_shortage'=>_hm_min($w['shortage']??0),'absent'=>0,
+          'late_in'=>_hm_min($w['late_in']??0),'early_out'=>_hm_min($w['early_out']??0)];
+        $attendanceDetailsByUser[$reportUid][]=_attendance_finding_day_metadata_for_shift($findingDay,$shift,$dr);
+      }
       $adj = _attendance_adjusted_overtime($a['user_id'],$jdate);
       if ($adj > 0) { $use = min($adj, (int)($w['surplus'] ?? 0)); $w['overtime'] = (int)($w['overtime'] ?? 0) + $use; $w['surplus'] = max(0, (int)($w['surplus'] ?? 0) - $use); $w['adjusted_ot'] = $use; }
       foreach (['worked','in_shift','expected','overtime','shortage','night','friday','holiday','late_in','early_out','surplus','adjusted_ot'] as $k) $tot[$k]+=($w[$k] ?? 0);
@@ -4403,7 +4439,10 @@ function _shift_month_report_impl($jy, $jm, $throughJdate=null, $onlyUserId=null
     // Reconcile the monthly detail with the canonical report returned to the
     // attendance UI. Previously this independent loop could show 02:02 shortage
     // when all visible daily rows showed 00:00.
-    if ($lastDay > 0) {
+    // Findings tabs consume the daily details collected above. Re-running the
+    // full owned daily report for every employee repeats the same shift/session
+    // work and can exceed the browser's report timeout for organization ranges.
+    if ($lastDay > 0 && !$includeAttendanceDetails) {
       try {
         require_once (is_file(__DIR__.'/../app/api/admin-attendance-report-owned.php')?__DIR__.'/../app/api/admin-attendance-report-owned.php':__DIR__.'/../khat-yar.ir/api/admin-attendance-report-owned.php');
         $monthlyTo=$prefix.str_pad($lastDay,2,'0',STR_PAD_LEFT);
