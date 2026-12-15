@@ -561,6 +561,7 @@ function jalaliToGreg(jy,jm,jd){ jy=+jy; jm=+jm; jd=+jd;
   return [gy,gm,gd]; }
 const J_MONTHS=["فروردین","اردیبهشت","خرداد","تیر","مرداد","شهریور","مهر","آبان","آذر","دی","بهمن","اسفند"];
 function todayJ(){ const n=new Date(); return gregToJalali(n.getFullYear(),n.getMonth()+1,n.getDate()); }
+function previousJalaliDay(parts){ const [gy,gm,gd]=jalaliToGreg(...parts); const date=new Date(gy,gm-1,gd,12); date.setDate(date.getDate()-1); return gregToJalali(date.getFullYear(),date.getMonth()+1,date.getDate()); }
 function todayJStr(){ const [y,m,d]=todayJ(); return `${y}/${String(m).padStart(2,"0")}/${String(d).padStart(2,"0")}`; }
 function isoFromJ(jy,jm,jd){ const [gy,gm,gd]=jalaliToGreg(jy,jm,jd); return `${gy}-${String(gm).padStart(2,"0")}-${String(gd).padStart(2,"0")}`; }
 function jLabel(iso){ if(!iso)return""; const [y,m,d]=iso.split("-").map(Number); const [jy,jm,jd]=gregToJalali(y,m,d); return `${jy}/${String(jm).padStart(2,"0")}/${String(jd).padStart(2,"0")}`; }
@@ -9967,7 +9968,7 @@ function VehicleDutyReport(){
 
 function AttendanceFindingsReport({kind}){
   const today=todayJ(),todayText=`${today[0]}/${String(today[1]).padStart(2,'0')}/${String(today[2]).padStart(2,'0')}`;
-  const yesterdayDate=new Date(today[0],today[1]-1,today[2]-1),yesterday=gregToJalali(yesterdayDate.getFullYear(),yesterdayDate.getMonth()+1,yesterdayDate.getDate());
+  const yesterday=previousJalaliDay(today);
   const absenceEnd=`${yesterday[0]}/${String(yesterday[1]).padStart(2,'0')}/${String(yesterday[2]).padStart(2,'0')}`;
   const end=kind==='absent'?absenceEnd:todayText;
   const start=`${today[0]}/${String(today[1]).padStart(2,'0')}/01`;

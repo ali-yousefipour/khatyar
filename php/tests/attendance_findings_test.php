@@ -48,6 +48,7 @@ checkFinding($noShift['shift_mismatch'],'attendance without an effective shift i
 
 $panel=file_get_contents(__DIR__.'/../tools/panel_source.jsx');
 checkFinding(str_contains($panel,"const defaultStart=kind==='absent'&&start>absenceEnd?absenceEnd:start;"),'absence default remains a valid range on the first day of a month');
+checkFinding(str_contains($panel,'const yesterday=previousJalaliDay(today);'),'absence default derives yesterday from the current Jalali date');
 checkFinding(str_contains($panel,"if(kind==='absent'&&startDate>endDate)startDate=new Date(endDate);"),'month shortcut remains valid when there are no completed current-month days');
 checkFinding(str_contains($panel,"['incomplete','ترددهای ناقص'],['absent','گزارش‌گیری غایبین']")&&str_contains($panel,"onClick={()=>setDetail({id:person.user_id,name:person.name})}"),'attendance issue tabs and person detail modal are connected');
 
