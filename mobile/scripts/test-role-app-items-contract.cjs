@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const root = path.resolve(__dirname, '../..');
 const read = (p) => fs.readFileSync(path.join(root, p), 'utf8');
 const route = read('php/lib/routes.php');
@@ -26,7 +27,17 @@ for (const key of ['Dashboard', 'Radio', 'CheckIn', 'StationCapture', 'MyStation
 }
 assert.match(app, /if\(pending\|\|authorizedScope!==scopeKey\)return <View/, 'Restricted pages must wait for current account and role authorization');
 assert.match(app, /const scopeKey=\[routeName,user\?\.id,user\?\.role_id,user\?\.level,user\?\.is_admin,user\?\.role_title\]/, 'Permission scope must follow current route and identity');
-assert.match(app, /if\(!access\?\.includes\(routeName\)\)/, 'Page access must be denied when permission is absent');
+const guardStart=app.indexOf('function RestrictedScreen(');
+const guardEnd=app.indexOf('function MainStack(',guardStart);
+const routeGuard=app.slice(guardStart,guardEnd);
+const permissionExpression=routeGuard.match(/const routePermitted=([^;]+);/)?.[1];
+assert.ok(permissionExpression,'Restricted pages must resolve the current route permission');
+const permitted=(routeName,access)=>vm.runInNewContext(permissionExpression,{routeName,access});
+assert.equal(permitted('Reports',[]),false,'Page access must be denied when permission is absent');
+assert.equal(permitted('ExpInsurance',[]),false,'Unified validity access must fail closed');
+for(const grant of ['ExpInsurance','ExpTaxi','ExpOplic'])
+  assert.equal(permitted('ExpInsurance',[grant]),true,`Unified validity access must accept the ${grant} permission`);
+assert.equal(permitted('ExpInsurance',['Reports']),false,'Unrelated permission keys must not grant validity access');
 assert.match(app, /refreshAppItems\(user.id\)/);
 assert.match(permissions, /forceNetwork:\s*true,\s*queueIfOffline:\s*false/, 'Page permissions must be retrieved from the current server state');
 assert.match(drawer, /roleAppAccess\.includes\(route\)/, 'Drawer routes must fail closed');
