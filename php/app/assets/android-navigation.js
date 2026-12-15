@@ -235,25 +235,9 @@ window.KH_ANDROID_NAV={
     },
     {
       "route": "ExpInsurance",
-      "title": "بیمه و معاینه خودروها",
+      "title": "اعتبار تاکسیرانان و ناوگان",
       "bg": "#e9f7f0",
       "icon": "shield-car",
-      "category": "field",
-      "needs": null
-    },
-    {
-      "route": "ExpTaxi",
-      "title": "افراد فاقد اعتبار",
-      "bg": "#fdeef0",
-      "icon": "account-alert-outline",
-      "category": "field",
-      "needs": null
-    },
-    {
-      "route": "ExpOplic",
-      "title": "خودرو فاقد بهره‌برداری",
-      "bg": "#fff7e0",
-      "icon": "car-off",
       "category": "field",
       "needs": null
     },
