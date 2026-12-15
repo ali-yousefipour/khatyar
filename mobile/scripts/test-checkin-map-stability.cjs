@@ -26,7 +26,8 @@ const beforeRetry=messages.length;context.window.khRefreshMap(null,false);assert
 const afterRetry=messages.length;context.window.khRefreshMap(null,false);assert.equal(messages.length,afterRetry,'pending tiles are deduplicated');
 const zoomBefore=context.zoom;context.window.khRefreshMap({lat:36.33,lng:59.63,acc:8},true);assert.equal(context.cx,59.63);assert.equal(context.cy,36.33);assert.equal(context.zoom,zoomBefore,'manual recenter preserves zoom');
 const tileGrid=context.tileEls;context.window.khSetFences([{t:'c',lat:36.33,lng:59.63,r:100,c:'#000'}]);assert.equal(context.tileEls,tileGrid,'geometry refresh does not replace tile grid');
-assert.match(source,/const mapSource=useMemo[^\n]+\[user\?\.id,mapRuntime\.provider,appCfg\.neshan_api_key\]/,'no GPS, connectivity or geometry document rebuild');
+assert.match(source,/const mapSource=useMemo[^\n]+\[user\?\.id,mapRuntime\.provider,appCfg\.neshan_api_key,mapBootstrapKey\]/,'no GPS, connectivity or repeated geometry document rebuild');
+assert.match(source,/if\(!mapBootstrapPointRef\.current&&fallbackMapPoint\)mapBootstrapPointRef\.current=fallbackMapPoint/,'first authorized fence is latched as the initial center after configuration loads');
 assert.doesNotMatch(source,/screenActive\?<WebView ref=\{mapWebRef\}/,'background transition retains map WebView');
 const start=source.indexOf('  const onMapTileMessage=async event=>'),end=source.indexOf('  const availableMethods',start);assert(start>0&&end>start);
 let resolve;const injected=[];const bridge={mapRuntime:{provider:'osm',offline:false},mapEpoch:{current:1},mapWebRef:{current:{injectJavaScript:s=>injected.push(s)}},resolveVisibleOsmTile:()=>new Promise(r=>resolve=r)};

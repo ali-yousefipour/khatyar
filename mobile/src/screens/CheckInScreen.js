@@ -523,16 +523,24 @@ function CheckInCore({ viewportHeight }) {
       if(!fixCurrent())return;
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status === 'granted'&&fixCurrent()) {
-        const gsm = await getGsmPosition({ timeoutMs: 4500 });
-        if (gsm?.coords&&fixCurrent()) {
-          setPos({ lat: gsm.coords.latitude, lng: gsm.coords.longitude, acc: gsm.coords.accuracy, ts: gsm.timestamp, viaGsm: true });
+        let positioned=false;
+        try{
+          const cached=await Location.getLastKnownPositionAsync({maxAge:60000,requiredAccuracy:150});
+          if(cached?.coords&&Number.isFinite(cached.coords.latitude)&&Number.isFinite(cached.coords.longitude)&&fixCurrent()){
+            setPos({lat:cached.coords.latitude,lng:cached.coords.longitude,acc:cached.coords.accuracy,ts:cached.timestamp,viaGsm:true});positioned=true;
+          }
+        }catch{}
+        if(!positioned){
+          const gsm=await getGsmPosition({timeoutMs:3000});
+          if(gsm?.coords&&fixCurrent()){
+            setPos({lat:gsm.coords.latitude,lng:gsm.coords.longitude,acc:gsm.coords.accuracy,ts:gsm.timestamp,viaGsm:true});positioned=true;
+          }
         }
-        // GPS دقیق بعد از نمایش سریع محدوده، بدون نیاز به دکمهٔ کاربر دریافت و جایگزین می‌شود.
+        // A single short precise request refines the visible map; check-in
+        // eligibility and geofence validation remain authoritative on the server.
         if(!fixCurrent())return;
-        const gps = await getAccuratePosition({ samples: 5, timeoutMs: 10000, desiredAccuracy: 12 });
-        if (gps?.coords&&fixCurrent()) {
-          setPos({ lat: gps.coords.latitude, lng: gps.coords.longitude, acc: gps.coords.accuracy, ts: gps.timestamp, viaGsm: false });
-        }
+        const gps=await getAccuratePosition({samples:1,timeoutMs:7000,desiredAccuracy:20,maxAccuracy:120});
+        if(gps?.coords&&fixCurrent())setPos({lat:gps.coords.latitude,lng:gps.coords.longitude,acc:gps.coords.accuracy,ts:gps.timestamp,viaGsm:false});
       }
     } catch {}
   };
@@ -614,6 +622,18 @@ function CheckInCore({ viewportHeight }) {
   useEffect(()=>()=>{if(exitReminderIdRef.current)Notifications.cancelScheduledNotificationAsync(exitReminderIdRef.current).catch(()=>{});},[user?.id]);
   // A connectivity event, not a GPS fix, drives online/offline mode.
   // Read offline tiles only when the approximate area changes.
+  const fallbackMapPoint=useMemo(()=>{
+    for(const line of cfg?.lines||[])for(const fence of line.geofences||[]){
+      if(fence.type==='circle'&&Number.isFinite(Number(fence.center_lat))&&Number.isFinite(Number(fence.center_lng)))return{lat:Number(fence.center_lat),lng:Number(fence.center_lng)};
+      if(fence.type==='polygon')try{const points=typeof fence.polygon==='string'?JSON.parse(fence.polygon):fence.polygon;const point=Array.isArray(points)&&points[0];if(Array.isArray(point)&&Number.isFinite(Number(point[0]))&&Number.isFinite(Number(point[1])))return{lat:Number(point[0]),lng:Number(point[1])};}catch{}
+    }
+    return null;
+  },[cfg?.lines]);
+  const mapBootstrapUserRef=useRef(user?.id),mapBootstrapPointRef=useRef(null);
+  if(mapBootstrapUserRef.current!==user?.id){mapBootstrapUserRef.current=user?.id;mapBootstrapPointRef.current=null;}
+  if(!mapBootstrapPointRef.current&&fallbackMapPoint)mapBootstrapPointRef.current=fallbackMapPoint;
+  const mapBootstrapPoint=mapBootstrapPointRef.current;
+  const mapBootstrapKey=mapBootstrapPoint?`${mapBootstrapPoint.lat}:${mapBootstrapPoint.lng}`:null;
   const mapCell=mapRuntime.offline&&pos ? Math.floor(pos.lat*250)+':'+Math.floor(pos.lng*250) : '';
   useEffect(()=>{
     let alive=true;
@@ -624,12 +644,12 @@ function CheckInCore({ viewportHeight }) {
       if(!alive)return;
       setMapRuntime(previous=>previous.mode===mode&&previous.provider===provider&&previous.offline===offline?previous:{mode,provider,offline,tiles:previous.provider===provider?previous.tiles:{}});
       if(!offline)return;
-      const c=pos||{lat:36.297,lng:59.606};
+      const c=pos||fallbackMapPoint||{lat:36.297,lng:59.606};
       const tiles=await loadLocalTilesAround(c.lat,c.lng,15,3,provider);
       if(alive)setMapRuntime(previous=>previous.provider===provider&&previous.offline?{...previous,tiles}:previous);
     })().catch(()=>{});
     return()=>{alive=false;};
-  },[mapCell,mapNetworkOffline,appCfg?.map_provider,mapSettingsRevision,screenActive]);
+  },[mapCell,mapNetworkOffline,appCfg?.map_provider,mapSettingsRevision,screenActive,fallbackMapPoint]);
 
 
   // تشخیص خودکار نزدیک‌ترین خط تعریف‌شده برای کاربر بر اساس موقعیت دقیق GPS؛ انتخاب دستی خط حذف شده است.
@@ -657,7 +677,9 @@ function CheckInCore({ viewportHeight }) {
     const refreshMap=(fix,center)=>{
       if(!current())return;
       if(fix)setPos(fix);
-      if(!mapReady.current){mapWebRef.current?.reload();return;}
+      // The WebView is already loading. Reloading it here discarded tile
+      // requests and caused the visible map to flash during location refresh.
+      if(!mapReady.current)return;
       mapWebRef.current?.injectJavaScript('window.khRefreshMap&&window.khRefreshMap('+JSON.stringify(fix||null)+','+JSON.stringify(center)+');true;');
     };
     try{
@@ -679,11 +701,12 @@ function CheckInCore({ viewportHeight }) {
       const { status } = await Location.getForegroundPermissionsAsync();
       if(status!=='granted'||!current())return;
       const makeFix=(p,viaGsm)=>p?.coords?{lat:p.coords.latitude,lng:p.coords.longitude,acc:p.coords.accuracy,ts:p.timestamp,viaGsm}:null;
-      const gsm=await getGsmPosition({timeoutMs:4000}).catch(()=>null);
-      const coarse=makeFix(gsm,true);
+      let cached=null;
+      try{cached=await Location.getLastKnownPositionAsync({maxAge:60000,requiredAccuracy:150});}catch{}
+      const coarse=makeFix(cached,true)||makeFix(await getGsmPosition({timeoutMs:3000}).catch(()=>null),true);
       if(coarse&&current())refreshMap(coarse,true);
       if(!current())return;
-      const gps=await getAccuratePosition({samples:2,timeoutMs:5000,desiredAccuracy:12}).catch(()=>null);
+      const gps=await getAccuratePosition({samples:1,timeoutMs:7000,desiredAccuracy:20,maxAccuracy:120}).catch(()=>null);
       const precise=makeFix(gps,false);
       if(precise&&current())refreshMap(precise,true);
       else if(!coarse&&current())refreshMap(null,true);
@@ -1333,8 +1356,8 @@ function CheckInCore({ viewportHeight }) {
   const mapLine=useMemo(()=>({geofences:(cfg?.lines||[]).flatMap(l=>l.geofences||[])}),[cfg?.lines]);
   const mapGeometryKey=useMemo(()=>JSON.stringify(normalizeMapFences(mapLine)),[mapLine]);
   // Keep the document mounted across GPS, timer, connectivity and geometry changes.
-  // Only an actual provider/account change needs a different document.
-  const mapSource=useMemo(()=>({html:buildMapHtml(mapLine,pos,appCfg,mapRuntime)}),[user?.id,mapRuntime.provider,appCfg.neshan_api_key]);
+  // Bootstrap once at the first authorized fence; later geometry syncs in place.
+  const mapSource=useMemo(()=>({html:buildMapHtml(mapLine,pos,appCfg,mapRuntime)}),[user?.id,mapRuntime.provider,appCfg.neshan_api_key,mapBootstrapKey]);
   mapLive.current={pos,tiles:mapRuntime.tiles,geometry:mapGeometryKey,offline:mapRuntime.offline};
   const syncMap=()=>{
     if(!screenActive||!mapReady.current)return;
@@ -2044,9 +2067,9 @@ function render(){ renderTiles(); renderFences(); renderMe(); }
 // --- تبدیل tile ↔ latLng ---
 function tileXToLng(tx,z){ return tx/Math.pow(2,z)*360-180; }
 function tileYToLat(ty,z){ var n=Math.PI-2*Math.PI*ty/Math.pow(2,z); return 180/Math.PI*Math.atan(0.5*(Math.exp(n)-Math.exp(-n))); }
-// محدودهٔ مشهد (بیشتر از این pan نکن)
-var BOUNDS={minLat:36.15,maxLat:36.45,minLng:59.40,maxLng:59.85};
-function clampCenter(lat,lng){ return {lat:Math.max(BOUNDS.minLat,Math.min(BOUNDS.maxLat,lat)),lng:Math.max(BOUNDS.minLng,Math.min(BOUNDS.maxLng,lng))}; }
+// Keep map centers valid worldwide. A fixed Mashhad box displaced users and
+// authorized lines elsewhere in the country back to Mashhad.
+function clampCenter(lat,lng){ return {lat:Math.max(-85,Math.min(85,Number(lat)||0)),lng:Math.max(-180,Math.min(180,Number(lng)||0))}; }
 // --- pan با لمس (محاسبهٔ صحیح درجه/پیکسل از سیستم tile) ---
 var touch0=null, startTx, startTy;
 document.addEventListener('touchstart',function(e){ if(e.touches.length===1){
@@ -2078,7 +2101,8 @@ function fitAllFences(){
   render();
 }
 
-// اجرای اولیه — clamp مشهد
+// When neither a device fix nor an authorized fence exists, use a Mashhad
+// fallback. In normal use the first authorized fence is the map center.
 var initClamped=clampCenter(cy,cx); cy=initClamped.lat; cx=initClamped.lng;
 render();
 </script></body></html>`;

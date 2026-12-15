@@ -1,6 +1,6 @@
 import {request} from '../api';
 import React,{useEffect,useLayoutEffect,useState,useRef,useMemo} from 'react';
-import { ScrollView, View, StyleSheet, Modal } from 'react-native';
+import { Alert, ScrollView, View, StyleSheet, Modal } from 'react-native';
 import { Text, TouchableOpacity } from '../components/AppText';
 import {WebView} from 'react-native-webview';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -10,6 +10,7 @@ import {readAllowedLines,refreshAllowedLines} from '../allowedLinesCache';
 import {faNum} from '../num';
 import {C,FONT} from '../theme';
 import DetailPageHeader from '../components/DetailPageHeader';
+import TaxiPlate,{parseTaxiPlate} from '../components/TaxiPlate';
 
 
 function allowedLinesMapHtml(lines){
@@ -39,6 +40,19 @@ export default function MyAllowedLinesScreen({navigation}){
   const memberEpoch=useRef(0),lineEpoch=useRef(0);
   useEffect(()=>()=>{memberEpoch.current++;},[]);
   const closeMembers=()=>{memberEpoch.current++;setMembers(null);};
+  const openDriver=async row=>{
+    const nationalId=String(row?.national_id||'').trim();
+    if(!nationalId){Alert.alert('اطلاعات تاکسیران','برای این مورد کد ملی راننده ثبت نشده است.');return;}
+    if(openingDriver)return;
+    setOpeningDriver(String(row.id||row.plate||nationalId));
+    try{
+      const result=await request('/search?national_id='+encodeURIComponent(nationalId),{noStore:true});
+      if(result?.type!=='driver'||!result.driver)throw new Error('اطلاعات تاکسیران یافت نشد.');
+      closeMembers();
+      navigation.navigate('Driver',{driver:result.driver,vehicle:result.vehicle||{},warnings:Array.isArray(result.warnings)?result.warnings:[],temp_lines:Array.isArray(result.temp_lines)?result.temp_lines:[]});
+    }catch(error){Alert.alert('دریافت اطلاعات ناموفق بود',error?.message||'اطلاعات تاکسیران دریافت نشد.');}
+    finally{setOpeningDriver(null);}
+  };
   const openMembers=async(line,kind,label,page=1)=>{
     const epoch=++memberEpoch.current;
     setMembers({line,kind,label,page});setMemberBusy(true);setMemberError('');setMemberRows([]);setMemberMore(false);
@@ -52,6 +66,7 @@ export default function MyAllowedLinesScreen({navigation}){
 
   const[lines,setLines]=useState(null),[loading,setLoading]=useState(true),[error,setError]=useState(false);
   const[tab,setTab]=useState('map'),[geo,setGeo]=useState([]),[selected,setSelected]=useState(null);
+  const[openingDriver,setOpeningDriver]=useState(null);
   const readGeofences=async(isCurrent=()=>true)=>{try{const raw=await AsyncStorage.getItem('presence_line_metadata_v1');const saved=raw?JSON.parse(raw):null;if(isCurrent()&&Number(saved?.user_id)===Number(user?.id)&&Array.isArray(saved?.lines))setGeo(saved.lines);}catch{}};
   const refresh=async()=>{
     const epoch=++lineEpoch.current,isCurrent=()=>epoch===lineEpoch.current;
@@ -87,10 +102,19 @@ export default function MyAllowedLinesScreen({navigation}){
       <View style={{flex:1,justifyContent:'center',padding:20,backgroundColor:'rgba(0,0,0,.45)'}}><View style={{backgroundColor:'#fff',borderRadius:18,padding:18,maxHeight:'85%'}}>
         <Text style={s.lineTitle}>{members?.label} — خط {faNum(members?.line?.code||'')}</Text>
         <TouchableOpacity accessibilityRole="button" onPress={closeMembers} style={s.retry}><Text style={s.retryText}>بستن</Text></TouchableOpacity>
-        <ScrollView>{memberBusy?<Text style={s.hint}>در حال دریافت…</Text>:memberError?<Text style={s.noticeText}>{memberError}</Text>:memberRows.length===0?<Text style={s.hint}>موردی ثبت نشده است.</Text>:memberRows.map(row=><View key={row.id} style={s.detail}><Text style={s.route}>{members?.kind==='fleet'?[row.plate,row.model_name].filter(Boolean).join(' — '):[row.first_name,row.last_name].filter(Boolean).join(' ')}</Text></View>)}</ScrollView>
+        <ScrollView>{memberBusy?<Text style={s.hint}>در حال دریافت…</Text>:memberError?<Text style={s.noticeText}>{memberError}</Text>:memberRows.length===0?<Text style={s.hint}>موردی ثبت نشده است.</Text>:memberRows.map(row=>{
+          const isFleet=members?.kind==='fleet',name=[row.first_name,row.last_name].filter(Boolean).join(' ')||'راننده ثبت‌نشده',disabled=!row.national_id||!!openingDriver;
+          return <View key={row.id} style={s.memberCard}>
+            <View style={s.memberCardHead}><View style={s.memberIcon}><MaterialCommunityIcons name={isFleet?'car-side':'account-tie-outline'} size={21} color={C.brand}/></View><View style={{flex:1}}>
+              <Text style={s.memberRole}>{isFleet?'ناوگان خط':members?.kind==='beneficiary'?'بهره‌بردار':'رانندهٔ کمکی'}</Text>
+              {isFleet?<Text style={s.memberName}>{row.model_name||'خودرو'}</Text>:<TouchableOpacity accessibilityRole="button" disabled={disabled} onPress={()=>openDriver(row)}><Text style={[s.memberName,s.memberLink]}>{name}</Text></TouchableOpacity>}
+            </View></View>
+            {isFleet&&parseTaxiPlate(row.plate)?<TouchableOpacity accessibilityRole="button" accessibilityLabel={'مشاهدهٔ تاکسیران پلاک '+row.plate} disabled={disabled} onPress={()=>openDriver(row)} style={s.plateTap}><TaxiPlate plate={row.plate} compact/><Text style={s.profileHint}>{openingDriver===String(row.id||row.plate||row.national_id)?'در حال دریافت اطلاعات…':'برای مشاهدهٔ اطلاعات راننده، پلاک را لمس کنید'}</Text></TouchableOpacity>:isFleet?<TouchableOpacity accessibilityRole="button" disabled={disabled} onPress={()=>openDriver(row)} style={s.plateFallback}><MaterialCommunityIcons name="alert-circle-outline" size={18} color={C.slate}/><Text style={s.plateFallbackText}>{faNum(row.plate||'پلاک نامشخص')}</Text></TouchableOpacity>:<Text style={s.memberHint}>{row.national_id?'برای مشاهدهٔ پرونده، نام راننده را لمس کنید':'کد ملی برای پیوند پرونده ثبت نشده است'}</Text>}
+          </View>;
+        })}</ScrollView>
         {members&&<View style={s.stats}><TouchableOpacity style={s.retry} disabled={memberBusy||members.page<=1} onPress={()=>openMembers(members.line,members.kind,members.label,members.page-1)}><Text style={s.retryText}>قبلی</Text></TouchableOpacity><TouchableOpacity style={s.retry} disabled={memberBusy||!memberMore} onPress={()=>openMembers(members.line,members.kind,members.label,members.page+1)}><Text style={s.retryText}>بعدی</Text></TouchableOpacity>{memberError&&<TouchableOpacity style={s.retry} onPress={()=>openMembers(members.line,members.kind,members.label,members.page)}><Text style={s.retryText}>تلاش مجدد</Text></TouchableOpacity>}</View>}
       </View></View>
     </Modal>
   </ScrollView>;
 }
-const s=StyleSheet.create({tabs:{flexDirection:'row-reverse',gap:8,marginBottom:14},tab:{flex:1,alignItems:'center',justifyContent:'center',padding:13,borderRadius:13,backgroundColor:'#fff',borderWidth:1,borderColor:'#bedfd4'},tabOn:{backgroundColor:C.brand},tabText:{fontFamily:FONT.bold,color:C.brand},tabTextOn:{color:'#fff'},detail:{marginTop:12,padding:12,backgroundColor:'#ecfaf4',borderRadius:12},page:{flex:1,backgroundColor:'#edf8f5'},content:{padding:16,paddingBottom:48},head:{backgroundColor:'#075d4b',borderRadius:16,padding:16,flexDirection:'row-reverse',alignItems:'center',gap:12,marginTop:14,marginBottom:16,borderWidth:1,borderColor:'#1fba8c'},title:{fontFamily:FONT.bold,fontSize:19,color:'#fff',textAlign:'right'},hint:{fontFamily:FONT.regular,fontSize:13,color:C.muted,textAlign:'right',lineHeight:21},countBar:{flexDirection:'row-reverse',justifyContent:'space-between',alignItems:'center',marginBottom:13,backgroundColor:'#def5eb',borderRadius:15,padding:13,borderWidth:1,borderColor:'#bde4d5'},countBarTitle:{fontFamily:FONT.bold,fontSize:14,color:C.ink},notice:{backgroundColor:'#fff8e8',borderRadius:14,padding:14,marginBottom:12,flexDirection:'row-reverse',gap:10},noticeText:{fontFamily:FONT.regular,color:C.ink,fontSize:12,textAlign:'right',lineHeight:21},retry:{alignSelf:'flex-end',minHeight:48,justifyContent:'center',paddingHorizontal:15},retryText:{fontFamily:FONT.bold,color:C.brand},card:{backgroundColor:'#fff',borderWidth:1,borderColor:'#bfe3d6',borderRadius:20,padding:16,marginBottom:13,elevation:3,shadowColor:'#0b624b',shadowOpacity:.08,shadowRadius:10},lineHead:{flexDirection:'row-reverse',alignItems:'center',gap:12},lineTitle:{fontFamily:FONT.bold,fontSize:17,color:C.brand,textAlign:'right'},route:{fontFamily:FONT.regular,fontSize:13,color:C.ink,textAlign:'right',marginTop:7},status:{fontFamily:FONT.bold,color:C.brand,backgroundColor:'#eaf6f0',borderRadius:99,alignSelf:'flex-start',overflow:'hidden',paddingHorizontal:12,paddingVertical:5,marginTop:10,fontSize:12},stats:{flexDirection:'row-reverse',gap:8,marginTop:14},stat:{flex:1,alignItems:'center',padding:10,borderRadius:13,backgroundColor:'#e9f8f1',borderWidth:1,borderColor:'#d1eddf'},count:{fontFamily:FONT.bold,fontSize:17,color:C.ink}});
+const s=StyleSheet.create({tabs:{flexDirection:'row-reverse',gap:8,marginBottom:14},tab:{flex:1,alignItems:'center',justifyContent:'center',padding:13,borderRadius:13,backgroundColor:'#fff',borderWidth:1,borderColor:'#bedfd4'},tabOn:{backgroundColor:C.brand},tabText:{fontFamily:FONT.bold,color:C.brand},tabTextOn:{color:'#fff'},detail:{marginTop:12,padding:12,backgroundColor:'#ecfaf4',borderRadius:12},memberCard:{marginTop:10,padding:12,backgroundColor:'#fff',borderRadius:14,borderWidth:1,borderColor:'#d8e9e2'},memberCardHead:{flexDirection:'row-reverse',alignItems:'center',gap:10},memberIcon:{width:39,height:39,borderRadius:12,backgroundColor:'#e7f6ef',alignItems:'center',justifyContent:'center'},memberRole:{fontFamily:FONT.regular,color:C.muted,fontSize:11,textAlign:'right'},memberName:{fontFamily:FONT.bold,color:C.ink,fontSize:14,textAlign:'right',marginTop:3},memberLink:{color:C.brand,textDecorationLine:'underline'},memberHint:{fontFamily:FONT.regular,color:C.muted,fontSize:11,textAlign:'right',marginTop:10},profileHint:{fontFamily:FONT.regular,color:C.brand,fontSize:10,textAlign:'center',marginTop:6},plateTap:{marginTop:11,alignItems:'center'},plateFallback:{marginTop:11,minHeight:44,borderRadius:10,backgroundColor:'#f6f8f7',alignItems:'center',justifyContent:'center',flexDirection:'row-reverse',gap:8,padding:8},plateFallbackText:{fontFamily:FONT.bold,color:C.slate},page:{flex:1,backgroundColor:'#edf8f5'},content:{padding:16,paddingBottom:48},head:{backgroundColor:'#075d4b',borderRadius:16,padding:16,flexDirection:'row-reverse',alignItems:'center',gap:12,marginTop:14,marginBottom:16,borderWidth:1,borderColor:'#1fba8c'},title:{fontFamily:FONT.bold,fontSize:19,color:'#fff',textAlign:'right'},hint:{fontFamily:FONT.regular,fontSize:13,color:C.muted,textAlign:'right',lineHeight:21},countBar:{flexDirection:'row-reverse',justifyContent:'space-between',alignItems:'center',marginBottom:13,backgroundColor:'#def5eb',borderRadius:15,padding:13,borderWidth:1,borderColor:'#bde4d5'},countBarTitle:{fontFamily:FONT.bold,fontSize:14,color:C.ink},notice:{backgroundColor:'#fff8e8',borderRadius:14,padding:14,marginBottom:12,flexDirection:'row-reverse',gap:10},noticeText:{fontFamily:FONT.regular,color:C.ink,fontSize:12,textAlign:'right',lineHeight:21},retry:{alignSelf:'flex-end',minHeight:48,justifyContent:'center',paddingHorizontal:15},retryText:{fontFamily:FONT.bold,color:C.brand},card:{backgroundColor:'#fff',borderWidth:1,borderColor:'#bfe3d6',borderRadius:20,padding:16,marginBottom:13,elevation:3,shadowColor:'#0b624b',shadowOpacity:.08,shadowRadius:10},lineHead:{flexDirection:'row-reverse',alignItems:'center',gap:12},lineTitle:{fontFamily:FONT.bold,fontSize:17,color:C.brand,textAlign:'right'},route:{fontFamily:FONT.regular,fontSize:13,color:C.ink,textAlign:'right',marginTop:7},status:{fontFamily:FONT.bold,color:C.brand,backgroundColor:'#eaf6f0',borderRadius:99,alignSelf:'flex-start',overflow:'hidden',paddingHorizontal:12,paddingVertical:5,marginTop:10,fontSize:12},stats:{flexDirection:'row-reverse',gap:8,marginTop:14},stat:{flex:1,alignItems:'center',padding:10,borderRadius:13,backgroundColor:'#e9f8f1',borderWidth:1,borderColor:'#d1eddf'},count:{fontFamily:FONT.bold,fontSize:17,color:C.ink}});

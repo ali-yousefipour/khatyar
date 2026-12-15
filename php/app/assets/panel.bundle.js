@@ -17863,10 +17863,13 @@ function VehicleDutyReport() {
                             React.createElement("td", null)))))));
 }
 function AttendanceFindingsReport({ kind }) {
-    const today = todayJ(), yesterdayDate = new Date(today[0], today[1] - 1, today[2] - 1), yesterday = gregToJalali(yesterdayDate.getFullYear(), yesterdayDate.getMonth() + 1, yesterdayDate.getDate());
-    const end = `${yesterday[0]}/${String(yesterday[1]).padStart(2, '0')}/${String(yesterday[2]).padStart(2, '0')}`;
-    const start = `${yesterday[0]}/${String(yesterday[1]).padStart(2, '0')}/01`;
-    const [from, setFrom] = useState(start), [to, setTo] = useState(end), [zone, setZone] = useState(''), [role, setRole] = useState('');
+    const today = todayJ(), todayText = `${today[0]}/${String(today[1]).padStart(2, '0')}/${String(today[2]).padStart(2, '0')}`;
+    const yesterdayDate = new Date(today[0], today[1] - 1, today[2] - 1), yesterday = gregToJalali(yesterdayDate.getFullYear(), yesterdayDate.getMonth() + 1, yesterdayDate.getDate());
+    const absenceEnd = `${yesterday[0]}/${String(yesterday[1]).padStart(2, '0')}/${String(yesterday[2]).padStart(2, '0')}`;
+    const end = kind === 'absent' ? absenceEnd : todayText;
+    const start = `${today[0]}/${String(today[1]).padStart(2, '0')}/01`;
+    const defaultStart = kind === 'absent' && start > absenceEnd ? absenceEnd : start;
+    const [from, setFrom] = useState(defaultStart), [to, setTo] = useState(end), [zone, setZone] = useState(''), [role, setRole] = useState('');
     const [zones, setZones] = useState([]), [roles, setRoles] = useState([]), [rows, setRows] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState(''), [applied, setApplied] = useState(null), [detail, setDetail] = useState(null);
     const req = useRef(0), matches = applied && applied.from === from && applied.to === to && applied.zone === zone && applied.role === role;
     useEffect(() => { let active = true; Promise.all([db.zones(), db.roles()]).then(([z, r]) => { if (active) {
@@ -17881,9 +17884,9 @@ function AttendanceFindingsReport({ kind }) {
             setError('بازهٔ شروع و پایان را با تقویم شمسی بررسی کنید.');
             return;
         }
-        if (to > end) {
+        if (kind === 'absent' && to > absenceEnd) {
             setRows(null);
-            setError('برای جلوگیری از ثبت غیبت پیش از پایان شیفت، تاریخ پایان باید حداکثر تا دیروز باشد.');
+            setError('برای نهایی‌شدن غیبت روزانه، تاریخ پایان باید حداکثر تا دیروز باشد.');
             return;
         }
         const generation = ++req.current;
@@ -17911,17 +17914,30 @@ function AttendanceFindingsReport({ kind }) {
     const findings = [];
     if (matches && rows)
         rows.forEach(person => (person.attendance_details || []).forEach(day => {
+            var _a;
             const punches = Array.isArray(day.punches) ? day.punches : [];
-            if (kind === 'absent' && Number(day.absent) > 0)
-                findings.push({ person, day, type: 'absent' });
-            if (kind === 'incomplete' && punches.some(p => !p.out_full))
-                findings.push({ person, day, type: 'incomplete' });
+            const reasons = [];
+            if (kind === 'absent') {
+                if (Number(day.absent) > 0)
+                    reasons.push('غیبت روزانه');
+            }
+            else {
+                if (punches.some(p => !p.out_full))
+                    reasons.push('خروج ثبت نشده');
+                if (day.duplicate_attendance || punches.length > 1 && ((_a = day.shift_segments) === null || _a === void 0 ? void 0 : _a.length) && punches.length > day.shift_segments.length)
+                    reasons.push('تردد تکراری');
+                if (day.shift_mismatch)
+                    reasons.push('عدم انطباق با شیفت');
+            }
+            if (reasons.length)
+                findings.push({ person, day, reasons });
         }));
     const fmtTime = v => v ? faPlain(String(v).slice(11, 16)) : 'ثبت نشده';
     const applyRange = (mode) => {
-        const [gy, gm, gd] = jalaliToGreg(...today.map(Number));
-        const endDate = new Date(gy, gm - 1, gd - 1);
-        const startDate = new Date(endDate);
+        const limit = kind === 'absent' ? absenceEnd : todayText;
+        const parts = limit.split('/').map(Number), [gy, gm, gd] = jalaliToGreg(...parts);
+        const endDate = new Date(gy, gm - 1, gd);
+        let startDate = new Date(endDate);
         if (mode === 'week')
             startDate.setDate(startDate.getDate() - 6);
         else if (mode === 'month')
@@ -17931,15 +17947,23 @@ function AttendanceFindingsReport({ kind }) {
             startDate.setMonth(startDate.getMonth() - 1);
             endDate.setDate(0);
         }
+        if (kind === 'absent' && startDate > endDate)
+            startDate = new Date(endDate);
         const startJ = gregToJalali(startDate.getFullYear(), startDate.getMonth() + 1, startDate.getDate());
         setFrom(`${startJ[0]}/${String(startJ[1]).padStart(2, '0')}/${String(startJ[2]).padStart(2, '0')}`);
-        const actualEnd = mode === 'previous' ? endDate : new Date(gy, gm - 1, gd - 1), actualEndJ = gregToJalali(actualEnd.getFullYear(), actualEnd.getMonth() + 1, actualEnd.getDate());
+        const actualEnd = mode === 'previous' ? endDate : new Date(gy, gm - 1, gd), actualEndJ = gregToJalali(actualEnd.getFullYear(), actualEnd.getMonth() + 1, actualEnd.getDate());
         setTo(`${actualEndJ[0]}/${String(actualEndJ[1]).padStart(2, '0')}/${String(actualEndJ[2]).padStart(2, '0')}`);
+    };
+    const reasonsStyle = {
+        'غیبت روزانه': { background: '#fff1e8', color: '#9b4a1f' },
+        'خروج ثبت نشده': { background: '#fff7dd', color: '#8a6100' },
+        'تردد تکراری': { background: '#fce8e7', color: '#9f2820' },
+        'عدم انطباق با شیفت': { background: '#eee9ff', color: '#5d45a8' },
     };
     return React.createElement("section", { className: "card-p", style: { marginTop: 8 } },
         React.createElement("h3", { style: { marginTop: 0 } }, kind === 'absent' ? 'گزارش‌گیری غایبین' : 'ترددهای ناقص'),
-        React.createElement("p", { className: "muted" }, kind === 'absent' ? 'غیبت فقط از خروجی مرجع شیفت همان روز و پس از پایان روز محاسبه می‌شود؛ جمعه، تعطیل، مرخصی تأییدشده و روز بدون موظفی غیبت محسوب نمی‌شوند.' : 'جلسهٔ ورودِ بدون خروج نمایش داده می‌شود؛ خروج خودکار سامانه چون زمان خروج معتبر دارد ناقص علامت نمی‌خورد.'),
-        React.createElement("div", { className: "row", style: { gap: 8, flexWrap: 'wrap', marginBottom: 10 } }, [['week', '۷ روز گذشته'], ['month', 'ماه جاری تا دیروز'], ['previous', 'ماه قبل']].map(([m, label]) => React.createElement("button", { type: "button", className: "btn g", key: m, onClick: () => applyRange(m) }, label))),
+        React.createElement("p", { className: "muted" }, kind === 'absent' ? 'غیبت فقط از خروجی مرجع شیفت روزهای کامل‌شده محاسبه می‌شود؛ جمعه، تعطیل، مرخصی تأییدشده و روز بدون موظفی غیبت نیست.' : 'جلسهٔ باز، تردد بیش از نوبت‌های شیفت، دیرکرد/تعجیل فراتر از مهلت مجاز، یا جلسهٔ خارج از بازه‌های شیفت گزارش می‌شود. روز جاری نیز برای تردد ناقص قابل بررسی است.'),
+        React.createElement("div", { className: "row", style: { gap: 8, flexWrap: 'wrap', marginBottom: 10 } }, [['week', kind === 'absent' ? '۷ روز کامل‌شده' : '۷ روز تا امروز'], ['month', kind === 'absent' ? 'ماه جاری تا دیروز' : 'ماه جاری تا امروز'], ['previous', 'ماه قبل']].map(([m, label]) => React.createElement("button", { type: "button", className: "btn g", key: m, onClick: () => applyRange(m) }, label))),
         React.createElement("div", { className: "row", style: { gap: 10, flexWrap: 'wrap', alignItems: 'end' } },
             React.createElement("label", { className: "label" },
                 "\u0645\u0646\u0637\u0642\u0647",
@@ -17966,33 +17990,43 @@ function AttendanceFindingsReport({ kind }) {
         !busy && rows && !matches && React.createElement("p", { role: "status", className: "muted" }, "\u0641\u06CC\u0644\u062A\u0631\u0647\u0627 \u062A\u063A\u06CC\u06CC\u0631 \u06A9\u0631\u062F\u0647\u200C\u0627\u0646\u062F\u061B \u0628\u0631\u0627\u06CC \u062F\u0631\u06CC\u0627\u0641\u062A \u0646\u062A\u06CC\u062C\u0647\u0654 \u062A\u0627\u0632\u0647 \u06AF\u0632\u0627\u0631\u0634 \u0631\u0627 \u062A\u0647\u06CC\u0647 \u06A9\u0646\u06CC\u062F."),
         !busy && matches && rows && React.createElement(React.Fragment, null,
             React.createElement("p", { role: "status" },
-                kind === 'absent' ? 'روزهای غیبت' : 'جلسه‌های ناقص',
+                kind === 'absent' ? 'روزهای غیبت' : 'روزهای دارای ایراد',
                 ": ",
                 fa(findings.length),
                 " \u00B7 \u0627\u0641\u0631\u0627\u062F: ",
                 fa(new Set(findings.map(x => x.person.user_id)).size)),
             !findings.length ? React.createElement("p", { className: "muted" }, "\u0645\u0648\u0631\u062F\u06CC \u062F\u0631 \u0628\u0627\u0632\u0647\u0654 \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F.") : React.createElement("div", { style: { overflowX: 'auto', maxHeight: '65vh' } },
-                React.createElement("table", { style: { minWidth: 900, width: '100%' } },
+                React.createElement("table", { style: { minWidth: 980, width: '100%' } },
                     React.createElement("thead", null,
                         React.createElement("tr", null,
                             React.createElement("th", null, "\u067E\u0631\u0633\u0646\u0644"),
                             React.createElement("th", null, "\u062A\u0627\u0631\u06CC\u062E"),
-                            React.createElement("th", null, "\u0634\u06CC\u0641\u062A"),
+                            React.createElement("th", null, "\u0634\u06CC\u0641\u062A \u0645\u0624\u062B\u0631"),
                             React.createElement("th", null, "\u0645\u0648\u0638\u0641\u06CC"),
                             React.createElement("th", null, "\u0648\u0631\u0648\u062F / \u062E\u0631\u0648\u062C"),
-                            React.createElement("th", null, "\u062C\u0632\u0626\u06CC\u0627\u062A"))),
-                    React.createElement("tbody", null, findings.map(({ person, day }, i) => React.createElement("tr", { key: `${person.user_id}-${day.jdate}-${i}` },
+                            React.createElement("th", null, "\u0645\u0648\u0627\u0631\u062F \u06AF\u0632\u0627\u0631\u0634\u200C\u0634\u062F\u0647"))),
+                    React.createElement("tbody", null, findings.map(({ person, day, reasons }, i) => { var _a, _b, _c, _e; return React.createElement("tr", { key: `${person.user_id}-${day.jdate}-${i}` },
                         React.createElement("td", null,
                             React.createElement("button", { className: "btn g", type: "button", onClick: () => setDetail({ id: person.user_id, name: person.name }) }, person.name),
                             React.createElement("div", { className: "muted" }, person.role || '—')),
                         React.createElement("td", null, faPlain(day.jdate)),
-                        React.createElement("td", null, person.shift || '—'),
+                        React.createElement("td", null,
+                            day.effective_shift_title || person.shift || 'شیفت نامشخص',
+                            ((_a = day.shift_segments) === null || _a === void 0 ? void 0 : _a.length) ? React.createElement("div", { className: "muted" }, day.shift_segments.map(s => `${s.s || '—'} تا ${s.e || '—'}`).join(' · ')) : null),
                         React.createElement("td", null, day.expected || '00:00'),
-                        React.createElement("td", null, (day.punches || []).map((p, n) => React.createElement("div", { key: n, dir: "ltr" },
+                        React.createElement("td", null, (day.punches || []).length ? (day.punches || []).map((p, n) => React.createElement("div", { key: n, dir: "ltr" },
                             fmtTime(p.in_full),
                             " \u2014 ",
-                            p.out_full ? fmtTime(p.out_full) : 'خروج ثبت نشده'))),
-                        React.createElement("td", null, kind === 'absent' ? 'موظفی انجام نشده' : 'جلسه هنوز خروج معتبر ندارد'))))))),
+                            p.out_full ? fmtTime(p.out_full) : 'خروج ثبت نشده')) : kind === 'absent' ? 'بدون تردد' : ''),
+                        React.createElement("td", null,
+                            React.createElement("div", { style: { display: 'flex', gap: 5, flexWrap: 'wrap', justifyContent: 'center' } }, reasons.map(reason => React.createElement("span", { key: reason, style: { padding: '4px 8px', borderRadius: 20, fontSize: 11, fontWeight: 700, ...reasonsStyle[reason] } }, reason))),
+                            kind === 'absent' ? React.createElement("div", { className: "muted", style: { marginTop: 4 } },
+                                "\u06A9\u0633\u0631\u06CC ",
+                                day.absence_shortage || day.shortage || '00:00') : React.createElement(React.Fragment, null,
+                                day.duplicate_attendance ? React.createElement("div", { className: "muted", style: { marginTop: 4 } },
+                                    "\u062A\u0639\u062F\u0627\u062F \u062A\u0631\u062F\u062F \u062B\u0628\u062A\u200C\u0634\u062F\u0647: ",
+                                    fa((_e = (_b = day.attendance_session_count) !== null && _b !== void 0 ? _b : (_c = day.punches) === null || _c === void 0 ? void 0 : _c.length) !== null && _e !== void 0 ? _e : 0)) : null,
+                                (day.shift_mismatch_details || []).map(item => React.createElement("div", { key: item, className: "muted" }, item))))); }))))),
         detail && React.createElement("div", { role: "dialog", "aria-modal": "true", "aria-label": 'گزارش تردد ' + detail.name, style: { position: 'fixed', inset: 0, zIndex: 9900, background: 'rgba(0,0,0,.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 12 } },
             React.createElement("div", { className: "card-p", style: { width: 'min(98vw,1500px)', maxHeight: '94vh', overflow: 'auto' } },
                 React.createElement("div", { className: "row", style: { justifyContent: 'space-between' } },

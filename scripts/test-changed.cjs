@@ -17,6 +17,7 @@ const groups = [
       'mobile/scripts/test-persistent-media-cache.cjs',
       'php/tests/presence_photo_storage_test.php',
       'php/tests/media_scoped_token_test.php',
+      'php/tests/team_avatar_contract_test.cjs',
     ],
   ],
   [
@@ -34,6 +35,7 @@ const groups = [
       'php/tests/leave_snapshot_period_test.php',
       'php/tests/leave_snapshot_current_balance_test.php',
       'php/tests/leave_substitute_pending_guard_test.php',
+      'php/tests/personnel_leave_export_test.php',
     ],
   ],
   [
@@ -42,6 +44,23 @@ const groups = [
       'mobile/scripts/test-radio-connection-recovery.cjs',
       'php/tests/radio_shift_gate_test.php',
       'php/tests/radio_auth_security_test.php',
+    ],
+  ],
+  [
+    /ReportListsScreens|MyAllowedLinesScreen|DashboardScreen|CheckInScreen|panel_source|routes\.php|attendance_findings_test/i,
+    [
+      'mobile/scripts/test-admin-report-screen-contracts.cjs',
+      'mobile/scripts/test-checkin-map-stability.cjs',
+      'mobile/scripts/test-report-screens.cjs',
+      'mobile/scripts/test-dashboard-menu-design.cjs',
+      'mobile/scripts/test-offline-official-visit.cjs',
+      'mobile/scripts/test-field-presence-recovery.cjs',
+      'php/tests/attendance_findings_test.php',
+      'php/tests/my_line_members_test.php',
+      'php/tests/personnel_leave_export_test.php',
+      'php/tests/leave_snapshot_period_test.php',
+      'php/tests/leave_snapshot_current_balance_test.php',
+      'php/tests/team_avatar_contract_test.cjs',
     ],
   ],
 ];

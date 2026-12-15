@@ -9966,17 +9966,20 @@ function VehicleDutyReport(){
 }
 
 function AttendanceFindingsReport({kind}){
-  const today=todayJ(),yesterdayDate=new Date(today[0],today[1]-1,today[2]-1),yesterday=gregToJalali(yesterdayDate.getFullYear(),yesterdayDate.getMonth()+1,yesterdayDate.getDate());
-  const end=`${yesterday[0]}/${String(yesterday[1]).padStart(2,'0')}/${String(yesterday[2]).padStart(2,'0')}`;
-  const start=`${yesterday[0]}/${String(yesterday[1]).padStart(2,'0')}/01`;
-  const [from,setFrom]=useState(start),[to,setTo]=useState(end),[zone,setZone]=useState(''),[role,setRole]=useState('');
+  const today=todayJ(),todayText=`${today[0]}/${String(today[1]).padStart(2,'0')}/${String(today[2]).padStart(2,'0')}`;
+  const yesterdayDate=new Date(today[0],today[1]-1,today[2]-1),yesterday=gregToJalali(yesterdayDate.getFullYear(),yesterdayDate.getMonth()+1,yesterdayDate.getDate());
+  const absenceEnd=`${yesterday[0]}/${String(yesterday[1]).padStart(2,'0')}/${String(yesterday[2]).padStart(2,'0')}`;
+  const end=kind==='absent'?absenceEnd:todayText;
+  const start=`${today[0]}/${String(today[1]).padStart(2,'0')}/01`;
+  const defaultStart=kind==='absent'&&start>absenceEnd?absenceEnd:start;
+  const [from,setFrom]=useState(defaultStart),[to,setTo]=useState(end),[zone,setZone]=useState(''),[role,setRole]=useState('');
   const [zones,setZones]=useState([]),[roles,setRoles]=useState([]),[rows,setRows]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[applied,setApplied]=useState(null),[detail,setDetail]=useState(null);
   const req=useRef(0),matches=applied&&applied.from===from&&applied.to===to&&applied.zone===zone&&applied.role===role;
   useEffect(()=>{let active=true;Promise.all([db.zones(),db.roles()]).then(([z,r])=>{if(active){setZones(Array.isArray(z)?z:[]);setRoles(Array.isArray(r)?r:[]);}}).catch(()=>{if(active)setError('دریافت فهرست مناطق و سمت‌ها ناموفق بود.');});return()=>{active=false;req.current++;};},[]);
   const load=async()=>{
     const valid=v=>/^\d{4}\/\d{2}\/\d{2}$/.test(v)&&Boolean(jalaliToGreg(...v.split('/').map(Number)));
     if(!valid(from)||!valid(to)||from>to){setRows(null);setError('بازهٔ شروع و پایان را با تقویم شمسی بررسی کنید.');return;}
-    if(to>end){setRows(null);setError('برای جلوگیری از ثبت غیبت پیش از پایان شیفت، تاریخ پایان باید حداکثر تا دیروز باشد.');return;}
+    if(kind==='absent'&&to>absenceEnd){setRows(null);setError('برای نهایی‌شدن غیبت روزانه، تاریخ پایان باید حداکثر تا دیروز باشد.');return;}
     const generation=++req.current;setBusy(true);setError('');setRows(null);setApplied(null);
     const q=new URLSearchParams({from,to,include_attendance_details:'1',...(zone?{zone_id:zone}:{}),...(role?{role_id:role}:{})});
     try{const data=await GET('/admin/shift-report/range?'+q.toString());if(generation===req.current){setRows(Array.isArray(data.rows)?data.rows:[]);setApplied({from,to,zone,role});}}
@@ -9986,23 +9989,38 @@ function AttendanceFindingsReport({kind}){
   const findings=[];
   if(matches&&rows)rows.forEach(person=>(person.attendance_details||[]).forEach(day=>{
     const punches=Array.isArray(day.punches)?day.punches:[];
-    if(kind==='absent'&&Number(day.absent)>0)findings.push({person,day,type:'absent'});
-    if(kind==='incomplete'&&punches.some(p=>!p.out_full))findings.push({person,day,type:'incomplete'});
+    const reasons=[];
+    if(kind==='absent'){
+      if(Number(day.absent)>0)reasons.push('غیبت روزانه');
+    }else{
+      if(punches.some(p=>!p.out_full))reasons.push('خروج ثبت نشده');
+      if(day.duplicate_attendance||punches.length>1&&day.shift_segments?.length&&punches.length>day.shift_segments.length)reasons.push('تردد تکراری');
+      if(day.shift_mismatch)reasons.push('عدم انطباق با شیفت');
+    }
+    if(reasons.length)findings.push({person,day,reasons});
   }));
   const fmtTime=v=>v?faPlain(String(v).slice(11,16)):'ثبت نشده';
   const applyRange=(mode)=>{
-    const [gy,gm,gd]=jalaliToGreg(...today.map(Number));
-    const endDate=new Date(gy,gm-1,gd-1);
-    const startDate=new Date(endDate);if(mode==='week')startDate.setDate(startDate.getDate()-6);else if(mode==='month')startDate.setDate(1);else if(mode==='previous'){startDate.setDate(1);startDate.setMonth(startDate.getMonth()-1);endDate.setDate(0);}
+    const limit=kind==='absent'?absenceEnd:todayText;
+    const parts=limit.split('/').map(Number),[gy,gm,gd]=jalaliToGreg(...parts);
+    const endDate=new Date(gy,gm-1,gd);
+    let startDate=new Date(endDate);if(mode==='week')startDate.setDate(startDate.getDate()-6);else if(mode==='month')startDate.setDate(1);else if(mode==='previous'){startDate.setDate(1);startDate.setMonth(startDate.getMonth()-1);endDate.setDate(0);}
+    if(kind==='absent'&&startDate>endDate)startDate=new Date(endDate);
     const startJ=gregToJalali(startDate.getFullYear(),startDate.getMonth()+1,startDate.getDate());
     setFrom(`${startJ[0]}/${String(startJ[1]).padStart(2,'0')}/${String(startJ[2]).padStart(2,'0')}`);
-    const actualEnd=mode==='previous'?endDate:new Date(gy,gm-1,gd-1),actualEndJ=gregToJalali(actualEnd.getFullYear(),actualEnd.getMonth()+1,actualEnd.getDate());
+    const actualEnd=mode==='previous'?endDate:new Date(gy,gm-1,gd),actualEndJ=gregToJalali(actualEnd.getFullYear(),actualEnd.getMonth()+1,actualEnd.getDate());
     setTo(`${actualEndJ[0]}/${String(actualEndJ[1]).padStart(2,'0')}/${String(actualEndJ[2]).padStart(2,'0')}`);
+  };
+  const reasonsStyle={
+    'غیبت روزانه':{background:'#fff1e8',color:'#9b4a1f'},
+    'خروج ثبت نشده':{background:'#fff7dd',color:'#8a6100'},
+    'تردد تکراری':{background:'#fce8e7',color:'#9f2820'},
+    'عدم انطباق با شیفت':{background:'#eee9ff',color:'#5d45a8'},
   };
   return <section className="card-p" style={{marginTop:8}}>
     <h3 style={{marginTop:0}}>{kind==='absent'?'گزارش‌گیری غایبین':'ترددهای ناقص'}</h3>
-    <p className="muted">{kind==='absent'?'غیبت فقط از خروجی مرجع شیفت همان روز و پس از پایان روز محاسبه می‌شود؛ جمعه، تعطیل، مرخصی تأییدشده و روز بدون موظفی غیبت محسوب نمی‌شوند.':'جلسهٔ ورودِ بدون خروج نمایش داده می‌شود؛ خروج خودکار سامانه چون زمان خروج معتبر دارد ناقص علامت نمی‌خورد.'}</p>
-    <div className="row" style={{gap:8,flexWrap:'wrap',marginBottom:10}}>{[['week','۷ روز گذشته'],['month','ماه جاری تا دیروز'],['previous','ماه قبل']].map(([m,label])=><button type="button" className="btn g" key={m} onClick={()=>applyRange(m)}>{label}</button>)}</div>
+    <p className="muted">{kind==='absent'?'غیبت فقط از خروجی مرجع شیفت روزهای کامل‌شده محاسبه می‌شود؛ جمعه، تعطیل، مرخصی تأییدشده و روز بدون موظفی غیبت نیست.':'جلسهٔ باز، تردد بیش از نوبت‌های شیفت، دیرکرد/تعجیل فراتر از مهلت مجاز، یا جلسهٔ خارج از بازه‌های شیفت گزارش می‌شود. روز جاری نیز برای تردد ناقص قابل بررسی است.'}</p>
+    <div className="row" style={{gap:8,flexWrap:'wrap',marginBottom:10}}>{[['week',kind==='absent'?'۷ روز کامل‌شده':'۷ روز تا امروز'],['month',kind==='absent'?'ماه جاری تا دیروز':'ماه جاری تا امروز'],['previous','ماه قبل']].map(([m,label])=><button type="button" className="btn g" key={m} onClick={()=>applyRange(m)}>{label}</button>)}</div>
     <div className="row" style={{gap:10,flexWrap:'wrap',alignItems:'end'}}>
       <label className="label">منطقه<select className="input" value={zone} onChange={e=>setZone(e.target.value)}><option value="">همهٔ مناطق</option>{zones.map(z=><option key={z.id} value={z.id}>{z.name}</option>)}</select></label>
       <label className="label">سمت<select className="input" value={role} onChange={e=>setRole(e.target.value)}><option value="">همهٔ سمت‌ها</option>{roles.map(r=><option key={r.id} value={r.id}>{r.title||r.name}</option>)}</select></label>
@@ -10012,7 +10030,7 @@ function AttendanceFindingsReport({kind}){
     {busy&&<div role="status" className="card-p" style={{marginTop:12}}>در حال تطبیق ترددها با شیفت مؤثر، تقویم و مرخصی‌های تأییدشده…</div>}
     {!busy&&error&&<div role="alert" className="card-p" style={{marginTop:12,color:'var(--danger)'}}>{error} <button type="button" className="btn g" onClick={load}>تلاش دوباره</button></div>}
     {!busy&&rows&&!matches&&<p role="status" className="muted">فیلترها تغییر کرده‌اند؛ برای دریافت نتیجهٔ تازه گزارش را تهیه کنید.</p>}
-    {!busy&&matches&&rows&&<><p role="status">{kind==='absent'?'روزهای غیبت':'جلسه‌های ناقص'}: {fa(findings.length)} · افراد: {fa(new Set(findings.map(x=>x.person.user_id)).size)}</p>{!findings.length?<p className="muted">موردی در بازهٔ انتخاب‌شده یافت نشد.</p>:<div style={{overflowX:'auto',maxHeight:'65vh'}}><table style={{minWidth:900,width:'100%'}}><thead><tr><th>پرسنل</th><th>تاریخ</th><th>شیفت</th><th>موظفی</th><th>ورود / خروج</th><th>جزئیات</th></tr></thead><tbody>{findings.map(({person,day},i)=><tr key={`${person.user_id}-${day.jdate}-${i}`}><td><button className="btn g" type="button" onClick={()=>setDetail({id:person.user_id,name:person.name})}>{person.name}</button><div className="muted">{person.role||'—'}</div></td><td>{faPlain(day.jdate)}</td><td>{person.shift||'—'}</td><td>{day.expected||'00:00'}</td><td>{(day.punches||[]).map((p,n)=><div key={n} dir="ltr">{fmtTime(p.in_full)} — {p.out_full?fmtTime(p.out_full):'خروج ثبت نشده'}</div>)}</td><td>{kind==='absent'?'موظفی انجام نشده':'جلسه هنوز خروج معتبر ندارد'}</td></tr>)}</tbody></table></div>}</>}
+    {!busy&&matches&&rows&&<><p role="status">{kind==='absent'?'روزهای غیبت':'روزهای دارای ایراد'}: {fa(findings.length)} · افراد: {fa(new Set(findings.map(x=>x.person.user_id)).size)}</p>{!findings.length?<p className="muted">موردی در بازهٔ انتخاب‌شده یافت نشد.</p>:<div style={{overflowX:'auto',maxHeight:'65vh'}}><table style={{minWidth:980,width:'100%'}}><thead><tr><th>پرسنل</th><th>تاریخ</th><th>شیفت مؤثر</th><th>موظفی</th><th>ورود / خروج</th><th>موارد گزارش‌شده</th></tr></thead><tbody>{findings.map(({person,day,reasons},i)=><tr key={`${person.user_id}-${day.jdate}-${i}`}><td><button className="btn g" type="button" onClick={()=>setDetail({id:person.user_id,name:person.name})}>{person.name}</button><div className="muted">{person.role||'—'}</div></td><td>{faPlain(day.jdate)}</td><td>{day.effective_shift_title||person.shift||'شیفت نامشخص'}{day.shift_segments?.length?<div className="muted">{day.shift_segments.map(s=>`${s.s||'—'} تا ${s.e||'—'}`).join(' · ')}</div>:null}</td><td>{day.expected||'00:00'}</td><td>{(day.punches||[]).length?(day.punches||[]).map((p,n)=><div key={n} dir="ltr">{fmtTime(p.in_full)} — {p.out_full?fmtTime(p.out_full):'خروج ثبت نشده'}</div>):kind==='absent'?'بدون تردد':''}</td><td><div style={{display:'flex',gap:5,flexWrap:'wrap',justifyContent:'center'}}>{reasons.map(reason=><span key={reason} style={{padding:'4px 8px',borderRadius:20,fontSize:11,fontWeight:700,...reasonsStyle[reason]}}>{reason}</span>)}</div>{kind==='absent'?<div className="muted" style={{marginTop:4}}>کسری {day.absence_shortage||day.shortage||'00:00'}</div>:<>{day.duplicate_attendance?<div className="muted" style={{marginTop:4}}>تعداد تردد ثبت‌شده: {fa(day.attendance_session_count??day.punches?.length??0)}</div>:null}{(day.shift_mismatch_details||[]).map(item=><div key={item} className="muted">{item}</div>)}</>}</td></tr>)}</tbody></table></div>}</>}
     {detail&&<div role="dialog" aria-modal="true" aria-label={'گزارش تردد '+detail.name} style={{position:'fixed',inset:0,zIndex:9900,background:'rgba(0,0,0,.65)',display:'flex',alignItems:'center',justifyContent:'center',padding:12}}><div className="card-p" style={{width:'min(98vw,1500px)',maxHeight:'94vh',overflow:'auto'}}><div className="row" style={{justifyContent:'space-between'}}><strong>{detail.name}</strong><button className="btn g" type="button" onClick={()=>setDetail(null)}>بستن ×</button></div><AttendanceDailyReport initialUserId={detail.id} initialName={detail.name} initialFrom={applied?.from||from} initialTo={applied?.to||to}/></div></div>}
   </section>;
 }

@@ -8,9 +8,11 @@ const regional = fs.readFileSync(path.join(__dirname, '../lib/RegionalTeam.php')
 assert.ok(team.includes('$visibleIds[]='), 'Authorized members must be selected before photos');
 assert.ok(team.includes('SELECT id,photo_path,photo FROM users WHERE id IN ($placeholders)'), 'Photos must be fetched for visible members only');
 assert.ok(team.includes("$member['photo']=$photos"), 'Each visible team member needs a photo field');
-assert.ok(screen.includes('<TeamMemberAvatar name={m.name} photo={m.photo}/>'), 'Photo thumbnails must accompany member names');
+assert.ok(screen.includes('<TeamMemberAvatar name={m.name} photo={m.photo}'), 'Photo thumbnails must accompany member names');
 assert.ok(screen.includes('onError={()=>setFailed(true)}'), 'Invalid or missing photos need fallback');
 assert.ok(screen.includes('imageSource(usable)'), 'Protected photo URLs must use authenticated image loading');
+assert.ok(screen.includes('<CachedImage source={source} style={tm.avatarImage}'), 'Protected team avatars must use the persistent authenticated image cache');
+assert.ok(screen.includes('<CachedImage source={photoPreview.source}'), 'Expanded team photos must renew authentication through the same image cache');
 assert.ok(regional.includes('foreach(array_chunk($ids,300) as $chunk)'), 'Active team endpoint should batch authorized member IDs');
 assert.ok(regional.includes("FROM users WHERE id IN ('.$marks.')"), 'Active endpoint must query photos only for authorized IDs');
 assert.ok(regional.includes('ELSE photo END AS photo'), 'Legacy base64 photos remain supported when no file exists');

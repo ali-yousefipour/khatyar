@@ -4451,6 +4451,83 @@ function _attendance_work_review_need($u){
   if(!in_array('attreport',$items,true))Http::error('دسترسی گزارش تردد برای سمت شما فعال نیست',403);
 }
 
+function _attendance_finding_segments($shift,$jdate,$dayRow=null){
+  if(!$shift)return [];
+  if(!empty($dayRow['composite_parts'])){
+    $segments=[];
+    foreach($dayRow['composite_parts'] as $part){
+      foreach(_attendance_finding_segments($part['shift']??null,$jdate,$part['day_row']??null) as $segment)$segments[]=$segment;
+    }
+    return $segments;
+  }
+  if(($shift['type']??'')==='advanced'&&!$dayRow)$dayRow=_shift_day_row($shift['shift_id']??$shift['id']??0,$jdate);
+  return ShiftCalc::daySegments($shift,$jdate,$dayRow)?:[];
+}
+
+function _attendance_finding_day_metadata_for_shift(array $day,$shift,$dayRow=null): array {
+  $jdate=ShiftCalc::normJdate($day['jdate']??$day['date']??'');
+  if(!$jdate)return $day;
+  $segments=_attendance_finding_segments($shift,$jdate,$dayRow);
+  $punches=is_array($day['punches']??null)?$day['punches']:[];
+  $segmentCount=count($segments);
+  $checkins=[];$segmentAttendanceCounts=array_fill(0,$segmentCount,0);$outsideMismatch=false;
+  if($punches){
+    $base=ShiftCalc::jdateToTs($jdate);
+    foreach($punches as $punch){
+      $in=!empty($punch['in_full'])?strtotime((string)$punch['in_full']):0;
+      $out=!empty($punch['out_full'])?strtotime((string)$punch['out_full']):time();
+      if(!$in||!$out)continue;
+      [$in,$out]=ShiftCalc::normalizeSessionPair($in,$out);
+      if($out<=$in)continue;
+      $inKey=date('Y-m-d H:i:s',$in);
+      $checkins[$inKey]=($checkins[$inKey]??0)+1;
+      if($segmentCount===0){$outsideMismatch=true;continue;}
+      $matchedSegments=[];
+      foreach($segments as $segmentIndex=>$segment){
+        $allowed=$segment;
+        $allowed['s']=$segment['es']??$segment['s']??null;
+        $allowed['e']=$segment['le']??$segment['e']??null;
+        $window=ShiftCalc::segmentWindow($allowed,$base);
+        if($window&&ShiftCalc::overlapMinutes($in,$out,$window[0],$window[1])>0){$matchedSegments[]=$segmentIndex;$segmentAttendanceCounts[$segmentIndex]++;}
+      }
+      if(!$matchedSegments)$outsideMismatch=true;
+    }
+  }
+  $minutes=static function($value){
+    if(is_numeric($value))return max(0,(int)$value);
+    if(preg_match('/^(\d+):(\d{2})$/',(string)$value,$m))return (int)$m[1]*60+(int)$m[2];
+    return 0;
+  };
+  $mismatchDetails=[];
+  if($outsideMismatch)$mismatchDetails[]=$segmentCount===0?'تردد در روز بدون شیفت یا موظفی':'جلسه خارج از پنجره‌های مجاز شیفت';
+  if($segmentCount>0&&$minutes($day['late_in']??0)>0)$mismatchDetails[]='دیرکرد ورود فراتر از مهلت مجاز';
+  if($segmentCount>0&&$minutes($day['early_out']??0)>0)$mismatchDetails[]='تعجیل خروج فراتر از مهلت مجاز';
+  $duplicate=(bool)array_filter($checkins,static fn($count)=>$count>1);
+  if((bool)array_filter($segmentAttendanceCounts,static fn($count)=>$count>1))$duplicate=true;
+  if($segmentCount>0&&count($punches)>$segmentCount)$duplicate=true;
+  elseif($segmentCount===0&&count($punches)>1)$duplicate=true;
+  $day['effective_shift_title']=$shift['title']??$shift['name']??null;
+  $day['effective_shift_type']=$shift['type']??null;
+  $day['shift_segments']=array_values(array_map(static fn($segment)=>[
+    's'=>$segment['s']??null,'e'=>$segment['e']??null,
+    'es'=>$segment['es']??null,'ls'=>$segment['ls']??null,
+    'ee'=>$segment['ee']??null,'le'=>$segment['le']??null,
+  ],$segments));
+  $day['attendance_session_count']=count($punches);
+  $day['duplicate_attendance']=$duplicate;
+  $day['shift_mismatch']=(bool)$mismatchDetails;
+  $day['shift_mismatch_details']=$mismatchDetails;
+  return $day;
+}
+
+function _attendance_finding_day_metadata(int $userId,array $day): array {
+  $jdate=ShiftCalc::normJdate($day['jdate']??$day['date']??'');
+  if(!$jdate)return $day;
+  $shift=_active_user_shift_assignment($userId,$jdate);
+  $dayRow=$shift&&($shift['type']??'')==='advanced'?_shift_day_row($shift['shift_id']??$shift['id']??0,$jdate):null;
+  return _attendance_finding_day_metadata_for_shift($day,$shift,$dayRow);
+}
+
 function _final_work_month($y,$m){
   static $ready=false;
   if(!$ready){
@@ -4719,7 +4796,22 @@ route('GET', '/api/admin/shift-report/range', function($p,$b,$u){
     }
     if(++$month>12){$month=1;$year++;}
   }
-  return ['from'=>$from,'to'=>$to,'rows'=>array_values($rows)];
+  $rows=array_values($rows);
+  if($includeAttendanceDetails){
+    $rows=WorkReportReadScope::run(static function()use($rows){
+      foreach($rows as &$person){
+        $uid=(int)($person['user_id']??0);
+        if($uid<=0)continue;
+        foreach(($person['attendance_details']??[]) as $index=>$day){
+          if(!array_key_exists('shift_mismatch',$day)||!array_key_exists('duplicate_attendance',$day))
+            $person['attendance_details'][$index]=_attendance_finding_day_metadata($uid,$day);
+        }
+      }
+      unset($person);
+      return $rows;
+    });
+  }
+  return ['from'=>$from,'to'=>$to,'rows'=>$rows];
 }, false, ADMIN);
 
 // Vehicle duty allowance: unique entry dates, including weekends and holidays.
@@ -5087,7 +5179,7 @@ function _attendance_report_impl($userId,$fromJ,$toJ,$ownedByEntry=false){
     $approvedExempt=min((int)($w['expected']??0),$annualLeave+$sickLeave+$unpaidLeave);
     if($approvedExempt>0) $w['shortage']=max(0,(int)($w['shortage']??0)-$approvedExempt);
     $hm=fn($m)=>sprintf('%02d:%02d',intdiv(max(0,(int)$m),60),max(0,(int)$m)%60);
-    $days[]=[
+    $dayDetail=[
       'jdate'=>$jdate,
       'weekday'=>_jweekday_name($jy,$jm,$jd),
       'is_holiday'=>$isHol,
@@ -5119,6 +5211,7 @@ function _attendance_report_impl($userId,$fromJ,$toJ,$ownedByEntry=false){
       'sick_leave'=>$hm($sickLeave),
       'unpaid_leave'=>$hm($unpaidLeave),
     ];
+    $days[]=_attendance_finding_day_metadata_for_shift($dayDetail,$shift,$dr);
   }
   return ['user'=>$u,'shift'=>$shift?['title'=>$shift['title']]:null,'from'=>$fromJ,'to'=>$toJ,'days'=>$days];
 }
@@ -14507,8 +14600,13 @@ route('GET','/api/my/lines/{id}/members',function($p,$b,$u){
   $page=filter_var($_GET['page']??1,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>10000]]);
   if($page===false)Http::error('صفحه معتبر نیست.',422);
   $offset=($page-1)*50;
-  if($kind==='fleet')$rows=Db::all("SELECT id,plate,model_name FROM vehicles WHERE line_id=? ORDER BY id LIMIT 51 OFFSET $offset",[$id]);
-  else $rows=Db::all("SELECT DISTINCT d.id,d.first_name,d.last_name FROM vehicle_drivers vd JOIN vehicles v ON v.id=vd.vehicle_id JOIN drivers d ON d.id=vd.driver_id WHERE v.line_id=? AND vd.role=? ORDER BY d.id LIMIT 51 OFFSET $offset",[$id,$kind]);
+  if($kind==='fleet')$rows=Db::all("SELECT v.id,v.plate,v.model_name,COALESCE(v.beneficiary_national_id,v.owner_national_id) national_id,
+      d.id driver_id,d.first_name,d.last_name
+    FROM vehicles v LEFT JOIN drivers d ON d.national_id=COALESCE(v.beneficiary_national_id,v.owner_national_id)
+    WHERE v.line_id=? ORDER BY v.id LIMIT 51 OFFSET $offset",[$id]);
+  else $rows=Db::all("SELECT DISTINCT d.id,d.first_name,d.last_name,d.national_id
+    FROM vehicle_drivers vd JOIN vehicles v ON v.id=vd.vehicle_id JOIN drivers d ON d.id=vd.driver_id
+    WHERE v.line_id=? AND vd.role=? ORDER BY d.id LIMIT 51 OFFSET $offset",[$id,$kind]);
   return ['items'=>array_slice($rows,0,50),'has_more'=>count($rows)>50,'page'=>$page];
 });
 route('GET', '/api/my/reports', function($p,$b,$u){
@@ -14763,8 +14861,23 @@ route('GET', '/api/my/driver-activity', function($p,$b,$u){
 });
 
 // فهرست‌های انقضا: type = insurance | inspection | taxi | oplic
+function _my_expiring_validity_status($expire,int $days=10): string {
+  $expire=trim((string)$expire);
+  if($expire==='')return 'فاقد اعتبار';
+  $normalized=strtr($expire,['۰'=>'0','۱'=>'1','۲'=>'2','۳'=>'3','۴'=>'4','۵'=>'5','۶'=>'6','۷'=>'7','۸'=>'8','۹'=>'9']);
+  if(!preg_match('/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})$/',$normalized,$parts))return 'تاریخ نامعتبر';
+  $year=(int)$parts[1];$month=(int)$parts[2];$day=(int)$parts[3];
+  if($month<1||$month>12||$day<1||$day>IranCalendar::monthLength($year,$month))return 'تاریخ نامعتبر';
+  $timestamp=j_to_ts($normalized);
+  if($timestamp===null)return 'تاریخ نامعتبر';
+  if($timestamp<strtotime('today'))return 'منقضی';
+  if($timestamp<=strtotime('+'.max(0,$days).' days'))return 'رو به انقضا';
+  return 'معتبر';
+}
+
 route('GET', '/api/my/expiring', function($p,$b,$u){
   $type = $_GET['type'] ?? 'insurance'; $days = 10;
+  $includeMissing=($_GET['include_missing']??'')==='1';
   $ids = user_line_ids($u);
   $lineCond = ''; $params = [];
   if ($ids !== null) { if (!$ids) return []; $lineCond = "v.line_id IN (".implode(',',array_fill(0,count($ids),'?')).")"; $params=$ids; }
@@ -14772,21 +14885,35 @@ route('GET', '/api/my/expiring', function($p,$b,$u){
   $out = [];
   if ($type === 'insurance' || $type === 'inspection') {
     $col = $type === 'insurance' ? 'insurance_expire' : 'tech_inspection_expire';
+    $expiryFilter=$includeMissing?'':" AND v.$col IS NOT NULL AND v.$col<>''";
     $rows = Db::all("SELECT v.plate, v.model_name, v.$col expire, l.code line,
-        COALESCE(v.beneficiary_national_id, v.owner_national_id) national_id, v.owner_national_id
-      FROM vehicles v LEFT JOIN `lines` l ON l.id=v.line_id WHERE $lineCond AND v.$col IS NOT NULL AND v.$col<>''", $params);
-    foreach ($rows as $r) if (is_expiring($r['expire'], $days)) $out[] = $r;
+        COALESCE(v.beneficiary_national_id, v.owner_national_id) national_id, v.owner_national_id,d.first_name,d.last_name
+      FROM vehicles v LEFT JOIN `lines` l ON l.id=v.line_id
+      LEFT JOIN drivers d ON d.national_id=COALESCE(v.beneficiary_national_id,v.owner_national_id)
+      WHERE $lineCond$expiryFilter", $params);
+    foreach ($rows as $r) {
+      $status=_my_expiring_validity_status($r['expire']??null,$days);
+      if($includeMissing?$status!=='معتبر':in_array($status,['منقضی','رو به انقضا'],true)){$r['validity_status']=$status;$out[]=$r;}
+    }
   } elseif ($type === 'taxi') {
+    $expiryFilter=$includeMissing?'':" AND d.taxi_lic_expire IS NOT NULL AND d.taxi_lic_expire<>''";
     $rows = Db::all("SELECT DISTINCT d.first_name, d.last_name, d.national_id, d.taxi_lic_expire expire, l.code line, v.plate
       FROM drivers d JOIN vehicle_drivers vd ON vd.driver_id=d.id JOIN vehicles v ON v.id=vd.vehicle_id LEFT JOIN `lines` l ON l.id=v.line_id
-      WHERE $lineCond AND d.taxi_lic_expire IS NOT NULL AND d.taxi_lic_expire<>''", $params);
-    foreach ($rows as $r) if (is_expiring($r['expire'], $days)) $out[] = $r;
+      WHERE $lineCond$expiryFilter", $params);
+    foreach ($rows as $r) {
+      $status=_my_expiring_validity_status($r['expire']??null,$days);
+      if($includeMissing?$status!=='معتبر':in_array($status,['منقضی','رو به انقضا'],true)){$r['validity_status']=$status;$out[]=$r;}
+    }
   } elseif ($type === 'oplic') {
+    $expiryFilter=$includeMissing?'':" AND d.op_lic_expire IS NOT NULL AND d.op_lic_expire<>''";
     $rows = Db::all("SELECT v.plate, v.model_name, l.code line, d.op_lic_expire expire,
-        CONCAT(d.first_name,' ',d.last_name) beneficiary, d.national_id, d.national_id owner_national_id
+        CONCAT(d.first_name,' ',d.last_name) beneficiary,d.first_name,d.last_name,d.national_id,d.national_id owner_national_id
       FROM vehicles v LEFT JOIN `lines` l ON l.id=v.line_id LEFT JOIN drivers d ON d.national_id=COALESCE(v.beneficiary_national_id,v.owner_national_id)
-      WHERE $lineCond AND d.op_lic_expire IS NOT NULL AND d.op_lic_expire<>''", $params);
-    foreach ($rows as $r) if (is_expiring($r['expire'], $days)) $out[] = $r;
+      WHERE $lineCond$expiryFilter", $params);
+    foreach ($rows as $r) {
+      $status=_my_expiring_validity_status($r['expire']??null,$days);
+      if($includeMissing?$status!=='معتبر':in_array($status,['منقضی','رو به انقضا'],true)){$r['validity_status']=$status;$out[]=$r;}
+    }
   }
   return $out;
 });
