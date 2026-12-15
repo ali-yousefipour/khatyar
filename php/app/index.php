@@ -308,6 +308,7 @@ if (strpos($path,'/api/admin/work-contracts')===0) {
 // Reverse geocoding is also called by presence handlers, so keep its helper registered.
 if(is_file("$ROOT/lib/presence_reverse_geocode.php"))require_once "$ROOT/lib/presence_reverse_geocode.php";
 $scopedRouteModules=[
+  'verification_ai_routes.php'=>['/api/admin/verification-ai'],
   'subscription_invoice_routes.php'=>['/api/admin/invoice-signers','/api/admin/subscription-customers','/api/admin/subscription-invoices'],
   'complaints_routes_extra.php'=>['/api/complaints','/api/admin/complaints'],
   'school_complaints_routes.php'=>['/api/school-complaints'],
@@ -738,7 +739,19 @@ if($resolved!==null){
       } catch (Throwable $auditError) { error_log('activity audit unavailable: '.$auditError->getMessage()); }
     });
   }
-  $result = $r['fn']($params, $body, $user); Http::json($result);
+  $result = $r['fn']($params, $body, $user);
+  // AI analysis is queued only after the existing presence write has returned
+  // successfully. Queue outages are isolated from the attendance response.
+  if ($method==='POST' && $path==='/api/my/presence-check' && $user && is_array($result)
+      && !empty($result['ok']) && (int)($result['id']??0)>0) {
+    try {
+      require_once "$ROOT/lib/VerificationAi.php";
+      VerificationAi::enqueue((int)$result['id'],(int)$user['id'],is_array($body)?$body:[]);
+    } catch (Throwable $queueError) {
+      error_log('presence_ai_enqueue_deferred exception='.get_class($queueError));
+    }
+  }
+  Http::json($result);
   } catch (Throwable $e) {
      // A rejected MySQL connection is transient capacity pressure, not a
      // user/session failure. Preserve the request idempotency key for safe retry.

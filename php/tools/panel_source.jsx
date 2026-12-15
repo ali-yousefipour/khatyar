@@ -514,6 +514,13 @@ const db = {
   usersLite: (attendanceSearch=false)=> GET('/admin/users-lite'+(attendanceSearch?'?attendance_search=1':'')),
   userActivity: (uid,date)=> GET('/admin/user-activity?user_id='+uid+'&date='+date),
   presence: ()=> GET('/admin/presence'),
+  verificationAiDashboard: ()=> GET('/admin/verification-ai/dashboard',{ttl:0}),
+  verificationAiCases: (query='')=> GET('/admin/verification-ai/cases'+(query?'?'+query:''),{ttl:0}),
+  verificationAiCase: (id)=> GET('/admin/verification-ai/cases/'+encodeURIComponent(id),{ttl:0}),
+  verificationAiReview: (id,body)=> SEND('POST','/admin/verification-ai/cases/'+encodeURIComponent(id)+'/review',body),
+  verificationAiReprocess: (id)=> SEND('POST','/admin/verification-ai/cases/'+encodeURIComponent(id)+'/reprocess',{}),
+  verificationAiSettings: ()=> GET('/admin/verification-ai/settings',{ttl:0}),
+  saveVerificationAiSettings: (body)=> SEND('PUT','/admin/verification-ai/settings',body),
   driversSearch: (q)=> GET('/admin/drivers-search?q='+encodeURIComponent(q)),
   deleteGeofence: (id)=> SEND('DELETE','/admin/geofences/'+id),
   messages: ()=> GET('/admin/messages'),
@@ -11208,6 +11215,90 @@ function SmsExpiry({type,title}){
   </div>);
 }
 
+function VerificationAiPanel(){
+  const [tab,setTab]=useState('cases'),[dashboard,setDashboard]=useState(null),[items,setItems]=useState([]);
+  const [loading,setLoading]=useState(true),[error,setError]=useState(''),[status,setStatus]=useState('pending');
+  const [from,setFrom]=useState(''),[to,setTo]=useState(''),[detail,setDetail]=useState(null),[note,setNote]=useState('');
+  const loadVersion=useRef(0),detailVersion=useRef(0);
+  const [busy,setBusy]=useState(false),[settings,setSettings]=useState(null),[settingsAllowed,setSettingsAllowed]=useState(true);
+  const [settingsBusy,setSettingsBusy]=useState(false),[settingsMessage,setSettingsMessage]=useState('');
+  const reasonLabel={
+    outside_current_authorized_geofences:'خارج از محدودهٔ خطوط فعلی',
+    gps_near_geofence_boundary:'نزدیک مرز محدوده',
+    gps_fix_stale:'موقعیت قدیمی',
+    gps_timestamp_missing:'زمان GPS موجود نیست',
+    gps_timestamp_invalid:'زمان GPS نامعتبر',
+    gps_accuracy_insufficient:'دقت GPS ناکافی',
+    gps_accuracy_missing:'دقت GPS موجود نیست',
+    gps_invalid:'مختصات نامعتبر',
+    possible_mock_location:'گزارش احتمالی Mock Location',
+    authorized_station_reference_missing:'محدودهٔ مرجع موجود نیست',
+    authorized_station_reference_invalid:'محدودهٔ مرجع ناقص است',
+    historical_assignment_unverified:'تخصیص محل خدمت در زمان ثبت تأیید نشده',
+    selfie_image_resolution_low:'وضوح سلفی پایین',
+    station_image_image_resolution_low:'وضوح تصویر ایستگاه پایین',
+    selfie_image_unreadable:'خواندن سلفی ممکن نشد',
+    station_image_image_unreadable:'خواندن تصویر ایستگاه ممکن نشد',
+    selfie_image_invalid:'فایل سلفی نامعتبر',
+    station_image_image_invalid:'فایل تصویر ایستگاه نامعتبر',
+    possible_selfie_reuse:'احتمال تکرار سلفی',
+    possible_station_image_reuse:'احتمال تکرار تصویر ایستگاه'
+  };
+  const load=async()=>{
+    const version=++loadVersion.current;
+    setLoading(true);setError('');
+    try{
+      if(from&&to&&isoFromJ(...from.split('/').map(Number))>isoFromJ(...to.split('/').map(Number))){setError('ابتدای بازه باید قبل از پایان آن باشد.');setLoading(false);return;}
+      const query=new URLSearchParams({status,page:'1',page_size:'50'});
+      if(from)query.set('from',isoFromJ(...from.split('/').map(Number)));if(to)query.set('to',isoFromJ(...to.split('/').map(Number)));
+      const [d,c]=await Promise.all([db.verificationAiDashboard(),db.verificationAiCases(query.toString())]);
+      if(version===loadVersion.current){setDashboard(d||{});setItems(Array.isArray(c?.items)?c.items:[]);}
+    }catch(e){if(version===loadVersion.current)setError(e?.message||'دریافت پرونده‌ها ممکن نشد.');}
+    finally{if(version===loadVersion.current)setLoading(false);}
+  };
+  useEffect(()=>{let active=true;load();db.verificationAiSettings().then(r=>{if(active)setSettings(r?.settings||{});}).catch(()=>{if(active)setSettingsAllowed(false);});return()=>{active=false;loadVersion.current++;detailVersion.current++;};},[]);
+  const openCase=async id=>{const version=++detailVersion.current;setBusy(true);setError('');setDetail(null);try{const next=await db.verificationAiCase(id);if(version===detailVersion.current){setDetail(next);setNote('');}}catch(e){if(version===detailVersion.current)setError(e?.message||'دریافت جزئیات پرونده ممکن نشد.');}finally{if(version===detailVersion.current)setBusy(false);}};
+  const review=async action=>{if(!detail||busy)return;setBusy(true);setError('');try{await db.verificationAiReview(detail.alert_id,{action,note});await openCase(detail.alert_id);await load();}catch(e){setError(e?.message||'ثبت بررسی انجام نشد.');}finally{setBusy(false);}};
+  const saveSettings=async()=>{if(!settings)return;setSettingsBusy(true);setSettingsMessage('');try{await db.saveVerificationAiSettings(settings);setSettingsMessage('تنظیمات ذخیره شد. تطابق چهره و تشخیص صحنه همچنان غیرفعال است.');}catch(e){setSettingsMessage(e?.message||'ذخیره تنظیمات انجام نشد.');}finally{setSettingsBusy(false);}};
+  const toggleSetting=key=>setSettings(s=>({...s,[key]:!s?.[key]}));
+  const setNumeric=(key,value)=>setSettings(s=>({...s,[key]:value===''?'':Number(value)}));
+  const reasonText=codes=>(codes||[]).map(code=>reasonLabel[code]||code).join('، ')||'بدون دلیل ثبت‌شده';
+  const locationLabel=value=>({inside:'داخل محدوده مجاز',near_boundary:'نزدیک مرز',outside_candidate:'خارج از محدوده فعلی',invalid_location:'موقعیت نامعتبر',stale_or_invalid:'موقعیت قدیمی یا نامعتبر',accuracy_insufficient:'دقت GPS ناکافی',possible_tampering:'احتمال دست‌کاری موقعیت',needs_review:'نیازمند بررسی انسانی',disabled:'تحلیل غیرفعال'})[value]||'نامشخص';
+  const imageLabel=value=>({readable:'قابل خواندن',low_resolution:'وضوح پایین',invalid:'نامعتبر',unavailable:'در دسترس نیست',not_analyzed:'تحلیل نشده'})[value]||'نامشخص';
+  const showImage=(path,label)=>path?<img alt={label} src={new URL(path,window.location.origin).href} style={{width:'100%',maxHeight:340,objectFit:'contain',background:'#eef4f1',borderRadius:12,marginTop:8}}/>:<div className="muted" style={{padding:18,textAlign:'center'}}>تصویر در دسترس نیست</div>;
+  const card=(label,value,color='#0e745b')=><div key={label} className="card-p" style={{minWidth:150,flex:'1 1 150px',padding:14}}><div className="muted" style={{fontSize:12}}>{label}</div><strong style={{display:'block',fontSize:22,color,marginTop:5}}>{fa(value||0)}</strong></div>;
+  const flag=(key,label)=><label key={key} className="card-p" style={{display:'flex',gap:10,alignItems:'center',padding:12,cursor:'pointer'}}><input type="checkbox" checked={!!settings?.[key]} onChange={()=>toggleSetting(key)}/><span>{label}</span></label>;
+  return <div style={{padding:16,direction:'rtl'}}>
+    <div className="row" style={{justifyContent:'space-between',gap:10,flexWrap:'wrap'}}><div><h2 style={{margin:0}}>بررسی هوشمند صحت‌سنجی</h2><p className="muted" style={{margin:'6px 0 0'}}>تحلیل قواعدی در صف پس‌زمینه؛ نتیجه فقط برای بررسی انسانی است.</p></div><div className="row" style={{gap:8}}><button className="btn" onClick={()=>setTab('cases')}>پرونده‌ها</button>{settingsAllowed&&<button className="btn" onClick={()=>setTab('settings')}>تنظیمات</button>}<button className="btn p" onClick={load} disabled={loading}>{loading?'در حال دریافت…':'به‌روزرسانی'}</button></div></div>
+    {!!error&&<div role="alert" className="card-p" style={{borderColor:'#d68b8b',color:'#9b2d2d',marginTop:12}}>{error}</div>}
+    <div className="row" style={{display:'flex',gap:10,flexWrap:'wrap',marginTop:14}}>
+      {card('کل پرونده‌ها',dashboard?.total)}{card('در انتظار بررسی',dashboard?.pending,'#b36b00')}{card('بررسی‌شده',dashboard?.reviewed)}{card('در صف تحلیل',dashboard?.queued,'#3b6fc1')}{card('خطای پردازش',dashboard?.failed,'#ad3d3d')}{card('خارج از محدودهٔ فعلی',dashboard?.outside_candidate,'#ad3d3d')}
+    </div>
+    {tab==='cases'&&<div className="card-p" style={{marginTop:14,padding:14}}>
+      <div className="row" style={{display:'flex',gap:10,flexWrap:'wrap',alignItems:'end'}}><label>وضعیت<select className="input" value={status} onChange={e=>setStatus(e.target.value)}><option value="">همه</option><option value="pending">در انتظار</option><option value="reviewed">بررسی‌شده</option><option value="awaiting_explanation">نیازمند توضیح</option><option value="escalated">ارجاع‌شده</option><option value="closed">بسته</option></select></label><div style={{minWidth:150}}><label className="label">از تاریخ شمسی</label><JDate value={from} jalali onChange={setFrom} portal/></div><div style={{minWidth:150}}><label className="label">تا تاریخ شمسی</label><JDate value={to} jalali onChange={setTo} portal/></div><button className="btn p" onClick={load}>اعمال فیلتر</button></div>
+      {loading?<p role="status" className="muted">در حال بارگذاری پرونده‌ها…</p>:!items.length?<p className="muted" style={{textAlign:'center',padding:24}}>پرونده‌ای در این فیلتر نیست.</p>:<div style={{overflowX:'auto',marginTop:12}}><table className="table"><thead><tr><th>پرسنل</th><th>زمان</th><th>منطقه</th><th>موقعیت</th><th>اولویت</th><th>وضعیت رسیدگی</th><th>دلیل</th><th></th></tr></thead><tbody>{items.map(row=><tr key={row.alert_id}><td>{row.name||'—'}<div className="muted">{row.employee_code||'—'}</div></td><td>{row.captured_at?fj(row.captured_at):'—'}</td><td>{row.zone_name||'—'}</td><td>{locationLabel(row.location_state)}{row.nearest_distance_m!=null?' · '+fa(Math.round(Number(row.nearest_distance_m)))+' متر':''}</td><td>{row.priority==='high'?'بالا':row.priority==='review'?'نیازمند بررسی':row.priority==='attention'?'توجه':'عادی'}</td><td>{row.review_status==='pending'?'در انتظار':row.review_status==='closed'?'بسته':row.review_status==='escalated'?'ارجاع‌شده':row.review_status==='awaiting_explanation'?'نیازمند توضیح':'بررسی‌شده'}</td><td>{reasonText(row.reason_codes)}</td><td><button className="btn" onClick={()=>openCase(row.alert_id)}>جزئیات</button></td></tr>)}</tbody></table></div>}
+    </div>}
+    {tab==='settings'&&settingsAllowed&&<div className="card-p" style={{marginTop:14,padding:16}}>
+      {!settings?<p className="muted">در حال دریافت تنظیمات…</p>:<>
+        <div className="row" style={{display:'flex',gap:10,flexWrap:'wrap'}}>{flag('enabled','موتور قواعدی فعال')}{flag('shadow_mode','حالت Shadow (بدون اعلان)')}{flag('location_enabled','تحلیل موقعیت')}{flag('duplicate_enabled','تشخیص تکرار/سلامت تصویر')}{flag('notifications_enabled','اعلان برای مسئولین (فقط خارج از Shadow)')}</div>
+        <div className="row" style={{display:'flex',gap:10,flexWrap:'wrap',marginTop:12}}>{[['minimum_gps_accuracy_m','حداکثر خطای GPS (متر)'],['max_fix_age_seconds','حداکثر عمر موقعیت (ثانیه)'],['boundary_tolerance_m','حاشیه مرز (متر)'],['station_radius_override_m','شعاع جایگزین (متر؛ صفر=محدوده هر خط)'],['minimum_image_width','حداقل عرض تصویر'],['minimum_image_height','حداقل ارتفاع تصویر'],['max_attempts','حداکثر تلاش مجدد'],['worker_batch_size','اندازه دسته Worker']].map(([key,label])=><label key={key} style={{minWidth:210,flex:'1 1 210px'}}>{label}<input className="input" type="number" value={settings[key]??''} onChange={e=>setNumeric(key,e.target.value)}/></label>)}</div>
+        <div className="card-p" style={{marginTop:14,background:'#fff9e8'}}><strong>وضعیت مدل‌ها</strong><p style={{margin:'6px 0'}}>نسخه: {settings.model_version||'rules-only-geo-image-v1'} · تطابق چهره: غیرفعال · تشخیص صحنه ایستگاه: غیرفعال</p><p style={{margin:0}} className="muted">آخرین اجرای موفق: {settings.worker_last_success_at||'ثبت نشده'} · میانگین پردازش: {settings.worker_average_ms?fa(settings.worker_average_ms)+' ms':'—'} · وظایف معوق: {fa(settings.queued_jobs||0)} · خطا: {fa(settings.failed_jobs||0)}</p></div>
+        <div className="row" style={{display:'flex',gap:10,alignItems:'center',marginTop:14}}><button className="btn p" disabled={settingsBusy} onClick={saveSettings}>{settingsBusy?'در حال ذخیره…':'ذخیره تنظیمات'}</button>{!!settingsMessage&&<span role="status" className="muted">{settingsMessage}</span>}</div>
+      </>}
+    </div>}
+    {detail&&<div role="dialog" aria-modal="true" aria-label="جزئیات پرونده بررسی هوشمند" className="card-p" style={{position:'fixed',zIndex:1000,inset:'4vh 4vw',overflow:'auto',background:'#fff',boxShadow:'0 14px 50px #17372e55',padding:20}}>
+      <div className="row" style={{display:'flex',justifyContent:'space-between',gap:8}}><div><h3 style={{margin:'0 0 6px'}}>پروندهٔ {fa(detail.alert_id)}</h3><div className="muted">{detail.name} · کد {detail.employee_code||'—'} · {detail.zone_name||'منطقه نامشخص'}</div></div><button className="btn" onClick={()=>{detailVersion.current++;setDetail(null);}}>بستن</button></div>
+      <div className="row" style={{display:'flex',gap:12,flexWrap:'wrap',marginTop:14}}>
+        <section className="card-p" style={{flex:'1 1 250px'}}><h4>اطلاعات صحت‌سنجی</h4><div>{detail.captured_fa|| (detail.captured_at?fj(detail.captured_at):'—')} · {detail.slot||'—'}</div><div>نسخهٔ تحلیل: {detail.model_version}</div><div>وضعیت ثبت: ذخیره‌شده</div></section>
+        <section className="card-p" style={{flex:'1 1 250px'}}><h4>تحلیل مکانی</h4><div>نتیجه: {locationLabel(detail.location?.state)}</div><div>فاصله از نزدیک‌ترین مرز: {detail.location?.nearest_distance_m==null?'نامشخص':fa(detail.location.nearest_distance_m)+' متر'}</div><div>دقت GPS: {detail.location?.gps_accuracy_m==null?'نامشخص':fa(detail.location.gps_accuracy_m)+' متر'}</div><div>Mock Location: {detail.location?.mocked_location_reported==null?'نامشخص':detail.location.mocked_location_reported?'گزارش شده':'گزارش نشده'}</div><div>ایستگاه مرجع: {detail.location?.nearest_fence_name||'نامشخص'}</div><div>مختصات: {detail.lat??'—'}، {detail.lng??'—'}</div></section>
+        <section className="card-p" style={{flex:'1 1 300px'}}><h4>تحلیل سلفی</h4><div>وضعیت فایل: {imageLabel(detail.selfie_state)}</div><div>تطابق چهره غیرفعال است؛ مجوز و مدل ارزیابی‌شده موجود نیست.</div>{showImage(detail.selfie_url,'سلفی صحت‌سنجی')}</section>
+        <section className="card-p" style={{flex:'1 1 300px'}}><h4>تحلیل تصویر ایستگاه</h4><div>وضعیت فایل: {imageLabel(detail.station_image_state)}</div><div>تشخیص صحنه غیرفعال است؛ مرجع ارزیابی‌شده موجود نیست.</div>{showImage(detail.station_image_url,'تصویر محل خدمت')}</section>
+      </div>
+      <div className="card-p" style={{marginTop:12}}><strong>دلایل بررسی</strong><p>{reasonText(detail.reason_codes)}</p><label>یادداشت بررسی<textarea className="input" maxLength={2000} value={note} onChange={e=>setNote(e.target.value)} rows={3}/></label><div className="row" style={{display:'flex',gap:8,flexWrap:'wrap',marginTop:10}}>{[['confirm_check','تأیید صحت‌سنجی'],['false_alert','ثبت هشدار اشتباه'],['request_explanation','ثبت نیاز به توضیح'],['escalate','ارجاع به مسئول بالاتر'],['close','بستن پرونده']].map(([action,label])=><button key={action} className="btn" disabled={busy} onClick={()=>review(action)}>{label}</button>)}<button className="btn" disabled={busy} onClick={async()=>{await db.verificationAiReprocess(detail.alert_id);setError('تحلیل دوباره در صف قرار گرفت.');}}>تحلیل دوباره</button></div><p className="muted" style={{marginBottom:0}}>اقدامات در Audit Trail ثبت می‌شوند و هیچ تغییری در صحت‌سنجی، تردد یا کارکرد ایجاد نمی‌کنند.</p></div>
+    </div>}
+  </div>;
+}
+
 // صحت‌سنجی حضور: مشاهدهٔ ارسال‌ها (سلفی + عکس خودروها) و تخلفات عدم ارسال
 function PresenceChecks(){
   const [immediateOpen,setImmediateOpen]=useState(false);
@@ -13177,6 +13268,7 @@ const VIEWS={
   commitments:{t:"تعهدات انضباطی",ic:"📋",c:Commitments},
   tempdrivers:{t:"رانندگان موقت",ic:"🚕",c:TempDriversPanel},
   presence:{t:"صحت‌سنجی حضور",ic:"📸",c:PresenceChecks},
+  verificationai:{t:"بررسی هوشمند صحت‌سنجی",ic:"🤖",c:VerificationAiPanel},
   sms:{t:"ارسال پیامک",ic:"✉",c:SmsSend},
   smslog:{t:"تاریخچهٔ پیامک",ic:"📜",c:SmsLog},
   attendance:{t:"حضور نیروها",ic:"🕒",c:StaffAttendance},
@@ -13207,7 +13299,7 @@ const VIEWS={
 
 const PANEL_MENU_SECTIONS=[
   ["داشبورد و نقشه",["dashboard","missiondashboard","citydashboard","map","present","presentchart"]],
-  ["بازرسی و خدمات",["officials","presence","covertselfies","outages","schoolservice","schoolcomplaints","complaints","companyrequests"]],
+  ["بازرسی و خدمات",["officials","presence","verificationai","covertselfies","outages","schoolservice","schoolcomplaints","complaints","companyrequests"]],
   ["تاکسی و خطوط",["drivers","tempdrivers","lines","bills"]],
   ["امور مالی و اشتراک",["subscriptioninvoices"]],
   ["گزارش‌ها و آمار",["reportscenter","monthlyworkreport","attreport","leavereport","perfreport","driverservicereport","reports","report","useract"]],
@@ -13226,6 +13318,7 @@ const PANEL_MENU_KEYWORDS={
   schoolservice:"مدرسه مدارس سرویس دانش آموز",schoolcomplaints:"شکایت والدین رانندگان مدارس",complaints:"شکایت شکایات اعتراض",
   zones:"منطقه زیرمنطقه منطقه بندی",appitems:"منو آیتم دسترسی سمت",
   covertselfies:"نظارت تصویر عکس سلفی نامحسوس",workpolicy:"قوانین قانون کار سیاست",
+  verificationai:"هوش مصنوعی صحت سنجی بررسی پرونده مکانی سلفی ایستگاه",
   config:"تذکر چک لیست چکلیست",vehiclechecklist:"چک لیست چکلیست خودرو موتور",
   missiontemplates:"ماموریت الگو بازدید برنامه",scoreengine:"امتیاز رتبه ارزیابی",
 };
@@ -13458,7 +13551,7 @@ function App(){
   const MENU_ICONS={
     dashboard:'dashboard-home', reportscenter:'reports-folder', health:'system-health', map:'map-marker', present:'present-group', presentchart:'presence-chart',
     missiondashboard:'performance-gauge', citydashboard:'city-map', missiontemplates:'dashboard-layout', scoreengine:'live-chart',
-    officials:'official-badge', presence:'self-checkin', attendance:'attendance-register', companyrequests:'company-envelope', outages:'service-outage', covertselfies:'covert-camera',
+    officials:'official-badge', presence:'self-checkin', verificationai:'camera-security', attendance:'attendance-register', companyrequests:'company-envelope', outages:'service-outage', covertselfies:'covert-camera',
     drivers:'driver-id', driverservicereport:'driver-service-chart', tempdrivers:'temporary-driver-clock', lines:'route-line', zones:'zone-grid', bills:'billing-receipt', platetraining:'search-taxi',
     reports:'report-card', report:'report-send', perfreport:'checked-user-male', attreport:'attendance-calendar', leavereport:'attendance-calendar', useract:'user-activity',
     seniority:'attendance-calendar', shifts:'shift-cycle', monthlyworkreport:'attendance-calendar', workpolicy:'work-policy', requests:'request-form', salaryslips:'salary-slip', commitments:'commitment-sign', welfare:'welfare-gift', cultural:'cultural-book',

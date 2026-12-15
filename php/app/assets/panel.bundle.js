@@ -712,6 +712,13 @@ const db = {
     usersLite: (attendanceSearch = false) => GET('/admin/users-lite' + (attendanceSearch ? '?attendance_search=1' : '')),
     userActivity: (uid, date) => GET('/admin/user-activity?user_id=' + uid + '&date=' + date),
     presence: () => GET('/admin/presence'),
+    verificationAiDashboard: () => GET('/admin/verification-ai/dashboard', { ttl: 0 }),
+    verificationAiCases: (query = '') => GET('/admin/verification-ai/cases' + (query ? '?' + query : ''), { ttl: 0 }),
+    verificationAiCase: (id) => GET('/admin/verification-ai/cases/' + encodeURIComponent(id), { ttl: 0 }),
+    verificationAiReview: (id, body) => SEND('POST', '/admin/verification-ai/cases/' + encodeURIComponent(id) + '/review', body),
+    verificationAiReprocess: (id) => SEND('POST', '/admin/verification-ai/cases/' + encodeURIComponent(id) + '/reprocess', {}),
+    verificationAiSettings: () => GET('/admin/verification-ai/settings', { ttl: 0 }),
+    saveVerificationAiSettings: (body) => SEND('PUT', '/admin/verification-ai/settings', body),
     driversSearch: (q) => GET('/admin/drivers-search?q=' + encodeURIComponent(q)),
     deleteGeofence: (id) => SEND('DELETE', '/admin/geofences/' + id),
     messages: () => GET('/admin/messages'),
@@ -20876,6 +20883,277 @@ function SmsExpiry({ type, title }) {
         React.createElement(SmsReview, { count: previewValid ? data === null || data === void 0 ? void 0 : data.count : 0, message: previewValid ? (_b = (_a = data === null || data === void 0 ? void 0 : data.recipients) === null || _a === void 0 ? void 0 : _a[0]) === null || _b === void 0 ? void 0 : _b.message : "", note: "\u0645\u062A\u0646 \u0646\u0645\u0627\u06CC\u0634\u200C\u062F\u0627\u062F\u0647\u200C\u0634\u062F\u0647 \u0646\u0645\u0648\u0646\u0647 \u0627\u0633\u062A\u061B \u0645\u062A\u0646 \u0648\u0627\u0642\u0639\u06CC \u0628\u0631\u0627\u06CC \u0647\u0631 \u06AF\u06CC\u0631\u0646\u062F\u0647 \u062C\u062F\u0627\u06AF\u0627\u0646\u0647 \u062A\u0648\u0644\u06CC\u062F \u0645\u06CC\u200C\u0634\u0648\u062F." },
             React.createElement("button", { className: "btn p", disabled: busy || !data || !data.count || !previewValid, onClick: sendAll }, busy ? "در حال ارسال…" : `ارسال به همه (${previewValid && data ? fa(data.count) : "۰"})`))));
 }
+function VerificationAiPanel() {
+    var _a, _b, _c, _e, _f, _g, _h;
+    const [tab, setTab] = useState('cases'), [dashboard, setDashboard] = useState(null), [items, setItems] = useState([]);
+    const [loading, setLoading] = useState(true), [error, setError] = useState(''), [status, setStatus] = useState('pending');
+    const [from, setFrom] = useState(''), [to, setTo] = useState(''), [detail, setDetail] = useState(null), [note, setNote] = useState('');
+    const loadVersion = useRef(0), detailVersion = useRef(0);
+    const [busy, setBusy] = useState(false), [settings, setSettings] = useState(null), [settingsAllowed, setSettingsAllowed] = useState(true);
+    const [settingsBusy, setSettingsBusy] = useState(false), [settingsMessage, setSettingsMessage] = useState('');
+    const reasonLabel = {
+        outside_current_authorized_geofences: 'خارج از محدودهٔ خطوط فعلی',
+        gps_near_geofence_boundary: 'نزدیک مرز محدوده',
+        gps_fix_stale: 'موقعیت قدیمی',
+        gps_timestamp_missing: 'زمان GPS موجود نیست',
+        gps_timestamp_invalid: 'زمان GPS نامعتبر',
+        gps_accuracy_insufficient: 'دقت GPS ناکافی',
+        gps_accuracy_missing: 'دقت GPS موجود نیست',
+        gps_invalid: 'مختصات نامعتبر',
+        possible_mock_location: 'گزارش احتمالی Mock Location',
+        authorized_station_reference_missing: 'محدودهٔ مرجع موجود نیست',
+        authorized_station_reference_invalid: 'محدودهٔ مرجع ناقص است',
+        historical_assignment_unverified: 'تخصیص محل خدمت در زمان ثبت تأیید نشده',
+        selfie_image_resolution_low: 'وضوح سلفی پایین',
+        station_image_image_resolution_low: 'وضوح تصویر ایستگاه پایین',
+        selfie_image_unreadable: 'خواندن سلفی ممکن نشد',
+        station_image_image_unreadable: 'خواندن تصویر ایستگاه ممکن نشد',
+        selfie_image_invalid: 'فایل سلفی نامعتبر',
+        station_image_image_invalid: 'فایل تصویر ایستگاه نامعتبر',
+        possible_selfie_reuse: 'احتمال تکرار سلفی',
+        possible_station_image_reuse: 'احتمال تکرار تصویر ایستگاه'
+    };
+    const load = async () => {
+        const version = ++loadVersion.current;
+        setLoading(true);
+        setError('');
+        try {
+            if (from && to && isoFromJ(...from.split('/').map(Number)) > isoFromJ(...to.split('/').map(Number))) {
+                setError('ابتدای بازه باید قبل از پایان آن باشد.');
+                setLoading(false);
+                return;
+            }
+            const query = new URLSearchParams({ status, page: '1', page_size: '50' });
+            if (from)
+                query.set('from', isoFromJ(...from.split('/').map(Number)));
+            if (to)
+                query.set('to', isoFromJ(...to.split('/').map(Number)));
+            const [d, c] = await Promise.all([db.verificationAiDashboard(), db.verificationAiCases(query.toString())]);
+            if (version === loadVersion.current) {
+                setDashboard(d || {});
+                setItems(Array.isArray(c === null || c === void 0 ? void 0 : c.items) ? c.items : []);
+            }
+        }
+        catch (e) {
+            if (version === loadVersion.current)
+                setError((e === null || e === void 0 ? void 0 : e.message) || 'دریافت پرونده‌ها ممکن نشد.');
+        }
+        finally {
+            if (version === loadVersion.current)
+                setLoading(false);
+        }
+    };
+    useEffect(() => { let active = true; load(); db.verificationAiSettings().then(r => { if (active)
+        setSettings((r === null || r === void 0 ? void 0 : r.settings) || {}); }).catch(() => { if (active)
+        setSettingsAllowed(false); }); return () => { active = false; loadVersion.current++; detailVersion.current++; }; }, []);
+    const openCase = async (id) => { const version = ++detailVersion.current; setBusy(true); setError(''); setDetail(null); try {
+        const next = await db.verificationAiCase(id);
+        if (version === detailVersion.current) {
+            setDetail(next);
+            setNote('');
+        }
+    }
+    catch (e) {
+        if (version === detailVersion.current)
+            setError((e === null || e === void 0 ? void 0 : e.message) || 'دریافت جزئیات پرونده ممکن نشد.');
+    }
+    finally {
+        if (version === detailVersion.current)
+            setBusy(false);
+    } };
+    const review = async (action) => { if (!detail || busy)
+        return; setBusy(true); setError(''); try {
+        await db.verificationAiReview(detail.alert_id, { action, note });
+        await openCase(detail.alert_id);
+        await load();
+    }
+    catch (e) {
+        setError((e === null || e === void 0 ? void 0 : e.message) || 'ثبت بررسی انجام نشد.');
+    }
+    finally {
+        setBusy(false);
+    } };
+    const saveSettings = async () => { if (!settings)
+        return; setSettingsBusy(true); setSettingsMessage(''); try {
+        await db.saveVerificationAiSettings(settings);
+        setSettingsMessage('تنظیمات ذخیره شد. تطابق چهره و تشخیص صحنه همچنان غیرفعال است.');
+    }
+    catch (e) {
+        setSettingsMessage((e === null || e === void 0 ? void 0 : e.message) || 'ذخیره تنظیمات انجام نشد.');
+    }
+    finally {
+        setSettingsBusy(false);
+    } };
+    const toggleSetting = key => setSettings(s => ({ ...s, [key]: !(s === null || s === void 0 ? void 0 : s[key]) }));
+    const setNumeric = (key, value) => setSettings(s => ({ ...s, [key]: value === '' ? '' : Number(value) }));
+    const reasonText = codes => (codes || []).map(code => reasonLabel[code] || code).join('، ') || 'بدون دلیل ثبت‌شده';
+    const locationLabel = value => ({ inside: 'داخل محدوده مجاز', near_boundary: 'نزدیک مرز', outside_candidate: 'خارج از محدوده فعلی', invalid_location: 'موقعیت نامعتبر', stale_or_invalid: 'موقعیت قدیمی یا نامعتبر', accuracy_insufficient: 'دقت GPS ناکافی', possible_tampering: 'احتمال دست‌کاری موقعیت', needs_review: 'نیازمند بررسی انسانی', disabled: 'تحلیل غیرفعال' })[value] || 'نامشخص';
+    const imageLabel = value => ({ readable: 'قابل خواندن', low_resolution: 'وضوح پایین', invalid: 'نامعتبر', unavailable: 'در دسترس نیست', not_analyzed: 'تحلیل نشده' })[value] || 'نامشخص';
+    const showImage = (path, label) => path ? React.createElement("img", { alt: label, src: new URL(path, window.location.origin).href, style: { width: '100%', maxHeight: 340, objectFit: 'contain', background: '#eef4f1', borderRadius: 12, marginTop: 8 } }) : React.createElement("div", { className: "muted", style: { padding: 18, textAlign: 'center' } }, "\u062A\u0635\u0648\u06CC\u0631 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0646\u06CC\u0633\u062A");
+    const card = (label, value, color = '#0e745b') => React.createElement("div", { key: label, className: "card-p", style: { minWidth: 150, flex: '1 1 150px', padding: 14 } },
+        React.createElement("div", { className: "muted", style: { fontSize: 12 } }, label),
+        React.createElement("strong", { style: { display: 'block', fontSize: 22, color, marginTop: 5 } }, fa(value || 0)));
+    const flag = (key, label) => React.createElement("label", { key: key, className: "card-p", style: { display: 'flex', gap: 10, alignItems: 'center', padding: 12, cursor: 'pointer' } },
+        React.createElement("input", { type: "checkbox", checked: !!(settings === null || settings === void 0 ? void 0 : settings[key]), onChange: () => toggleSetting(key) }),
+        React.createElement("span", null, label));
+    return React.createElement("div", { style: { padding: 16, direction: 'rtl' } },
+        React.createElement("div", { className: "row", style: { justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' } },
+            React.createElement("div", null,
+                React.createElement("h2", { style: { margin: 0 } }, "\u0628\u0631\u0631\u0633\u06CC \u0647\u0648\u0634\u0645\u0646\u062F \u0635\u062D\u062A\u200C\u0633\u0646\u062C\u06CC"),
+                React.createElement("p", { className: "muted", style: { margin: '6px 0 0' } }, "\u062A\u062D\u0644\u06CC\u0644 \u0642\u0648\u0627\u0639\u062F\u06CC \u062F\u0631 \u0635\u0641 \u067E\u0633\u200C\u0632\u0645\u06CC\u0646\u0647\u061B \u0646\u062A\u06CC\u062C\u0647 \u0641\u0642\u0637 \u0628\u0631\u0627\u06CC \u0628\u0631\u0631\u0633\u06CC \u0627\u0646\u0633\u0627\u0646\u06CC \u0627\u0633\u062A.")),
+            React.createElement("div", { className: "row", style: { gap: 8 } },
+                React.createElement("button", { className: "btn", onClick: () => setTab('cases') }, "\u067E\u0631\u0648\u0646\u062F\u0647\u200C\u0647\u0627"),
+                settingsAllowed && React.createElement("button", { className: "btn", onClick: () => setTab('settings') }, "\u062A\u0646\u0638\u06CC\u0645\u0627\u062A"),
+                React.createElement("button", { className: "btn p", onClick: load, disabled: loading }, loading ? 'در حال دریافت…' : 'به‌روزرسانی'))),
+        !!error && React.createElement("div", { role: "alert", className: "card-p", style: { borderColor: '#d68b8b', color: '#9b2d2d', marginTop: 12 } }, error),
+        React.createElement("div", { className: "row", style: { display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 14 } },
+            card('کل پرونده‌ها', dashboard === null || dashboard === void 0 ? void 0 : dashboard.total),
+            card('در انتظار بررسی', dashboard === null || dashboard === void 0 ? void 0 : dashboard.pending, '#b36b00'),
+            card('بررسی‌شده', dashboard === null || dashboard === void 0 ? void 0 : dashboard.reviewed),
+            card('در صف تحلیل', dashboard === null || dashboard === void 0 ? void 0 : dashboard.queued, '#3b6fc1'),
+            card('خطای پردازش', dashboard === null || dashboard === void 0 ? void 0 : dashboard.failed, '#ad3d3d'),
+            card('خارج از محدودهٔ فعلی', dashboard === null || dashboard === void 0 ? void 0 : dashboard.outside_candidate, '#ad3d3d')),
+        tab === 'cases' && React.createElement("div", { className: "card-p", style: { marginTop: 14, padding: 14 } },
+            React.createElement("div", { className: "row", style: { display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'end' } },
+                React.createElement("label", null,
+                    "\u0648\u0636\u0639\u06CC\u062A",
+                    React.createElement("select", { className: "input", value: status, onChange: e => setStatus(e.target.value) },
+                        React.createElement("option", { value: "" }, "\u0647\u0645\u0647"),
+                        React.createElement("option", { value: "pending" }, "\u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631"),
+                        React.createElement("option", { value: "reviewed" }, "\u0628\u0631\u0631\u0633\u06CC\u200C\u0634\u062F\u0647"),
+                        React.createElement("option", { value: "awaiting_explanation" }, "\u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u062A\u0648\u0636\u06CC\u062D"),
+                        React.createElement("option", { value: "escalated" }, "\u0627\u0631\u062C\u0627\u0639\u200C\u0634\u062F\u0647"),
+                        React.createElement("option", { value: "closed" }, "\u0628\u0633\u062A\u0647"))),
+                React.createElement("div", { style: { minWidth: 150 } },
+                    React.createElement("label", { className: "label" }, "\u0627\u0632 \u062A\u0627\u0631\u06CC\u062E \u0634\u0645\u0633\u06CC"),
+                    React.createElement(JDate, { value: from, jalali: true, onChange: setFrom, portal: true })),
+                React.createElement("div", { style: { minWidth: 150 } },
+                    React.createElement("label", { className: "label" }, "\u062A\u0627 \u062A\u0627\u0631\u06CC\u062E \u0634\u0645\u0633\u06CC"),
+                    React.createElement(JDate, { value: to, jalali: true, onChange: setTo, portal: true })),
+                React.createElement("button", { className: "btn p", onClick: load }, "\u0627\u0639\u0645\u0627\u0644 \u0641\u06CC\u0644\u062A\u0631")),
+            loading ? React.createElement("p", { role: "status", className: "muted" }, "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0627\u0631\u06AF\u0630\u0627\u0631\u06CC \u067E\u0631\u0648\u0646\u062F\u0647\u200C\u0647\u0627\u2026") : !items.length ? React.createElement("p", { className: "muted", style: { textAlign: 'center', padding: 24 } }, "\u067E\u0631\u0648\u0646\u062F\u0647\u200C\u0627\u06CC \u062F\u0631 \u0627\u06CC\u0646 \u0641\u06CC\u0644\u062A\u0631 \u0646\u06CC\u0633\u062A.") : React.createElement("div", { style: { overflowX: 'auto', marginTop: 12 } },
+                React.createElement("table", { className: "table" },
+                    React.createElement("thead", null,
+                        React.createElement("tr", null,
+                            React.createElement("th", null, "\u067E\u0631\u0633\u0646\u0644"),
+                            React.createElement("th", null, "\u0632\u0645\u0627\u0646"),
+                            React.createElement("th", null, "\u0645\u0646\u0637\u0642\u0647"),
+                            React.createElement("th", null, "\u0645\u0648\u0642\u0639\u06CC\u062A"),
+                            React.createElement("th", null, "\u0627\u0648\u0644\u0648\u06CC\u062A"),
+                            React.createElement("th", null, "\u0648\u0636\u0639\u06CC\u062A \u0631\u0633\u06CC\u062F\u06AF\u06CC"),
+                            React.createElement("th", null, "\u062F\u0644\u06CC\u0644"),
+                            React.createElement("th", null))),
+                    React.createElement("tbody", null, items.map(row => React.createElement("tr", { key: row.alert_id },
+                        React.createElement("td", null,
+                            row.name || '—',
+                            React.createElement("div", { className: "muted" }, row.employee_code || '—')),
+                        React.createElement("td", null, row.captured_at ? fj(row.captured_at) : '—'),
+                        React.createElement("td", null, row.zone_name || '—'),
+                        React.createElement("td", null,
+                            locationLabel(row.location_state),
+                            row.nearest_distance_m != null ? ' · ' + fa(Math.round(Number(row.nearest_distance_m))) + ' متر' : ''),
+                        React.createElement("td", null, row.priority === 'high' ? 'بالا' : row.priority === 'review' ? 'نیازمند بررسی' : row.priority === 'attention' ? 'توجه' : 'عادی'),
+                        React.createElement("td", null, row.review_status === 'pending' ? 'در انتظار' : row.review_status === 'closed' ? 'بسته' : row.review_status === 'escalated' ? 'ارجاع‌شده' : row.review_status === 'awaiting_explanation' ? 'نیازمند توضیح' : 'بررسی‌شده'),
+                        React.createElement("td", null, reasonText(row.reason_codes)),
+                        React.createElement("td", null,
+                            React.createElement("button", { className: "btn", onClick: () => openCase(row.alert_id) }, "\u062C\u0632\u0626\u06CC\u0627\u062A")))))))),
+        tab === 'settings' && settingsAllowed && React.createElement("div", { className: "card-p", style: { marginTop: 14, padding: 16 } }, !settings ? React.createElement("p", { className: "muted" }, "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u062A\u0646\u0638\u06CC\u0645\u0627\u062A\u2026") : React.createElement(React.Fragment, null,
+            React.createElement("div", { className: "row", style: { display: 'flex', gap: 10, flexWrap: 'wrap' } },
+                flag('enabled', 'موتور قواعدی فعال'),
+                flag('shadow_mode', 'حالت Shadow (بدون اعلان)'),
+                flag('location_enabled', 'تحلیل موقعیت'),
+                flag('duplicate_enabled', 'تشخیص تکرار/سلامت تصویر'),
+                flag('notifications_enabled', 'اعلان برای مسئولین (فقط خارج از Shadow)')),
+            React.createElement("div", { className: "row", style: { display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 12 } }, [['minimum_gps_accuracy_m', 'حداکثر خطای GPS (متر)'], ['max_fix_age_seconds', 'حداکثر عمر موقعیت (ثانیه)'], ['boundary_tolerance_m', 'حاشیه مرز (متر)'], ['station_radius_override_m', 'شعاع جایگزین (متر؛ صفر=محدوده هر خط)'], ['minimum_image_width', 'حداقل عرض تصویر'], ['minimum_image_height', 'حداقل ارتفاع تصویر'], ['max_attempts', 'حداکثر تلاش مجدد'], ['worker_batch_size', 'اندازه دسته Worker']].map(([key, label]) => { var _a; return React.createElement("label", { key: key, style: { minWidth: 210, flex: '1 1 210px' } },
+                label,
+                React.createElement("input", { className: "input", type: "number", value: (_a = settings[key]) !== null && _a !== void 0 ? _a : '', onChange: e => setNumeric(key, e.target.value) })); })),
+            React.createElement("div", { className: "card-p", style: { marginTop: 14, background: '#fff9e8' } },
+                React.createElement("strong", null, "\u0648\u0636\u0639\u06CC\u062A \u0645\u062F\u0644\u200C\u0647\u0627"),
+                React.createElement("p", { style: { margin: '6px 0' } },
+                    "\u0646\u0633\u062E\u0647: ",
+                    settings.model_version || 'rules-only-geo-image-v1',
+                    " \u00B7 \u062A\u0637\u0627\u0628\u0642 \u0686\u0647\u0631\u0647: \u063A\u06CC\u0631\u0641\u0639\u0627\u0644 \u00B7 \u062A\u0634\u062E\u06CC\u0635 \u0635\u062D\u0646\u0647 \u0627\u06CC\u0633\u062A\u06AF\u0627\u0647: \u063A\u06CC\u0631\u0641\u0639\u0627\u0644"),
+                React.createElement("p", { style: { margin: 0 }, className: "muted" },
+                    "\u0622\u062E\u0631\u06CC\u0646 \u0627\u062C\u0631\u0627\u06CC \u0645\u0648\u0641\u0642: ",
+                    settings.worker_last_success_at || 'ثبت نشده',
+                    " \u00B7 \u0645\u06CC\u0627\u0646\u06AF\u06CC\u0646 \u067E\u0631\u062F\u0627\u0632\u0634: ",
+                    settings.worker_average_ms ? fa(settings.worker_average_ms) + ' ms' : '—',
+                    " \u00B7 \u0648\u0638\u0627\u06CC\u0641 \u0645\u0639\u0648\u0642: ",
+                    fa(settings.queued_jobs || 0),
+                    " \u00B7 \u062E\u0637\u0627: ",
+                    fa(settings.failed_jobs || 0))),
+            React.createElement("div", { className: "row", style: { display: 'flex', gap: 10, alignItems: 'center', marginTop: 14 } },
+                React.createElement("button", { className: "btn p", disabled: settingsBusy, onClick: saveSettings }, settingsBusy ? 'در حال ذخیره…' : 'ذخیره تنظیمات'),
+                !!settingsMessage && React.createElement("span", { role: "status", className: "muted" }, settingsMessage)))),
+        detail && React.createElement("div", { role: "dialog", "aria-modal": "true", "aria-label": "\u062C\u0632\u0626\u06CC\u0627\u062A \u067E\u0631\u0648\u0646\u062F\u0647 \u0628\u0631\u0631\u0633\u06CC \u0647\u0648\u0634\u0645\u0646\u062F", className: "card-p", style: { position: 'fixed', zIndex: 1000, inset: '4vh 4vw', overflow: 'auto', background: '#fff', boxShadow: '0 14px 50px #17372e55', padding: 20 } },
+            React.createElement("div", { className: "row", style: { display: 'flex', justifyContent: 'space-between', gap: 8 } },
+                React.createElement("div", null,
+                    React.createElement("h3", { style: { margin: '0 0 6px' } },
+                        "\u067E\u0631\u0648\u0646\u062F\u0647\u0654 ",
+                        fa(detail.alert_id)),
+                    React.createElement("div", { className: "muted" },
+                        detail.name,
+                        " \u00B7 \u06A9\u062F ",
+                        detail.employee_code || '—',
+                        " \u00B7 ",
+                        detail.zone_name || 'منطقه نامشخص')),
+                React.createElement("button", { className: "btn", onClick: () => { detailVersion.current++; setDetail(null); } }, "\u0628\u0633\u062A\u0646")),
+            React.createElement("div", { className: "row", style: { display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 14 } },
+                React.createElement("section", { className: "card-p", style: { flex: '1 1 250px' } },
+                    React.createElement("h4", null, "\u0627\u0637\u0644\u0627\u0639\u0627\u062A \u0635\u062D\u062A\u200C\u0633\u0646\u062C\u06CC"),
+                    React.createElement("div", null,
+                        detail.captured_fa || (detail.captured_at ? fj(detail.captured_at) : '—'),
+                        " \u00B7 ",
+                        detail.slot || '—'),
+                    React.createElement("div", null,
+                        "\u0646\u0633\u062E\u0647\u0654 \u062A\u062D\u0644\u06CC\u0644: ",
+                        detail.model_version),
+                    React.createElement("div", null, "\u0648\u0636\u0639\u06CC\u062A \u062B\u0628\u062A: \u0630\u062E\u06CC\u0631\u0647\u200C\u0634\u062F\u0647")),
+                React.createElement("section", { className: "card-p", style: { flex: '1 1 250px' } },
+                    React.createElement("h4", null, "\u062A\u062D\u0644\u06CC\u0644 \u0645\u06A9\u0627\u0646\u06CC"),
+                    React.createElement("div", null,
+                        "\u0646\u062A\u06CC\u062C\u0647: ",
+                        locationLabel((_a = detail.location) === null || _a === void 0 ? void 0 : _a.state)),
+                    React.createElement("div", null,
+                        "\u0641\u0627\u0635\u0644\u0647 \u0627\u0632 \u0646\u0632\u062F\u06CC\u06A9\u200C\u062A\u0631\u06CC\u0646 \u0645\u0631\u0632: ",
+                        ((_b = detail.location) === null || _b === void 0 ? void 0 : _b.nearest_distance_m) == null ? 'نامشخص' : fa(detail.location.nearest_distance_m) + ' متر'),
+                    React.createElement("div", null,
+                        "\u062F\u0642\u062A GPS: ",
+                        ((_c = detail.location) === null || _c === void 0 ? void 0 : _c.gps_accuracy_m) == null ? 'نامشخص' : fa(detail.location.gps_accuracy_m) + ' متر'),
+                    React.createElement("div", null,
+                        "Mock Location: ",
+                        ((_e = detail.location) === null || _e === void 0 ? void 0 : _e.mocked_location_reported) == null ? 'نامشخص' : detail.location.mocked_location_reported ? 'گزارش شده' : 'گزارش نشده'),
+                    React.createElement("div", null,
+                        "\u0627\u06CC\u0633\u062A\u06AF\u0627\u0647 \u0645\u0631\u062C\u0639: ",
+                        ((_f = detail.location) === null || _f === void 0 ? void 0 : _f.nearest_fence_name) || 'نامشخص'),
+                    React.createElement("div", null,
+                        "\u0645\u062E\u062A\u0635\u0627\u062A: ", (_g = detail.lat) !== null && _g !== void 0 ? _g : '—',
+                        "\u060C ", (_h = detail.lng) !== null && _h !== void 0 ? _h : '—')),
+                React.createElement("section", { className: "card-p", style: { flex: '1 1 300px' } },
+                    React.createElement("h4", null, "\u062A\u062D\u0644\u06CC\u0644 \u0633\u0644\u0641\u06CC"),
+                    React.createElement("div", null,
+                        "\u0648\u0636\u0639\u06CC\u062A \u0641\u0627\u06CC\u0644: ",
+                        imageLabel(detail.selfie_state)),
+                    React.createElement("div", null, "\u062A\u0637\u0627\u0628\u0642 \u0686\u0647\u0631\u0647 \u063A\u06CC\u0631\u0641\u0639\u0627\u0644 \u0627\u0633\u062A\u061B \u0645\u062C\u0648\u0632 \u0648 \u0645\u062F\u0644 \u0627\u0631\u0632\u06CC\u0627\u0628\u06CC\u200C\u0634\u062F\u0647 \u0645\u0648\u062C\u0648\u062F \u0646\u06CC\u0633\u062A."),
+                    showImage(detail.selfie_url, 'سلفی صحت‌سنجی')),
+                React.createElement("section", { className: "card-p", style: { flex: '1 1 300px' } },
+                    React.createElement("h4", null, "\u062A\u062D\u0644\u06CC\u0644 \u062A\u0635\u0648\u06CC\u0631 \u0627\u06CC\u0633\u062A\u06AF\u0627\u0647"),
+                    React.createElement("div", null,
+                        "\u0648\u0636\u0639\u06CC\u062A \u0641\u0627\u06CC\u0644: ",
+                        imageLabel(detail.station_image_state)),
+                    React.createElement("div", null, "\u062A\u0634\u062E\u06CC\u0635 \u0635\u062D\u0646\u0647 \u063A\u06CC\u0631\u0641\u0639\u0627\u0644 \u0627\u0633\u062A\u061B \u0645\u0631\u062C\u0639 \u0627\u0631\u0632\u06CC\u0627\u0628\u06CC\u200C\u0634\u062F\u0647 \u0645\u0648\u062C\u0648\u062F \u0646\u06CC\u0633\u062A."),
+                    showImage(detail.station_image_url, 'تصویر محل خدمت'))),
+            React.createElement("div", { className: "card-p", style: { marginTop: 12 } },
+                React.createElement("strong", null, "\u062F\u0644\u0627\u06CC\u0644 \u0628\u0631\u0631\u0633\u06CC"),
+                React.createElement("p", null, reasonText(detail.reason_codes)),
+                React.createElement("label", null,
+                    "\u06CC\u0627\u062F\u062F\u0627\u0634\u062A \u0628\u0631\u0631\u0633\u06CC",
+                    React.createElement("textarea", { className: "input", maxLength: 2000, value: note, onChange: e => setNote(e.target.value), rows: 3 })),
+                React.createElement("div", { className: "row", style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 } },
+                    [['confirm_check', 'تأیید صحت‌سنجی'], ['false_alert', 'ثبت هشدار اشتباه'], ['request_explanation', 'ثبت نیاز به توضیح'], ['escalate', 'ارجاع به مسئول بالاتر'], ['close', 'بستن پرونده']].map(([action, label]) => React.createElement("button", { key: action, className: "btn", disabled: busy, onClick: () => review(action) }, label)),
+                    React.createElement("button", { className: "btn", disabled: busy, onClick: async () => { await db.verificationAiReprocess(detail.alert_id); setError('تحلیل دوباره در صف قرار گرفت.'); } }, "\u062A\u062D\u0644\u06CC\u0644 \u062F\u0648\u0628\u0627\u0631\u0647")),
+                React.createElement("p", { className: "muted", style: { marginBottom: 0 } }, "\u0627\u0642\u062F\u0627\u0645\u0627\u062A \u062F\u0631 Audit Trail \u062B\u0628\u062A \u0645\u06CC\u200C\u0634\u0648\u0646\u062F \u0648 \u0647\u06CC\u0686 \u062A\u063A\u06CC\u06CC\u0631\u06CC \u062F\u0631 \u0635\u062D\u062A\u200C\u0633\u0646\u062C\u06CC\u060C \u062A\u0631\u062F\u062F \u06CC\u0627 \u06A9\u0627\u0631\u06A9\u0631\u062F \u0627\u06CC\u062C\u0627\u062F \u0646\u0645\u06CC\u200C\u06A9\u0646\u0646\u062F."))));
+}
 // صحت‌سنجی حضور: مشاهدهٔ ارسال‌ها (سلفی + عکس خودروها) و تخلفات عدم ارسال
 function PresenceChecks() {
     const [immediateOpen, setImmediateOpen] = useState(false);
@@ -25484,6 +25762,7 @@ const VIEWS = {
     commitments: { t: "تعهدات انضباطی", ic: "📋", c: Commitments },
     tempdrivers: { t: "رانندگان موقت", ic: "🚕", c: TempDriversPanel },
     presence: { t: "صحت‌سنجی حضور", ic: "📸", c: PresenceChecks },
+    verificationai: { t: "بررسی هوشمند صحت‌سنجی", ic: "🤖", c: VerificationAiPanel },
     sms: { t: "ارسال پیامک", ic: "✉", c: SmsSend },
     smslog: { t: "تاریخچهٔ پیامک", ic: "📜", c: SmsLog },
     attendance: { t: "حضور نیروها", ic: "🕒", c: StaffAttendance },
@@ -25513,7 +25792,7 @@ const VIEWS = {
 };
 const PANEL_MENU_SECTIONS = [
     ["داشبورد و نقشه", ["dashboard", "missiondashboard", "citydashboard", "map", "present", "presentchart"]],
-    ["بازرسی و خدمات", ["officials", "presence", "covertselfies", "outages", "schoolservice", "schoolcomplaints", "complaints", "companyrequests"]],
+    ["بازرسی و خدمات", ["officials", "presence", "verificationai", "covertselfies", "outages", "schoolservice", "schoolcomplaints", "complaints", "companyrequests"]],
     ["تاکسی و خطوط", ["drivers", "tempdrivers", "lines", "bills"]],
     ["امور مالی و اشتراک", ["subscriptioninvoices"]],
     ["گزارش‌ها و آمار", ["reportscenter", "monthlyworkreport", "attreport", "leavereport", "perfreport", "driverservicereport", "reports", "report", "useract"]],
@@ -25532,6 +25811,7 @@ const PANEL_MENU_KEYWORDS = {
     schoolservice: "مدرسه مدارس سرویس دانش آموز", schoolcomplaints: "شکایت والدین رانندگان مدارس", complaints: "شکایت شکایات اعتراض",
     zones: "منطقه زیرمنطقه منطقه بندی", appitems: "منو آیتم دسترسی سمت",
     covertselfies: "نظارت تصویر عکس سلفی نامحسوس", workpolicy: "قوانین قانون کار سیاست",
+    verificationai: "هوش مصنوعی صحت سنجی بررسی پرونده مکانی سلفی ایستگاه",
     config: "تذکر چک لیست چکلیست", vehiclechecklist: "چک لیست چکلیست خودرو موتور",
     missiontemplates: "ماموریت الگو بازدید برنامه", scoreengine: "امتیاز رتبه ارزیابی",
 };
@@ -25961,7 +26241,7 @@ function App() {
     const MENU_ICONS = {
         dashboard: 'dashboard-home', reportscenter: 'reports-folder', health: 'system-health', map: 'map-marker', present: 'present-group', presentchart: 'presence-chart',
         missiondashboard: 'performance-gauge', citydashboard: 'city-map', missiontemplates: 'dashboard-layout', scoreengine: 'live-chart',
-        officials: 'official-badge', presence: 'self-checkin', attendance: 'attendance-register', companyrequests: 'company-envelope', outages: 'service-outage', covertselfies: 'covert-camera',
+        officials: 'official-badge', presence: 'self-checkin', verificationai: 'camera-security', attendance: 'attendance-register', companyrequests: 'company-envelope', outages: 'service-outage', covertselfies: 'covert-camera',
         drivers: 'driver-id', driverservicereport: 'driver-service-chart', tempdrivers: 'temporary-driver-clock', lines: 'route-line', zones: 'zone-grid', bills: 'billing-receipt', platetraining: 'search-taxi',
         reports: 'report-card', report: 'report-send', perfreport: 'checked-user-male', attreport: 'attendance-calendar', leavereport: 'attendance-calendar', useract: 'user-activity',
         seniority: 'attendance-calendar', shifts: 'shift-cycle', monthlyworkreport: 'attendance-calendar', workpolicy: 'work-policy', requests: 'request-form', salaryslips: 'salary-slip', commitments: 'commitment-sign', welfare: 'welfare-gift', cultural: 'cultural-book',
