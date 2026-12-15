@@ -51,6 +51,7 @@ const groups = [
     [
       'mobile/scripts/test-admin-report-screen-contracts.cjs',
       'mobile/scripts/test-checkin-map-stability.cjs',
+      'mobile/scripts/test-startup-attendance-lifecycle.cjs',
       'mobile/scripts/test-report-screens.cjs',
       'mobile/scripts/test-dashboard-menu-design.cjs',
       'mobile/scripts/test-dashboard-role-visibility.cjs',
