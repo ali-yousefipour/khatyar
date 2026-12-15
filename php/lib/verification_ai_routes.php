@@ -80,10 +80,12 @@ function _verification_ai_case_rows(string $where,array $params,int $limit,int $
     $limit=max(1,min(5000,$limit));$offset=max(0,$offset);
     $items=Db::all("SELECT a.id alert_id,a.check_id,a.user_id,a.priority,a.reason_codes,a.review_status,a.reviewed_by,a.created_at,
         pc.slot,pc.slot_date,pc.captured_at,COALESCE(NULLIF(u.personnel_code,''),u.username) employee_code,CONCAT(u.first_name,' ',u.last_name) name,z.name zone_name,
-        CONCAT_WS(' ',rv.first_name,rv.last_name) reviewer_name,r.model_version,r.selfie_state,r.station_image_state,
+        CONCAT_WS(' ',rv.first_name,rv.last_name) reviewer_name,r.model_version,
         JSON_UNQUOTE(JSON_EXTRACT(r.location_json,'$.state')) location_state,
         JSON_EXTRACT(r.location_json,'$.nearest_distance_m') nearest_distance_m,
+        JSON_EXTRACT(r.location_json,'$.boundary_distance_m') boundary_distance_m,
         JSON_UNQUOTE(JSON_EXTRACT(r.location_json,'$.nearest_fence_id')) nearest_fence_id,
+        JSON_UNQUOTE(JSON_EXTRACT(r.location_json,'$.nearest_line_id')) nearest_line_id,
         JSON_UNQUOTE(JSON_EXTRACT(r.location_json,'$.nearest_fence_name')) nearest_fence_name,
         JSON_EXTRACT(r.location_json,'$.authorized_line_ids') authorized_line_ids
         ". _verification_ai_case_from_sql()." $where ORDER BY FIELD(a.priority,'high','review','attention','normal'),a.created_at DESC,a.id DESC LIMIT $limit OFFSET $offset",$params);
@@ -93,7 +95,7 @@ function _verification_ai_case_rows(string $where,array $params,int $limit,int $
 
 function _verification_ai_case_detail(int $alertId,array $actor): array {
     $row=Db::one("SELECT a.id alert_id,a.check_id,a.user_id,a.priority,a.reason_codes,a.review_status,a.created_at alert_created_at,
-        r.model_version,r.location_json,r.selfie_state,r.station_image_state,r.processing_ms,r.analyzed_at,
+        r.model_version,r.location_json,r.processing_ms,r.analyzed_at,
         pc.slot,pc.slot_date,pc.captured_at,pc.lat,pc.lng,
         u.first_name,u.last_name,COALESCE(NULLIF(u.personnel_code,''),u.username) employee_code,u.zone_id,z.name zone_name,ro.title role_title,
         ((pc.selfie_path IS NOT NULL AND pc.selfie_path<>'') OR (pc.selfie IS NOT NULL AND pc.selfie<>'')) has_selfie,
@@ -121,7 +123,7 @@ route('GET','/api/admin/verification-ai/dashboard',function($p,$b,$u){
     _verification_ai_require_schema();
     [$scope,$args]=_verification_ai_scope_sql($u,'u.id');[$from,$to]=_verification_ai_date_range();
     $where=' WHERE 1=1'.$scope.' AND pc.captured_at>=? AND pc.captured_at<DATE_ADD(?,INTERVAL 1 DAY)';$args[]=$from;$args[]=$to;
-    $zero=['from'=>$from,'to'=>$to,'total'=>0,'analyzed'=>0,'queued'=>0,'no_alert'=>0,'pending'=>0,'reviewed'=>0,'inside'=>0,'outside_candidate'=>0,'selfie_reuse'=>0,'station_reuse'=>0,'image_quality_issue'=>0,'reference_missing'=>0,'failed'=>0,'face_model_disabled'=>true,'station_model_disabled'=>true];
+    $zero=['from'=>$from,'to'=>$to,'total'=>0,'analyzed'=>0,'queued'=>0,'no_alert'=>0,'pending'=>0,'reviewed'=>0,'inside'=>0,'outside_candidate'=>0,'reference_missing'=>0,'failed'=>0];
     if($scope===' AND 1=0')return $zero;
     $row=Db::one("SELECT COUNT(*) total,SUM(r.check_id IS NOT NULL) analyzed,
         SUM(j.status IN ('queued','retry','processing')) queued,SUM(j.status='dead') failed,
@@ -129,9 +131,6 @@ route('GET','/api/admin/verification-ai/dashboard',function($p,$b,$u){
         SUM(a.review_status IN ('reviewed','closed','escalated','awaiting_explanation')) reviewed,
         SUM(JSON_UNQUOTE(JSON_EXTRACT(r.location_json,'$.state'))='inside') inside,
         SUM(JSON_CONTAINS(a.reason_codes,JSON_QUOTE('outside_current_authorized_geofences'))=1) outside_candidate,
-        SUM(JSON_CONTAINS(a.reason_codes,JSON_QUOTE('possible_selfie_reuse'))=1) selfie_reuse,
-        SUM(JSON_CONTAINS(a.reason_codes,JSON_QUOTE('possible_station_image_reuse'))=1) station_reuse,
-        SUM(r.selfie_state IN ('low_resolution','invalid','unavailable') OR r.station_image_state IN ('low_resolution','invalid','unavailable')) image_quality_issue,
         SUM(JSON_CONTAINS(r.location_json,JSON_QUOTE('authorized_station_reference_missing'),'$.reasons')=1) reference_missing
         FROM presence_checks pc JOIN users u ON u.id=pc.user_id
         LEFT JOIN verification_ai_results r ON r.check_id=pc.id LEFT JOIN verification_ai_jobs j ON j.check_id=pc.id LEFT JOIN verification_ai_alerts a ON a.check_id=pc.id $where",$args)?:[];
@@ -155,10 +154,10 @@ route('GET','/api/admin/verification-ai/cases/export',function($p,$b,$u){
     if($total>5000)Http::error('برای خروجی Excel بازه یا فیلترها را محدود کنید؛ حداکثر ۵۰۰۰ ردیف مجاز است.',422);
     $items=_verification_ai_case_rows($where,$params,max(1,$total));
     require_once __DIR__.'/XlsxWriter.php';
-    $writer=new XlsxWriter(['ردیف','نام و نام خانوادگی','کد پرسنلی','زمان ثبت','شیفت','منطقه','ایستگاه','شناسه خطوط هنگام تحلیل','وضعیت مکانی','فاصله از محدوده (متر)','اولویت','وضعیت رسیدگی','دلایل بررسی','مسئول بررسی','نسخه تحلیل']);
+    $writer=new XlsxWriter(['ردیف','نام و نام خانوادگی','کد پرسنلی','زمان ثبت','شیفت','منطقه','ایستگاه','شناسه خطوط هنگام ثبت','وضعیت مکانی','فاصله بیرون از محدوده (متر)','فاصله تا نزدیک‌ترین مرز (متر)','اولویت','وضعیت رسیدگی','دلایل بررسی','مسئول بررسی','نسخه قواعد']);
     $writer->setProfessionalStyle(true);$writer->setFontName('Vazirmatn');$writer->setTextCol(2);$writer->setReportHeading('گزارش بررسی هوشمند صحت‌سنجی','بازه '.$from.' تا '.$to,'تعداد پرونده‌ها: '.$total.' · خروجی محدود به دامنهٔ دسترسی گزارش‌گیرنده است.');
     $locationLabels=['inside'=>'داخل محدوده مجاز','near_boundary'=>'نزدیک مرز','outside_candidate'=>'خارج از محدوده فعلی','invalid_location'=>'موقعیت نامعتبر','stale_or_invalid'=>'موقعیت قدیمی یا نامعتبر','accuracy_insufficient'=>'دقت GPS ناکافی','possible_tampering'=>'احتمال دست‌کاری موقعیت','needs_review'=>'نیازمند بررسی انسانی','disabled'=>'تحلیل غیرفعال'];
-    foreach($items as $index=>$item){$when=function_exists('fa_datetime')?fa_datetime($item['captured_at']):(string)$item['captured_at'];$writer->addRow([$index+1,$item['name'],$item['employee_code'],$when,$item['slot'],$item['zone_name'],$item['nearest_fence_name'],implode('، ',$item['authorized_line_ids']),$locationLabels[$item['location_state']]??'نامشخص',$item['nearest_distance_m'],$item['priority'],$item['review_status'],implode('، ',$item['reason_codes']),$item['reviewer_name'],$item['model_version']]);}
+    foreach($items as $index=>$item){$when=function_exists('fa_datetime')?fa_datetime($item['captured_at']):(string)$item['captured_at'];$outside=$item['location_state']==='outside_candidate'?$item['nearest_distance_m']:null;$writer->addRow([$index+1,$item['name'],$item['employee_code'],$when,$item['slot'],$item['zone_name'],$item['nearest_fence_name'],implode('، ',$item['authorized_line_ids']),$locationLabels[$item['location_state']]??'نامشخص',$outside,$item['boundary_distance_m'],$item['priority'],$item['review_status'],implode('، ',$item['reason_codes']),$item['reviewer_name'],$item['model_version']]);}
     Db::run('INSERT INTO verification_ai_audit_logs(actor_id,action,detail_json) VALUES(?,?,?)',[(int)$u['id'],'export_cases',json_encode(['from'=>$from,'to'=>$to,'filters'=>array_intersect_key($_GET,array_flip(['status','priority','reason','location','q','zone','slot','line_id','station','reviewer','model_version'])),'count'=>$total],JSON_UNESCAPED_UNICODE)]);
     $writer->output('verification-ai-cases-'.$from.'-'.$to.'.xlsx','پرونده‌های بررسی');
 },false,4);
@@ -216,31 +215,24 @@ route('POST','/api/admin/verification-ai/cases/{id}/reprocess',function($p,$b,$u
 route('GET','/api/admin/verification-ai/settings',function($p,$b,$u){
     _verification_ai_require_schema();
     $settings=VerificationAi::settings();
-    $settings['face_enabled']=false;$settings['station_enabled']=false;
+    unset($settings['duplicate_enabled'],$settings['minimum_image_width'],$settings['minimum_image_height'],$settings['face_enabled'],$settings['station_enabled']);
     $settings['queued_jobs']=(int)(Db::one("SELECT COUNT(*) n FROM verification_ai_jobs WHERE status IN ('queued','retry','processing')")['n']??0);
     $settings['failed_jobs']=(int)(Db::one("SELECT COUNT(*) n FROM verification_ai_jobs WHERE status='dead'")['n']??0);
-    return ['settings'=>$settings,'model_version'=>VerificationAi::RULES_VERSION,'service_state'=>!empty($settings['enabled'])?'rules_only':'disabled'];
+    return ['settings'=>$settings,'model_version'=>VerificationAi::RULES_VERSION,'service_state'=>!empty($settings['enabled'])?'rules_only_location':'disabled'];
 },false,3);
 
 route('PUT','/api/admin/verification-ai/settings',function($p,$b,$u){
     _verification_ai_require_schema();
-    $allowed=['enabled','shadow_mode','location_enabled','duplicate_enabled','notifications_enabled','minimum_gps_accuracy_m','max_fix_age_seconds','boundary_tolerance_m','station_radius_override_m','minimum_image_width','minimum_image_height','max_attempts','worker_batch_size'];
-    $bounds=['minimum_gps_accuracy_m'=>[5,1000],'max_fix_age_seconds'=>[15,3600],'boundary_tolerance_m'=>[0,500],'station_radius_override_m'=>[0,5000],'minimum_image_width'=>[64,4000],'minimum_image_height'=>[64,4000],'max_attempts'=>[1,10],'worker_batch_size'=>[1,10]];
+    $allowed=['enabled','shadow_mode','location_enabled','notifications_enabled','minimum_gps_accuracy_m','max_fix_age_seconds','boundary_tolerance_m','station_radius_override_m','max_attempts','worker_batch_size'];
+    $bounds=['minimum_gps_accuracy_m'=>[5,1000],'max_fix_age_seconds'=>[15,3600],'boundary_tolerance_m'=>[0,500],'station_radius_override_m'=>[0,5000],'max_attempts'=>[1,10],'worker_batch_size'=>[1,10]];
     $saved=[];
     foreach($allowed as $key){if(!array_key_exists($key,$b))continue;$value=$b[$key];
-        if(in_array($key,['enabled','shadow_mode','location_enabled','duplicate_enabled','notifications_enabled'],true)){if(!is_bool($value))Http::error('مقدار تنظیم معتبر نیست',422);}
+        if(in_array($key,['enabled','shadow_mode','location_enabled','notifications_enabled'],true)){if(!is_bool($value))Http::error('مقدار تنظیم معتبر نیست',422);}
         else{if(!is_numeric($value)||!is_finite((float)$value)||(int)$value<(int)$bounds[$key][0]||(int)$value>(int)$bounds[$key][1])Http::error('مقدار تنظیم خارج از محدودهٔ مجاز است',422);$value=(int)$value;}
         $saved[$key]=$value;
     }
     if(!$saved)Http::error('تنظیمی برای ذخیره ارسال نشده است',422);
     foreach($saved as $key=>$value){Db::run('INSERT INTO verification_ai_settings(setting_key,value_json,updated_by) VALUES(?,?,?) ON DUPLICATE KEY UPDATE value_json=VALUES(value_json),updated_by=VALUES(updated_by)',[$key,json_encode($value), (int)$u['id']]);}
     Db::run('INSERT INTO verification_ai_audit_logs(actor_id,action,detail_json) VALUES(?,?,?)',[(int)$u['id'],'settings_update',json_encode(['keys'=>array_keys($saved)],JSON_UNESCAPED_UNICODE)]);
-    return ['ok'=>true,'saved'=>array_keys($saved),'face_enabled'=>false,'station_enabled'=>false];
-},false,3);
-
-route('GET','/api/admin/verification-ai/models',function($p,$b,$u){
-    _verification_ai_require_schema();
-    $rows=Db::all('SELECT model_key,version,provider,status,metrics_json,approved_at FROM verification_ai_models ORDER BY created_at DESC LIMIT 100');
-    foreach($rows as &$row)$row['metrics_json']=json_decode((string)($row['metrics_json']??''),true);unset($row);
-    return ['active'=>VerificationAi::RULES_VERSION,'models'=>$rows,'face_match'=>'disabled','station_scene'=>'disabled'];
+    return ['ok'=>true,'saved'=>array_keys($saved)];
 },false,3);

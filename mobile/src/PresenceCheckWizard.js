@@ -18,7 +18,7 @@ import {markLocalPresenceCompleted} from './presenceLocalSchedule';
 import {useAuth} from './auth';
 import * as LocalAuthentication from 'expo-local-authentication';
 
-// Android selects the enrolled biometric modality. Never access fingerprint data.
+// Require fingerprint-capable hardware and use the OS biometric prompt; never access biometric data.
 async function authenticatePresenceStart(A, isCurrent=()=>true, onPrompt=()=>{}){
  const [hardware,types]=await Promise.all([A.hasHardwareAsync(),A.supportedAuthenticationTypesAsync()]);
  if(!isCurrent())return 'stale';
@@ -28,7 +28,7 @@ async function authenticatePresenceStart(A, isCurrent=()=>true, onPrompt=()=>{})
  if(!enrolled)return 'not_enrolled';
  onPrompt();
  const result=await A.authenticateAsync({
-   promptMessage:'برای شروع صحت‌سنجی حضور، اثر انگشت خود را اسکن کنید',
+   promptMessage:'برای شروع صحت‌سنجی حضور، احراز هویت گوشی را انجام دهید',
    cancelLabel:'انصراف',
    disableDeviceFallback:true,
    biometricsSecurityLevel:'strong'
@@ -88,8 +88,10 @@ export default function PresenceCheckWizard(){
    try{
      const result=await authenticatePresenceStart(LocalAuthentication,isCurrent,()=>{promptRef.current=true;});
      if(!isCurrent())return;
-     if(result==='authenticated'||result==='unsupported'||result==='not_enrolled')setStep('selfie');
-     else setError('احراز هویت انجام نشد. برای شروع دوباره تلاش کنید.');
+     if(result==='authenticated')setStep('selfie');
+     else if(result==='unsupported')setError('برای شروع صحت‌سنجی، گوشی باید اثر انگشت داشته باشد و این قابلیت در تنظیمات گوشی فعال باشد.');
+     else if(result==='not_enrolled')setError('هیچ روش احراز هویت زیست‌سنجی در گوشی ثبت نشده است. آن را در تنظیمات گوشی فعال کنید.');
+     else setError('اثر انگشت تأیید نشد. برای شروع دوباره تلاش کنید.');
    }catch(_){
      if(isCurrent())setError('احراز هویت دستگاه در دسترس نیست. دوباره تلاش کنید.');
    }finally{

@@ -941,14 +941,19 @@ route('GET', '/api/my/presence-random-schedule', function($p,$b,$u){
 
 // Notify responsible levels 1-4 only when a saved verification is genuinely outside
 // every configured geofence of the submitting user's assigned lines.
-function _presence_outside_lines_bale_alert($checkId,$userId,$lat,$lng,$slot,$accuracy=null,$capturedAt=null) {
+function _presence_outside_lines_bale_alert($checkId,$userId,$lat,$lng,$slot,$accuracy=null,$capturedAt=null,$gpsTimestampMs=null) {
   try {
     if (!is_numeric($lat) || !is_numeric($lng)) return;
     $lat=(float)$lat; $lng=(float)$lng;
     if (!is_finite($lat) || !is_finite($lng) || $lat < -90 || $lat > 90 || $lng < -180 || $lng > 180 || ($lat == 0.0 && $lng == 0.0)) return;
-    // Preserve the 150 m buffer for old clients. A reported fix less precise
-    // than that buffer is insufficient evidence for an outside alert.
-    if ($accuracy!==null && (!is_numeric($accuracy) || !is_finite((float)$accuracy) || (float)$accuracy<0 || (float)$accuracy>150)) return;
+    // Missing/stale GPS metadata cannot support a real-time outside alert. The
+    // asynchronous review queue keeps these saved checks for human assessment.
+    if (!is_numeric($accuracy) || !is_finite((float)$accuracy) || (float)$accuracy<0 || (float)$accuracy>150) return;
+    if (!is_numeric($gpsTimestampMs) || (float)$gpsTimestampMs<=0) return;
+    if (!$capturedAt) return;
+    $capturedTs=(new DateTimeImmutable((string)$capturedAt,new DateTimeZone('Asia/Tehran')))->getTimestamp();
+    $fixTs=(int)floor((float)$gpsTimestampMs/1000);
+    if (abs(time()-$capturedTs)>300 || abs($capturedTs-$fixTs)>300) return;
     // The verification scope is ALL lines assigned for viewing, not the narrower
     // user_line_checkin_permissions subset used for check-in/check-out.
     $lineIds=array_values(array_unique(array_filter(array_map('intval',array_column(Db::all('SELECT line_id FROM user_lines WHERE user_id=?',[(int)$userId]),'line_id')),fn($id)=>$id>0)));
@@ -1181,7 +1186,7 @@ route('POST', '/api/my/presence-check', function($p,$b,$u){
   // Notifications/geofencing are best-effort and must never reverse a durable save.
   try {
     // Evaluate all saved checks, including random, immediate and offline replay.
-    _presence_outside_lines_bale_alert($id,(int)$u['id'],$b['lat']??null,$b['lng']??null,$slot,$b['gps_accuracy_m']??null,$capturedAt);
+    _presence_outside_lines_bale_alert($id,(int)$u['id'],$b['lat']??null,$b['lng']??null,$slot,$b['gps_accuracy_m']??null,$capturedAt,$b['gps_timestamp_ms']??null);
   }
   catch(Throwable $notificationError){error_log('presence-check auxiliary alert failed: '.get_class($notificationError));}
   return ['ok'=>true,'id'=>$id];

@@ -1,10 +1,10 @@
 <?php
 /**
- * Rules-only, asynchronous attendance verification. This module never writes
+ * Location-only, asynchronous attendance verification. This module never writes
  * attendance state and never executes DDL from an HTTP request.
  */
 final class VerificationAi {
-    public const RULES_VERSION = 'rules-only-geo-image-v1';
+    public const RULES_VERSION = 'rules-only-location-v1';
 
     public static function enqueue(int $checkId, int $userId, array $body): void {
         if ($checkId <= 0 || $userId <= 0) return;
@@ -16,16 +16,76 @@ final class VerificationAi {
             ? (int)$timestamp : null;
         $mockRaw=$body['mocked_location']??null;
         $mocked=is_bool($mockRaw)?$mockRaw:(in_array($mockRaw,[1,'1','true'],true)?true:(in_array($mockRaw,[0,'0','false'],true)?false:null));
+        $assignment = ['available'=>false,'line_ids'=>[],'fences'=>[]];
+        try {
+            $assignment = self::assignmentSnapshot($checkId, $userId);
+        } catch (Throwable $snapshotError) {
+            error_log('presence_ai_assignment_snapshot_failed exception='.get_class($snapshotError));
+        }
+        $snapshotAt = time();
         $input = [
             'gps_accuracy_m' => $accuracy,
             'gps_timestamp_ms' => $timestamp,
             'mocked_location' => $mocked,
             'received_at' => date('Y-m-d H:i:s'),
+            'received_at_epoch' => $snapshotAt,
+            'assignment_snapshot_at_epoch' => $snapshotAt,
+            'assignment_snapshot' => $assignment,
         ];
         Db::run('INSERT IGNORE INTO verification_ai_jobs(check_id,user_id,request_id,source_json) VALUES(?,?,?,?)', [
             $checkId, $userId, isset($body['request_id']) ? substr((string)$body['request_id'], 0, 128) : null,
             json_encode($input, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
         ]);
+    }
+
+    private static function assignmentSnapshot(int $checkId, int $userId): array {
+        // A persisted attendance session is the strongest available evidence
+        // for the line the person was serving when the check was captured.
+        $session = Db::one('SELECT sa.line_id FROM staff_attendance sa JOIN presence_checks pc ON pc.user_id=sa.user_id
+            WHERE pc.id=? AND pc.user_id=? AND sa.check_in<=pc.captured_at
+              AND (sa.check_out IS NULL OR sa.check_out>=pc.captured_at)
+            ORDER BY sa.id DESC LIMIT 1', [$checkId, $userId]);
+        $attendanceLineId = (int)($session['line_id'] ?? 0);
+        $lineIds = [];
+        $basis = 'checkin_authorized_lines';
+        if ($attendanceLineId > 0) {
+            $lineIds[$attendanceLineId] = $attendanceLineId;
+            $basis = 'attendance_session_line';
+        } else {
+            // Older installations may not yet have the explicit check-in scope
+            // table. Fall back only when that table is absent, never when its
+            // query fails or it deliberately contains no permitted lines.
+            $permissionTable = Db::one("SHOW TABLES LIKE 'user_line_checkin_permissions'");
+            if ($permissionTable) {
+                $rows = Db::all('SELECT cp.line_id FROM user_line_checkin_permissions cp
+                    JOIN user_lines ul ON ul.user_id=cp.user_id AND ul.line_id=cp.line_id
+                    WHERE cp.user_id=? ORDER BY cp.line_id', [$userId]);
+            } else {
+                $basis = 'legacy_assigned_lines';
+                $rows = Db::all('SELECT line_id FROM user_lines WHERE user_id=? ORDER BY line_id', [$userId]);
+            }
+            foreach ($rows as $row) {
+                $lineId = (int)($row['line_id'] ?? 0);
+                if ($lineId > 0) $lineIds[$lineId] = $lineId;
+            }
+        }
+        $lineIds = array_values($lineIds);
+        $fences = [];
+        if ($lineIds) {
+            $marks = implode(',', array_fill(0, count($lineIds), '?'));
+            foreach (Db::all("SELECT id fence_id,line_id,name fence_name,type fence_type,center_lat,center_lng,radius_m,polygon
+                FROM geofences WHERE line_id IN ($marks) ORDER BY line_id,id", $lineIds) as $row) {
+                if ((int)($row['fence_id'] ?? 0) <= 0) continue;
+                $fences[] = [
+                    'id'=>(int)$row['fence_id'], 'line_id'=>(int)$row['line_id'],
+                    'name'=>(string)($row['fence_name'] ?? ''), 'type'=>(string)($row['fence_type'] ?? ''),
+                    'center_lat'=>$row['center_lat'] ?? null, 'center_lng'=>$row['center_lng'] ?? null,
+                    'radius_m'=>$row['radius_m'] ?? null, 'polygon'=>$row['polygon'] ?? null,
+                ];
+            }
+        }
+        return ['available'=>true,'basis'=>$basis,'attendance_line_id'=>$attendanceLineId ?: null,
+            'line_ids'=>$lineIds,'fences'=>$fences];
     }
 
     public static function haversine(float $lat1, float $lng1, float $lat2, float $lng2): float {
@@ -102,7 +162,7 @@ final class VerificationAi {
         $distances = [];
         foreach ($fences as $fence) {
             $signed = self::signedFenceDistance((float)$lat, (float)$lng, $fence);
-            if ($signed !== null && is_finite($signed)) $distances[] = ['signed'=>$signed,'fence_id'=>(int)($fence['id']??0),'name'=>(string)($fence['name']??'')];
+            if ($signed !== null && is_finite($signed)) $distances[] = ['signed'=>$signed,'fence_id'=>(int)($fence['id']??0),'line_id'=>(int)($fence['line_id']??0),'name'=>(string)($fence['name']??'')];
         }
         if (!$distances) {
             if (!in_array('authorized_station_reference_invalid',$reasons,true)) $reasons[]='authorized_station_reference_invalid';
@@ -111,7 +171,7 @@ final class VerificationAi {
         }
         usort($distances, static fn($a,$b)=>abs($a['signed'])<=>abs($b['signed']));
         $nearest = $distances[0];
-        $distanceDetails=['nearest_distance_m'=>round(max(0.0,$nearest['signed']),1),'boundary_distance_m'=>round(abs($nearest['signed']),1),'nearest_fence_id'=>$nearest['fence_id'],'nearest_fence_name'=>$nearest['name']];
+        $distanceDetails=['nearest_distance_m'=>round(max(0.0,$nearest['signed']),1),'boundary_distance_m'=>round(abs($nearest['signed']),1),'nearest_fence_id'=>$nearest['fence_id'],'nearest_line_id'=>$nearest['line_id'],'nearest_fence_name'=>$nearest['name']];
         if ($reasons) {
             $state=in_array('gps_fix_stale',$reasons,true)?'stale_or_invalid':(in_array('gps_accuracy_insufficient',$reasons,true)||in_array('gps_accuracy_missing',$reasons,true)?'accuracy_insufficient':(in_array('possible_mock_location',$reasons,true)?'possible_tampering':'needs_review'));
             return ['state'=>$state]+$distanceDetails+['reasons'=>$reasons];
@@ -119,31 +179,31 @@ final class VerificationAi {
         $accuracy = (float)$accuracy;
         $tolerance = max(0.0, (float)($settings['boundary_tolerance_m'] ?? 20));
         foreach ($distances as $distance) if ($distance['signed'] < -max($tolerance, $accuracy))
-            return ['state'=>'inside','nearest_distance_m'=>0,'boundary_distance_m'=>round(abs($distance['signed']),1),'nearest_fence_id'=>$distance['fence_id'],'nearest_fence_name'=>$distance['name'],'reasons'=>[]];
+            return ['state'=>'inside','nearest_distance_m'=>0,'boundary_distance_m'=>round(abs($distance['signed']),1),'nearest_fence_id'=>$distance['fence_id'],'nearest_line_id'=>$distance['line_id'],'nearest_fence_name'=>$distance['name'],'reasons'=>[]];
         foreach ($distances as $distance) if (abs($distance['signed']) <= max($tolerance, $accuracy))
-            return ['state'=>'near_boundary','nearest_distance_m'=>round(max(0.0,$distance['signed']),1),'boundary_distance_m'=>round(abs($distance['signed']),1),'nearest_fence_id'=>$distance['fence_id'],'nearest_fence_name'=>$distance['name'],'reasons'=>['gps_near_geofence_boundary']];
-        return ['state'=>'outside_candidate','nearest_distance_m'=>round(max(0.0,$nearest['signed']),1),'boundary_distance_m'=>round(max(0.0,$nearest['signed']),1),'nearest_fence_id'=>$nearest['fence_id'],'nearest_fence_name'=>$nearest['name'],'reasons'=>['outside_current_authorized_geofences']];
+            return ['state'=>'near_boundary','nearest_distance_m'=>round(max(0.0,$distance['signed']),1),'boundary_distance_m'=>round(abs($distance['signed']),1),'nearest_fence_id'=>$distance['fence_id'],'nearest_line_id'=>$distance['line_id'],'nearest_fence_name'=>$distance['name'],'reasons'=>['gps_near_geofence_boundary']];
+        return ['state'=>'outside_candidate','nearest_distance_m'=>round(max(0.0,$nearest['signed']),1),'boundary_distance_m'=>round(max(0.0,$nearest['signed']),1),'nearest_fence_id'=>$nearest['fence_id'],'nearest_line_id'=>$nearest['line_id'],'nearest_fence_name'=>$nearest['name'],'reasons'=>['outside_current_authorized_geofences']];
     }
 
-    public static function imageMetadata(?string $relativePath, int $minimumWidth, int $minimumHeight): array {
-        if (!$relativePath || !class_exists('Media', false)) return ['state'=>'unavailable','fingerprint'=>null,'reason'=>'image_missing'];
-        $path = Media::fullPath($relativePath);
-        if (!$path || !is_file($path) || !is_readable($path)) return ['state'=>'unavailable','fingerprint'=>null,'reason'=>'image_unreadable'];
-        $info = @getimagesize($path);
-        if (!is_array($info) || empty($info[0]) || empty($info[1]) || ($info['mime'] ?? '') !== 'image/jpeg') return ['state'=>'invalid','fingerprint'=>null,'reason'=>'image_invalid'];
-        $sha = self::imageFingerprint($path);
-        $tooSmall = (int)$info[0] < $minimumWidth || (int)$info[1] < $minimumHeight;
-        return ['state'=>$tooSmall?'low_resolution':'readable','fingerprint'=>$sha,
-            'reason'=>$tooSmall?'image_resolution_low':null,'width'=>(int)$info[0],'height'=>(int)$info[1]];
+    public static function assignmentSnapshotIsUsable(array $source, ?string $capturedAt, int $maxAgeSeconds = 300): bool {
+        $snapshot = $source['assignment_snapshot'] ?? null;
+        if (!is_array($snapshot) || empty($snapshot['available']) || !is_array($snapshot['line_ids'] ?? null) || !is_array($snapshot['fences'] ?? null)) return false;
+        $received = (int)($source['received_at_epoch'] ?? 0);
+        $snapshotAt = (int)($source['assignment_snapshot_at_epoch'] ?? 0);
+        if ($received <= 0 || $snapshotAt <= 0 || !$capturedAt) return false;
+        try { $captured = (new DateTimeImmutable($capturedAt, new DateTimeZone('Asia/Tehran')))->getTimestamp(); }
+        catch (Throwable $e) { return false; }
+        $window = max(1, $maxAgeSeconds);
+        return abs($received - $captured) <= $window && abs($snapshotAt - $captured) <= $window;
     }
 
-    private static function imageFingerprint(string $path): ?string {
-        $master=(string)($GLOBALS['CONFIG']['jwt_secret']??'');if($master==='')return null;
-        $key=hash_hmac('sha256','khatyar-verification-ai-image-fingerprint-v1',$master,true);
-        $stream=@fopen($path,'rb');if(!$stream)return null;
-        $context=hash_init('sha256',HASH_HMAC,$key);
-        try{hash_update_stream($context,$stream);return hash_final($context);}
-        finally{fclose($stream);}
+    public static function applyAssignmentHistoryGuard(array $location, array $source, ?string $capturedAt, int $maxAgeSeconds = 300): array {
+        if (self::assignmentSnapshotIsUsable($source, $capturedAt, $maxAgeSeconds)) return $location;
+        $location['observed_state_before_assignment_review'] = $location['state'] ?? null;
+        $location['state'] = 'needs_review';
+        $reasons = array_values(array_diff($location['reasons'] ?? [], ['outside_current_authorized_geofences','gps_near_geofence_boundary']));
+        $location['reasons'] = array_values(array_unique(array_merge($reasons, ['historical_assignment_unverified'])));
+        return $location;
     }
 
     public static function settings(): array {
@@ -185,44 +245,28 @@ final class VerificationAi {
 
     private static function processOne(array $job,array $settings): void {
         $started=microtime(true);
-        $check=Db::one('SELECT id,user_id,lat,lng,captured_at,selfie_path,vehicles_photo_path FROM presence_checks WHERE id=? AND user_id=? LIMIT 1',[(int)$job['check_id'],(int)$job['user_id']]);
+        $check=Db::one('SELECT id,user_id,lat,lng,captured_at FROM presence_checks WHERE id=? AND user_id=? LIMIT 1',[(int)$job['check_id'],(int)$job['user_id']]);
         if(!$check)throw new RuntimeException('check_missing');
         $source=json_decode((string)$job['source_json'],true);if(!is_array($source))$source=[];
-        $lines=Db::all('SELECT l.id FROM user_lines ul JOIN `lines` l ON l.id=ul.line_id WHERE ul.user_id=?',[(int)$check['user_id']]);
-        $lineIds=array_values(array_unique(array_filter(array_map(static fn($r)=>(int)$r['id'],$lines))));
-        $fences=[];
-        if($lineIds){$marks=implode(',',array_fill(0,count($lineIds),'?'));$fences=Db::all("SELECT id,line_id,name,type,center_lat,center_lng,radius_m,polygon FROM geofences WHERE line_id IN ($marks) AND (purpose='station_attendance' OR purpose IS NULL OR purpose='')",$lineIds);}
+        $assignment=is_array($source['assignment_snapshot']??null)?$source['assignment_snapshot']:[];
+        $lineIds=array_values(array_unique(array_filter(array_map('intval',$assignment['line_ids']??[]),static fn($id)=>$id>0)));
+        $fences=is_array($assignment['fences']??null)?$assignment['fences']:[];
         $radiusOverride=(int)($settings['station_radius_override_m']??0);
         if($radiusOverride>0)foreach($fences as &$fence)if(strtolower((string)($fence['type']??''))!=='polygon'&&isset($fence['radius_m']))$fence['radius_m']=$radiusOverride;unset($fence);
         $locationInput=$source+['lat'=>$check['lat'],'lng'=>$check['lng']];
         $location=empty($settings['location_enabled'])?['state'=>'disabled','nearest_distance_m'=>null,'reasons'=>[]]:self::classifyLocation($locationInput,$fences,$settings,(string)$check['captured_at']);
-        // Current user_lines are a best-effort snapshot. Old offline submissions
-        // cannot prove which temporary placement was active at capture time.
-        $received=strtotime((string)($source['received_at']??''));$captured=strtotime((string)$check['captured_at']);
-        if($received&&$captured&&abs($received-$captured)>max(300,(int)($settings['max_fix_age_seconds']??300))&&$location['state']==='outside_candidate'){
-            $location['state']='needs_review';$location['reasons'][]='historical_assignment_unverified';
-        }
-        $minimumWidth=max(1,(int)($settings['minimum_image_width']??240));$minimumHeight=max(1,(int)($settings['minimum_image_height']??240));
-        $selfie=empty($settings['duplicate_enabled'])?['state'=>'not_analyzed','fingerprint'=>null,'reason'=>null]:self::imageMetadata($check['selfie_path']??null,$minimumWidth,$minimumHeight);
-        $station=empty($settings['duplicate_enabled'])?['state'=>'not_analyzed','fingerprint'=>null,'reason'=>null]:self::imageMetadata($check['vehicles_photo_path']??null,$minimumWidth,$minimumHeight);
-        $reasons=$location['reasons']??[];
-        foreach([['selfie',$selfie],['station_image',$station]] as [$kind,$image]) if(!empty($image['reason']))$reasons[]=$kind.'_'.$image['reason'];
-        $duplicate=self::findDuplicate((int)$check['user_id'],$selfie['fingerprint']??null,(int)$check['id']);
-        if($duplicate)$reasons[]='possible_selfie_reuse';
-        $duplicateStation=self::findDuplicate((int)$check['user_id'],$station['fingerprint']??null,(int)$check['id'],'station');
-        if($duplicateStation)$reasons[]='possible_station_image_reuse';
-        $reasons=array_values(array_unique($reasons));
+        if(!empty($settings['location_enabled']))$location=self::applyAssignmentHistoryGuard($location,$source,(string)$check['captured_at'],(int)($settings['max_fix_age_seconds']??300));
+        $reasons=array_values(array_unique(array_filter($location['reasons']??[],'is_string')));
         $locationJson=$location;
         $locationJson['gps_accuracy_m']=$source['gps_accuracy_m']??null;
         $locationJson['gps_timestamp_ms']=$source['gps_timestamp_ms']??null;
         $locationJson['mocked_location_reported']=$source['mocked_location']??null;
         $locationJson['authorized_line_ids']=$lineIds;
-        $locationJson['assignment_basis']='current_user_lines_at_processing';
-        $locationJson['face_match']='disabled_no_consent_or_evaluated_model';
-        $locationJson['station_scene_match']='disabled_no_approved_reference_set';
+        $locationJson['assignment_basis']=$assignment['basis']??'server_snapshot_at_request_receive';
+        $locationJson['assignment_snapshot_at_epoch']=$source['assignment_snapshot_at_epoch']??null;
         $elapsed=(int)round((microtime(true)-$started)*1000);
-        Db::run('INSERT INTO verification_ai_results(check_id,user_id,model_version,location_json,selfie_state,station_image_state,selfie_fingerprint,station_fingerprint,processing_ms,analyzed_at) VALUES(?,?,?,?,?,?,?,?,?,NOW()) ON DUPLICATE KEY UPDATE model_version=VALUES(model_version),location_json=VALUES(location_json),selfie_state=VALUES(selfie_state),station_image_state=VALUES(station_image_state),selfie_fingerprint=VALUES(selfie_fingerprint),station_fingerprint=VALUES(station_fingerprint),processing_ms=VALUES(processing_ms),analyzed_at=VALUES(analyzed_at)',[
-            (int)$check['id'],(int)$check['user_id'],self::RULES_VERSION,json_encode($locationJson,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),$selfie['state'],$station['state'],$selfie['fingerprint'],$station['fingerprint'],$elapsed,
+        Db::run('INSERT INTO verification_ai_results(check_id,user_id,model_version,location_json,processing_ms,analyzed_at) VALUES(?,?,?,?,?,NOW()) ON DUPLICATE KEY UPDATE model_version=VALUES(model_version),location_json=VALUES(location_json),processing_ms=VALUES(processing_ms),analyzed_at=VALUES(analyzed_at)',[
+            (int)$check['id'],(int)$check['user_id'],self::RULES_VERSION,json_encode($locationJson,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES),$elapsed,
         ]);
         $needsAlert=(bool)$reasons;
         if($needsAlert){
@@ -232,13 +276,6 @@ final class VerificationAi {
             if($alert&&!empty($settings['notifications_enabled'])&&empty($settings['shadow_mode']))self::queueRecipients((int)$alert['id'],(int)$check['user_id']);
         }
         Db::run("UPDATE verification_ai_jobs SET status='done',locked_at=NULL,processed_at=NOW(),last_error_code=NULL WHERE id=?",[(int)$job['id']]);
-    }
-
-    private static function findDuplicate(int $userId,?string $fingerprint,int $checkId,string $kind='selfie'): bool {
-        if(!$fingerprint)return false;
-        $column=$kind==='station'?'station_fingerprint':'selfie_fingerprint';
-        $row=Db::one("SELECT id FROM verification_ai_results WHERE user_id=? AND check_id<>? AND $column=? ORDER BY id DESC LIMIT 1",[$userId,$checkId,$fingerprint]);
-        return (bool)$row;
     }
 
     private static function queueRecipients(int $alertId,int $targetUserId): void {
@@ -299,7 +336,7 @@ final class VerificationAi {
     }
 
     public static function review(int $alertId,array $actor,array $body): array {
-        $alert=Db::one('SELECT a.id,a.check_id,a.user_id,a.review_status,r.model_version FROM verification_ai_alerts a LEFT JOIN verification_ai_results r ON r.check_id=a.check_id WHERE a.id=?',[$alertId]);
+        $alert=Db::one('SELECT a.id,a.check_id,a.user_id,a.review_status FROM verification_ai_alerts a WHERE a.id=?',[$alertId]);
         if(!$alert)Http::error('پرونده پیدا نشد',404);
         if(!self::canView($actor,(int)$alert['user_id']))Http::error('دسترسی به پرونده مجاز نیست',403);
         $action=(string)($body['action']??'');$allowed=['confirm_check','false_alert','request_explanation','escalate','close'];
@@ -309,8 +346,6 @@ final class VerificationAi {
         Db::run('INSERT INTO verification_ai_reviews(alert_id,check_id,user_id,actor_id,action,actor_note) VALUES(?,?,?,?,?,?)',[$alertId,(int)$alert['check_id'],(int)$alert['user_id'],(int)$actor['id'],$action,$note?:null]);
         Db::run('UPDATE verification_ai_alerts SET review_status=?,reviewed_by=?,reviewed_at=NOW() WHERE id=?',[$status,(int)$actor['id'],$alertId]);
         Db::run('INSERT INTO verification_ai_audit_logs(actor_id,alert_id,check_id,action,detail_json) VALUES(?,?,?,?,?)',[(int)$actor['id'],$alertId,(int)$alert['check_id'],'human_review',json_encode(['action'=>$action],JSON_UNESCAPED_UNICODE)]);
-        $feedbackMap=['confirm_check'=>'presence_valid','false_alert'=>'false_alert','request_explanation'=>'needs_more_evidence'];
-        if(isset($feedbackMap[$action]))Db::run('INSERT INTO verification_ai_feedback(alert_id,check_id,actor_id,feedback_label,model_version) VALUES(?,?,?,?,?)',[$alertId,(int)$alert['check_id'],(int)$actor['id'],$feedbackMap[$action],(string)($alert['model_version']??self::RULES_VERSION)]);
         return ['ok'=>true,'review_status'=>$status,'attendance_changed'=>false];
     }
 }

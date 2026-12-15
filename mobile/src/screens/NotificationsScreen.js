@@ -253,15 +253,7 @@ function aiReasonLabel(value){return({
   possible_mock_location:'گزارش احتمالی Mock Location',
   authorized_station_reference_missing:'محدوده مرجع موجود نیست',
   authorized_station_reference_invalid:'محدوده مرجع ناقص است',
-  historical_assignment_unverified:'تخصیص محل خدمت در زمان ثبت تأیید نشده',
-  selfie_image_resolution_low:'وضوح سلفی پایین',
-  station_image_image_resolution_low:'وضوح تصویر محل خدمت پایین',
-  selfie_image_unreadable:'خواندن سلفی ممکن نشد',
-  station_image_image_unreadable:'خواندن تصویر محل خدمت ممکن نشد',
-  selfie_image_invalid:'فایل سلفی نامعتبر',
-  station_image_image_invalid:'فایل تصویر محل خدمت نامعتبر',
-  possible_selfie_reuse:'احتمال تکرار سلفی',
-  possible_station_image_reuse:'احتمال تکرار تصویر محل خدمت'
+  historical_assignment_unverified:'تخصیص خط در زمان ثبت قابل تأیید نیست'
 })[value]||value}
 
 const s = StyleSheet.create({
