@@ -10,12 +10,13 @@ const bundle = fs.readFileSync(path.join(app, 'assets/panel.bundle.js'), 'utf8')
 assert.match(panel, /khatyar-emerald-system\.css\?v=/);
 assert.match(panel, /brand-khatyar\.png/);
 assert.match(css, /--brand:\s*#075b4d/);
-assert.match(panel, /khatyar-emerald-system\.css\?v=20261107\.4/, 'Fresh theme cache key is published');
+assert.match(panel, /khatyar-emerald-system\.css\?v=20261215\.mobile-layout1/, 'Fresh theme cache key is published');
 assert.match(css, /\.kh-nav-svg/, 'Navigation icons have a consistent vector styling');
 assert.match(css, /\.layout \.main > \.top\s*\{/, 'Every panel page receives the visible branded header');
 assert.match(css, /\.layout \.page-content \.kpi\s*\{/, 'Dashboard KPI cards have an intentional visual treatment');
 assert.match(css, /\.layout\.sidebar-collapsed/, 'Collapsed sidebar keeps an adapted brand layout');
 assert.match(css, /@media\(max-width:980px\)/, 'Theme provides a distinct mobile layout');
+assert.match(css, /@media\(max-width:980px\)\s*\{[\s\S]*?\.layout\.sidebar-collapsed\s*\{\s*grid-template-columns:\s*minmax\(0,1fr\);\s*\}/, 'Collapsed sidebar cannot squeeze report content on mobile');
 assert.ok((css.match(/\{/g)||[]).length === (css.match(/\}/g)||[]).length, 'Theme CSS braces are balanced');
 for (const selector of [
   '.side', '.navsec', '.navitem', '.page-content .panel',
@@ -30,7 +31,7 @@ assert.ok(sectionBlock, 'Menu group registry is available');
 const sectionRows = [...sectionBlock[1].matchAll(/\["([^"]+)",\s*\[([^\]]*)\]\]/g)];
 assert.equal(sectionRows.length, 10, 'All 10 admin menu groups remain present');
 const views = sectionRows.flatMap(([, , keys]) => [...keys.matchAll(/"([^"]+)"/g)].map(x => x[1]));
-assert.equal(views.length, 60, 'All 60 admin menu pages remain present');
-assert.equal(new Set(views).size, 60, 'Menu keys stay unique');
+assert.equal(views.length, 61, 'All 61 admin menu pages remain present');
+assert.equal(new Set(views).size, 61, 'Menu keys stay unique');
 
-console.log('Khatyar emerald theme is linked and covers 60 pages in 10 sections.');
+console.log('Khatyar emerald theme is linked and covers 61 pages in 10 sections.');
