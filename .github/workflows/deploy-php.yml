@@ -54,6 +54,7 @@ jobs:
           node tests/web_idle_manual_refresh_test.cjs
           php tests/web_idle_session_test.php
           php tests/driver_search_read_only_test.php
+          node ../mobile/scripts/test-release-version.cjs
           node --check app/assets/panel-toast.js
           node tests/panel_long_operation_progress_test.cjs
           node tests/panel_post_login_loading_test.cjs

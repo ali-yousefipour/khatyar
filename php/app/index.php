@@ -63,14 +63,14 @@ if ($path === '/health' || $path === '/api/health') {
     if (method_exists('Db', 'capacityResponse')) Db::capacityResponse($e);
     error_log('health db unavailable type='.get_class($e).' driver_code='.(int)($e instanceof PDOException ? ($e->errorInfo[1] ?? 0) : 0));
   } finally { Db::releaseIdle(); }
-  $siteV = '2.0.41'; $appV = '2.0.41';
+  $siteV = '2.0.42'; $appV = '2.0.42';
   $releaseNotes = [
-    'version' => '2.0.41',
-    'title' => 'تغییرات نسخه ۲.۰.۴۱',
+    'version' => '2.0.42',
+    'title' => 'تغییرات نسخه ۲.۰.۴۲',
     'items' => [
-      'رعایت الزام سلفی تردد دستی مطابق سیاست کاری فعال کاربر',
-      'پایداری نقشه ثبت حضور، به‌روزرسانی موقعیت و بازیابی تایل‌های ناموفق',
-      'رفع توقف پردازش تصویر چک‌لیست و امکان تلاش مجدد بدون از دست رفتن فرم',
+      'باز شدن پرونده تاکسیران با لمس پلاک ناوگان و نام بهره‌بردار یا کمکی در خطوط مجاز',
+      'کاهش درخواست‌های تکراری فهرست خطوط مجاز با کش کوتاه‌مدت و تفکیک‌شده برای هر کاربر',
+      'حذف اعلان تکراری هنگام جست‌وجوی پرونده؛ هشدارهای انقضا مطابق تنظیمات و دوره تکرار کاربر',
     ],
     'download_url' => 'https://github.com/ali-yousefipour/khatyar-releases/releases/latest/download/khat-yar.apk',
     'release_url' => 'https://github.com/ali-yousefipour/khatyar-releases/releases/latest',
@@ -84,7 +84,7 @@ if ($path === '/health' || $path === '/api/health') {
     'db' => $db_ok,
     'site_version' => $siteV,
     'app_version' => $appV,
-    'api_build' => '2026-12-06-v2.0.41-uiux',
+    'api_build' => '2026-12-15-v2.0.42-line-members',
     'release_notes' => $releaseNotes,
   ], $db_ok ? 200 : 503);
 }
