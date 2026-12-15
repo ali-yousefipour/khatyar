@@ -91,7 +91,7 @@ export default function VehiclesPhotoCapture({ onCapture, onCancel, station = nu
     return 2 * R * Math.asin(Math.min(1, Math.sqrt(x)));
   }
 
-  async function readLocation() {
+  async function readLocation(onFix) {
     try {
       const p = await Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.Balanced,
@@ -100,6 +100,10 @@ export default function VehiclesPhotoCapture({ onCapture, onCancel, station = nu
       const lat = p?.coords?.latitude ?? null;
       const lng = p?.coords?.longitude ?? null;
       if (lat == null || lng == null) return { lat: null, lng: null, street: '', dist: '' };
+      const rawAccuracy=p?.coords?.accuracy;
+      const accuracy=Number.isFinite(rawAccuracy)&&rawAccuracy>=0?rawAccuracy:null;
+      // Preserve the GPS fix even when auxiliary street-name providers time out.
+      onFix?.({lat,lng,accuracy});
 
       let street = '';
       let source = '';
@@ -193,7 +197,7 @@ export default function VehiclesPhotoCapture({ onCapture, onCancel, station = nu
           dist = `فاصله تا ایستگاه: ${faNum(Math.round(edge))} متر`;
         } catch (_) {}
       }
-      return { lat, lng, street, dist, source, lineName, nearestName };
+      return { lat, lng, accuracy, street, dist, source, lineName, nearestName };
     } catch (_) {
       return { lat: null, lng: null, street: '', dist: '' };
     }
@@ -256,12 +260,14 @@ export default function VehiclesPhotoCapture({ onCapture, onCancel, station = nu
     });
     setMetaBusy(true);
     // GPS and the street name are added to the captured image as before.
-    let locationTimer;
-    Promise.race([readLocation(), new Promise(resolve => {
-      locationTimer = setTimeout(() => resolve({ lat: null, lng: null, street: '', dist: '' }), 12000);
+    let locationTimer, latestFix=null;
+    Promise.race([readLocation(fix=>{latestFix=fix;}), new Promise(resolve => {
+      locationTimer = setTimeout(() => resolve({ ...(latestFix||{lat:null,lng:null,accuracy:null}), street: '', dist: '' }), 12000);
     })]).then(loc => {
       if (generation !== captureGeneration.current) return;
-      setCoords({ lat: loc.lat, lng: loc.lng });
+      const fix=loc.lat!=null&&loc.lng!=null?loc:(latestFix||loc);
+      setCoords({ lat: fix.lat, lng: fix.lng, accuracy: fix.accuracy??null });
+      loc={...loc,lat:fix.lat,lng:fix.lng};
       setStamp(prev => ({
         ...prev,
         coords: loc.lat != null && loc.lng != null
