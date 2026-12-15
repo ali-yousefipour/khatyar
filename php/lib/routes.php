@@ -4527,6 +4527,14 @@ function _attendance_finding_day_metadata_for_shift(array $day,$shift,$dayRow=nu
   $segments=_attendance_finding_segments($shift,$jdate,$dayRow);
   $punches=is_array($day['punches']??null)?$day['punches']:[];
   $segmentCount=count($segments);
+  $minutes=static function($value){
+    if(is_numeric($value))return max(0,(int)$value);
+    if(preg_match('/^(\d+):(\d{2})$/',(string)$value,$m))return (int)$m[1]*60+(int)$m[2];
+    return 0;
+  };
+  // Automatic and floating shifts can require work without defining clock-time windows.
+  // A positive expected duration means that missing segments are not evidence of an off day.
+  $durationOnlyDuty=$shift&&$segmentCount===0&&$minutes($day['expected']??0)>0;
   $checkins=[];$segmentAttendanceCounts=array_fill(0,$segmentCount,0);$outsideMismatch=false;
   if($punches){
     $base=ShiftCalc::jdateToTs($jdate);
@@ -4538,7 +4546,7 @@ function _attendance_finding_day_metadata_for_shift(array $day,$shift,$dayRow=nu
       if($out<=$in)continue;
       $inKey=date('Y-m-d H:i:s',$in);
       $checkins[$inKey]=($checkins[$inKey]??0)+1;
-      if($segmentCount===0){$outsideMismatch=true;continue;}
+      if($segmentCount===0){if(!$durationOnlyDuty)$outsideMismatch=true;continue;}
       $matchedSegments=[];
       foreach($segments as $segmentIndex=>$segment){
         $allowed=$segment;
@@ -4550,11 +4558,6 @@ function _attendance_finding_day_metadata_for_shift(array $day,$shift,$dayRow=nu
       if(!$matchedSegments)$outsideMismatch=true;
     }
   }
-  $minutes=static function($value){
-    if(is_numeric($value))return max(0,(int)$value);
-    if(preg_match('/^(\d+):(\d{2})$/',(string)$value,$m))return (int)$m[1]*60+(int)$m[2];
-    return 0;
-  };
   $mismatchDetails=[];
   if($outsideMismatch)$mismatchDetails[]=$segmentCount===0?'تردد در روز بدون شیفت یا موظفی':'جلسه خارج از پنجره‌های مجاز شیفت';
   if($segmentCount>0&&$minutes($day['late_in']??0)>0)$mismatchDetails[]='دیرکرد ورود فراتر از مهلت مجاز';
@@ -4562,7 +4565,7 @@ function _attendance_finding_day_metadata_for_shift(array $day,$shift,$dayRow=nu
   $duplicate=(bool)array_filter($checkins,static fn($count)=>$count>1);
   if((bool)array_filter($segmentAttendanceCounts,static fn($count)=>$count>1))$duplicate=true;
   if($segmentCount>0&&count($punches)>$segmentCount)$duplicate=true;
-  elseif($segmentCount===0&&count($punches)>1)$duplicate=true;
+  elseif($segmentCount===0&&!$durationOnlyDuty&&count($punches)>1)$duplicate=true;
   $day['effective_shift_title']=$shift['title']??$shift['name']??null;
   $day['effective_shift_type']=$shift['type']??null;
   $day['shift_segments']=array_values(array_map(static fn($segment)=>[

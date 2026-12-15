@@ -41,8 +41,21 @@ $sameSegment=_attendance_finding_day_metadata_for_shift($base+['punches'=>[
   ['in_full'=>'2026-01-15 10:00:00','out_full'=>'2026-01-15 11:00:00'],
 ]],['title'=>'شیفت دوپاره','type'=>'simple','segments'=>[['s'=>'08:00','e'=>'12:00'],['s'=>'13:00','e'=>'16:00']]]);
 checkFinding($sameSegment['duplicate_attendance'],'multiple sessions assigned to one split-shift segment are reported');
-$offDay=_attendance_finding_day_metadata_for_shift($base+['punches'=>[['in_full'=>'2026-01-15 09:00:00','out_full'=>'2026-01-15 10:00:00']]],['title'=>'روز آزاد','type'=>'simple','segments'=>[]]);
+$offDay=_attendance_finding_day_metadata_for_shift(array_replace($base,['expected'=>'00:00','punches'=>[['in_full'=>'2026-01-15 09:00:00','out_full'=>'2026-01-15 10:00:00']]]),['title'=>'روز آزاد','type'=>'simple','segments'=>[]]);
 checkFinding($offDay['shift_mismatch']&&!$offDay['duplicate_attendance'],'attendance on a no-duty day is reported as shift mismatch');
+$automatic=['title'=>'شیفت خودکار','type'=>'auto','segments'=>[]];
+$automaticSessions=_attendance_finding_day_metadata_for_shift(array_replace($base,['expected'=>'07:33','punches'=>[
+  ['in_full'=>'2026-01-15 08:00:00','out_full'=>'2026-01-15 11:00:00'],
+  ['in_full'=>'2026-01-15 12:00:00','out_full'=>'2026-01-15 16:00:00'],
+]]),$automatic);
+checkFinding(!$automaticSessions['shift_mismatch']&&!$automaticSessions['duplicate_attendance'],'duration-only automatic shift accepts multiple sessions without fixed windows');
+$automaticDuplicate=_attendance_finding_day_metadata_for_shift(array_replace($base,['expected'=>'07:33','punches'=>[
+  ['in_full'=>'2026-01-15 08:00:00','out_full'=>'2026-01-15 11:00:00'],
+  ['in_full'=>'2026-01-15 08:00:00','out_full'=>'2026-01-15 11:00:00'],
+]]),$automatic);
+checkFinding($automaticDuplicate['duplicate_attendance']&&!$automaticDuplicate['shift_mismatch'],'an identical repeated check-in is still reported for an automatic shift');
+$automaticOffDay=_attendance_finding_day_metadata_for_shift(array_replace($base,['expected'=>'00:00','punches'=>[['in_full'=>'2026-01-15 09:00:00','out_full'=>'2026-01-15 10:00:00']]]),$automatic);
+checkFinding($automaticOffDay['shift_mismatch'],'attendance remains a mismatch on an automatic no-duty day');
 $noShift=_attendance_finding_day_metadata_for_shift($base+['punches'=>[['in_full'=>'2026-01-15 09:00:00','out_full'=>'2026-01-15 10:00:00']]],null);
 checkFinding($noShift['shift_mismatch'],'attendance without an effective shift is reported');
 
