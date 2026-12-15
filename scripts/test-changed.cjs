@@ -47,12 +47,14 @@ const groups = [
     ],
   ],
   [
-    /ReportListsScreens|MyAllowedLinesScreen|DashboardScreen|CheckInScreen|panel_source|routes\.php|attendance_findings_test/i,
+    /ReportListsScreens|MyAllowedLinesScreen|DashboardScreen|App\.js|CheckInScreen|panel_source|routes\.php|attendance_findings_test/i,
     [
       'mobile/scripts/test-admin-report-screen-contracts.cjs',
       'mobile/scripts/test-checkin-map-stability.cjs',
       'mobile/scripts/test-report-screens.cjs',
       'mobile/scripts/test-dashboard-menu-design.cjs',
+      'mobile/scripts/test-dashboard-role-visibility.cjs',
+      'mobile/scripts/test-route-grant-scope.cjs',
       'mobile/scripts/test-offline-official-visit.cjs',
       'mobile/scripts/test-field-presence-recovery.cjs',
       'php/tests/attendance_findings_test.php',

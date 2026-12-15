@@ -23,7 +23,16 @@ assert.match(gate,/setAccess\(null\);setAuthorizedScope\(''\);setPending\(true\)
 assert.match(gate,/setAccess\(fresh\);setAuthorizedScope\(scopeKey\);setPending\(false\)/,'fresh grants must carry their identity');
 assert.match(gate,/setAccess\(cached\);setAuthorizedScope\(scopeKey\);setPending\(false\)/,'offline caches remain supported but scoped');
 assert.match(gate,/\},\[scopeKey,attempt\]\)/,'role, level and account transitions must re-evaluate permissions');
-assert.match(gate,/!access\?\.includes\(routeName\)/,'server denied routes must not be rendered');
+const routePermissionExpression=gate.match(/const routePermitted=([^;]+);/)?.[1];
+assert.ok(routePermissionExpression,'the route guard must resolve a permission before rendering');
+const permits=(routeName,access)=>vm.runInNewContext(routePermissionExpression,{routeName,access});
+assert.equal(permits('Reports',['Reports']),true,'explicit route grants remain supported');
+assert.equal(permits('Reports',[]),false,'server denied routes must not be rendered');
+assert.equal(permits('ExpInsurance',[]),false,'the consolidated route must fail closed without a matching grant');
+for(const legacyGrant of ['ExpInsurance','ExpTaxi','ExpOplic'])
+  assert.equal(permits('ExpInsurance',[legacyGrant]),true,`the consolidated validity route must preserve the ${legacyGrant} grant`);
+assert.equal(permits('ExpInsurance',['Reports']),false,'unrelated grants cannot open the consolidated validity route');
+assert.match(gate,/if\(!routePermitted\)return/,'a denied route must not be rendered');
 const auth = fs.readFileSync(path.resolve(__dirname, '../src/auth.js'), 'utf8');
 assert.match(auth,/permissionsChanged\)\{\s*await invalidateAppItems\(user\.id\)/,'role-change invalidation remains coupled to authentication');
 console.log('PASS route grant scoping: account, role, level, route, cache and server denial');
