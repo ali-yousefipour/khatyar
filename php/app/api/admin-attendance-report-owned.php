@@ -91,6 +91,7 @@ function attendance_report_owned_by_entry_date_impl($userId, $from, $to, $liveOn
     if (!preg_match('/^\\d{4}-\\d{2}-\\d{2}$/',$j)) continue;
     if (($employmentStart && strcmp($j,$employmentStart)<0) || ($employmentEnd && strcmp($j,$employmentEnd)>0)) {
       $day['outside_employment_period']=true;
+      unset($day['_approved_leave_credit_minutes']);
       foreach (array_merge($metricKeys,['absence_shortage','annual_leave','sick_leave','unpaid_leave','mission']) as $field) $day[$field]='00:00';
       foreach (['annual_leave_minutes','sick_leave_minutes','unpaid_leave_minutes','mission_minutes','gps_inactive_minutes','internet_inactive_minutes','device_off_union_minutes','absent'] as $field) $day[$field]=0;
       $day['gps_inactive_details']=[];
@@ -208,7 +209,10 @@ function attendance_report_owned_by_entry_date_impl($userId, $from, $to, $liveOn
     $sickLeave = $sickLeave ?: $toMinutes($sickText);
     $unpaidLeave = $unpaidLeave ?: $toMinutes($unpaidText);
     $missionLeave = $missionLeave ?: $toMinutes($missionText);
-    $approvedExempt = min((int)($w['expected'] ?? 0), $annualLeave + $sickLeave + $unpaidLeave);
+    $approvedExempt = array_key_exists('_approved_leave_credit_minutes',$day)
+      ? min(max(0,(int)($w['expected']??0)),max(0,(int)$day['_approved_leave_credit_minutes']))
+      : min((int)($w['expected'] ?? 0), $annualLeave + $sickLeave + $unpaidLeave);
+    unset($day['_approved_leave_credit_minutes']);
     // ShiftCalc is the single source of duty shortage, including fixed-time
     // late/early gaps and grace. Approved leave reduces it once; mission does not.
     $w['shortage'] = max(0, (int)($w['shortage'] ?? 0) - $approvedExempt);

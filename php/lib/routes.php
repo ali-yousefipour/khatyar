@@ -4151,19 +4151,23 @@ function _work_month_daily_attendance_totals(array $report, int $lastDay): ?arra
     $tot['expected'] += $expected;
     $tot['in_shift'] += $inShift;
     $tot['presence_for_shortage'] += $presence;
-    // Only approved leave may cover a duty gap here. Mission is reported
-    // independently; the organization Excel export applies its own policy.
+    // Displayed leave duration is request consumption, not proof of duty overlap.
+    // The canonical daily report has already applied schedule-aware leave credit.
     $request=$parse($day['annual_leave']??0)+$parse($day['sick_leave']??0)
       +$parse($day['unpaid_leave']??0);
     $uncoveredDay=max(0,$expected-min($expected,$presence));
     $credited=min($uncoveredDay,$request);
-    $tot['credited_exemption'] += $credited;
     $punches=$day['punches']??[];
     if (empty($punches)) {
-      $tot['absent_min'] += max(0,$expected-$credited);
+      // Do not recompute credit from raw request duration: the day's shortage
+      // is authoritative and already reflects the exact scheduled overlap.
+      $remaining=array_key_exists('absence_shortage',$day)?$parse($day['absence_shortage']):$shortage;
+      $credited=min($uncoveredDay,max(0,$uncoveredDay-$remaining));
+      $tot['absent_min'] += min($expected,$remaining);
     } else {
       $tot['shortage'] += $shortage;
     }
+    $tot['credited_exemption'] += $credited;
   }
   return $tot;
 }
@@ -4280,18 +4284,22 @@ function _shift_month_report_impl($jy, $jm, $throughJdate=null, $onlyUserId=null
       foreach (Db::all("SELECT jdate,segments,is_off,day_config FROM shift_days WHERE shift_id=? AND jdate LIKE ?", [$a['shift_id'], $prefix.'%']) as $dr)
         $dayRows[$dr['jdate']] = $dr;
     }
-    // مرخصی/ماموریت تأییدشده باید از کسری همان روز کم شود؛ بازه‌های چندروزه
-    // مطابق گزارش روزانه بین روزهای بازه تقسیم می‌شوند.
+    // مرخصی تأییدشده باید از کسری همان روز کم شود؛ بازه‌های چندروزه
+    // مطابق گزارش روزانه بین روزهای بازه تقسیم می‌شوند. مأموریت مستقل می‌ماند.
     $reqAgg = ['annual_min'=>0,'sick_min'=>0,'mission_min'=>0,'unpaid_min'=>0,'ot_req_min'=>0];
-    $approvedExemptByJdate=[];
+    $approvedLeaveCoverageByJdate=[];
+    $seenApprovedLeaveRequests=[];
     $rqs=Db::all("SELECT type,unit,from_jdate,to_jdate,the_date,from_time,to_time,MAX(minutes) AS minutes
       FROM requests WHERE user_id=? AND status='approved' AND type IN('annual','sick','unpaid','mission','overtime')
       GROUP BY type,unit,from_jdate,to_jdate,the_date,from_time,to_time",[$a['user_id']]);
-    $normSummaryDate=static function($v){$v=trim(str_replace('/','-',(string)$v));if(!preg_match('/^(\\d{4})-(\\d{1,2})-(\\d{1,2})$/',$v,$m))return null;return sprintf('%04d-%02d-%02d',(int)$m[1],(int)$m[2],(int)$m[3]);};
+    $normSummaryDate=static function($v){$v=trim(strtr(str_replace('/','-',(string)$v),['۰'=>'0','۱'=>'1','۲'=>'2','۳'=>'3','۴'=>'4','۵'=>'5','۶'=>'6','۷'=>'7','۸'=>'8','۹'=>'9','٠'=>'0','١'=>'1','٢'=>'2','٣'=>'3','٤'=>'4','٥'=>'5','٦'=>'6','٧'=>'7','٨'=>'8','٩'=>'9']));if(!preg_match('/^(\\d{4})-(\\d{1,2})-(\\d{1,2})$/',$v,$m))return null;return sprintf('%04d-%02d-%02d',(int)$m[1],(int)$m[2],(int)$m[3]);};
     foreach($rqs as $rq){
       $from=(($rq['unit']??'')==='hourly'?$normSummaryDate($rq['the_date']??''):null)?:$normSummaryDate($rq['from_jdate']??'')?:$normSummaryDate($rq['the_date']??'');
       $to=(($rq['unit']??'')==='hourly'?$from:null)?:$normSummaryDate($rq['to_jdate']??'')?:$normSummaryDate($rq['the_date']??'')?:$from;
       if(!$from||!$to||$to<$from)continue;
+      $signature=implode("\x1f",[(string)($rq['type']??''),(string)($rq['unit']??'daily'),$from,$to,trim((string)($rq['from_time']??'')),trim((string)($rq['to_time']??''))]);
+      if(isset($seenApprovedLeaveRequests[$signature]))continue;
+      $seenApprovedLeaveRequests[$signature]=true;
       $fromTs=j_to_ts($from);$toTs=j_to_ts($to);
       if($fromTs===false||$fromTs===null||$toTs===false||$toTs===null||$toTs<$fromTs)continue;
       if(($rq['unit']??'')==='hourly'){
@@ -4315,9 +4323,19 @@ function _shift_month_report_impl($jy, $jm, $throughJdate=null, $onlyUserId=null
         elseif($rq['type']==='unpaid')$reqAgg['unpaid_min']+=$mins;
         elseif($rq['type']==='mission')$reqAgg['mission_min']+=$mins;
         elseif($rq['type']==='overtime')$reqAgg['ot_req_min']+=$mins;
-        if(in_array($rq['type'],['annual','sick','unpaid'],true))$approvedExemptByJdate[$reqDate]=($approvedExemptByJdate[$reqDate]??0)+$mins;
+        if(in_array($rq['type'],['annual','sick','unpaid'],true))$approvedLeaveCoverageByJdate[$reqDate][]=[
+          'jdate'=>$reqDate,'unit'=>($rq['unit']??'daily')==='hourly'?'hourly':'daily','minutes'=>(int)$mins,
+          'from_time'=>$rq['from_time']??null,'to_time'=>$rq['to_time']??null
+        ];
       }
     }
+    $leaveCoverageForDate=static function(string $jdate)use($approvedLeaveCoverageByJdate):array{
+      $requests=$approvedLeaveCoverageByJdate[$jdate]??[];
+      $next=ShiftCalc::jdateAddDays($jdate,1);
+      foreach($approvedLeaveCoverageByJdate[$next]??[] as $request)
+        if(($request['unit']??'')==='hourly')$requests[]=$request;
+      return $requests;
+    };
     // جلسات ثبت‌حضور کاربر در این ماه (بر اساس تاریخ میلادیِ متناظر با هر روز شمسی)
     $tot = ['friday_overtime'=>0,'worked'=>0,'in_shift'=>0,'expected'=>0,'overtime'=>0,'shortage'=>0,'night'=>0,'friday'=>0,'holiday'=>0,'late_in'=>0,'early_out'=>0,'surplus'=>0,'adjusted_ot'=>0,'present_days'=>0,'absent_min'=>0];
     if($organization&&$lastDay<$firstIncludedDay)$tot['gps_inactive_minutes']=$tot['internet_inactive_minutes']=0;
@@ -4353,7 +4371,7 @@ function _shift_month_report_impl($jy, $jm, $throughJdate=null, $onlyUserId=null
         // غیبت همان موظفیِ انجام‌نشده است؛ بنابراین حذف expected از
         // این روزها باعث کم‌نمایی موظفی ماهانه می‌شد.
         $dayExpected = max(0, (int)($w['expected'] ?? 0));
-        $dayExempt=min($dayExpected,max(0,(int)($approvedExemptByJdate[$jdate]??0)));
+        $dayExempt=ShiftCalc::approvedLeaveCoverageMinutes($shift,$jdate,$dr,$leaveCoverageForDate($jdate));
         $dayAbsent=($isAsOfDay&&$elapsedExpected===null)?0:max(0,$dayExpected-$dayExempt);
         $tot['expected'] += $dayExpected;
         $tot['absent_min'] += $dayAbsent;
@@ -4361,7 +4379,7 @@ function _shift_month_report_impl($jy, $jm, $throughJdate=null, $onlyUserId=null
       }
       if($hasOpenSession)$w['shortage']=0;
       if($hasOpenSession)$w['early_out']=0;
-      $dayExempt=min(max(0,(int)($w['expected']??0)),max(0,(int)($approvedExemptByJdate[$jdate]??0)));
+      $dayExempt=ShiftCalc::approvedLeaveCoverageMinutes($shift,$jdate,$dr,$leaveCoverageForDate($jdate));
       if($dayExempt>0)$w['shortage']=max(0,(int)($w['shortage']??0)-$dayExempt);
       $adj = _attendance_adjusted_overtime($a['user_id'],$jdate);
       if ($adj > 0) { $use = min($adj, (int)($w['surplus'] ?? 0)); $w['overtime'] = (int)($w['overtime'] ?? 0) + $use; $w['surplus'] = max(0, (int)($w['surplus'] ?? 0) - $use); $w['adjusted_ot'] = $use; }
@@ -5105,6 +5123,7 @@ function _attendance_report_impl($userId,$fromJ,$toJ,$ownedByEntry=false){
   // درخواست‌های تأییدشدهٔ مرخصی/ماموریت باید مستقیماً در گزارش ۲۹ ستونه منعکس شوند.
   // تاریخ‌های قدیمی ممکن است با «/» یا «-» ذخیره شده باشند.
   $approvedRequests=[];
+  $seenApprovedRequests=[];
   try {
     // درخواست‌های کاملاً تکراری قدیمی نباید در گزارش دو برابر شوند.
     $reqRows=Db::all("SELECT type,unit,from_jdate,to_jdate,the_date,from_time,to_time,MAX(minutes) AS minutes
@@ -5112,7 +5131,7 @@ function _attendance_report_impl($userId,$fromJ,$toJ,$ownedByEntry=false){
       WHERE user_id=? AND status='approved' AND type IN ('annual','sick','unpaid','mission')
       GROUP BY type,unit,from_jdate,to_jdate,the_date,from_time,to_time",[$userId]);
     $normReqDate=function($v){
-      $v=trim(str_replace('/','-',(string)$v));
+      $v=trim(strtr(str_replace('/','-',(string)$v),['۰'=>'0','۱'=>'1','۲'=>'2','۳'=>'3','۴'=>'4','۵'=>'5','۶'=>'6','۷'=>'7','۸'=>'8','۹'=>'9','٠'=>'0','١'=>'1','٢'=>'2','٣'=>'3','٤'=>'4','٥'=>'5','٦'=>'6','٧'=>'7','٨'=>'8','٩'=>'9']));
       if(!preg_match('/^(\\d{4})-(\\d{1,2})-(\\d{1,2})$/',$v,$m)) return null;
       return sprintf('%04d-%02d-%02d',(int)$m[1],(int)$m[2],(int)$m[3]);
     };
@@ -5120,6 +5139,9 @@ function _attendance_report_impl($userId,$fromJ,$toJ,$ownedByEntry=false){
       $rf=(($rr['unit']??'')==='hourly'?$normReqDate($rr['the_date']??''):null) ?: $normReqDate($rr['from_jdate']??'') ?: $normReqDate($rr['the_date']??'');
       $rt=(($rr['unit']??'')==='hourly'?$rf:null) ?: $normReqDate($rr['to_jdate']??'') ?: $rf;
       if(!$rf||!$rt||$rf>$rt) continue;
+      $signature=implode("\x1f",[(string)($rr['type']??''),(string)($rr['unit']??'daily'),$rf,$rt,trim((string)($rr['from_time']??'')),trim((string)($rr['to_time']??''))]);
+      if(isset($seenApprovedRequests[$signature]))continue;
+      $seenApprovedRequests[$signature]=true;
       if($rr['unit']==='hourly'){
         $mins=(int)($rr['minutes']??0);
         if($mins<=0 && !empty($rr['from_time']) && !empty($rr['to_time'])){
@@ -5127,7 +5149,12 @@ function _attendance_report_impl($userId,$fromJ,$toJ,$ownedByEntry=false){
           [$th,$tm]=array_map('intval',explode(':',(string)$rr['to_time']));
           $mins=max(0,($th*60+$tm)-($fh*60+$fm));
         }
-        if($mins>0) $approvedRequests[$rf][$rr['type']]=($approvedRequests[$rf][$rr['type']]??0)+$mins;
+        if($mins>0){
+          $type=(string)$rr['type'];
+          if(!isset($approvedRequests[$rf][$type])||!is_array($approvedRequests[$rf][$type]))$approvedRequests[$rf][$type]=['minutes'=>0,'coverage'=>[]];
+          $approvedRequests[$rf][$type]['minutes']+=$mins;
+          $approvedRequests[$rf][$type]['coverage'][]=['jdate'=>$rf,'unit'=>'hourly','minutes'=>$mins,'from_time'=>$rr['from_time']??null,'to_time'=>$rr['to_time']??null];
+        }
       } else {
         $a=j_to_ts($rf); $z=j_to_ts($rt);
         if($a===false||$a===null||$z===false||$z===null||$z<$a) continue;
@@ -5137,7 +5164,11 @@ function _attendance_report_impl($userId,$fromJ,$toJ,$ownedByEntry=false){
         for($dts=$a;$dts<=$z;$dts+=86400,$idx++){
           [$ry,$rm,$rd]=gregorian_to_jalali((int)date('Y',$dts),(int)date('n',$dts),(int)date('j',$dts));
           $rk=sprintf('%04d-%02d-%02d',$ry,$rm,$rd);
-          $approvedRequests[$rk][$rr['type']]=($approvedRequests[$rk][$rr['type']]??0)+$base+($idx<$rem?1:0);
+          $minutesForDate=$base+($idx<$rem?1:0);
+          $type=(string)$rr['type'];
+          if(!isset($approvedRequests[$rk][$type])||!is_array($approvedRequests[$rk][$type]))$approvedRequests[$rk][$type]=['minutes'=>0,'coverage'=>[]];
+          $approvedRequests[$rk][$type]['minutes']+=$minutesForDate;
+          $approvedRequests[$rk][$type]['coverage'][]=['jdate'=>$rk,'unit'=>'daily','minutes'=>$minutesForDate];
         }
       }
     }
@@ -5175,8 +5206,13 @@ function _attendance_report_impl($userId,$fromJ,$toJ,$ownedByEntry=false){
     $adj = _attendance_adjusted_overtime($userId,$jdateDash);
     if ($adj > 0) { $use = min($adj, (int)($w['surplus'] ?? 0)); $w['overtime'] = (int)($w['overtime'] ?? 0) + $use; $w['surplus'] = max(0, (int)($w['surplus'] ?? 0) - $use); $w['adjusted_ot'] = $use; }
     $rq=$approvedRequests[$jdateDash]??[];
-    $annualLeave=(int)($rq['annual']??0); $sickLeave=(int)($rq['sick']??0); $unpaidLeave=(int)($rq['unpaid']??0); $mission=(int)($rq['mission']??0);
-    $approvedExempt=min((int)($w['expected']??0),$annualLeave+$sickLeave+$unpaidLeave);
+    $annualLeave=(int)($rq['annual']['minutes']??0); $sickLeave=(int)($rq['sick']['minutes']??0); $unpaidLeave=(int)($rq['unpaid']['minutes']??0); $mission=(int)($rq['mission']['minutes']??0);
+    $leaveCoverageRequests=array_merge($rq['annual']['coverage']??[],$rq['sick']['coverage']??[],$rq['unpaid']['coverage']??[]);
+    $nextJdate=ShiftCalc::jdateAddDays($jdateDash,1);
+    foreach(['annual','sick','unpaid'] as $leaveType)
+      foreach($approvedRequests[$nextJdate][$leaveType]['coverage']??[] as $request)
+        if(($request['unit']??'')==='hourly')$leaveCoverageRequests[]=$request;
+    $approvedExempt=ShiftCalc::approvedLeaveCoverageMinutes($shift,$jdateDash,$dr,$leaveCoverageRequests);
     if($approvedExempt>0) $w['shortage']=max(0,(int)($w['shortage']??0)-$approvedExempt);
     $hm=fn($m)=>sprintf('%02d:%02d',intdiv(max(0,(int)$m),60),max(0,(int)$m)%60);
     $dayDetail=[
@@ -5211,7 +5247,9 @@ function _attendance_report_impl($userId,$fromJ,$toJ,$ownedByEntry=false){
       'sick_leave'=>$hm($sickLeave),
       'unpaid_leave'=>$hm($unpaidLeave),
     ];
-    $days[]=_attendance_finding_day_metadata_for_shift($dayDetail,$shift,$dr);
+    $reportedDay=_attendance_finding_day_metadata_for_shift($dayDetail,$shift,$dr);
+    if($ownedByEntry)$reportedDay['_approved_leave_credit_minutes']=$approvedExempt;
+    $days[]=$reportedDay;
   }
   return ['user'=>$u,'shift'=>$shift?['title'=>$shift['title']]:null,'from'=>$fromJ,'to'=>$toJ,'days'=>$days];
 }
