@@ -6,8 +6,8 @@ require_once __DIR__.'/SeniorityPeriods.php';
 const ADMIN = 3; // سطح ۳ و بالاتر = مدیریتی
 // از این نسخه به بعد، به‌درخواست کارفرما، شمارهٔ نسخهٔ سایت و اپ اندروید و نام فایل زیپ پروژه
 // همیشه یکسان و هماهنگ نگه داشته می‌شوند (به‌جای دو شمارندهٔ جداگانه مثل قبل).
-const SITE_VERSION = '2.0.41';   // نسخهٔ سایت — همیشه با نسخهٔ اپ و نام فایل پروژه یکی است
-const APP_VERSION = '2.0.41'; // نسخهٔ اپ اندروید — با هر تغییر افزایش می‌یابد
+const SITE_VERSION = '2.0.42';   // نسخهٔ سایت — همیشه با نسخهٔ اپ و نام فایل پروژه یکی است
+const APP_VERSION = '2.0.42'; // نسخهٔ اپ اندروید — با هر تغییر افزایش می‌یابد
 
 
 /* Phase 7.8 — زمان واقعی ثبت کلاینت برای عملیات آفلاین/آنلاین */
@@ -4528,9 +4528,6 @@ function _attendance_finding_day_metadata_for_shift(array $day,$shift,$dayRow=nu
     if(preg_match('/^(\d+):(\d{2})$/',(string)$value,$m))return (int)$m[1]*60+(int)$m[2];
     return 0;
   };
-  // Automatic and floating shifts can require work without defining clock-time windows.
-  // A positive expected duration means that missing segments are not evidence of an off day.
-  $durationOnlyDuty=$shift&&$segmentCount===0&&$minutes($day['expected']??0)>0;
   $checkins=[];$segmentAttendanceCounts=array_fill(0,$segmentCount,0);$outsideMismatch=false;
   if($punches){
     $base=ShiftCalc::jdateToTs($jdate);
@@ -4542,7 +4539,10 @@ function _attendance_finding_day_metadata_for_shift(array $day,$shift,$dayRow=nu
       if($out<=$in)continue;
       $inKey=date('Y-m-d H:i:s',$in);
       $checkins[$inKey]=($checkins[$inKey]??0)+1;
-      if($segmentCount===0){if(!$durationOnlyDuty)$outsideMismatch=true;continue;}
+      // Automatic/floating shifts, off-days, and unassigned days may have no
+      // fixed windows. Without a window, attendance itself cannot prove a
+      // mismatch; repeated check-ins are still detected below.
+      if($segmentCount===0)continue;
       $matchedSegments=[];
       foreach($segments as $segmentIndex=>$segment){
         $allowed=$segment;
@@ -4555,13 +4555,12 @@ function _attendance_finding_day_metadata_for_shift(array $day,$shift,$dayRow=nu
     }
   }
   $mismatchDetails=[];
-  if($outsideMismatch)$mismatchDetails[]=$segmentCount===0?'تردد در روز بدون شیفت یا موظفی':'جلسه خارج از پنجره‌های مجاز شیفت';
+  if($outsideMismatch)$mismatchDetails[]='جلسه خارج از پنجره‌های مجاز شیفت';
   if($segmentCount>0&&$minutes($day['late_in']??0)>0)$mismatchDetails[]='دیرکرد ورود فراتر از مهلت مجاز';
   if($segmentCount>0&&$minutes($day['early_out']??0)>0)$mismatchDetails[]='تعجیل خروج فراتر از مهلت مجاز';
   $duplicate=(bool)array_filter($checkins,static fn($count)=>$count>1);
   if((bool)array_filter($segmentAttendanceCounts,static fn($count)=>$count>1))$duplicate=true;
   if($segmentCount>0&&count($punches)>$segmentCount)$duplicate=true;
-  elseif($segmentCount===0&&!$durationOnlyDuty&&count($punches)>1)$duplicate=true;
   $day['effective_shift_title']=$shift['title']??$shift['name']??null;
   $day['effective_shift_type']=$shift['type']??null;
   $day['shift_segments']=array_values(array_map(static fn($segment)=>[
@@ -8920,14 +8919,8 @@ route('GET', '/api/search', function($p, $b, $u) {
     $w = [];
     if ($d['taxi_lic_status'] && $d['taxi_lic_status'] !== 'فعال') $w[] = 'پروانه تاکسیرانی نامعتبر است';
     if ($d['op_lic_status'] && $d['op_lic_status'] !== 'فعال') $w[] = 'پروانه بهره‌برداری نامعتبر است';
-    if ($w) {
-      $rec = [$u['id']];
-      $ln = Db::one("SELECT l.id FROM vehicle_drivers vd JOIN vehicles v ON v.id=vd.vehicle_id JOIN `lines` l ON l.id=v.line_id WHERE vd.driver_id=? LIMIT 1", [$d['id']]);
-      if ($ln) foreach (Db::all("SELECT user_id FROM user_lines WHERE line_id=?", [$ln['id']]) as $f) $rec[] = $f['user_id'];
-      Push::notify($rec, 'هشدار انقضای پروانه',
-        "پروانهٔ راننده {$d['first_name']} {$d['last_name']} (کد ملی {$d['national_id']}) نامعتبر است. لطفاً تذکر ثبت شود.",
-        ['type'=>'license_expiry','national_id'=>$d['national_id']]);
-    }
+    // Profile lookup is read-only. License expiry alerts are produced by
+    // expiry_alerts() using each user's notification settings and repeat period.
     // خودرو + خط + کد در خط + نوع فعالیت + شیفت + بهره‌بردار برای نمایش در صفحهٔ نتیجه
     $veh = Db::one("SELECT v.plate, v.model_name, v.model_year, v.tech_inspection_expire, v.insurance_expire,
         COALESCE(l.code, v.line_text) AS line_code, l.origin AS line_origin, l.destination AS line_destination,

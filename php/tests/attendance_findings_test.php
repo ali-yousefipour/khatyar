@@ -42,7 +42,12 @@ $sameSegment=_attendance_finding_day_metadata_for_shift($base+['punches'=>[
 ]],['title'=>'شیفت دوپاره','type'=>'simple','segments'=>[['s'=>'08:00','e'=>'12:00'],['s'=>'13:00','e'=>'16:00']]]);
 checkFinding($sameSegment['duplicate_attendance'],'multiple sessions assigned to one split-shift segment are reported');
 $offDay=_attendance_finding_day_metadata_for_shift(array_replace($base,['expected'=>'00:00','punches'=>[['in_full'=>'2026-01-15 09:00:00','out_full'=>'2026-01-15 10:00:00']]]),['title'=>'روز آزاد','type'=>'simple','segments'=>[]]);
-checkFinding($offDay['shift_mismatch']&&!$offDay['duplicate_attendance'],'attendance on a no-duty day is reported as shift mismatch');
+checkFinding(!$offDay['shift_mismatch']&&!$offDay['duplicate_attendance'],'a complete punch on a no-duty day is not reported as incomplete');
+$offDaySessions=_attendance_finding_day_metadata_for_shift(array_replace($base,['expected'=>'00:00','punches'=>[
+  ['in_full'=>'2026-01-15 09:00:00','out_full'=>'2026-01-15 10:00:00'],
+  ['in_full'=>'2026-01-15 12:00:00','out_full'=>'2026-01-15 13:00:00'],
+]]),['title'=>'روز آزاد','type'=>'simple','segments'=>[]]);
+checkFinding(!$offDaySessions['shift_mismatch']&&!$offDaySessions['duplicate_attendance'],'multiple completed sessions without a scheduled shift are not treated as an over-count');
 $automatic=['title'=>'شیفت خودکار','type'=>'auto','segments'=>[]];
 $automaticSessions=_attendance_finding_day_metadata_for_shift(array_replace($base,['expected'=>'07:33','punches'=>[
   ['in_full'=>'2026-01-15 08:00:00','out_full'=>'2026-01-15 11:00:00'],
@@ -55,9 +60,14 @@ $automaticDuplicate=_attendance_finding_day_metadata_for_shift(array_replace($ba
 ]]),$automatic);
 checkFinding($automaticDuplicate['duplicate_attendance']&&!$automaticDuplicate['shift_mismatch'],'an identical repeated check-in is still reported for an automatic shift');
 $automaticOffDay=_attendance_finding_day_metadata_for_shift(array_replace($base,['expected'=>'00:00','punches'=>[['in_full'=>'2026-01-15 09:00:00','out_full'=>'2026-01-15 10:00:00']]]),$automatic);
-checkFinding($automaticOffDay['shift_mismatch'],'attendance remains a mismatch on an automatic no-duty day');
+checkFinding(!$automaticOffDay['shift_mismatch'],'a completed punch on an automatic no-duty day is not incomplete');
 $noShift=_attendance_finding_day_metadata_for_shift($base+['punches'=>[['in_full'=>'2026-01-15 09:00:00','out_full'=>'2026-01-15 10:00:00']]],null);
-checkFinding($noShift['shift_mismatch'],'attendance without an effective shift is reported');
+checkFinding(!$noShift['shift_mismatch']&&!$noShift['duplicate_attendance'],'a complete punch without an effective shift is not reported');
+$noShiftDuplicate=_attendance_finding_day_metadata_for_shift($base+['punches'=>[
+  ['in_full'=>'2026-01-15 09:00:00','out_full'=>'2026-01-15 10:00:00'],
+  ['in_full'=>'2026-01-15 09:00:00','out_full'=>'2026-01-15 10:00:00'],
+]],null);
+checkFinding($noShiftDuplicate['duplicate_attendance']&&!$noShiftDuplicate['shift_mismatch'],'an exact repeated check-in remains reportable without a shift');
 
 $monthlyStart=strpos($source,'function _shift_month_report_impl(');
 $monthlyEnd=strpos($source,'// مجوز مستقل گزارش کارکرد ماهانه', $monthlyStart);
@@ -71,7 +81,8 @@ $panel=file_get_contents(__DIR__.'/../tools/panel_source.jsx');
 checkFinding(str_contains($panel,"const defaultStart=kind==='absent'&&start>absenceEnd?absenceEnd:start;"),'absence default remains a valid range on the first day of a month');
 checkFinding(str_contains($panel,'const yesterday=previousJalaliDay(today);'),'absence default derives yesterday from the current Jalali date');
 checkFinding(str_contains($panel,"if(kind==='absent'&&startDate>endDate)startDate=new Date(endDate);"),'month shortcut remains valid when there are no completed current-month days');
-checkFinding(str_contains($panel,"['incomplete','ترددهای ناقص'],['absent','گزارش‌گیری غایبین']")&&str_contains($panel,"onClick={()=>setDetail({id:person.user_id,name:person.name})}"),'attendance issue tabs and person detail modal are connected');
+checkFinding(str_contains($panel,"['incomplete','ترددهای ناقص'],['absent','گزارش‌گیری غایبین']")&&str_contains($panel,'onClick={()=>openDetail(person)}')&&str_contains($panel,'onKeyDown={event=>rowKeyDown(event,person)}')&&str_contains($panel,'<AttendanceDailyReport initialUserId={detail.id}'),'each finding row opens the editable attendance detail report');
+checkFinding(str_contains($panel,"if(punches.some(p=>!p.out_full))reasons.push('خروج ثبت نشده')"),'an open punch remains an incomplete finding even without a shift');
 
 $expiryStart=strpos($source,'function _my_expiring_validity_status(');
 $expiryEnd=strpos($source,"route('GET', '/api/my/expiring'",$expiryStart);

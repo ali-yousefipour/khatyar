@@ -9034,8 +9034,8 @@ function AttendanceDailyReport({initialUserId=null,initialName='',initialFrom=''
     try{ const r=await db.attendanceReport(uid,rangeFrom,rangeTo); setData(r); }catch(e){}
   };
   const savePunch=async(punch,ci,co)=>{ try{ await db.attendancePunchEdit(punch.id,{check_in:ci,check_out:co}); setEdit(null); await refresh(); if(onChanged)onChanged(); }catch(e){alert(e.message||"خطا");} };
-  const delPunch=async(punch)=>{ if(!confirm("این تردد حذف شود؟"))return; try{ await db.attendancePunchDelete(punch.id); await refresh(); }catch(e){alert(e.message||"خطا");} };
-  const addPunch=async(jdate,ci,co)=>{ try{ await db.attendancePunchAdd({user_id:+uid,jdate,check_in:ci,check_out:co||null}); setAddModal(null); await refresh(); }catch(e){alert(e.message||"خطا");} };
+  const delPunch=async(punch)=>{ if(!confirm("این تردد حذف شود؟"))return; try{ await db.attendancePunchDelete(punch.id); await refresh(); if(onChanged)onChanged(); }catch(e){alert(e.message||"خطا");} };
+  const addPunch=async(jdate,ci,co)=>{ try{ await db.attendancePunchAdd({user_id:+uid,jdate,check_in:ci,check_out:co||null}); setAddModal(null); await refresh(); if(onChanged)onChanged(); }catch(e){alert(e.message||"خطا");} };
   const n=(v)=>{const s=String(v==null?"":v).replace(/[۰-۹]/g,x=>"۰۱۲۳۴۵۶۷۸۹".indexOf(x)); const m=s.match(/(?:^|[ T])([01]?\d|2[0-3]):([0-5]\d)/); return m?String(+m[1]).padStart(2,"0")+":"+m[2]:"";};
   const pin=(p)=>n(p&& (p.in??p.in_full??p.check_in??p.first_in??p.first_entry));
   const pout=(p)=>n(p&& (p.out??p.out_full??p.check_out??p.last_out??p.last_exit));
@@ -9980,8 +9980,9 @@ function AttendanceFindingsReport({kind}){
   const end=kind==='absent'?absenceEnd:todayText;
   const start=`${today[0]}/${String(today[1]).padStart(2,'0')}/01`;
   const defaultStart=kind==='absent'&&start>absenceEnd?absenceEnd:start;
-  const [from,setFrom]=useState(defaultStart),[to,setTo]=useState(end),[zone,setZone]=useState(''),[role,setRole]=useState('');
+  const [from,setFrom]=useState(defaultStart),[to,setTo]=useState(end),[zone,setZone]=useState(''),[role,setRole]=useState(''),[preset,setPreset]=useState('month');
   const [zones,setZones]=useState([]),[roles,setRoles]=useState([]),[rows,setRows]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[applied,setApplied]=useState(null),[detail,setDetail]=useState(null);
+  const detailEdited=useRef(false);
   const req=useRef(0),matches=applied&&applied.from===from&&applied.to===to&&applied.zone===zone&&applied.role===role;
   useEffect(()=>{let active=true;Promise.all([db.zones(),db.roles()]).then(([z,r])=>{if(active){setZones(Array.isArray(z)?z:[]);setRoles(Array.isArray(r)?r:[]);}}).catch(()=>{if(active)setError('دریافت فهرست مناطق و سمت‌ها ناموفق بود.');});return()=>{active=false;req.current++;};},[]);
   const load=async()=>{
@@ -10008,6 +10009,9 @@ function AttendanceFindingsReport({kind}){
     if(reasons.length)findings.push({person,day,reasons});
   }));
   const fmtTime=v=>v?faPlain(String(v).slice(11,16)):'ثبت نشده';
+  const openDetail=person=>{detailEdited.current=false;setDetail({id:person.user_id,name:person.name});};
+  const closeDetail=()=>{setDetail(null);if(detailEdited.current){detailEdited.current=false;load();}};
+  const rowKeyDown=(event,person)=>{if(event.target!==event.currentTarget)return;if(event.key==='Enter'||event.key===' '){event.preventDefault();openDetail(person);}};
   const applyRange=(mode)=>{
     const limit=kind==='absent'?absenceEnd:todayText;
     const parts=limit.split('/').map(Number),[gy,gm,gd]=jalaliToGreg(...parts);
@@ -10018,28 +10022,147 @@ function AttendanceFindingsReport({kind}){
     setFrom(`${startJ[0]}/${String(startJ[1]).padStart(2,'0')}/${String(startJ[2]).padStart(2,'0')}`);
     const actualEnd=mode==='previous'?endDate:new Date(gy,gm-1,gd),actualEndJ=gregToJalali(actualEnd.getFullYear(),actualEnd.getMonth()+1,actualEnd.getDate());
     setTo(`${actualEndJ[0]}/${String(actualEndJ[1]).padStart(2,'0')}/${String(actualEndJ[2]).padStart(2,'0')}`);
+    setPreset(mode);
   };
-  const reasonsStyle={
-    'غیبت روزانه':{background:'#fff1e8',color:'#9b4a1f'},
-    'خروج ثبت نشده':{background:'#fff7dd',color:'#8a6100'},
-    'تردد تکراری':{background:'#fce8e7',color:'#9f2820'},
-    'عدم انطباق با شیفت':{background:'#eee9ff',color:'#5d45a8'},
-  };
-  return <section className="card-p" style={{marginTop:8}}>
-    <h3 style={{marginTop:0}}>{kind==='absent'?'گزارش‌گیری غایبین':'ترددهای ناقص'}</h3>
-    <p className="muted">{kind==='absent'?'غیبت فقط از خروجی مرجع شیفت روزهای کامل‌شده محاسبه می‌شود؛ جمعه، تعطیل، مرخصی تأییدشده و روز بدون موظفی غیبت نیست.':'جلسهٔ باز، تردد بیش از نوبت‌های شیفت، دیرکرد/تعجیل فراتر از مهلت مجاز، یا جلسهٔ خارج از بازه‌های شیفت گزارش می‌شود. روز جاری نیز برای تردد ناقص قابل بررسی است.'}</p>
-    <div className="row" style={{gap:8,flexWrap:'wrap',marginBottom:10}}>{[['week',kind==='absent'?'۷ روز کامل‌شده':'۷ روز تا امروز'],['month',kind==='absent'?'ماه جاری تا دیروز':'ماه جاری تا امروز'],['previous','ماه قبل']].map(([m,label])=><button type="button" className="btn g" key={m} onClick={()=>applyRange(m)}>{label}</button>)}</div>
-    <div className="row" style={{gap:10,flexWrap:'wrap',alignItems:'end'}}>
-      <label className="label">منطقه<select className="input" value={zone} onChange={e=>setZone(e.target.value)}><option value="">همهٔ مناطق</option>{zones.map(z=><option key={z.id} value={z.id}>{z.name}</option>)}</select></label>
-      <label className="label">سمت<select className="input" value={role} onChange={e=>setRole(e.target.value)}><option value="">همهٔ سمت‌ها</option>{roles.map(r=><option key={r.id} value={r.id}>{r.title||r.name}</option>)}</select></label>
-      <label className="label">از تاریخ<JDate value={from} onChange={setFrom} jalali/></label><label className="label">تا تاریخ<JDate value={to} onChange={setTo} jalali/></label>
-      <button className="btn p" type="button" disabled={busy} onClick={load}>{busy?'در حال بررسی شیفت‌ها…':'تهیهٔ گزارش'}</button>
+  const personCount=new Set(findings.map(x=>x.person.user_id)).size;
+  const reasonClasses={'غیبت روزانه':'absence','خروج ثبت نشده':'open','تردد تکراری':'duplicate','عدم انطباق با شیفت':'mismatch'};
+  const title=kind==='absent'?'گزارش‌گیری غایبین':'ترددهای ناقص';
+  const description=kind==='absent'
+    ?'غیبت فقط برای روزهای کاریِ کامل‌شده و دارای موظفی محاسبه می‌شود. جمعه، تعطیلی، مرخصی تأییدشده و روز بدون شیفت در گزارش نمی‌آیند.'
+    :'جلسهٔ باز، تردد تکراری یا مغایرت با بازهٔ شیفت را پیدا کنید. ورود و خروج کامل در روز بدون شیفت، مورد ناقص محسوب نمی‌شود.';
+  return <section className="card-p attendance-findings-page" style={{marginTop:8}}>
+    <style>{`
+      .attendance-findings-page{display:block;cursor:auto;min-width:0;padding:16px;background:var(--card,#fff);border-radius:18px}
+      .attendance-findings-page .af-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:20px;border:1px solid #d5e8dc;border-radius:16px;background:linear-gradient(120deg,#eff8f2 0%,#fff 72%)}
+      .attendance-findings-page .af-title-wrap{display:flex;align-items:flex-start;gap:14px;min-width:0}
+      .attendance-findings-page .af-mark{display:grid;place-items:center;flex:0 0 46px;width:46px;height:46px;border-radius:14px;background:#d8eee2;color:#12654b;font-size:22px;font-weight:900}
+      .attendance-findings-page .af-eyebrow{margin:0 0 3px;color:#43806a;font-size:11px;font-weight:800;letter-spacing:.02em}
+      .attendance-findings-page .af-title{margin:0;color:#153f32;font-size:19px;line-height:1.6}
+      .attendance-findings-page .af-description{margin:5px 0 0;color:var(--muted,#61746c);font-size:12px;line-height:1.9;max-width:920px}
+      .attendance-findings-page .af-kind{flex:0 0 auto;padding:7px 11px;border:1px solid #cfe2d6;border-radius:999px;background:#fff;color:#245a45;font-size:11px;font-weight:800}
+      .attendance-findings-page .af-controls{margin-top:14px;padding:16px;border:1px solid var(--line,#dce8e2);border-radius:16px;background:#f8fbf9}
+      .attendance-findings-page .af-controls-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+      .attendance-findings-page .af-controls-title{margin:0;color:#254d3f;font-size:13px;font-weight:800}
+      .attendance-findings-page .af-shortcuts{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+      .attendance-findings-page .af-shortcut{min-height:36px;padding:6px 11px;border:1px solid #d5e3db;border-radius:10px;background:#fff;color:#3e6253;font:inherit;font-size:11px;font-weight:700;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+      .attendance-findings-page .af-shortcut:hover,.attendance-findings-page .af-shortcut.active{border-color:#168363;background:#e6f4eb;color:#07583e}
+      .attendance-findings-page .af-filters{display:grid;grid-template-columns:repeat(4,minmax(125px,1fr)) minmax(145px,auto);gap:11px;align-items:end}
+      .attendance-findings-page .af-field{display:flex;flex-direction:column;gap:6px;min-width:0;color:#50665c;font-size:11px;font-weight:700}
+      .attendance-findings-page .af-field .input{width:100%;min-width:0;min-height:42px;border-radius:10px;background:#fff;font-size:12px}
+      .attendance-findings-page .af-run{min-height:42px;white-space:nowrap;border-radius:10px}
+      .attendance-findings-page .af-feedback{display:flex;align-items:center;gap:12px;margin-top:12px;padding:13px 15px;border-radius:12px;line-height:1.8}
+      .attendance-findings-page .af-busy{border:1px solid #cfe7d8;background:#f1faf4;color:#315b48}
+      .attendance-findings-page .af-spinner{width:20px;height:20px;flex:0 0 20px;border:2px solid #c5dfcf;border-top-color:#168363;border-radius:50%;animation:af-spin .8s linear infinite}
+      .attendance-findings-page .af-error{justify-content:space-between;flex-wrap:wrap;border:1px solid #f1c8cc;background:#fff5f5;color:#8e2635}
+      .attendance-findings-page .af-results{margin-top:14px;padding:16px;border:1px solid var(--line,#dce8e2);border-radius:16px;background:#fff}
+      .attendance-findings-page .af-results-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:13px}
+      .attendance-findings-page .af-results-title{margin:0;color:#214a3b;font-size:14px;font-weight:800}
+      .attendance-findings-page .af-results-note{margin:3px 0 0;color:var(--muted,#687b73);font-size:11px}
+      .attendance-findings-page .af-summary{display:flex;align-items:stretch;gap:9px;flex-wrap:wrap}
+      .attendance-findings-page .af-stat{display:flex;align-items:center;gap:9px;min-width:138px;padding:9px 12px;border:1px solid #dbe9e0;border-radius:12px;background:#f7fbf8}
+      .attendance-findings-page .af-stat-icon{display:grid;place-items:center;width:30px;height:30px;border-radius:9px;background:#e4f2e9;color:#17694e;font-size:14px;font-weight:900}
+      .attendance-findings-page .af-stat-label{display:block;color:#60756b;font-size:10px;font-weight:700}
+      .attendance-findings-page .af-stat-value{display:block;color:#173f32;font-size:17px;font-weight:900;line-height:1.35}
+      .attendance-findings-page .af-applied{align-self:center;color:#47675a;font-size:11px;font-weight:700}
+      .attendance-findings-page .af-help{margin:0 0 9px;color:#63776d;font-size:11px}
+      .attendance-findings-page .af-scroller{max-height:65vh;overflow:auto;border:1px solid #dce8e2;border-radius:13px;scrollbar-gutter:stable;overscroll-behavior:contain}
+      .attendance-findings-page .af-table{width:100%;min-width:1050px;margin:0;border-collapse:separate;border-spacing:0;direction:rtl;font-size:12px;font-variant-numeric:tabular-nums}
+      .attendance-findings-page .af-table th{position:sticky;top:0;z-index:2;padding:11px 10px;background:#eaf3ee;color:#214a3e;border-bottom:1px solid #cbded2;font-size:11px;font-weight:800;line-height:1.7;text-align:right;white-space:nowrap}
+      .attendance-findings-page .af-table td{padding:11px 10px;border-bottom:1px solid #e8efeb;color:#334d42;vertical-align:middle;line-height:1.8;text-align:right}
+      .attendance-findings-page .af-table th:first-child,.attendance-findings-page .af-table td:first-child{position:sticky;right:0;z-index:1;min-width:170px;background:#fff;box-shadow:-4px 0 10px #173f320b}
+      .attendance-findings-page .af-table th:first-child{z-index:3;background:#eaf3ee}
+      .attendance-findings-page .af-table tbody tr:nth-child(even) td{background:#fbfdfb}
+      .attendance-findings-page .af-table tbody tr:nth-child(even) td:first-child{background:#fbfdfb}
+      .attendance-findings-page .af-table tbody tr{cursor:pointer;transition:background .12s,box-shadow .12s}
+      .attendance-findings-page .af-table tbody tr:hover td,.attendance-findings-page .af-table tbody tr:focus td{background:#eef8f1;outline:none}
+      .attendance-findings-page .af-table tbody tr:hover td:first-child,.attendance-findings-page .af-table tbody tr:focus td:first-child{background:#eef8f1}
+      .attendance-findings-page .af-table tbody tr:focus-visible{outline:3px solid #168363;outline-offset:-3px}
+      .attendance-findings-page .af-person-btn{min-height:34px;padding:3px 6px;border:0;background:transparent;color:#075b42;font:inherit;font-weight:800;text-align:right;cursor:pointer}
+      .attendance-findings-page .af-person-btn:hover{text-decoration:underline}
+      .attendance-findings-page .af-subtle{display:block;color:#718279;font-size:10px;line-height:1.7}
+      .attendance-findings-page .af-time{display:block;direction:ltr;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+      .attendance-findings-page .af-badges{display:flex;justify-content:flex-start;gap:5px;flex-wrap:wrap}
+      .attendance-findings-page .af-badge{display:inline-flex;align-items:center;min-height:25px;padding:3px 8px;border:1px solid transparent;border-radius:999px;font-size:10px;font-weight:800;white-space:nowrap}
+      .attendance-findings-page .af-badge.absence{background:#fff1e8;color:#9b4a1f;border-color:#f5d6c3}
+      .attendance-findings-page .af-badge.open{background:#fff7dd;color:#805b00;border-color:#eee0ad}
+      .attendance-findings-page .af-badge.duplicate{background:#fce8e7;color:#9f2820;border-color:#f2c9c5}
+      .attendance-findings-page .af-badge.mismatch{background:#eee9ff;color:#5d45a8;border-color:#d8cff7}
+      .attendance-findings-page .af-empty{display:grid;justify-items:center;gap:6px;padding:32px 16px;text-align:center;border:1px dashed #cfe1d5;border-radius:14px;background:#f8fbf9}
+      .attendance-findings-page .af-empty-mark{display:grid;place-items:center;width:42px;height:42px;border-radius:50%;background:#e2f2e8;color:#168363;font-size:20px;font-weight:900}
+      .attendance-findings-page .af-empty strong{color:#254d3f;font-size:13px}
+      .attendance-findings-page .af-empty p{margin:0;color:#697c73;font-size:11px;line-height:1.8}
+      .attendance-findings-dialog{width:min(98vw,1500px);max-height:94vh;overflow:auto}
+      @keyframes af-spin{to{transform:rotate(360deg)}}
+      @media(max-width:1050px){.attendance-findings-page .af-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.attendance-findings-page .af-run{grid-column:1/-1}}
+      @media(max-width:700px){
+        .attendance-findings-page{padding:10px;border-radius:14px}
+        .attendance-findings-page .af-header{padding:14px;gap:9px}
+        .attendance-findings-page .af-kind{display:none}
+        .attendance-findings-page .af-title{font-size:16px}
+        .attendance-findings-page .af-mark{flex-basis:38px;width:38px;height:38px;border-radius:11px;font-size:18px}
+        .attendance-findings-page .af-controls,.attendance-findings-page .af-results{padding:12px}
+        .attendance-findings-page .af-filters{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+        .attendance-findings-page .af-scroller{max-height:none;overflow:visible;border:0}
+        .attendance-findings-page .af-table{display:block;width:100%;min-width:0}
+        .attendance-findings-page .af-table thead{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+        .attendance-findings-page .af-table tbody{display:grid;gap:10px}
+        .attendance-findings-page .af-table tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border:1px solid #dce8e2;border-radius:13px;overflow:hidden;background:#fff;box-shadow:0 3px 10px #173f3208}
+        .attendance-findings-page .af-table tbody tr:nth-child(even) td,.attendance-findings-page .af-table tbody tr td:first-child{background:#fff}
+        .attendance-findings-page .af-table td{position:static!important;min-width:0;padding:8px 10px;border:0;text-align:right;overflow-wrap:anywhere;white-space:normal}
+        .attendance-findings-page .af-table td:before{content:attr(data-label);display:block;margin-bottom:2px;color:#718279;font-size:9px;font-weight:800;line-height:1.5}
+        .attendance-findings-page .af-table td:first-child,.attendance-findings-page .af-table td:nth-child(3),.attendance-findings-page .af-table td:last-child{grid-column:1/-1}
+        .attendance-findings-page .af-table td:first-child{border-bottom:1px solid #e8efeb}
+        .attendance-findings-page .af-table td:last-child{border-top:1px solid #e8efeb}
+        .attendance-findings-page .af-table .af-time{text-align:right}
+      }
+      @media(max-width:430px){.attendance-findings-page .af-filters{grid-template-columns:minmax(0,1fr)}.attendance-findings-page .af-run{grid-column:auto}.attendance-findings-page .af-stat{min-width:calc(50% - 5px);flex:1}.attendance-findings-page .af-shortcuts{display:grid;grid-template-columns:1fr 1fr;width:100%}.attendance-findings-page .af-shortcut{min-width:0}.attendance-findings-page .af-header{align-items:flex-start}}
+      @media(prefers-reduced-motion:reduce){.attendance-findings-page .af-spinner{animation:none}.attendance-findings-page .af-table tbody tr,.attendance-findings-page .af-shortcut{transition:none}}
+    `}</style>
+    <div className="af-header">
+      <div className="af-title-wrap"><span className="af-mark" aria-hidden="true">{kind==='absent'?'غ':'!'}</span><div className="af-copy"><p className="af-eyebrow">گزارش‌ها و آمار · بررسی روزانه</p><h3 className="af-title">{title}</h3><p className="af-description">{description}</p></div></div>
+      <span className="af-kind">{kind==='absent'?'روزهای کامل‌شده':'تا امروز'}</span>
     </div>
-    {busy&&<div role="status" className="card-p" style={{marginTop:12}}>در حال تطبیق ترددها با شیفت مؤثر، تقویم و مرخصی‌های تأییدشده…</div>}
-    {!busy&&error&&<div role="alert" className="card-p" style={{marginTop:12,color:'var(--danger)'}}>{error} <button type="button" className="btn g" onClick={load}>تلاش دوباره</button></div>}
-    {!busy&&rows&&!matches&&<p role="status" className="muted">فیلترها تغییر کرده‌اند؛ برای دریافت نتیجهٔ تازه گزارش را تهیه کنید.</p>}
-    {!busy&&matches&&rows&&<><p role="status">{kind==='absent'?'روزهای غیبت':'روزهای دارای ایراد'}: {fa(findings.length)} · افراد: {fa(new Set(findings.map(x=>x.person.user_id)).size)}</p>{!findings.length?<p className="muted">موردی در بازهٔ انتخاب‌شده یافت نشد.</p>:<div style={{overflowX:'auto',maxHeight:'65vh'}}><table style={{minWidth:980,width:'100%'}}><thead><tr><th>پرسنل</th><th>تاریخ</th><th>شیفت مؤثر</th><th>موظفی</th><th>ورود / خروج</th><th>موارد گزارش‌شده</th></tr></thead><tbody>{findings.map(({person,day,reasons},i)=><tr key={`${person.user_id}-${day.jdate}-${i}`}><td><button className="btn g" type="button" onClick={()=>setDetail({id:person.user_id,name:person.name})}>{person.name}</button><div className="muted">{person.role||'—'}</div></td><td>{faPlain(day.jdate)}</td><td>{day.effective_shift_title||person.shift||'شیفت نامشخص'}{day.shift_segments?.length?<div className="muted">{day.shift_segments.map(s=>`${s.s||'—'} تا ${s.e||'—'}`).join(' · ')}</div>:null}</td><td>{day.expected||'00:00'}</td><td>{(day.punches||[]).length?(day.punches||[]).map((p,n)=><div key={n} dir="ltr">{fmtTime(p.in_full)} — {p.out_full?fmtTime(p.out_full):'خروج ثبت نشده'}</div>):kind==='absent'?'بدون تردد':''}</td><td><div style={{display:'flex',gap:5,flexWrap:'wrap',justifyContent:'center'}}>{reasons.map(reason=><span key={reason} style={{padding:'4px 8px',borderRadius:20,fontSize:11,fontWeight:700,...reasonsStyle[reason]}}>{reason}</span>)}</div>{kind==='absent'?<div className="muted" style={{marginTop:4}}>کسری {day.absence_shortage||day.shortage||'00:00'}</div>:<>{day.duplicate_attendance?<div className="muted" style={{marginTop:4}}>تعداد تردد ثبت‌شده: {fa(day.attendance_session_count??day.punches?.length??0)}</div>:null}{(day.shift_mismatch_details||[]).map(item=><div key={item} className="muted">{item}</div>)}</>}</td></tr>)}</tbody></table></div>}</>}
-    {detail&&<div role="dialog" aria-modal="true" aria-label={'گزارش تردد '+detail.name} style={{position:'fixed',inset:0,zIndex:9900,background:'rgba(0,0,0,.65)',display:'flex',alignItems:'center',justifyContent:'center',padding:12}}><div className="card-p" style={{width:'min(98vw,1500px)',maxHeight:'94vh',overflow:'auto'}}><div className="row" style={{justifyContent:'space-between'}}><strong>{detail.name}</strong><button className="btn g" type="button" onClick={()=>setDetail(null)}>بستن ×</button></div><AttendanceDailyReport initialUserId={detail.id} initialName={detail.name} initialFrom={applied?.from||from} initialTo={applied?.to||to}/></div></div>}
+    <div className="af-controls">
+      <div className="af-controls-head"><h4 className="af-controls-title">فیلتر و بازهٔ گزارش</h4><div className="af-shortcuts" aria-label="بازه‌های آماده">
+        {[['week',kind==='absent'?'۷ روز کامل‌شده':'۷ روز تا امروز'],['month',kind==='absent'?'ماه جاری تا دیروز':'ماه جاری تا امروز'],['previous','ماه قبل']].map(([mode,label])=><button type="button" key={mode} className={'af-shortcut'+(preset===mode?' active':'')} aria-pressed={preset===mode} onClick={()=>applyRange(mode)}>{label}</button>)}
+      </div></div>
+      <div className="af-filters">
+        <label className="af-field">منطقه<select className="input" value={zone} onChange={e=>setZone(e.target.value)}><option value="">همهٔ مناطق</option>{zones.map(z=><option key={z.id} value={z.id}>{z.name}</option>)}</select></label>
+        <label className="af-field">سمت<select className="input" value={role} onChange={e=>setRole(e.target.value)}><option value="">همهٔ سمت‌ها</option>{roles.map(r=><option key={r.id} value={r.id}>{r.title||r.name}</option>)}</select></label>
+        <label className="af-field">از تاریخ<JDate value={from} onChange={value=>{setFrom(value);setPreset('custom');}} jalali/></label>
+        <label className="af-field">تا تاریخ<JDate value={to} onChange={value=>{setTo(value);setPreset('custom');}} jalali/></label>
+        <button className="btn p af-run" type="button" disabled={busy} onClick={load}>{busy?'در حال بررسی شیفت‌ها…':'تهیهٔ گزارش'}</button>
+      </div>
+    </div>
+    {busy&&<div role="status" className="af-feedback af-busy"><span className="af-spinner" aria-hidden="true"/><span>در حال تطبیق ترددها با شیفت مؤثر، تقویم و مرخصی‌های تأییدشده…</span></div>}
+    {!busy&&error&&<div role="alert" className="af-feedback af-error"><span>{error}</span><button type="button" className="btn g" onClick={load}>تلاش دوباره</button></div>}
+    {!busy&&rows&&!matches&&<div role="status" className="af-feedback af-busy">فیلترها تغییر کرده‌اند؛ برای دریافت نتیجهٔ تازه، گزارش را تهیه کنید.</div>}
+    {!busy&&!error&&rows===null&&<div className="af-results"><div className="af-empty" role="status"><span className="af-empty-mark" aria-hidden="true">⌕</span><strong>گزارشی هنوز تهیه نشده است</strong><p>بازه و فیلترهای موردنظر را انتخاب کنید و «تهیهٔ گزارش» را بزنید.</p></div></div>}
+    {!busy&&matches&&rows&&<div className="af-results">
+      <div className="af-results-head"><div><h4 className="af-results-title">نتیجهٔ بررسی</h4><p className="af-results-note">برای دیدن یا اصلاح جزئیات، ردیف هر مورد را انتخاب کنید.</p></div><div className="af-summary" role="status" aria-live="polite">
+        <div className="af-stat"><span className="af-stat-icon" aria-hidden="true">{kind==='absent'?'غ':'!'}</span><span><span className="af-stat-label">{kind==='absent'?'روز غیبت':'روز دارای ایراد'}</span><strong className="af-stat-value">{fa(findings.length)}</strong></span></div>
+        <div className="af-stat"><span className="af-stat-icon" aria-hidden="true">ن</span><span><span className="af-stat-label">افراد</span><strong className="af-stat-value">{fa(personCount)}</strong></span></div>
+      </div></div>
+      <p className="af-applied">بازهٔ گزارش: {faPlain(applied.from)} تا {faPlain(applied.to)}</p>
+      {!findings.length?<div className="af-empty" role="status"><span className="af-empty-mark" aria-hidden="true">✓</span><strong>{kind==='absent'?'غیبتی در این بازه ثبت نشده است':'تردد ناقصی در این بازه یافت نشد'}</strong><p>فیلترها یا بازهٔ زمانی دیگری را برای بررسی انتخاب کنید.</p></div>:<>
+        <p className="af-help">در دسکتاپ جدول را افقی پیمایش کنید؛ در موبایل هر مورد به‌صورت کارت نمایش داده می‌شود.</p>
+        <div className="af-scroller" role="region" tabIndex={0} aria-label="فهرست ترددهای ناقص و غیبت‌ها؛ قابل پیمایش">
+          <table className="af-table"><thead><tr><th scope="col">پرسنل</th><th scope="col">تاریخ</th><th scope="col">شیفت مؤثر</th><th scope="col">موظفی</th><th scope="col">ورود / خروج</th><th scope="col">موارد گزارش‌شده</th></tr></thead><tbody>
+            {findings.map(({person,day,reasons},i)=><tr key={`${person.user_id}-${day.jdate}-${i}`} tabIndex={0} aria-label={`جزئیات تردد ${person.name} در ${faPlain(day.jdate)}`} onClick={()=>openDetail(person)} onKeyDown={event=>rowKeyDown(event,person)}>
+              <td data-label="پرسنل"><button className="af-person-btn" type="button" onClick={event=>{event.stopPropagation();openDetail(person);}}>{person.name}</button><span className="af-subtle">{person.role||'—'}</span></td>
+              <td data-label="تاریخ">{faPlain(day.jdate)}</td>
+              <td data-label="شیفت مؤثر">{day.effective_shift_title||person.shift||'شیفت نامشخص'}{day.shift_segments?.length?<span className="af-subtle">{day.shift_segments.map(s=>`${s.s||'—'} تا ${s.e||'—'}`).join(' · ')}</span>:null}</td>
+              <td data-label="موظفی"><span className="af-time">{day.expected||'00:00'}</span></td>
+              <td data-label="ورود / خروج">{(day.punches||[]).length?(day.punches||[]).map((p,n)=><span className="af-time" key={n}>{fmtTime(p.in_full)} — {p.out_full?fmtTime(p.out_full):'خروج ثبت نشده'}</span>):kind==='absent'?'بدون تردد':'—'}</td>
+              <td data-label="موارد گزارش‌شده"><div className="af-badges">{reasons.map(reason=><span key={reason} className={'af-badge '+(reasonClasses[reason]||'')}>{reason}</span>)}</div>{kind==='absent'?<span className="af-subtle" style={{marginTop:4}}>کسری {day.absence_shortage||day.shortage||'00:00'}</span>:<>{day.duplicate_attendance?<span className="af-subtle" style={{marginTop:4}}>تعداد تردد ثبت‌شده: {fa(day.attendance_session_count??day.punches?.length??0)}</span>:null}{(day.shift_mismatch_details||[]).map(item=><span key={item} className="af-subtle">{item}</span>)}</>}</td>
+            </tr>)}
+          </tbody></table>
+        </div>
+      </>}
+    </div>}
+    {detail&&<Modal title={`گزارش تردد ${detail.name}`} onClose={closeDetail} className="attendance-findings-dialog" style={{width:'min(98vw,1500px)',maxHeight:'94vh',overflow:'auto'}}>
+      <AttendanceDailyReport initialUserId={detail.id} initialName={detail.name} initialFrom={applied?.from||from} initialTo={applied?.to||to} onChanged={()=>{detailEdited.current=true;}}/>
+    </Modal>}
   </section>;
 }
 

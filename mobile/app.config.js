@@ -2,9 +2,9 @@
 try { require('dotenv').config(); } catch (e) {}
 let hasLocalAuth = false;
 try { require.resolve('expo-local-authentication'); hasLocalAuth = true; } catch (e) { hasLocalAuth = false; }
-// Android 2.0.41 rebuild: include official presence camera recovery, profile edit lock and report attachment recovery; preserve Myket signing and version code.
-const APP_VERSION = '2.0.41';
-const APP_VERSION_CODE = 20041;
+// Android 2.0.42: publish allowed-line member profiles and reduce repeat line-list requests.
+const APP_VERSION = '2.0.42';
+const APP_VERSION_CODE = 20042;
 // R8 previously caused startup crashes in release builds. Only enable in a
 // separately tested candidate; standard Myket releases retain safe defaults.
 const EXPERIMENTAL_NATIVE_SHRINK = process.env.KHATYAR_EXPERIMENTAL_R8 === '1';
