@@ -119,5 +119,9 @@ if($lineTwo['scope']===$lineOne['scope']||array_map('intval',array_column($lineT
 unset($_SERVER['HTTP_IF_NONE_MATCH']);$GLOBALS['searchCacheLines']=null;
 $admin=$search([],[],['id'=>1,'role_id'=>1,'level'=>99,'is_admin'=>1,'role_title'=>'admin','zone_id'=>0]);
 if(count($admin['lines'])!==3||count($admin['vehicles'])!==3)throw new RuntimeException('Admin without assigned lines must receive the authorized organization-wide cache');
+$deployWorkflow=file_get_contents(__DIR__.'/../../.github/workflows/deploy-php.yml');
+if($deployWorkflow===false)throw new RuntimeException('Host deployment workflow missing');
+foreach(['20261217_search_cache_imported_data_revisions.sql','$revisionReady=$revisionVersion>=1','$importedRevisionReady=$revisionVersion===2'] as $required){if(!str_contains($deployWorkflow,$required))throw new RuntimeException('Host deployment must install and verify imported-data cache revision schema: '.$required);}
+foreach(['trg_search_cache_bills_ai','trg_search_cache_bills_au','trg_search_cache_bills_bd','trg_search_cache_driver_photos_ai','trg_search_cache_driver_photos_au','trg_search_cache_driver_photos_bd'] as $trigger)if(!str_contains($deployWorkflow,"'".$trigger."'"))throw new RuntimeException('Host deployment must verify imported-data trigger '.$trigger);
 unset($GLOBALS['searchCacheRoute'],$GLOBALS['searchCacheLines']);
 echo "PASS: imported-data revisions invalidate cached payloads and track driver, vehicle, bill, portrait and assignment changes\n";
