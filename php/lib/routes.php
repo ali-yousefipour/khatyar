@@ -2405,8 +2405,8 @@ route('GET', '/api/sms/drivers-by-line', function($p,$b,$u){
 
   // منبع ۱: از طریق vehicle_drivers (دقیق‌ترین، شامل نقش)
   $cond = "ve.line_id=? AND d.mobile IS NOT NULL AND d.mobile<>''"; $args=[$lineId];
-  if (in_array($role,['beneficiary','helper','driver'])) { $cond.=" AND vd.vd_role=?"; $args[]=$role; }
-  $rows1 = Db::all("SELECT DISTINCT d.id, CONCAT(COALESCE(d.first_name,''),' ',COALESCE(d.last_name,'')) name, d.mobile, vd.vd_role role
+  if (in_array($role,['beneficiary','helper','driver'])) { $cond.=" AND vd.role=?"; $args[]=$role; }
+  $rows1 = Db::all("SELECT DISTINCT d.id, CONCAT(COALESCE(d.first_name,''),' ',COALESCE(d.last_name,'')) name, d.mobile, vd.role AS role
     FROM drivers d JOIN vehicle_drivers vd ON vd.driver_id=d.id JOIN vehicles ve ON ve.id=vd.vehicle_id
     WHERE $cond ORDER BY d.last_name", $args);
   foreach ($rows1 as $r) { if (!isset($seen[$r['id']])) { $seen[$r['id']]=true; $result[]=$r; } }
