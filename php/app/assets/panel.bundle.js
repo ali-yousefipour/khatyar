@@ -18892,8 +18892,10 @@ function ShiftReport() {
     const tj = todayJ();
     const [jy, setJy] = useState(tj[0]);
     const [jm, setJm] = useState(tj[1]);
+    const [yearDraft, setYearDraft] = useState(faPlain(tj[0]));
     const [rows, setRows] = useState(null);
     const [busy, setBusy] = useState(false);
+    useEffect(() => setYearDraft(faPlain(jy)), [jy]);
     const [workProgress, setWorkProgress] = useState(null);
     const workLock = useRef(false);
     const progressTimer = useRef(null);
@@ -19000,6 +19002,8 @@ function ShiftReport() {
     useEffect(() => () => { finalRequest.current++; monthlyRequest.current++; finalScope.current = ""; }, []);
     const selectReportPeriod = (year, month) => { if (finalLock.current || workLock.current)
         return; finalRequest.current++; monthlyRequest.current++; finalScope.current = String(year) + "-" + month; setJy(year); setJm(month); setRows(null); setReportError(""); setBusy(false); setFinalStatus(null); setStatusBusy(false); };
+    const changeReportYear = (value) => { const year = String(value !== null && value !== void 0 ? value : "").replace(/[۰-۹٠-٩]/g, d => { const index = "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩".indexOf(d); return String(index % 10); }).replace(/\D/g, "").slice(0, 4); setYearDraft(faPlain(year)); if (/^\d{4}$/.test(year))
+        selectReportPeriod(Number(year), jm); };
     const loadFinalStatus = async (year = jy, month = jm) => {
         const scope = String(year) + "-" + month, generation = ++finalRequest.current;
         setStatusBusy(true);
@@ -19160,7 +19164,8 @@ function ShiftReport() {
             React.createElement("div", { className: "row", style: { gap: 10, flexWrap: "wrap" } },
                 React.createElement("label", null,
                     "\u0633\u0627\u0644 ",
-                    React.createElement("input", { className: "input", type: "number", value: jy, disabled: finalBusy || !!workProgress, onChange: e => selectReportPeriod(+e.target.value || tj[0], jm) })),
+                    React.createElement("input", { className: "input", type: "text", inputMode: "numeric", dir: "ltr", style: { textAlign: "center" }, value: yearDraft, disabled: finalBusy || !!workProgress, onChange: e => changeReportYear(e.target.value), onBlur: () => { if (yearDraft.length !== 4)
+                            setYearDraft(faPlain(jy)); } })),
                 React.createElement("label", null,
                     "\u0645\u0627\u0647 ",
                     React.createElement("select", { className: "input", value: jm, disabled: finalBusy || !!workProgress, onChange: e => selectReportPeriod(jy, +e.target.value) }, J_MONTHS.map((m, i) => React.createElement("option", { key: i, value: i + 1 }, m)))),
@@ -19175,7 +19180,8 @@ function ShiftReport() {
             React.createElement("div", { className: "row", style: { gap: 10, flexWrap: "wrap" } },
                 React.createElement("label", null,
                     "\u0633\u0627\u0644 ",
-                    React.createElement("input", { className: "input", type: "number", value: jy, disabled: finalBusy || !!workProgress, onChange: e => selectReportPeriod(+e.target.value || tj[0], jm) })),
+                    React.createElement("input", { className: "input", type: "text", inputMode: "numeric", dir: "ltr", style: { textAlign: "center" }, value: yearDraft, disabled: finalBusy || !!workProgress, onChange: e => changeReportYear(e.target.value), onBlur: () => { if (yearDraft.length !== 4)
+                            setYearDraft(faPlain(jy)); } })),
                 React.createElement("label", null,
                     "\u0645\u0627\u0647 ",
                     React.createElement("select", { className: "input", value: jm, disabled: finalBusy || !!workProgress, onChange: e => selectReportPeriod(jy, +e.target.value) }, J_MONTHS.map((m, i) => React.createElement("option", { key: i, value: i + 1 }, m)))),
@@ -19189,7 +19195,8 @@ function ShiftReport() {
             React.createElement("div", { className: "row", style: { gap: 8, marginBottom: 12, flexWrap: "wrap", alignItems: "flex-end" } },
                 React.createElement("div", null,
                     React.createElement("label", { className: "label" }, "\u0633\u0627\u0644"),
-                    React.createElement("input", { className: "input", type: "number", style: { maxWidth: 100 }, value: jy, disabled: finalBusy || !!workProgress, onChange: e => selectReportPeriod(+e.target.value || tj[0], jm) })),
+                    React.createElement("input", { className: "input", type: "text", inputMode: "numeric", dir: "ltr", style: { maxWidth: 100, textAlign: "center" }, value: yearDraft, disabled: finalBusy || !!workProgress, onChange: e => changeReportYear(e.target.value), onBlur: () => { if (yearDraft.length !== 4)
+                            setYearDraft(faPlain(jy)); } })),
                 React.createElement("div", null,
                     React.createElement("label", { className: "label" }, "\u0645\u0627\u0647"),
                     React.createElement("select", { className: "input", style: { maxWidth: 130 }, value: jm, disabled: finalBusy || !!workProgress, onChange: e => selectReportPeriod(jy, +e.target.value) }, J_MONTHS.map((m, i) => React.createElement("option", { key: i, value: i + 1 }, m)))),
