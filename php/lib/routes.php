@@ -8944,10 +8944,19 @@ route('GET', '/api/search', function($p, $b, $u) {
     if (_driver_in_temp_lines($driverId, $allowedLineIds, $allowedCodes)) return true;
     return false;
   };
-  if (!empty($_GET['national_id'])) {
+  $driverLookupId = null;
+  if (array_key_exists('driver_id', $_GET)) {
+    $driverLookupId = filter_var($_GET['driver_id'], FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+    if ($driverLookupId === false) Http::error('شناسه راننده نامعتبر است', 400);
+    $d = Db::one('SELECT * FROM drivers WHERE id=? LIMIT 1', [(int)$driverLookupId]);
+  } elseif (!empty($_GET['national_id'])) {
     $nid = _digits_only($_GET['national_id']);
     if ($nid === '') Http::error('کد ملی نامعتبر است', 400);
     $d = Db::one("SELECT * FROM drivers WHERE "._driver_national_where_sql('drivers'), _driver_national_args($nid));
+  } else {
+    $d = null;
+  }
+  if ($d) {
     if ($d && empty($d['national_id']) && !empty($d['national_code'])) $d['national_id'] = $d['national_code'];
     if (!$d) Http::error('راننده یافت نشد', 404);
     if (!$driverInLines($d['id'])) Http::error('این راننده در خطوط شما نمی‌باشد', 403);
@@ -9014,7 +9023,8 @@ route('GET', '/api/search', function($p, $b, $u) {
     unset($dd);
     return ['type'=>'vehicle','vehicle'=>$v,'drivers'=>$drv];
   }
-  Http::error('national_id یا plate لازم است', 400);
+  if (array_key_exists('driver_id', $_GET) || !empty($_GET['national_id'])) Http::error('راننده یافت نشد', 404);
+  Http::error('driver_id، national_id یا plate لازم است', 400);
 });
 
 /* ==================== رانندگان موقت خطوط ویژه ==================== */
@@ -14709,11 +14719,13 @@ route('GET','/api/my/lines/{id}/members',function($p,$b,$u){
   $page=filter_var($_GET['page']??1,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>10000]]);
   if($page===false)Http::error('صفحه معتبر نیست.',422);
   $offset=($page-1)*50;
-  if($kind==='fleet')$rows=Db::all("SELECT v.id,v.plate,v.model_name,COALESCE(v.beneficiary_national_id,v.owner_national_id) national_id,
+  if($kind==='fleet')$rows=Db::all("SELECT v.id,v.plate,v.model_name,
       d.id driver_id,d.first_name,d.last_name
-    FROM vehicles v LEFT JOIN drivers d ON d.national_id=COALESCE(v.beneficiary_national_id,v.owner_national_id)
+    FROM vehicles v LEFT JOIN drivers d ON d.id=COALESCE(
+      (SELECT vd.driver_id FROM vehicle_drivers vd WHERE vd.vehicle_id=v.id ORDER BY (vd.role='beneficiary') DESC,vd.driver_id LIMIT 1),
+      (SELECT d2.id FROM drivers d2 WHERE d2.national_id=COALESCE(v.beneficiary_national_id,v.owner_national_id) LIMIT 1))
     WHERE v.line_id=? ORDER BY v.id LIMIT 51 OFFSET $offset",[$id]);
-  else $rows=Db::all("SELECT DISTINCT d.id,d.first_name,d.last_name,d.national_id
+  else $rows=Db::all("SELECT DISTINCT d.id,d.first_name,d.last_name
     FROM vehicle_drivers vd JOIN vehicles v ON v.id=vd.vehicle_id JOIN drivers d ON d.id=vd.driver_id
     WHERE v.line_id=? AND vd.role=? ORDER BY d.id LIMIT 51 OFFSET $offset",[$id,$kind]);
   return ['items'=>array_slice($rows,0,50),'has_more'=>count($rows)>50,'page'=>$page];

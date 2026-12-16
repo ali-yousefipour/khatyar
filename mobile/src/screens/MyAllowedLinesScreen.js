@@ -40,18 +40,25 @@ export default function MyAllowedLinesScreen({navigation}){
   const memberEpoch=useRef(0),lineEpoch=useRef(0);
   useEffect(()=>()=>{memberEpoch.current++;},[]);
   const closeMembers=()=>{memberEpoch.current++;setMembers(null);};
+  const openingDriverRef=useRef(false);
   const openDriver=async row=>{
+    const isFleet=members?.kind==='fleet';
+    const driverId=row?.driver_id||(!isFleet?row?.id:null);
     const nationalId=String(row?.national_id||'').trim();
-    if(!nationalId){Alert.alert('اطلاعات تاکسیران','برای این مورد کد ملی راننده ثبت نشده است.');return;}
-    if(openingDriver)return;
-    setOpeningDriver(String(row.id||row.plate||nationalId));
+    const query=driverId?'driver_id='+encodeURIComponent(driverId):nationalId?'national_id='+encodeURIComponent(nationalId):null;
+    if(!query){Alert.alert('اطلاعات تاکسیران','شناسه راننده برای این مورد ثبت نشده است.');return;}
+    if(openingDriverRef.current)return;
+    const openingKey=String(row?.driver_id||row?.id||row?.plate||nationalId);
+    openingDriverRef.current=true;setOpeningDriver(openingKey);
+    const epoch=memberEpoch.current;
     try{
-      const result=await request('/search?national_id='+encodeURIComponent(nationalId),{noStore:true});
+      const result=await request('/search?'+query,{noStore:true});
+      if(epoch!==memberEpoch.current)return;
       if(result?.type!=='driver'||!result.driver)throw new Error('اطلاعات تاکسیران یافت نشد.');
       closeMembers();
       navigation.navigate('Driver',{driver:result.driver,vehicle:result.vehicle||{},warnings:Array.isArray(result.warnings)?result.warnings:[],temp_lines:Array.isArray(result.temp_lines)?result.temp_lines:[]});
-    }catch(error){Alert.alert('دریافت اطلاعات ناموفق بود',error?.message||'اطلاعات تاکسیران دریافت نشد.');}
-    finally{setOpeningDriver(null);}
+    }catch(error){if(epoch===memberEpoch.current)Alert.alert('دریافت اطلاعات ناموفق بود',error?.message||'اطلاعات تاکسیران دریافت نشد.');}
+    finally{openingDriverRef.current=false;setOpeningDriver(null);}
   };
   const openMembers=async(line,kind,label,page=1)=>{
     const epoch=++memberEpoch.current;
@@ -103,13 +110,14 @@ export default function MyAllowedLinesScreen({navigation}){
         <Text style={s.lineTitle}>{members?.label} — خط {faNum(members?.line?.code||'')}</Text>
         <TouchableOpacity accessibilityRole="button" onPress={closeMembers} style={s.retry}><Text style={s.retryText}>بستن</Text></TouchableOpacity>
         <ScrollView>{memberBusy?<Text style={s.hint}>در حال دریافت…</Text>:memberError?<Text style={s.noticeText}>{memberError}</Text>:memberRows.length===0?<Text style={s.hint}>موردی ثبت نشده است.</Text>:memberRows.map(row=>{
-          const isFleet=members?.kind==='fleet',name=[row.first_name,row.last_name].filter(Boolean).join(' ')||'راننده ثبت‌نشده',disabled=!row.national_id||!!openingDriver;
+          const isFleet=members?.kind==='fleet',name=[row.first_name,row.last_name].filter(Boolean).join(' ')||'راننده ثبت‌نشده',canOpen=!!(row.driver_id||(!isFleet&&row.id)),disabled=!canOpen||!!openingDriver;
+          const openingKey=String(row.driver_id||row.id||row.plate||row.national_id||'');
           return <View key={row.id} style={s.memberCard}>
             <View style={s.memberCardHead}><View style={s.memberIcon}><MaterialCommunityIcons name={isFleet?'car-side':'account-tie-outline'} size={21} color={C.brand}/></View><View style={{flex:1}}>
               <Text style={s.memberRole}>{isFleet?'ناوگان خط':members?.kind==='beneficiary'?'بهره‌بردار':'رانندهٔ کمکی'}</Text>
-              {isFleet?<Text style={s.memberName}>{row.model_name||'خودرو'}</Text>:<TouchableOpacity accessibilityRole="button" disabled={disabled} onPress={()=>openDriver(row)}><Text style={[s.memberName,s.memberLink]}>{name}</Text></TouchableOpacity>}
+              {isFleet?<Text style={s.memberName}>{row.model_name||'خودرو'}</Text>:<TouchableOpacity accessibilityRole="button" accessibilityLabel={'مشاهدهٔ اطلاعات '+name} disabled={disabled} onPress={()=>openDriver(row)}><Text style={[s.memberName,s.memberLink]}>{name}</Text></TouchableOpacity>}
             </View></View>
-            {isFleet&&parseTaxiPlate(row.plate)?<TouchableOpacity accessibilityRole="button" accessibilityLabel={'مشاهدهٔ تاکسیران پلاک '+row.plate} disabled={disabled} onPress={()=>openDriver(row)} style={s.plateTap}><TaxiPlate plate={row.plate} compact/><Text style={s.profileHint}>{openingDriver===String(row.id||row.plate||row.national_id)?'در حال دریافت اطلاعات…':'برای مشاهدهٔ اطلاعات راننده، پلاک را لمس کنید'}</Text></TouchableOpacity>:isFleet?<TouchableOpacity accessibilityRole="button" disabled={disabled} onPress={()=>openDriver(row)} style={s.plateFallback}><MaterialCommunityIcons name="alert-circle-outline" size={18} color={C.slate}/><Text style={s.plateFallbackText}>{faNum(row.plate||'پلاک نامشخص')}</Text></TouchableOpacity>:<Text style={s.memberHint}>{row.national_id?'برای مشاهدهٔ پرونده، نام راننده را لمس کنید':'کد ملی برای پیوند پرونده ثبت نشده است'}</Text>}
+            {isFleet&&parseTaxiPlate(row.plate)?<TouchableOpacity accessibilityRole="button" accessibilityLabel={'مشاهدهٔ تاکسیران پلاک '+row.plate} disabled={disabled} onPress={()=>openDriver(row)} style={s.plateTap}><TaxiPlate plate={row.plate} compact/><Text style={s.profileHint}>{openingDriver===openingKey?'در حال دریافت اطلاعات…':canOpen?'برای مشاهدهٔ اطلاعات راننده، پلاک را لمس کنید':'برای این خودرو راننده‌ای در سامانه پیوند نشده است'}</Text></TouchableOpacity>:isFleet?<TouchableOpacity accessibilityRole="button" accessibilityLabel={'مشاهدهٔ تاکسیران پلاک '+(row.plate||'نامشخص')} disabled={disabled} onPress={()=>openDriver(row)} style={s.plateFallback}><MaterialCommunityIcons name="alert-circle-outline" size={18} color={C.slate}/><Text style={s.plateFallbackText}>{faNum(row.plate||'پلاک نامشخص')}</Text></TouchableOpacity>:<Text style={s.memberHint}>{canOpen?'برای مشاهدهٔ پرونده، نام راننده را لمس کنید':'شناسه راننده برای پیوند پرونده ثبت نشده است'}</Text>}
           </View>;
         })}</ScrollView>
         {members&&<View style={s.stats}><TouchableOpacity style={s.retry} disabled={memberBusy||members.page<=1} onPress={()=>openMembers(members.line,members.kind,members.label,members.page-1)}><Text style={s.retryText}>قبلی</Text></TouchableOpacity><TouchableOpacity style={s.retry} disabled={memberBusy||!memberMore} onPress={()=>openMembers(members.line,members.kind,members.label,members.page+1)}><Text style={s.retryText}>بعدی</Text></TouchableOpacity>{memberError&&<TouchableOpacity style={s.retry} onPress={()=>openMembers(members.line,members.kind,members.label,members.page)}><Text style={s.retryText}>تلاش مجدد</Text></TouchableOpacity>}</View>}

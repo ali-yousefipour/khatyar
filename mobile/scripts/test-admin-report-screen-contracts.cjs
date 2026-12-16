@@ -23,10 +23,13 @@ assert.ok(dashboard.includes("['ExpInsurance','ExpTaxi','ExpOplic'].some(item =>
 assert.ok(app.includes("['ExpInsurance','ExpTaxi','ExpOplic'].some(item=>access?.includes(item))"), 'screen-level authorization must accept prior validity permissions');
 
 const members = routes.slice(routes.indexOf("route('GET','/api/my/lines/{id}/members'"), routes.indexOf("route('GET', '/api/my/reports'"));
-assert.ok(members.includes('d.id driver_id') && members.includes('d.national_id'), 'fleet and helper member responses must expose a driver profile key');
+assert.ok(members.includes('d.id driver_id') && members.includes('d.first_name'), 'fleet and helper member responses must expose internal profile keys and names');
+assert.ok(!members.includes('d.national_id') && !members.includes(' national_id,'), 'line member lists must not expose national IDs');
+assert.ok(members.includes("vd.role='beneficiary'") && members.includes('vd.driver_id'), 'fleet profiles must resolve through the vehicle driver assignment when national ID matching is unavailable');
 assert.ok(lines.includes("import TaxiPlate,{parseTaxiPlate}"), 'Iranian vehicle plates must use the shared plate renderer');
 assert.ok(lines.includes('navigation.navigate(\'Driver\''), 'line members must open the driver profile');
 assert.ok(lines.includes('onPress={()=>openDriver(row)}'), 'fleet plate and member names must be actionable');
+assert.ok(lines.includes("row?.driver_id||(!isFleet?row?.id:null)"), 'fleet plates and beneficiary/helper names must use the internal driver ID when available');
 
 assert.ok(reports.includes('<CachedImage source={source} style={tm.avatarImage}'), 'subordinate thumbnails must use authenticated persistent image loading');
 assert.ok(reports.includes('<CachedImage source={photoPreview.source}'), 'expanded subordinate photos must also use authenticated persistent image loading');
