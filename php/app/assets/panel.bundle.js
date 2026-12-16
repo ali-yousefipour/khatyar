@@ -18335,7 +18335,7 @@ function GroupedAbsenceReport({ kind = 'absent' } = {}) {
             button(dateText(day.jdate), e => { e.stopPropagation(); open(); }), h('span', null, day.effective_shift_title || person.shift || 'شیفت نامشخص', h('small', null, segments)), dateText(day.expected || '00:00'), punches || (incomplete ? '—' : 'بدون تردد'), incomplete ? h('div', null, (day.finding_reasons || []).map(reason => h('span', { key: reason, className: 'ag-badge', style: { margin: 2 } }, reason)), day.duplicate_attendance ? h('small', null, 'تعداد تردد ثبت‌شده: ' + fa((_a = day.attendance_session_count) !== null && _a !== void 0 ? _a : (day.punches || []).length)) : null, (day.shift_mismatch_details || []).map((item, n) => h('small', { key: n }, item))) : h('span', null, 'غیبت روزانه', h('small', null, 'کسری ' + dateText(day.absence_shortage || day.shortage || '00:00')))
         ]));
     }))));
-    const css = '.ag-report{direction:rtl;min-width:0}.ag-report .ag-box{padding:14px;border:1px solid var(--line,#dce8e2);border-radius:12px;margin:12px 0}.ag-report .ag-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;align-items:end}.ag-report .ag-field{display:flex;flex-direction:column;gap:5px;font-size:12px;min-width:0}.ag-report .ag-field .input{min-width:0;width:100%;box-sizing:border-box}.ag-report .ag-tools{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:10px 0}.ag-report .ag-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:8px}.ag-report .ag-stat{border:1px solid var(--line,#dce8e2);padding:10px;border-radius:10px}.ag-report .ag-stat strong{display:block;font-size:20px;color:#087f5b}.ag-report .ag-scroll{overflow:auto;max-height:70vh;border:1px solid var(--line,#dce8e2);border-radius:10px}.ag-report table{border-collapse:collapse;width:100%;text-align:right;min-width:1050px}.ag-report th,.ag-report td{padding:9px;border-bottom:1px solid var(--line,#dce8e2);white-space:normal}.ag-report .ag-main>thead th{position:sticky;top:0;background:var(--card,#fff);z-index:1}.ag-report .ag-toggle{width:32px;min-width:32px;height:32px;padding:0;border:1px solid var(--line,#dce8e2);border-radius:7px;background:var(--card,#fff);color:inherit;font-size:19px;cursor:pointer}.ag-report .ag-badge{display:inline-block;padding:3px 9px;border-radius:8px;background:#e3f4e9;color:#07583e;font-weight:700}.ag-report .ag-detail-wrap{padding:8px;background:rgba(8,127,91,.045);border:1px solid var(--line,#dce8e2);border-radius:8px;overflow:auto}.ag-report .ag-daily{min-width:700px}.ag-report .ag-daily tbody tr{cursor:pointer}.ag-report .ag-daily tbody tr:hover{background:rgba(8,127,91,.07)}.ag-report small{display:block;font-size:11px;color:var(--muted,#687b73);margin-top:4px}.ag-report button:focus-visible,.ag-report tr:focus-visible{outline:2px solid #087f5b;outline-offset:2px}.ag-report .ag-skeleton{height:30px;border-radius:6px;background:var(--line,#dce8e2);margin:8px 0;opacity:.7}@media(max-width:600px){.ag-report .ag-box{padding:10px}.ag-report .ag-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.ag-report .ag-scroll{max-height:65vh}.ag-report .ag-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}';
+    const css = '.ag-report{display:block!important;direction:rtl;min-width:0;width:100%;box-sizing:border-box;cursor:auto}.ag-report>.muted[role=status]{margin:12px 0;padding:14px 16px;border:1px dashed #b7d8c6;border-radius:12px;background:#f4faf6;color:#446456;line-height:1.9}.ag-report>.ag-box:first-of-type>h3{margin:0 0 6px;color:#164b38;font-size:18px;line-height:1.6}.ag-report>.ag-box:first-of-type>p.muted{margin:0 0 12px;line-height:1.85}.ag-report .ag-box{min-width:0;box-sizing:border-box;padding:14px;border:1px solid var(--line,#dce8e2);border-radius:12px;margin:12px 0}.ag-report .ag-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;align-items:end;margin:12px 0;padding:12px;border:1px solid var(--line,#dce8e2);border-radius:12px;background:#f8fbf9;box-sizing:border-box}.ag-report .ag-field{display:flex;flex-direction:column;gap:5px;font-size:12px;min-width:0}.ag-report .ag-field .input{min-width:0;width:100%;box-sizing:border-box}.ag-report .ag-tools{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:10px 0}.ag-report .ag-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:8px}.ag-report .ag-stat{border:1px solid var(--line,#dce8e2);padding:10px;border-radius:10px}.ag-report .ag-stat strong{display:block;font-size:20px;color:#087f5b}.ag-report .ag-scroll{overflow:auto;max-height:70vh;border:1px solid var(--line,#dce8e2);border-radius:10px}.ag-report table{border-collapse:collapse;width:100%;text-align:right;min-width:1050px}.ag-report th,.ag-report td{padding:9px;border-bottom:1px solid var(--line,#dce8e2);white-space:normal}.ag-report .ag-main>thead th{position:sticky;top:0;background:var(--card,#fff);z-index:1}.ag-report .ag-toggle{width:32px;min-width:32px;height:32px;padding:0;border:1px solid var(--line,#dce8e2);border-radius:7px;background:var(--card,#fff);color:inherit;font-size:19px;cursor:pointer}.ag-report .ag-badge{display:inline-block;padding:3px 9px;border-radius:8px;background:#e3f4e9;color:#07583e;font-weight:700}.ag-report .ag-detail-wrap{padding:8px;background:rgba(8,127,91,.045);border:1px solid var(--line,#dce8e2);border-radius:8px;overflow:auto}.ag-report .ag-daily{min-width:700px}.ag-report .ag-daily tbody tr{cursor:pointer}.ag-report .ag-daily tbody tr:hover{background:rgba(8,127,91,.07)}.ag-report small{display:block;font-size:11px;color:var(--muted,#687b73);margin-top:4px}.ag-report button:focus-visible,.ag-report tr:focus-visible{outline:2px solid #087f5b;outline-offset:2px}.ag-report .ag-skeleton{height:30px;border-radius:6px;background:var(--line,#dce8e2);margin:8px 0;opacity:.7}@media(max-width:600px){.ag-report.card-p{padding:10px}.ag-report .ag-box{padding:12px}.ag-report .ag-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.ag-report .ag-scroll{max-height:65vh}.ag-report .ag-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}';
     const rows = matches ? result.rows : [];
     const pageCount = matches ? Math.max(1, Math.ceil(result.total / result.page_size)) : 1;
     return h('section', { className: 'card-p ag-report' }, h('style', null, css), h('div', { className: 'ag-box' }, h('h3', null, title), h('p', { className: 'muted' }, incomplete ? 'جلسه باز، تردد تکراری یا مغایرت با شیفت؛ هر فرد یک ردیف و هر تاریخ قابل بررسی است.' : 'غیبت روزهای کاری کامل‌شده براساس شیفت مؤثر و قوانین فعلی سامانه. هر فرد یک ردیف و هر روز غیبت قابل بررسی است.'), h('div', { className: 'ag-tools' }, button(incomplete ? '۷ روز تا امروز' : '۷ روز کامل‌شده', () => shortcut('week'), locked), button(incomplete ? 'ماه جاری تا امروز' : 'ماه جاری تا دیروز', () => shortcut('month'), locked), button('ماه قبل', () => shortcut('previous'), locked)), h('div', { className: 'ag-filters' }, field('from', 'از تاریخ', h(JDate, { value: filters.from, onChange: v => { if (!locked)
@@ -18345,8 +18345,10 @@ function GroupedAbsenceReport({ kind = 'absent' } = {}) {
 function AttendanceReport(props) {
     const [tab, setTab] = useState('daily');
     const tabs = [['daily', 'گزارش تردد'], ['work', 'بررسی کارکرد'], ['incomplete', 'ترددهای ناقص'], ['absent', 'گزارش‌گیری غایبین'], ['vehicle', 'گزارش محاسبه خودرویی و موتوری']];
+    const tabCss = ".attendance-report-tabs.tabbar{flex-wrap:wrap!important;overflow:visible!important;align-items:stretch!important}.attendance-report-tabs.tabbar>.tabbtn{flex:1 1 150px!important;min-width:0;white-space:normal!important;text-align:center;justify-content:center;line-height:1.65}@media(max-width:600px){.attendance-report-tabs.tabbar{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;padding:6px;gap:6px}.attendance-report-tabs.tabbar>.tabbtn{padding:8px 6px}}";
     return React.createElement("div", null,
-        React.createElement("div", { className: "tabbar", role: "tablist", "aria-label": "\u0628\u062E\u0634\u200C\u0647\u0627\u06CC \u06AF\u0632\u0627\u0631\u0634 \u062A\u0631\u062F\u062F", style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 } }, tabs.map(([key, label]) => React.createElement("button", { key: key, type: "button", role: "tab", "aria-selected": tab === key, className: 'tabbtn' + (tab === key ? ' on' : ''), onClick: () => setTab(key) }, label))),
+        React.createElement("style", null, tabCss),
+        React.createElement("div", { className: "tabbar attendance-report-tabs", role: "tablist", "aria-label": "\u0628\u062E\u0634\u200C\u0647\u0627\u06CC \u06AF\u0632\u0627\u0631\u0634 \u062A\u0631\u062F\u062F", style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 } }, tabs.map(([key, label]) => React.createElement("button", { key: key, type: "button", role: "tab", "aria-selected": tab === key, className: 'tabbtn' + (tab === key ? ' on' : ''), onClick: () => setTab(key) }, label))),
         tab === 'daily' ? React.createElement(AttendanceDailyReport, { ...props }) : tab === 'vehicle' ? React.createElement(VehicleDutyReport, null) : tab === 'work' ? React.createElement(WorkReviewReport, null) : React.createElement(GroupedAbsenceReport, { key: tab, kind: tab }));
 }
 function MonthlyMetricDetails({ detail, onClose }) {
@@ -20996,10 +20998,13 @@ function BillBulkReport() {
 }
 // تب رانندگان: انتخاب بر اساس خط، چک‌باکس، و ورود دستی شماره
 function SmsDrivers() {
+    const linePickerCss = ".sms-line-picker{flex:1 1 230px;min-width:220px;max-width:420px;display:grid;gap:5px;align-content:start}.sms-line-picker .label{margin-bottom:0}.sms-line-picker-trigger{width:100%;min-height:42px;display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:right}.sms-line-picker-trigger>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sms-line-picker-menu{margin-top:4px;padding:8px;border:1px solid var(--line,#dce8e2);border-radius:12px;background:var(--card,#fff);box-shadow:0 10px 24px #102e201c}.sms-line-picker-search{position:sticky;top:0;z-index:1;width:100%;margin:0 0 6px;background:var(--card,#fff)}.sms-line-picker-options{max-height:220px;overflow:auto;overscroll-behavior:contain}.sms-line-picker-option{display:block;width:100%;min-height:40px;padding:8px 10px;border:0;border-radius:8px;background:transparent;color:var(--text,#20332b);font:inherit;text-align:right;cursor:pointer}.sms-line-picker-option:hover,.sms-line-picker-option[aria-selected=true]{background:#e8f4ed;color:#07583e}.sms-line-picker-option:focus-visible{outline:2px solid var(--brand,#087f5b);outline-offset:1px}.sms-line-picker-empty{margin:0;padding:10px;color:var(--muted,#687b73);font-size:12px}@media(max-width:600px){.sms-line-picker{flex-basis:100%;min-width:0;max-width:none}}";
     const [tpls, setTpls] = useState([]);
     const [lines, setLines] = useState([]);
     const [lineId, setLineId] = useState("");
     const [lineQuery, setLineQuery] = useState("");
+    const [lineOpen, setLineOpen] = useState(false);
+    const linePickerRef = useRef(null), lineTriggerRef = useRef(null);
     const [drivers, setDrivers] = useState([]);
     const [sel, setSel] = useState({});
     const [manual, setManual] = useState([]);
@@ -21011,10 +21016,25 @@ function SmsDrivers() {
     const [loadingDrivers, setLoadingDrivers] = useState(false);
     const lineRequest = useRef(0);
     useEffect(() => { db.smsTemplates().then(t => setTpls(t || [])).catch(() => { }); db.lines().then(l => setLines(l || [])).catch(() => { }); loadLine(""); }, []);
+    useEffect(() => { if (!lineOpen)
+        return; const onPointerDown = event => { var _a; if (!((_a = linePickerRef.current) === null || _a === void 0 ? void 0 : _a.contains(event.target)))
+        setLineOpen(false); }; const onKeyDown = event => { var _a; if (event.key === "Escape") {
+        setLineOpen(false);
+        (_a = lineTriggerRef.current) === null || _a === void 0 ? void 0 : _a.focus();
+    } }; document.addEventListener("pointerdown", onPointerDown); document.addEventListener("keydown", onKeyDown); return () => { document.removeEventListener("pointerdown", onPointerDown); document.removeEventListener("keydown", onKeyDown); }; }, [lineOpen]);
     const loadLine = (id) => { const serial = ++lineRequest.current; setLineId(id); setDrivers([]); setRecipientError(""); setLoadingDrivers(true); (id ? db.smsDriversByLine(id) : db.smsDrivers()).then(d => { if (serial === lineRequest.current)
         setDrivers(d || []); }).catch(e => { if (serial === lineRequest.current)
         setRecipientError(e.message || "دریافت رانندگان ناموفق بود"); }).finally(() => { if (serial === lineRequest.current)
         setLoadingDrivers(false); }); };
+    const normalizeLineSearch = value => String(value || "").trim().toLowerCase().replace(/[يى]/g, "ی").replace(/ك/g, "ک").replace(/[۰-۹]/g, d => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g, d => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
+    const lineNeedle = normalizeLineSearch(lineQuery);
+    const filteredLines = lines.filter(line => normalizeLineSearch([line.code, line.origin, line.destination].join(" ")).includes(lineNeedle));
+    const lineChoices = [...(lineNeedle ? [] : [{ id: "", label: "همهٔ خطوط مجاز" }]), ...filteredLines.map(line => ({ id: String(line.id), label: "خط " + line.code + " (" + (line.origin || "—") + "→" + (line.destination || "—") + ")" }))];
+    const selectedLine = lines.find(line => String(line.id) === String(lineId));
+    const selectedLineLabel = selectedLine ? "خط " + selectedLine.code + " (" + (selectedLine.origin || "—") + "→" + (selectedLine.destination || "—") + ")" : "همهٔ خطوط مجاز";
+    const focusLineOption = index => { var _a, _b; const options = (_a = linePickerRef.current) === null || _a === void 0 ? void 0 : _a.querySelectorAll('[role="option"]'); if (options === null || options === void 0 ? void 0 : options.length)
+        (_b = options[Math.max(0, Math.min(options.length - 1, index))]) === null || _b === void 0 ? void 0 : _b.focus(); };
+    const chooseLine = id => { var _a; setLineOpen(false); setLineQuery(""); (_a = lineTriggerRef.current) === null || _a === void 0 ? void 0 : _a.focus(); loadLine(id); };
     const toggle = (id) => setSel(s => ({ ...s, [id]: !s[id] }));
     const chosen = drivers.filter(d => sel[d.id]);
     const filtered = q.trim() ? drivers.filter(d => (d.name || "").includes(q.trim()) || (d.mobile || "").includes(q.trim())) : drivers;
@@ -21044,24 +21064,44 @@ function SmsDrivers() {
         setBusy(false);
     };
     return (React.createElement("div", null,
+        React.createElement("style", null, linePickerCss),
         React.createElement("div", { className: "sms-section-title" }, "\u06F1. \u0645\u062A\u0646 \u067E\u06CC\u0627\u0645\u06A9"),
         React.createElement("div", { className: "label" }, "\u0642\u0627\u0644\u0628 \u067E\u06CC\u0627\u0645\u06A9:"),
         React.createElement("div", { className: "row", style: { gap: 8, flexWrap: "wrap", margin: "6px 0 12px" } }, tpls.length ? tpls.map((t, i) => React.createElement("button", { key: i, className: "btn g", onClick: () => setMsg(t.body || "") }, t.title || ("قالب " + (i + 1)))) : React.createElement("span", { className: "muted", style: { fontSize: 12 } }, "\u0642\u0627\u0644\u0628\u06CC \u062A\u0639\u0631\u06CC\u0641 \u0646\u0634\u062F\u0647 \u2014 \u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u06CC\u062F \u0645\u062A\u0646 \u062F\u0644\u062E\u0648\u0627\u0647 \u0628\u0646\u0648\u06CC\u0633\u06CC\u062F.")),
         React.createElement("textarea", { className: "input", rows: "3", placeholder: "\u0645\u062A\u0646 \u067E\u06CC\u0627\u0645\u06A9\u2026", value: msg, onChange: e => setMsg(e.target.value) }),
         React.createElement("div", { className: "row", style: { gap: 8, margin: "10px 0", flexWrap: "wrap", alignItems: "flex-end" } },
-            React.createElement("div", null,
+            React.createElement("div", { className: "sms-line-picker", ref: linePickerRef },
                 React.createElement("label", { className: "label" }, "\u062E\u0637 \u062A\u0627\u06A9\u0633\u06CC\u0631\u0627\u0646\u06CC (\u06AF\u06CC\u0631\u0646\u062F\u06AF\u0627\u0646)"),
-                React.createElement("input", { className: "input", type: "search", "aria-label": "\u062C\u0633\u062A\u062C\u0648\u06CC \u062E\u0637 \u062A\u0627\u06A9\u0633\u06CC\u0631\u0627\u0646\u06CC", placeholder: "\u062C\u0633\u062A\u062C\u0648\u06CC \u062E\u0637\u2026", value: lineQuery, onChange: e => setLineQuery(e.target.value) }),
-                React.createElement("select", { "aria-label": "\u062E\u0637 \u062A\u0627\u06A9\u0633\u06CC\u0631\u0627\u0646\u06CC", className: "input", style: { maxWidth: 220 }, value: lineId, onChange: e => loadLine(e.target.value) },
-                    React.createElement("option", { value: "" }, "\u0647\u0645\u0647\u0654 \u062E\u0637\u0648\u0637 \u0645\u062C\u0627\u0632"),
-                    lines.filter(l => String(l.id) === String(lineId) || [l.code, l.origin, l.destination].some(v => String(v || "").includes(lineQuery.trim()))).map(l => React.createElement("option", { key: l.id, value: l.id },
-                        "\u062E\u0637 ",
-                        l.code,
-                        " (",
-                        l.origin,
-                        "\u2192",
-                        l.destination,
-                        ")")))),
+                React.createElement("button", { type: "button", ref: lineTriggerRef, className: "btn g sms-line-picker-trigger", "aria-label": "خط تاکسیرانی: " + selectedLineLabel, "aria-haspopup": "listbox", "aria-expanded": lineOpen, "aria-controls": "sms-line-options", onClick: () => setLineOpen(open => !open) },
+                    React.createElement("span", null, selectedLineLabel),
+                    React.createElement("span", { "aria-hidden": "true" }, lineOpen ? "⌃" : "⌄")),
+                lineOpen && React.createElement("div", { className: "sms-line-picker-menu" },
+                    React.createElement("input", { autoFocus: true, className: "input sms-line-picker-search", type: "search", "aria-label": "\u062C\u0633\u062A\u062C\u0648\u06CC \u062E\u0637 \u062A\u0627\u06A9\u0633\u06CC\u0631\u0627\u0646\u06CC", placeholder: "\u0634\u0645\u0627\u0631\u0647\u060C \u0645\u0628\u062F\u0623 \u06CC\u0627 \u0645\u0642\u0635\u062F \u0631\u0627 \u062C\u0633\u062A\u062C\u0648 \u06A9\u0646\u06CC\u062F", value: lineQuery, onChange: event => setLineQuery(event.target.value), onKeyDown: event => { var _a; if (event.key === "Escape") {
+                            setLineOpen(false);
+                            (_a = lineTriggerRef.current) === null || _a === void 0 ? void 0 : _a.focus();
+                        }
+                        else if (event.key === "ArrowDown") {
+                            event.preventDefault();
+                            focusLineOption(0);
+                        } } }),
+                    React.createElement("div", { className: "sms-line-picker-options", id: "sms-line-options", role: "listbox", "aria-label": "\u062E\u0637\u0648\u0637 \u062A\u0627\u06A9\u0633\u06CC\u0631\u0627\u0646\u06CC" },
+                        lineChoices.map((line, index) => React.createElement("button", { key: line.id || "all", type: "button", role: "option", "aria-selected": String(lineId || "") === line.id, className: "sms-line-picker-option", onClick: () => chooseLine(line.id), onKeyDown: event => { if (event.key === "ArrowDown") {
+                                event.preventDefault();
+                                focusLineOption(index + 1);
+                            }
+                            else if (event.key === "ArrowUp") {
+                                event.preventDefault();
+                                focusLineOption(index - 1);
+                            }
+                            else if (event.key === "Home") {
+                                event.preventDefault();
+                                focusLineOption(0);
+                            }
+                            else if (event.key === "End") {
+                                event.preventDefault();
+                                focusLineOption(lineChoices.length - 1);
+                            } } }, line.label)),
+                        !lineChoices.length && React.createElement("p", { className: "sms-line-picker-empty", role: "status" }, "\u062E\u0637\u06CC \u0628\u0627 \u0627\u06CC\u0646 \u0645\u0634\u062E\u0635\u0627\u062A \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F.")))),
             React.createElement("input", { className: "input", style: { maxWidth: 160 }, placeholder: "\u062C\u0633\u062A\u062C\u0648\u06CC \u0631\u0627\u0646\u0646\u062F\u0647\u2026", value: q, onChange: e => setQ(e.target.value) }),
             React.createElement("button", { className: "btn g", disabled: loadingDrivers || !filtered.length, onClick: selectAll }, "\u0627\u0646\u062A\u062E\u0627\u0628 \u0647\u0645\u0647 \u0646\u062A\u0627\u06CC\u062C"),
             React.createElement("button", { className: "btn g", onClick: () => setSel({}) }, "\u067E\u0627\u06A9\u200C\u06A9\u0631\u062F\u0646")),
