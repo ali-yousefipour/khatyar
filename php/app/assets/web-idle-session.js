@@ -5,7 +5,7 @@ if(win.KhatyarWebIdle)return;
 const storage=win.localStorage, timeout=300000, importTimeout=3600000, operationTimeout=3600000, spacing=15000;
 const token=()=>storage.getItem('token')||storage.getItem('access')||storage.getItem('access_token')||'';
 function claims(t){try{const b=t.split('.')[1].replace(/-/g,'+').replace(/_/g,'/');return JSON.parse(win.atob(b));}catch(_){return null;}}
-let lease='',last=0,lastSent=0,pending=false,dirty=false,flushTimer=null,expiryTimer=null,expired=false;
+let lease='',last=0,lastSent=0,pending=false,dirty=false,flushTimer=null,expiryTimer=null,expired=false,activityTail=Promise.resolve();
 function cancel(){win.clearTimeout(flushTimer);win.clearTimeout(expiryTimer);flushTimer=expiryTimer=null;}
 function readLast(){return Number(storage.getItem('kh_idle_at_'+lease)||0);}
 const importKey=id=>'kh_idle_import_'+id;
@@ -45,17 +45,24 @@ function sync(){
     if(lease){last=readLast()||Math.min(Date.now(),Number(p.iat||0)*1000);storage.setItem('kh_idle_at_'+lease,String(last));storage.removeItem('kh_web_idle_expired');schedule();}
   }else if(lease&&!expired){last=Math.max(last,readLast());if(remaining()<=0)expire();}
 }
+function sendActivity(id,t){
+  const request=activityTail.then(()=>{
+    if(lease!==id||expired||claims(token())?.web_idle!==id)throw new Error('نشست مرورگر معتبر نیست.');
+    const fetcher=win.__KHATYAR_NATIVE_FETCH__||win.fetch;
+    return fetcher.call(win,'/api/session/web-activity',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},body:JSON.stringify({age_seconds:Math.min(30,Math.max(0,Math.floor((Date.now()-last)/1000)))})});
+  }).then(response=>{
+    if(!response?.ok){const error=new Error('نشست مرورگر منقضی شده است؛ دوباره وارد شوید.');error.status=Number(response?.status)||0;throw error;}
+    return response;
+  });
+  activityTail=request.catch(()=>{});
+  return request;
+}
 function flush(){
   flushTimer=null;
   if(!dirty||pending||!lease||expired||Date.now()-last>=timeout)return;
   const id=lease,t=token();if(claims(t)?.web_idle!==id)return;
   dirty=false;pending=true;lastSent=Date.now();
-  const fetcher=win.__KHATYAR_NATIVE_FETCH__||win.fetch;
-  Promise.resolve(fetcher.call(win,'/api/session/web-activity',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},body:JSON.stringify({age_seconds:Math.min(30,Math.max(0,Math.floor((Date.now()-last)/1000)))})})).then(r=>{
-    // A 401 can also mean access JWT expiry; the existing auth flow will
-    // renew only while the server lease is still valid. Never auto-renew here.
-    if(!r.ok&&lease===id)lastSent=Date.now();
-  }).catch(()=>{}).finally(()=>{if(lease!==id)return;pending=false;if(dirty)queue();});
+  sendActivity(id,t).catch(()=>{if(lease===id)lastSent=Date.now();}).finally(()=>{if(lease!==id)return;pending=false;if(dirty)queue();});
 }
 function queue(){
   if(pending||flushTimer!==null||!dirty)return;
@@ -108,10 +115,14 @@ function beginOperation(){
   if(operations.length>=16)throw new Error('تعداد عملیات هم‌زمان به سقف مجاز رسیده است.');
   const id=newOperationId(),until=Date.now()+operationTimeout;
   operations.push({id,until});storage.setItem(operationKey(owner,id),JSON.stringify({until}));schedule();
-  const fetcher=win.__KHATYAR_NATIVE_FETCH__||win.fetch;
-  const request=Promise.resolve().then(()=>fetcher.call(win,'/api/session/web-operation-begin',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{Authorization:'Bearer '+authToken,'Content-Type':'application/json'},body:JSON.stringify({operation_id:id})}));
+  let beginSent=false;
+  const request=sendActivity(owner,authToken).then(()=>{
+    beginSent=true;
+    const fetcher=win.__KHATYAR_NATIVE_FETCH__||win.fetch;
+    return fetcher.call(win,'/api/session/web-operation-begin',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{Authorization:'Bearer '+authToken,'Content-Type':'application/json'},body:JSON.stringify({operation_id:id})});
+  });
   return request.then(response=>{
-    if(!response?.ok)throw new Error('امکان نگه‌داری نشست برای عملیات وجود ندارد.');
+    if(!response?.ok){const error=new Error('امکان نگه‌داری نشست برای عملیات وجود ندارد.');error.status=Number(response?.status)||0;throw error;}
     return typeof response.json==='function'?response.json():{};
   }).then(result=>{
     if(result?.operation_id!==id)throw new Error('پاسخ نگه‌داری نشست معتبر نیست.');
@@ -120,8 +131,10 @@ function beginOperation(){
     return success=>{if(ended)return;ended=true;finishOperation(owner,id,success===true,authToken);};
   }).catch(error=>{
     const current=lease===owner&&claims(token())?.web_idle===owner&&!expired;
-    finishOperation(owner,id,false,authToken);
+    if(beginSent)finishOperation(owner,id,false,authToken);
+    else storage.removeItem(operationKey(owner,id));
     if(current)schedule();
+    try{win.console?.warn('Khatyar long-operation session lease failed',{status:Number(error?.status)||0});}catch(_){}
     throw error;
   });
 }
