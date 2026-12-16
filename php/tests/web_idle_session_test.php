@@ -35,6 +35,35 @@ try{
  idleAssert($record->invoke(null,$p,$secret,'import_finish',$now+3650,null,$job),'Matching completion renews normal window');
  idleAssert($record->invoke(null,$p,$secret,'check',$now+3949),'Five-minute window follows completion');
  idleAssert(!$record->invoke(null,$p,$secret,'check',$now+3950),'Idle expiry returns immediately to standard policy');
+ // Report/export operations use distinct, bounded, concurrent server leases.
+ idleAssert(Jwt::WEB_OPERATION_IDLE_SECONDS===3600&&Jwt::WEB_OPERATION_MAX_ACTIVE===16,'Long-operation limits are bounded');
+ $operation='o'.str_repeat('d',32);file_put_contents($file,json_encode(['id'=>$id,'at'=>$now]));
+ idleAssert(Jwt::webOperationBegin($p,$secret,$operation),'Authenticated web operation begins');
+ idleAssert($record->invoke(null,$p,$secret,'check',$now+600),'Long operation survives five-minute idle expiry');
+ $saved=json_decode(file_get_contents($file),true);$deadlineBefore=$saved['operations'][$operation]??0;
+ idleAssert($record->invoke(null,$p,$secret,'operation_begin',$now+100,null,$operation,3600),'Repeated begin is idempotent');
+ idleAssert($record->invoke(null,$p,$secret,'operation_begin',$now+600,null,$operation,3600),'Retry stays idempotent after ordinary idle expiry');
+ $saved=json_decode(file_get_contents($file),true);idleAssert(($saved['operations'][$operation]??0)===$deadlineBefore,'Repeated begin does not extend hard deadline');
+ for($i=0;$i<Jwt::WEB_OPERATION_MAX_ACTIVE-1;$i++)idleAssert($record->invoke(null,$p,$secret,'operation_begin',$now+2,null,'o'.str_pad(dechex($i+1),32,'e',STR_PAD_LEFT),3600),'Operation slot '.($i+2).' is available');
+ idleAssert(!$record->invoke(null,$p,$secret,'operation_begin',$now+3,null,'o'.str_repeat('f',32),3600),'Concurrent operation cap enforced');
+ file_put_contents($file,json_encode(['id'=>$id,'at'=>$now]));
+ idleAssert($record->invoke(null,$p,$secret,'operation_begin',$now+1,null,$operation,3600),'Operation starts for timeout check');
+ idleAssert($record->invoke(null,$p,$secret,'check',$now+3600),'Operation remains valid just before its 60-minute deadline');
+ idleAssert(!$record->invoke(null,$p,$secret,'check',$now+3601),'Operation expires at its exact 60-minute deadline');
+ file_put_contents($file,json_encode(['id'=>$id,'at'=>$now]));
+ idleAssert($record->invoke(null,$p,$secret,'operation_begin',$now+1,null,$operation,3600),'Successful operation starts');
+ idleAssert($record->invoke(null,$p,$secret,'operation_finish',$now+3400,null,$operation),'Successful operation releases its hold');
+ idleAssert($record->invoke(null,$p,$secret,'check',$now+3699),'Successful completion starts a fresh idle window');
+ idleAssert(!$record->invoke(null,$p,$secret,'check',$now+3700),'Successful completion returns to five-minute idle expiry');
+ file_put_contents($file,json_encode(['id'=>$id,'at'=>$now]));
+ idleAssert($record->invoke(null,$p,$secret,'operation_begin',$now+1,null,$operation,3600),'Failed operation starts');
+ idleAssert($record->invoke(null,$p,$secret,'operation_abort',$now+160,null,$operation),'Failed operation releases only its hold');
+ idleAssert(!$record->invoke(null,$p,$secret,'check',$now+300),'Failed operation does not reset inactivity time');
+ file_put_contents($file,json_encode(['id'=>$id,'at'=>$now]));
+ idleAssert($record->invoke(null,$p,$secret,'operation_begin',$now+1,null,$operation,3600),'Operation starts before logout');
+ idleAssert(Jwt::webIdleEnd($p,$secret),'Explicit signout cancels active operation hold');
+ idleAssert(!Jwt::webOperationFinish($p,$secret,$operation,true),'Late operation completion cannot revive signout');
+ idleAssert(!Jwt::webOperationBegin(array_merge($p,['dt'=>'android']),$secret,'o'.str_repeat('a',32)),'Android cannot start browser operation holds');
  // Oversized requested holds cannot exceed one hour.
  file_put_contents($file,json_encode(['id'=>$id,'at'=>$now]));
  idleAssert($record->invoke(null,$p,$secret,'import_begin',$now+1,null,$job,7200),'Requested duration clamped');
@@ -65,8 +94,8 @@ try{
  idleAssert(Jwt::verify($android,$secret,true)!==null,'Android durable refresh unchanged');
  $router=file_get_contents(__DIR__.'/../app/index.php');$routes=file_get_contents(__DIR__.'/../lib/routes.php');
  $a=strpos($router,"if (\$path === '/api/session/web-activity'");$b=strpos($router,'// Liveness',$a);
- idleAssert($a!==false&&$b!==false&&!str_contains(substr($router,$a,$b-$a),'Db::'),'Activity path does not use DB');
+ idleAssert($a!==false&&$b!==false&&!str_contains(substr($router,$a,$b-$a),'Db::'),'Session activity and operation paths do not use DB');
  idleAssert(str_contains($routes,"issueTokens((int)\$user['id'], \$deviceId, \$dt, \$payload['web_idle']??null)"),'Renewal preserves lease');
  idleAssert(substr_count($routes,"return runExcelImportWithIdleLease(\$u,Jwt::WEB_IMPORT_IDLE_SECONDS,")===2,'Both full and chunk importer use scoped lease');
- echo "PASS bounded Excel import lifecycle, five-minute browser lease, passive requests, expiry, renewal, scoped media, re-login, signout and Android isolation\n";
+ echo "PASS bounded import and report-operation leases, five-minute browser timeout, passive requests, expiry, renewal, signout and Android isolation\n";
 }finally{if(is_file($file))unlink($file);}

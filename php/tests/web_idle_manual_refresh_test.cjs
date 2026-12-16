@@ -10,14 +10,14 @@ assert.match(live,/useEffect\(\(\)=>\{load\(\);\},\[\]\)/);
 assert.match(live,/requestRef\.current/);
 const now=1700000000000;let clock=now,seq=0;const timers=new Map(),listeners={},docListeners={},calls=[],redirects=[];
 const data=new Map(),session=new Map();
-const wrap=m=>({getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,String(v)),removeItem:k=>m.delete(k)});
+const wrap=m=>({get length(){return m.size;},key:i=>Array.from(m.keys())[i]??null,getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,String(v)),removeItem:k=>m.delete(k)});
 const makeToken=id=>'x.'+Buffer.from(JSON.stringify({dt:'web',web_idle:id,iat:now/1000})).toString('base64url')+'.x';
 const id='a'.repeat(32);data.set('token',makeToken(id));
 const win={localStorage:wrap(data),sessionStorage:wrap(session),atob:s=>Buffer.from(s,'base64').toString('binary'),
  document:{hidden:false,addEventListener:(n,f)=>docListeners[n]=f},addEventListener:(n,f)=>listeners[n]=f,
  location:{pathname:'/panel.html',replace:u=>redirects.push(u)},
  setTimeout:(f,ms)=>{timers.set(++seq,{f,at:clock+ms});return seq;},clearTimeout:n=>timers.delete(n),
- setInterval:()=>1,fetch:async(url,opt)=>{calls.push([url,opt]);return{ok:true,status:200};}};
+ setInterval:()=>1,fetch:async(url,opt)=>{calls.push([url,opt]);const body=JSON.parse(opt?.body||'{}');return{ok:true,status:200,json:async()=>({ok:true,operation_id:body.operation_id})};}};
 const DateMock={now:()=>clock};
 vm.runInNewContext(source,{window:win,Date:DateMock,Promise});
 function advance(ms){clock+=ms;for(const [id,v] of [...timers])if(v.at<=clock){timers.delete(id);v.f();}}
@@ -53,6 +53,36 @@ function advance(ms){clock+=ms;for(const [id,v] of [...timers])if(v.at<=clock){t
  advance(1);assert.equal(redirects.length,redirectCount+3,'abandoned import cannot keep session forever');
  const id5='e'.repeat(32);login(id5);abandoned(true);
  assert.equal(data.get('kh_idle_at_'+id5),String(clock),'old import cannot renew replacement lease');
+ const id6='6'.repeat(32);login(id6);
+ const operationPromise=win.KhatyarWebIdle.beginOperation();await new Promise(r=>setImmediate(r));
+ const finishOperation=await operationPromise;
+ assert.equal(typeof finishOperation,'function','report operation receives an explicit completion handle');
+ assert.ok(calls.some(([url])=>url==='/api/session/web-operation-begin'),'long task starts server-side lease');
+ assert.ok(Array.from(data.keys()).some(key=>key.startsWith('kh_idle_operation_'+id6+'_')),'operation marker is visible to sibling tabs');
+ const operationCalls=calls.length;advance(3599999);win.KhatyarWebIdle.sync();
+ assert.equal(redirects.length,redirectCount+3,'active operation holds local session until one hour');
+ assert.equal(calls.length,operationCalls,'long operation adds no passive heartbeat traffic');
+ finishOperation(true);assert.equal(Array.from(data.keys()).some(key=>key.startsWith('kh_idle_operation_'+id6+'_')),false);
+ assert.equal(data.get('kh_idle_at_'+id6),String(clock),'successful operation resets the ordinary idle window');
+ assert.ok(calls.some(([url,opt])=>url==='/api/session/web-operation-end'&&JSON.parse(opt.body).success===true),'successful completion releases server lease');
+ const successfulCount=redirects.length;advance(299999);assert.equal(redirects.length,successfulCount);
+ advance(1);assert.equal(redirects.length,successfulCount+1,'success returns to normal five-minute inactivity expiry');
+ const id7='7'.repeat(32);login(id7);
+ const failedOperation=await win.KhatyarWebIdle.beginOperation();
+ advance(360000);failedOperation(false);advance(1);
+ assert.equal(redirects.length,successfulCount+2,'failed long operation does not renew inactivity time');
+ const id8='8'.repeat(32);login(id8);
+ const staleFinish=await win.KhatyarWebIdle.beginOperation();
+ const id9='9'.repeat(32);login(id9);const newLeaseAt=data.get('kh_idle_at_'+id9);
+ staleFinish(true);assert.equal(data.get('kh_idle_at_'+id9),newLeaseAt,'old operation cannot renew a replacement login');
+ const parallelA=win.KhatyarWebIdle.beginOperation(),parallelB=win.KhatyarWebIdle.beginOperation();await new Promise(r=>setImmediate(r));
+ const [finishA,finishB]=await Promise.all([parallelA,parallelB]);
+ assert.equal(Array.from(data.keys()).filter(key=>key.startsWith('kh_idle_operation_'+id9+'_')).length,2,'parallel operation markers do not overwrite each other');
+ finishA(false);assert.equal(Array.from(data.keys()).filter(key=>key.startsWith('kh_idle_operation_'+id9+'_')).length,1);
+ finishB(true);assert.equal(Array.from(data.keys()).filter(key=>key.startsWith('kh_idle_operation_'+id9+'_')).length,0);
+ const id10='a'.repeat(32);login(id10);await win.KhatyarWebIdle.beginOperation();
+ const beforeAbandoned=redirects.length;advance(3599999);assert.equal(redirects.length,beforeAbandoned,'abandoned operation remains bounded');
+ advance(1);assert.equal(redirects.length,beforeAbandoned+1,'abandoned operation expires at the one-hour cap');
  assert.match(panel,/withExcelImportRequest\(3600000,\(\)=>SEND\("POST","\/admin\/import-chunk\//);
  assert.match(panel,/withExcelImportRequest\(3600000,async/);
  assert.match(panel,/result\?\.web_import_activity===true/);

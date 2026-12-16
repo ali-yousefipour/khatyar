@@ -50,6 +50,23 @@ if ($path === '/api/session/web-activity' && $method==='POST') {
   if(!is_array($payload)||!Jwt::webIdleTouch($payload,$CONFIG['jwt_secret'],$age))Http::error('نشست مرورگر منقضی شده است؛ دوباره وارد شوید.',401);
   Http::json(['ok'=>true,'idle_timeout_seconds'=>Jwt::WEB_IDLE_SECONDS]);
 }
+// Long browser reports/exports may hold a session only while the matching
+// bounded operation is active. These PHP-only endpoints perform no SQL.
+if (in_array($path,['/api/session/web-operation-begin','/api/session/web-operation-end'],true) && $method==='POST') {
+  $token=Http::bearer();
+  $payload=$token?Jwt::verify($token,$CONFIG['jwt_secret']):null;
+  $operation=json_decode((string)file_get_contents('php://input',false,null,0,256),true);
+  if(!is_array($payload)||($payload['dt']??'')!=='web'||!Jwt::isAccessPayload($payload))Http::error('نشست مرورگر منقضی شده است؛ دوباره وارد شوید.',401);
+  $operationId=is_array($operation)?($operation['operation_id']??null):null;
+  if(!is_string($operationId)||!preg_match('/^o[a-f0-9]{32}$/D',$operationId))Http::error('شناسهٔ عملیات معتبر نیست.',400);
+  if($path==='/api/session/web-operation-begin'){
+    if(!Jwt::webOperationBegin($payload,$CONFIG['jwt_secret'],$operationId))Http::error('امکان نگه‌داری نشست برای عملیات جدید وجود ندارد.',409);
+    Http::json(['ok'=>true,'operation_id'=>$operationId,'operation_timeout_seconds'=>Jwt::WEB_OPERATION_IDLE_SECONDS]);
+  }
+  $success=is_array($operation)&&($operation['success']??false)===true;
+  if(!Jwt::webOperationFinish($payload,$CONFIG['jwt_secret'],$operationId,$success))Http::error('نشست یا عملیات معتبر نیست.',409);
+  Http::json(['ok'=>true,'idle_timeout_seconds'=>Jwt::WEB_IDLE_SECONDS]);
+}
 // Liveness is PHP-only; readiness remains a real database check at /api/health.
 if ($path === '/api/live' && in_array($method,['GET','HEAD'],true)) {
   header('Cache-Control: no-store, max-age=0');
