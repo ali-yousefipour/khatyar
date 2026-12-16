@@ -1,17 +1,30 @@
 import {useAuth} from '../auth';
 import React, { useEffect, useState, useMemo, useRef, useCallback } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { View, StyleSheet, ScrollView, FlatList, Alert, Modal, Linking } from 'react-native';
 import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { request, cachedValue, cachedReadSnapshot, imageSource } from '../api';
+import {refreshSearchCache,readSearchCacheEntry,subscribeSearchCacheChanges} from '../linecache';
 import { C, FONT } from '../theme';
 import { faNum } from '../num';
-import { jParts, inJRange } from '../jdate';
+import { jParts, inJRange, tehranGregorianParts } from '../jdate';
 import JDatePicker, { jLabel } from '../components/JDatePicker';
 import PlateSearch from '../components/PlateSearch';
 import TaxiPlate, { parseTaxiPlate } from '../components/TaxiPlate';
 import ActivityIndicator from '../components/PulseLoadingIndicator';
 import DriverPhotoAvatar from '../components/DriverPhotoAvatar';
+import {offlineSearch} from '../linecache';
+
+async function openCachedDriver(nationalId,navigation,target='Driver',extra={}){
+  const nid=String(nationalId||'').replace(/\D/g,'');
+  if(nid.length!==10)return false;
+  const driver=(await offlineSearch(nid)).find(row=>row.offline_type==='driver'&&String(row.national_id||'').replace(/\D/g,'')===nid);
+  if(!driver)return false;
+  if(target==='Notice')navigation.navigate('Notice',{driver,warnings:driver.warnings||[],...extra});
+  else navigation.navigate('Driver',{driver,vehicle:driver.vehicle||{},warnings:driver.warnings||[],temp_lines:driver.temp_lines||[],offline:true});
+  return true;
+}
 import CachedImage from '../components/CachedImage';
 
 function useFetch(path) {
@@ -19,12 +32,76 @@ function useFetch(path) {
   const [state,setState]=useState({data:null,error:'',loading:true,stale:false});
   const [attempt,setAttempt]=useState(0);
   const busy=useRef(false), generation=useRef(0),identity=useRef('');
+  const reportFlight=useRef(null);
   const scope=JSON.stringify([path,user?.id,user?.role_id,user?.level]);
   useEffect(()=>{
     const current=++generation.current;let active=true;busy.current=true;
     const same=identity.current===scope;identity.current=scope;
     setState(previous=>same?{...previous,error:'',loading:true,stale:previous.data!==null}:{data:null,error:'',loading:true,stale:false});
+    const imported=path.startsWith('/my/expiring?')&&!!user?.id;
+    const reportKey=imported?`cache:imported-report:v2:${user.id}:${user?.role_id||0}:${user?.level||0}:${encodeURIComponent(path)}`:null;
+    const previousReportKey=imported?`cache:imported-report:v1:${user.id}:${encodeURIComponent(path)}`:null;
+    const nowTehran=tehranGregorianParts(new Date());
+    const reportDay=nowTehran?`${nowTehran.year}-${String(nowTehran.month).padStart(2,'0')}-${String(nowTehran.day).padStart(2,'0')}`:new Date().toISOString().slice(0,10);
+    let reportRevision=null,reportScope=null,pendingReportMaster=null;
+    const fetchImported=(master)=>{
+      if(reportFlight.current?.generation===current){pendingReportMaster=master;return reportFlight.current.task;}
+      const task=(async()=>{
+      if(!active||generation.current!==current)return;
+      setState(previous=>({...previous,error:'',loading:true,stale:previous.data!==null}));
+      try{
+        const data=await request(path,{forceNetwork:true,noStore:true,queueIfOffline:false});
+        if(!Array.isArray(data))throw new Error('پاسخ فهرست معتبر نیست.');
+        if(!active||generation.current!==current)return;
+        const owner=Number(user.id),snapshot={schema:2,owner_id:owner,role_id:Number(user?.role_id)||0,level:Number(user?.level)||0,day:reportDay,revision:master?.revision||null,scope:master?.scope||null,savedAt:Date.now(),data};
+        await AsyncStorage.setItem(reportKey,JSON.stringify(snapshot)).catch(()=>{});
+        reportRevision=snapshot.revision;reportScope=snapshot.scope;
+        if(active&&generation.current===current)setState({data,error:'',loading:false,stale:false});
+      }catch(error){
+        if([401,403].includes(Number(error?.status)))await AsyncStorage.removeItem(reportKey).catch(()=>{});
+        if(active&&generation.current===current)setState(previous=>({...previous,data:[401,403].includes(Number(error?.status))?null:previous.data,error:'دریافت اطلاعات ناموفق بود. اتصال و دسترسی را بررسی کنید.',loading:false,stale:previous.data!==null}));
+      }finally{if(generation.current===current)busy.current=false;}
+      })();
+      reportFlight.current={generation:current,task};
+      task.finally(()=>{
+        if(reportFlight.current?.generation===current&&reportFlight.current.task===task)reportFlight.current=null;
+        const pending=pendingReportMaster;pendingReportMaster=null;
+        if(pending&&active&&generation.current===current&&(pending.revision!==reportRevision||pending.scope!==reportScope))Promise.resolve().then(()=>fetchImported(pending));
+      }).catch(()=>{});
+      return task;
+    };
+    let unsubscribe=()=>{};
+    if(imported)unsubscribe=subscribeSearchCacheChanges(change=>{
+      if(!active||generation.current!==current||Number(change?.owner_id)!==Number(user.id))return;
+      if(change?.verified===true&&change.revision===reportRevision&&change.scope===reportScope){
+        setState(previous=>previous.data===null?previous:{...previous,error:'',loading:false,stale:false});
+        return;
+      }
+      if(change.revision===reportRevision&&change.scope===reportScope)return;
+      fetchImported(change).catch(()=>{});
+    });
     (async()=>{
+      if(imported){
+        await AsyncStorage.removeItem(previousReportKey).catch(()=>{});
+        let cached=null;
+        try{cached=JSON.parse(await AsyncStorage.getItem(reportKey)||'null');}catch{}
+        if(!active)return;
+        if(cached?.schema===2&&Number(cached.owner_id)===Number(user.id)&&Number(cached.role_id||0)===(Number(user?.role_id)||0)&&Number(cached.level||0)===(Number(user?.level)||0)&&Array.isArray(cached.data)){
+          reportRevision=cached.revision||null;reportScope=cached.scope||null;
+          setState(previous=>({...previous,data:cached.data,error:'',loading:true,stale:false}));
+        }
+        await refreshSearchCache(false).catch(()=>{});
+        if(!active)return;
+        const master=await readSearchCacheEntry(user.id).catch(()=>null);
+        const currentSnapshot=cached?.schema===2&&Number(cached.owner_id)===Number(user.id)&&Number(cached.role_id||0)===(Number(user?.role_id)||0)&&Number(cached.level||0)===(Number(user?.level)||0)&&Array.isArray(cached.data)
+          &&cached.day===reportDay&&master?.versioned===true&&cached.revision===master.revision&&cached.scope===master.scope;
+        if(currentSnapshot&&attempt===0){
+          const checkedAt=Number(master.scopeCheckedAt),recentlyVerified=Number.isFinite(checkedAt)&&Date.now()>=checkedAt&&Date.now()-checkedAt<18*60*60*1000;
+          setState({data:cached.data,error:'',loading:false,stale:!recentlyVerified});busy.current=false;return;
+        }
+        await fetchImported(master);
+        return;
+      }
       const snapshot=await cachedReadSnapshot(path);
       if(!active)return;
       if(snapshot&&Array.isArray(snapshot.data))setState(previous=>previous.data!==null?previous:{data:snapshot.data,error:'',loading:true,stale:true});
@@ -35,7 +112,7 @@ function useFetch(path) {
       }catch(error){if(active)setState(previous=>({...previous,data:[401,403].includes(Number(error?.status))?null:previous.data,error:'دریافت اطلاعات ناموفق بود. اتصال و دسترسی را بررسی کنید.',loading:false,stale:previous.data!==null}));}
       finally{if(generation.current===current)busy.current=false;}
     })();
-    return()=>{active=false;};
+    return()=>{active=false;unsubscribe();};
   },[path,user?.id,user?.role_id,user?.level,attempt]);
   const retry=useCallback(()=>{if(!busy.current){busy.current=true;setAttempt(value=>value+1);}},[]);
   return {...state,retry};
@@ -241,6 +318,7 @@ export function ExpInsuranceScreen({ navigation }) {
   const openDriver = async (r) => {
     const nationalId=String(r.owner_national_id||r.national_id||'').trim();
     if(!nationalId){Alert.alert('پرونده تاکسیران','کد ملی تاکسیران به این رکورد پیوند نشده است.');return;}
+    if(await openCachedDriver(nationalId,navigation))return;
     try{
       const result=await request('/search?national_id='+encodeURIComponent(nationalId),{noStore:true});
       if(result?.type!=='driver'||!result.driver)throw new Error('اطلاعات تاکسیران یافت نشد.');
@@ -250,6 +328,7 @@ export function ExpInsuranceScreen({ navigation }) {
   const openNotice = async (r) => {
     const nid = r.owner_national_id || r.national_id;
     if (!nid) { Alert.alert('توجه', 'کد ملی راننده موجود نیست.'); return; }
+    if(await openCachedDriver(nid,navigation,'Notice',{preset:r._k}))return;
     try { const res = await request('/search?national_id=' + nid);
       if (res.type === 'driver') navigation.navigate('Notice', { driver: res.driver, warnings: res.warnings || [], preset: r._k });
     } catch (e) { Alert.alert('خطا', 'راننده یافت نشد.'); }
@@ -340,6 +419,7 @@ export function ExpTaxiScreen({ navigation }) {
   const [from, setFrom] = useState(null); const [to, setTo] = useState(null); const [pick, setPick] = useState(null);
   const [smsing, setSmsing] = useState(null);
   const notice = async (nid) => {
+    if(await openCachedDriver(nid,navigation,'Notice'))return;
     try { const res = await request('/search?national_id=' + nid);
       if (res.type === 'driver') navigation.navigate('Notice', { driver: res.driver, warnings: res.warnings || [] });
     } catch (e) {}
@@ -668,6 +748,7 @@ export function ExpOplicScreen({ navigation }) {
   const openNotice = async (r) => {
     const nid = r.owner_national_id || r.national_id;
     if (!nid) { Alert.alert('توجه', 'کد ملی راننده موجود نیست.'); return; }
+    if(await openCachedDriver(nid,navigation,'Notice',{preset:'پروانهٔ بهره‌برداری'}))return;
     try { const res = await request('/search?national_id=' + nid);
       if (res.type === 'driver') navigation.navigate('Notice', { driver: res.driver, warnings: res.warnings || [], preset: 'پروانهٔ بهره‌برداری' });
     } catch (e) { Alert.alert('خطا', 'راننده یافت نشد.'); }

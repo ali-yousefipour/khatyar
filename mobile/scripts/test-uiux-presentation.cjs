@@ -92,7 +92,7 @@ async function reportTests() {
   const code=source.slice(source.indexOf('function useFetch('),source.indexOf('function ReportFeedback('));
   let index=0,user={id:7,role_id:2},snapshot=null,plan=async()=>{throw Error('offline');},calls=0;
   const slots=[],effects=[];
-  const context={JSON,Number,Array,useAuth:()=>({user}),
+  const context={JSON,Number,Array,useAuth:()=>({user}),tehranGregorianParts:()=>({year:2026,month:12,day:16}),
     useState:initial=>{const key=index++;if(!(key in slots))slots[key]=typeof initial==='function'?initial():initial;return [slots[key],value=>slots[key]=typeof value==='function'?value(slots[key]):value];},
     useRef:initial=>{const key=index++;return slots[key]||(slots[key]={current:initial});},
     useCallback:callback=>{index++;return callback;},

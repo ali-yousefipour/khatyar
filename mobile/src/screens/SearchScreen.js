@@ -1,8 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { View, StyleSheet, Alert, ScrollView, Keyboard, useWindowDimensions } from 'react-native';
 import { Text, TextInput, TouchableOpacity } from '../components/AppText';
-import { request } from '../api';
-import { refreshSearchCache, offlineSearch } from '../linecache';
+import { refreshSearchCache, offlineSearch, readSearchCacheEntry } from '../linecache';
 import { C, FONT } from '../theme';
 import { enNum } from '../num';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
@@ -21,20 +20,6 @@ const normalizeDriver = (d) => {
 };
 const normalizeVehicle = (v) => (v && typeof v === 'object' ? v : {});
 const normalizeArray = (v) => Array.isArray(v) ? v : [];
-const normalizeSearchResponse = (res) => {
-  if (!res || typeof res !== 'object') return null;
-  if (res.type === 'driver' || res.type === 'vehicle') return res;
-  if (res.driver) return { type: 'driver', driver: res.driver, vehicle: res.vehicle || {}, warnings: res.warnings || [], temp_lines: res.temp_lines || [] };
-  if (res.vehicle) return { type: 'vehicle', vehicle: res.vehicle, drivers: res.drivers || [] };
-  if (Array.isArray(res.candidates) && res.candidates.length) return { type: 'vehicle', vehicle: res.candidates[0], drivers: res.candidates[0].drivers || [] };
-  if (Array.isArray(res.items) && res.items.length) {
-    const x = res.items[0];
-    if (x && (x.plate || x.vehicle_plate)) return { type: 'vehicle', vehicle: x, drivers: x.drivers || [] };
-    return { type: 'driver', driver: x, vehicle: {}, warnings: [], temp_lines: [] };
-  }
-  return null;
-};
-
 export default function SearchScreen({ navigation, route }) {
   const { width } = useWindowDimensions();
   const [mode, setMode] = useState('nid');
@@ -60,41 +45,35 @@ export default function SearchScreen({ navigation, route }) {
 
 
   async function doSearch(kind) {
-    let qs = '';
     let term = '';
     if (kind === 'plate') {
       const a = faToEn(p1).slice(0, 2), c = faToEn(p3).slice(0, 3);
       const plate = buildTaxiPlate12(a, c);
       if (!plate) return Alert.alert('توجه', 'دو بخش عددی پلاک را درست وارد کنید.');
-      qs = 'plate=' + encodeURIComponent(plate); term = plate;
+      term = plate;
     } else {
       const v = faToEn(nid).slice(0, 10);
       if (v.length !== 10) return Alert.alert('توجه', 'کد ملی ۱۰ رقمی را کامل وارد کنید.');
-      qs = 'national_id=' + v; term = v;
+      term = v;
     }
     Keyboard.dismiss();
     setBusy(true);
     try {
-      const raw = await request(`/search?${qs}`);
-      const res = normalizeSearchResponse(raw);
-      if (!res) throw new Error(raw?.error || 'نوع پاسخ جستجو نامعتبر است.');
-      if (res.type === 'driver') {
-        const d = normalizeDriver(res.driver);
-        if (!d) throw new Error('اطلاعات راننده از سرور ناقص دریافت شد.');
-        navigation.navigate('Driver', { driver: d, vehicle: normalizeVehicle(res.vehicle), warnings: normalizeArray(res.warnings), temp_lines: normalizeArray(res.temp_lines) });
-      } else {
-        navigation.navigate('Vehicle', { vehicle: normalizeVehicle(res.vehicle), drivers: normalizeArray(res.drivers) });
+      let found = await offlineSearch(term);
+      // A cache miss is the only time a lookup asks the server. The request is
+      // conditional, so unchanged imported data returns 304 without payload.
+      if (!found.length) {
+        await refreshSearchCache(true);
+        found = await offlineSearch(term);
+        if (!found.length && !(await readSearchCacheEntry())) throw new Error('نسخهٔ آفلاین اطلاعات موجود نیست و تازه‌سازی از سرور هم انجام نشد. اتصال را بررسی و دوباره تلاش کنید.');
       }
+      if (!found.length) { Alert.alert('یافت نشد', 'در آخرین اطلاعات ذخیره‌شده برای خطوط مجاز شما موردی پیدا نشد.'); return; }
+      const first = kind === 'plate' ? (found.find(item => item.offline_type === 'vehicle') || found[0]) : (found.find(item => item.offline_type !== 'vehicle') || found[0]);
+      if (first.offline_type === 'vehicle') navigation.navigate('Vehicle', { vehicle: normalizeVehicle(first), drivers: normalizeArray(first.drivers), offline: true });
+      else navigation.navigate('Driver', { driver: normalizeDriver(first) || {}, vehicle: normalizeVehicle(first.vehicle), warnings: normalizeArray(first.warnings), temp_lines: normalizeArray(first.temp_lines), offline: true });
       setNid(''); setP1(''); setP3('');
     } catch (e) {
-      const found = await offlineSearch(term);
-      if (found.length >= 1) {
-        Alert.alert('حالت آفلاین', 'اطلاعات از آخرین داده‌های ذخیره‌شده نمایش داده می‌شود و ممکن است قدیمی یا ناقص باشد.');
-        // Cached results may be vehicles or drivers; never show a vehicle as a driver.
-        const first = kind === 'plate' ? (found.find(item => item.offline_type === 'vehicle') || found[0]) : (found.find(item => item.offline_type !== 'vehicle') || found[0]);
-        if (first.offline_type === 'vehicle') navigation.navigate('Vehicle', { vehicle: normalizeVehicle(first), drivers: [], offline: true });
-        else navigation.navigate('Driver', { driver: normalizeDriver(first) || {}, vehicle: {}, warnings: [], offline: true });
-      } else Alert.alert('یافت نشد', e.message + '\n(در کش آفلاین نیز یافت نشد)');
+      Alert.alert('جستجو انجام نشد', e?.message || 'اطلاعات آفلاین در دسترس نیست و اتصال سرور نیز برقرار نشد.');
     } finally { setBusy(false); }
   }
 
@@ -128,7 +107,7 @@ export default function SearchScreen({ navigation, route }) {
         <View style={s.helpRow}><MaterialCommunityIcons name="information-outline" size={17} color={C.muted}/><Text style={s.helpText}>حرف «ت» و کد منطقه «۱۲» ثابت هستند.</Text></View>
         <TouchableOpacity style={[s.btn,busy&&s.btnDisabled]} onPress={()=>doSearch('plate')} disabled={busy}>{busy?<ActivityIndicator color="#fff"/>:<><MaterialCommunityIcons name="magnify" size={22} color="#fff"/><Text style={s.btnTxt}>جستجوی تاکسی</Text></>}</TouchableOpacity>
       </View>}
-      <View style={s.bottomHint}><MaterialCommunityIcons name="database-sync-outline" size={24} color={C.brand}/><Text style={s.bottomText}>در صورت قطع اینترنت، جستجو در اطلاعات ذخیره‌شده دستگاه نیز انجام می‌شود.</Text></View>
+      <View style={s.bottomHint}><MaterialCommunityIcons name="database-sync-outline" size={24} color={C.brand}/><Text style={s.bottomText}>جستجو ابتدا از اطلاعات ذخیره‌شدهٔ دستگاه انجام می‌شود؛ اگر اطلاعات تازه‌ای برای خطوط مجاز شما وارد شده باشد، نسخهٔ جدید هنگام همگام‌سازی دریافت می‌شود.</Text></View>
     </ScrollView>
   );
 }

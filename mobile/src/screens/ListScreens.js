@@ -415,6 +415,10 @@ export function VehicleScreen({ route, navigation }) {
         [{ text: 'متوجه شدم' }]);
       return;
     }
+    if(d?.offline_cache===true){
+      navigation.navigate('Driver',{driver:d,vehicle:d.vehicle||vehicle,warnings:Array.isArray(d.warnings)?d.warnings:[],temp_lines:Array.isArray(d.temp_lines)?d.temp_lines:[],offline:true});
+      return;
+    }
     const national=String(d.national_id||d.national_code||'').replace(/[۰-۹]/g,x=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(x))).replace(/[٠-٩]/g,x=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(x)));
     if(!/^\d{10}$/.test(national))return Alert.alert('اطلاعات ناقص','کد ملی راننده برای دریافت جزئیات کامل موجود نیست.');
     openingDriver.current=true;setDriverLoading(true);

@@ -35,7 +35,7 @@ export default function DriverScreen({ route, navigation }) {
   const [busy, setBusy] = useState(false);
   const [access, setAccess] = useState({ welfare: false, cultural: false });
   const [complaintAllowed, setComplaintAllowed] = useState(false);
-  const [portrait, setPortrait] = useState(null);
+  const [portrait, setPortrait] = useState(driver?.photo_url||null);
   const [portraitDraft, setPortraitDraft] = useState(null);
   const [portraitQueued, setPortraitQueued] = useState(null);
   const [cachedPortrait,setCachedPortrait]=useState(null);
@@ -67,7 +67,14 @@ export default function DriverScreen({ route, navigation }) {
   }, []);
   useEffect(() => {
     if (!driver.id) { setPortraitLoading(false); return; }
+    if (params.offline === true || driver.offline_cache === true) {
+      setPortrait(driver?.photo_url || null);
+      setPortraitError('');
+      setPortraitLoading(false);
+      return;
+    }
     let active = true;
+    setPortrait(driver?.photo_url||null);
     setPortraitLoading(true);
     request('/driver-photos/' + driver.id, { noStore: true, queueIfOffline: false })
       .then(data => { if (active) { setPortrait(data?.photo || null); if(!data?.photo)cacheDriverPortrait(driver.id,null); setPortraitError(''); } })
@@ -90,7 +97,7 @@ export default function DriverScreen({ route, navigation }) {
     const unsub=subscribeOfflineQueueChanges((rows,receipt)=>{sync(rows,receipt).catch(()=>{});});
     pending().then(rows=>sync(rows)).catch(()=>{if(active)setPortraitError('خواندن صف تصویر ممکن نشد.');});
     return () => { active = false; unsub(); };
-  }, [driver.id]);
+  }, [driver.id, params.offline, driver?.offline_cache, driver?.photo_url]);
   const capturePortrait = async () => {
     if(portraitBusy||portraitQueued)return;
     setPortraitBusy(true);
