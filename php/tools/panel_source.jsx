@@ -10492,6 +10492,7 @@ function ShiftReport(){
     const workLock=useRef(false);
     const progressTimer=useRef(null);
     const progressOp=useRef(null);
+    const workOperation=useRef(null);
     const reuseReport=useRef(null);
     const paintWork=(data)=>{
         if(typeof document==="undefined")return;
@@ -10513,6 +10514,12 @@ function ShiftReport(){
         if(workLock.current)return null;
         workLock.current=true;
         publishWork({title,percent:null,stage:"در حال دریافت و محاسبه اطلاعات…"});
+        try{
+            const manager=typeof window!=="undefined"?window.KhatyarLongOperation:null;
+            workOperation.current=manager&&typeof manager.begin==="function"
+                ?manager.begin(title,{stage:"محاسبه یا تولید خروجی در حال اجراست…",delay:0,blocking:false})
+                :null;
+        }catch(_){workOperation.current=null;}
         let id="";
         try{id=Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)),v=>v.toString(16).padStart(2,"0")).join("");}catch(_){}
         const op=id||"local";
@@ -10534,6 +10541,11 @@ function ShiftReport(){
     };
     const endWork=(success=false)=>{
         clearInterval(progressTimer.current);
+        const operation=workOperation.current;
+        workOperation.current=null;
+        if(operation!==null&&typeof window!=="undefined"&&window.KhatyarLongOperation){
+            try{window.KhatyarLongOperation.end(operation,success===true);}catch(_){}
+        }
         const id=progressOp.current;
         progressOp.current=null;
         if(!id)return;
@@ -10541,7 +10553,7 @@ function ShiftReport(){
         publishWork({...progressData.current,percent:100,stage:"عملیات تکمیل شد"});
         setTimeout(()=>{if(workLock.current&&!progressOp.current){workLock.current=false;publishWork(null);}},750);
     };
-    useEffect(()=>()=>{clearInterval(progressTimer.current);progressOp.current=null;workLock.current=false;paintWork(null);},[]);
+    useEffect(()=>()=>{clearInterval(progressTimer.current);const operation=workOperation.current;workOperation.current=null;if(operation!==null&&typeof window!=="undefined"&&window.KhatyarLongOperation){try{window.KhatyarLongOperation.end(operation,false);}catch(_){}}progressOp.current=null;workLock.current=false;paintWork(null);},[]);
 
   const finalRequest=useRef(0),finalScope=useRef(""),finalLock=useRef(false);
   const monthlyRequest=useRef(0);

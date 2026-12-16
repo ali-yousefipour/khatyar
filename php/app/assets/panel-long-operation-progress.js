@@ -125,7 +125,7 @@
     Object.assign(task, details);
     paint();
   }
-  function end(id, preserveSession) {
+  function end(id, preserveSession, successful) {
     const task = tasks.get(id);
     let changed=!!task;
     if (task) {
@@ -136,7 +136,7 @@
     if(!preserveSession&&explicitOperationHolds.has(id)){
       const hold=explicitOperationHolds.get(id);explicitOperationHolds.delete(id);
       changed=true;
-      Promise.resolve(hold).then(release=>{if(release)release(true);}).catch(()=>{});
+      Promise.resolve(hold).then(release=>{if(release)release(successful!==false);}).catch(()=>{});
     }
     if(changed)paint();
   }
@@ -151,7 +151,7 @@
   win.KhatyarLongOperation = Object.freeze({
     begin: beginExplicit,
     update: (id, options) => update(id, options || {}),
-    end,
+    end: (id, success) => end(id, false, success!==false),
     classify
   });
   // Most authenticated panel calls intentionally use the pre-captured browser

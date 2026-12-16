@@ -3,6 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const source=fs.readFileSync(require('node:path').join(__dirname,'../app/assets/panel-long-operation-progress.js'),'utf8');
+const panelSource=fs.readFileSync(require('node:path').join(__dirname,'../tools/panel_source.jsx'),'utf8');
 const scheduled=new Map();let nextTimer=0;
 let resolveFetch;
 function rawFetch(){return new Promise(resolve=>{resolveFetch=resolve;});}
@@ -41,6 +42,9 @@ const doc={
 vm.runInNewContext(source,{window:win,document:doc,URL,Promise});
 const api=win.KhatyarLongOperation;
 assert.ok(api,'progress manager registered');
+assert.match(panelSource,/const workOperation=useRef\(null\)/,'work calculation owns an explicit session lease');
+assert.match(panelSource,/manager\.begin\(title,\{stage:/,'work calculation starts its session lease with the progress job');
+assert.match(panelSource,/window\.KhatyarLongOperation\.end\(operation,success===true\)/,'work calculation releases its lease with its actual result');
 const overlay=()=>nodes.get('kh-long-operation-progress');
 const advanceShort=(time)=>{
  for(const [id,task] of [...scheduled]){
@@ -148,5 +152,8 @@ assert.equal(api.classify('/api/admin/users',{method:'DELETE'}),null);
  advanceShort(180000);assert.deepEqual(holdResults,[true,false,true],'UI watchdog cannot release an active client-side operation hold');
  api.end(explicit);await Promise.resolve();await Promise.resolve();
  assert.deepEqual(holdResults,[true,false,true,true],'explicit operation completion releases its session hold');
+ const explicitFailed=api.begin('محاسبه ناموفق',{delay:0});await Promise.resolve();await Promise.resolve();
+ api.end(explicitFailed,false);await Promise.resolve();await Promise.resolve();
+ assert.deepEqual(holdResults,[true,false,true,true,false],'explicit operation failure releases its lease without extending the idle window');
  console.log('PASS tracked fetch/XHR, report session leases, response-body lifetime, dashboard and report loaders');
 })().catch(e=>{console.error(e);process.exitCode=1});
