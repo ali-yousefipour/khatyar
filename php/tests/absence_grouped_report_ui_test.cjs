@@ -9,7 +9,7 @@ for(const code of [source,bundle]){
  assert(start>=0&&end>start);
  const component=code.slice(start,end);
  new vm.Script(component);
- for(const token of ["'absence_grouped'","'incomplete_grouped'","finding_reasons","aria-expanded","AttendanceDailyReport","initialDetailDate","result.stats","page_size"]) {
+ for(const token of ["'absence_grouped'","'incomplete_grouped'","finding_reasons","aria-expanded","AttendanceDailyReport","initialDetailDate","result.stats","page_size","ag-mobile-results","ag-person-card","data-label","ag-person-detail-toggle","@media(max-width:900px)"]) {
    assert(component.replace(/\s+/g,'').includes(token.replace(/\s+/g,'')),token);
  }
 }
