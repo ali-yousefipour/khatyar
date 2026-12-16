@@ -10562,8 +10562,8 @@ function ShiftReport(){
     catch(e){if(finalScope.current===scope)alert(e.message);}
     finally{finalLock.current=false;if(finalScope.current===scope)setFinalBusy(false);}
   };
-  const hm=(m)=>`${fa(Math.floor((m||0)/60))}:${String((m||0)%60).padStart(2,"0")}`;
-  const metricCell=(r,key,value)=><button type="button" className="btn g" style={{font:"inherit",fontWeight:700,color:"inherit",textDecoration:"underline",textUnderlineOffset:3,padding:"3px 6px"}} title="مشاهده مبنا و ریز روزانه" onClick={()=>setMetricDetail({row:r,metric:key,year:jy,month:jm})}>{faPlain(hm(value))}</button>;
+  const hm=(m)=>faPlain(`${fa(Math.floor((m||0)/60))}:${String((m||0)%60).padStart(2,"0")}`);
+  const metricCell=(r,key,value)=><button type="button" className="btn g" style={{font:"inherit",fontWeight:700,color:"inherit",textDecoration:"underline",textUnderlineOffset:3,padding:"3px 6px"}} title="مشاهده مبنا و ریز روزانه" onClick={()=>setMetricDetail({row:r,metric:key,year:jy,month:jm})}>{hm(value)}</button>;
     const run = async () => { const id=beginWork('در حال محاسبه کارکرد نیروها'); if(!id)return; const generation = ++monthlyRequest.current; const year = jy, month = jm; setBusy(true); setReportError(""); try {
         await new Promise(resolve=>setTimeout(resolve,0));
         const response=await fetch(API_BASE+'/admin/shift-report?year='+year+'&month='+month+'&forecast_remaining='+(forecastRemaining?1:0)+'&progress_id='+(id==="local"?"":id),{headers:tok()});

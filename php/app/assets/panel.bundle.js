@@ -19049,8 +19049,8 @@ function ShiftReport() {
                 setFinalBusy(false);
         }
     };
-    const hm = (m) => `${fa(Math.floor((m || 0) / 60))}:${String((m || 0) % 60).padStart(2, "0")}`;
-    const metricCell = (r, key, value) => React.createElement("button", { type: "button", className: "btn g", style: { font: "inherit", fontWeight: 700, color: "inherit", textDecoration: "underline", textUnderlineOffset: 3, padding: "3px 6px" }, title: "\u0645\u0634\u0627\u0647\u062F\u0647 \u0645\u0628\u0646\u0627 \u0648 \u0631\u06CC\u0632 \u0631\u0648\u0632\u0627\u0646\u0647", onClick: () => setMetricDetail({ row: r, metric: key, year: jy, month: jm }) }, faPlain(hm(value)));
+    const hm = (m) => faPlain(`${fa(Math.floor((m || 0) / 60))}:${String((m || 0) % 60).padStart(2, "0")}`);
+    const metricCell = (r, key, value) => React.createElement("button", { type: "button", className: "btn g", style: { font: "inherit", fontWeight: 700, color: "inherit", textDecoration: "underline", textUnderlineOffset: 3, padding: "3px 6px" }, title: "\u0645\u0634\u0627\u0647\u062F\u0647 \u0645\u0628\u0646\u0627 \u0648 \u0631\u06CC\u0632 \u0631\u0648\u0632\u0627\u0646\u0647", onClick: () => setMetricDetail({ row: r, metric: key, year: jy, month: jm }) }, hm(value));
     const run = async () => {
         const id = beginWork('در حال محاسبه کارکرد نیروها');
         if (!id)
