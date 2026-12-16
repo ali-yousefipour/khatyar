@@ -59,6 +59,14 @@ assert.equal(api.classify('/api/admin/messages').blocking,false);
 assert.equal(api.classify('/api/admin/shift-report/export').blocking,true);
 assert.equal(api.classify('/api/admin/shift-report').delay,0);
 assert.equal(api.classify('/api/admin/shift-report/export').delay,0);
+assert.equal(api.classify('/api/admin/shift-report').keepSession,true,'calculations retain a bounded session lease');
+assert.equal(api.classify('/api/admin/attendance-report').keepSession,true,'reports retain a bounded session lease');
+assert.equal(api.classify('/api/admin/attendance/recalculate',{method:'POST'}).keepSession,true,'attendance recalculation retains a bounded session lease');
+assert.equal(api.classify('/api/my/work-summary').keepSession,true,'work summaries retain a bounded session lease');
+assert.equal(api.classify('/api/admin/company-requests/12/generate',{method:'POST'}).keepSession,true,'server-side report generation retains a bounded session lease');
+assert.equal(api.classify('/api/admin/users').keepSession,false,'ordinary API reads do not retain the session');
+assert.equal(api.classify('/api/admin/shift-report/progress?progress_id=12'),null,'progress polling does not create extra session leases');
+assert.equal(api.classify('/api/admin/plate-training/status'),null,'status polling does not create extra session leases');
 // Rapid location polling must never dim the map with the global modal.
 for (const route of ['/api/admin/live','/api/admin/live-map','/api/admin/live/positions',
  '/api/admin/map/locations','/api/admin/locations','/api/location','/api/admin/staff-locations']) {
@@ -123,5 +131,22 @@ assert.equal(api.classify('/api/admin/users',{method:'DELETE'}),null);
  assert.ok([...scheduled.values()].every(x=>x.ms<180000),'completed tasks free watchdog timers');
  const controller=new AbortController();const aborted=win.fetch('/api/admin/users',{signal:controller.signal});advanceShort(600);assert.equal(overlay().hidden,false);controller.abort();assert.equal(overlay().hidden,true,'aborted requests release indicator immediately');resolveFetch({status:204,body:null});await aborted;
  const stalled=win.fetch('/api/admin/messages');advanceShort(600);assert.equal(overlay().hidden,false);advanceShort(20000);assert.equal(overlay().hidden,true,'stalled background requests cannot retain indicator');resolveFetch({status:204,body:null});await stalled;
- console.log('PASS tracked native fetch, response-body lifetime, XHR, dashboard and report loaders');
+ const holdResults=[];win.KhatyarWebIdle={beginOperation:()=>Promise.resolve(success=>holdResults.push(success))};
+ const report=win.__KHATYAR_NATIVE_FETCH__('/api/admin/shift-report?month=1405-1');await Promise.resolve();await Promise.resolve();
+ let finishReportBody;resolveFetch({ok:true,status:200,body:{},text:()=>new Promise(resolve=>{finishReportBody=resolve;})});
+ const reportResponse=await report;assert.deepEqual(holdResults,[],'report lease stays active until its response body is read');
+ const reportBody=reportResponse.text();finishReportBody('{}');await reportBody;
+ assert.deepEqual(holdResults,[true],'successful report releases its session lease after body consumption');
+ const failedReport=win.fetch('/api/admin/attendance-report');await Promise.resolve();await Promise.resolve();
+ resolveFetch({ok:false,status:500,body:{},json:()=>Promise.resolve({error:'failed'})});
+ const failedResponse=await failedReport;await failedResponse.json();
+ assert.deepEqual(holdResults,[true,false],'failed report releases its lease without marking successful activity');
+ const xhrReport=new win.XMLHttpRequest();xhrReport.open('GET','/api/admin/shift-report');xhrReport.send();await Promise.resolve();await Promise.resolve();
+ assert.equal(xhrReport.sent,true,'XHR reports wait for the bounded lease before starting');
+ xhrReport.status=200;xhrReport.complete();assert.deepEqual(holdResults,[true,false,true],'XHR success releases its lease');
+ const explicit=api.begin('ساخت خروجی طولانی',{delay:0});await Promise.resolve();await Promise.resolve();
+ advanceShort(180000);assert.deepEqual(holdResults,[true,false,true],'UI watchdog cannot release an active client-side operation hold');
+ api.end(explicit);await Promise.resolve();await Promise.resolve();
+ assert.deepEqual(holdResults,[true,false,true,true],'explicit operation completion releases its session hold');
+ console.log('PASS tracked fetch/XHR, report session leases, response-body lifetime, dashboard and report loaders');
 })().catch(e=>{console.error(e);process.exitCode=1});

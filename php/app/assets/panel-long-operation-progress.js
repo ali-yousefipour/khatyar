@@ -11,6 +11,7 @@
   const MAX_WAIT_MS = 180000; // Explicit export/report jobs retain their own progress.
   const BACKGROUND_WAIT_MS = 20000;
   const tasks = new Map();
+  const explicitOperationHolds = new Map();
   let seq = 0;
   let host = null;
 
@@ -19,6 +20,7 @@
   // blocking, global progress dialog. Keep report/download loaders unchanged.
   const liveMapPolling = /^\/api\/(?:admin\/)?(?:live(?:[-\/](?:map|locations?|positions?|staff))?|live-map(?:[-\/].*)?|map(?:[-\/](?:live|locations?|positions?|staff))?|(?:staff[-\/])?locations?|(?:staff[-\/])?positions?)(?:\/|$)/i;
   const reports = /(?:export|download|report|excel|xlsx|csv|pdf|print|backup|statement|صورت.?وضعیت|گزارش)/i;
+  const calculations = /(?:calculat|recalculat|recalc|(?:^|[-_/])calc(?:[-_/]|$)|(?:^|[-_/])summary(?:[-_/]|$)|finaliz(?:e|ation)|generat(?:e|ion)|refresh|محاسبه)/i;
   const fileExtensions = /\.(?:xlsx?|csv|pdf)(?:$|\?)/i;
   // Dashboard cards and their tabs must not appear frozen while API data is pending.
   const dashboardData = /\/api\/admin\/(?:dashboard(?:[-\/]|$)|stats(?:\/|$)|top-workers(?:\/|$)|live-staff-dashboard(?:\/|$)|personnel-distribution(?:\/|$)|mission-dashboard(?:\/|$)|city-dashboard(?:\/|$))/i;
@@ -39,17 +41,20 @@
     if (!url || !url.pathname.startsWith('/api/')) return null;
     if (liveMapVisible()) return null;
     const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
-    // Polling for a dedicated percentage dialog must not create a second blocking loader.
-    if (url.pathname === '/api/admin/shift-report/progress') return null;
+    // Polling endpoints must not start a fresh operation lease on every tick.
+    if (url.pathname === '/api/admin/shift-report/progress' || /(?:^|\/)(?:progress|status)(?:\/|$)/i.test(url.pathname)) return null;
     if (excluded.test(url.pathname) || liveMapPolling.test(url.pathname)) return null;
     const report = reports.test(url.pathname) || fileExtensions.test(url.pathname);
-    if (method !== 'GET' && !(method === 'POST' && report)) return null;
+    const calculation=calculations.test(url.pathname);
+    const longWork=report||calculation;
+    if (method !== 'GET' && !(method === 'POST' && longWork)) return null;
     const dashboard = method === 'GET' && dashboardData.test(url.pathname);
     return {
-      title: dashboard ? 'در حال بارگذاری داشبورد' : report ? 'در حال تهیه گزارش یا خروجی' : 'در حال دریافت اطلاعات',
-      stage: dashboard ? 'در حال دریافت اطلاعات کارت‌ها و تب‌های داشبورد…' : report ? 'لطفاً تا آماده‌شدن نتیجه صبر کنید…' : 'دریافت اطلاعات از سامانه در حال انجام است…',
+      title: dashboard ? 'در حال بارگذاری داشبورد' : report ? 'در حال تهیه گزارش یا خروجی' : calculation ? 'در حال انجام محاسبه' : 'در حال دریافت اطلاعات',
+      stage: dashboard ? 'در حال دریافت اطلاعات کارت‌ها و تب‌های داشبورد…' : longWork ? 'لطفاً تا آماده‌شدن نتیجه صبر کنید…' : 'دریافت اطلاعات از سامانه در حال انجام است…',
       blocking: /(?:\/export(?:\/|$)|\/download(?:\/|$)|\/backup(?:\/|$)|\/print(?:\/|$))/i.test(url.pathname) || fileExtensions.test(url.pathname),
-      delay: dashboard || report ? 0 : DELAY_MS
+      keepSession: longWork,
+      delay: dashboard || longWork ? 0 : DELAY_MS
     };
   }
   function ensureHost() {
@@ -111,7 +116,7 @@
         paint();
       }, wait);
     }
-    task.watchdog = win.setTimeout(() => end(id), task.blocking ? MAX_WAIT_MS : BACKGROUND_WAIT_MS);
+    task.watchdog = win.setTimeout(() => end(id,true), task.blocking ? MAX_WAIT_MS : BACKGROUND_WAIT_MS);
     return id;
   }
   function update(id, details) {
@@ -120,16 +125,31 @@
     Object.assign(task, details);
     paint();
   }
-  function end(id) {
+  function end(id, preserveSession) {
     const task = tasks.get(id);
-    if (!task) return;
-    win.clearTimeout(task.timer);
-    win.clearTimeout(task.watchdog);
-    tasks.delete(id);
-    paint();
+    let changed=!!task;
+    if (task) {
+      win.clearTimeout(task.timer);
+      win.clearTimeout(task.watchdog);
+      tasks.delete(id);
+    }
+    if(!preserveSession&&explicitOperationHolds.has(id)){
+      const hold=explicitOperationHolds.get(id);explicitOperationHolds.delete(id);
+      changed=true;
+      Promise.resolve(hold).then(release=>{if(release)release(true);}).catch(()=>{});
+    }
+    if(changed)paint();
+  }
+  function beginExplicit(title,options={}){
+    const id=begin({title:String(title||'در حال پردازش'),stage:options.stage||'در حال انجام عملیات…',percent:options.percent,blocking:options.blocking!==false},options.delay);
+    const idle=win.KhatyarWebIdle;
+    if(idle&&typeof idle.beginOperation==='function'){
+      try{explicitOperationHolds.set(id,Promise.resolve(idle.beginOperation()).catch(()=>null));}catch(_){}
+    }
+    return id;
   }
   win.KhatyarLongOperation = Object.freeze({
-    begin: (title, options = {}) => begin({ title: String(title || 'در حال پردازش'), stage: options.stage || 'در حال انجام عملیات…', percent: options.percent, blocking: options.blocking !== false }, options.delay),
+    begin: beginExplicit,
     update: (id, options) => update(id, options || {}),
     end,
     classify
@@ -144,15 +164,25 @@
       if (!detail) return native.apply(this, arguments);
       const id = begin(detail, detail.delay);
       const signal = init?.signal || input?.signal;
-      const finish = () => { signal?.removeEventListener?.('abort', finish); end(id); };
-      if(signal?.aborted){finish();return native.apply(this,arguments);}
-      signal?.addEventListener?.('abort',finish,{once:true});
-      let result;
-      try { result = native.apply(this, arguments); }
-      catch (error) { finish(); throw error; }
-      return Promise.resolve(result).then(response => {
+      const idle=win.KhatyarWebIdle;
+      const shouldHold=detail.keepSession&&idle&&typeof idle.beginOperation==='function';
+      let holdPromise=Promise.resolve(null);
+      if(shouldHold){
+        try{holdPromise=Promise.resolve(idle.beginOperation()).catch(()=>null);}catch(_){holdPromise=Promise.resolve(null);}
+      }
+      let hold=null,finished=false,outcome=false;
+      const finish = success => {
+        if(finished)return;
+        finished=true;outcome=success===true;
+        signal?.removeEventListener?.('abort',onAbort);end(id);
+        if(hold)hold(outcome);else holdPromise.then(operation=>{if(operation)operation(outcome);}).catch(()=>{});
+      };
+      const onAbort=()=>finish(false);
+      if(signal?.aborted)finish(false);else signal?.addEventListener?.('abort',onAbort,{once:true});
+      const context=this,args=arguments;
+      const handleResponse=response=>{
         if (!response || !response.body || response.status === 204 || response.status === 304) {
-          finish(); return response;
+          finish(response?.ok===true); return response;
         }
         let consumed = false;
         const methods = ['json', 'text', 'blob', 'arrayBuffer', 'formData'];
@@ -165,16 +195,25 @@
                 consumed = true;
                 let value;
                 try { value = original.apply(response, arguments); }
-                catch (error) { finish(); throw error; }
-                return Promise.resolve(value).finally(finish);
+                catch (error) { finish(false); throw error; }
+                return Promise.resolve(value).finally(()=>finish(response.ok===true));
               }
             });
           } catch (_) {} // A frozen Response is still usable; watchdog cleans up.
         }
-        // A caller that inspects only HTTP status must not leave an orphan loader.
-        win.setTimeout(() => { if (!consumed) finish(); }, 1600);
+        // A caller that inspects only HTTP status must not leave an orphan hold.
+        win.setTimeout(() => { if (!consumed) finish(response.ok===true); }, 1600);
         return response;
-      }, error => { finish(); throw error; });
+      };
+      const handleError=error=>{finish(false);throw error;};
+      const startRequest=()=>{
+        let result;
+        try { result = native.apply(context,args); }
+        catch (error) { finish(false); throw error; }
+        return Promise.resolve(result).then(handleResponse,handleError);
+      };
+      if(shouldHold)return holdPromise.then(operation=>{hold=operation;return startRequest();},handleError);
+      return startRequest();
     };
   }
   win.fetch = trackedFetch(nativeFetch);
@@ -197,9 +236,29 @@
       const details = xhrDetails.get(this);
       if (!details) return originalSend.apply(this, arguments);
       const id = begin(details, details.delay);
-      this.addEventListener('loadend', () => end(id), { once: true });
-      try { return originalSend.apply(this, arguments); }
-      catch (error) { end(id); throw error; }
+      const xhr=this,args=arguments,context=this;
+      let hold=null,finished=false,outcome=false;
+      const finish=success=>{
+        if(finished)return;finished=true;outcome=success===true;end(id);
+        if(hold)hold(outcome);else holdPromise.then(operation=>{if(operation)operation(outcome);}).catch(()=>{});
+      };
+      const idle=win.KhatyarWebIdle;
+      let holdPromise=Promise.resolve(null);
+      if(details.keepSession&&idle&&typeof idle.beginOperation==='function'){
+        try{holdPromise=Promise.resolve(idle.beginOperation()).catch(()=>null);}catch(_){holdPromise=Promise.resolve(null);}
+      }
+      this.addEventListener('loadend', () => finish(xhr.status>=200&&xhr.status<400), { once: true });
+      if(details.keepSession&&idle&&typeof idle.beginOperation==='function'){
+        holdPromise.then(operation=>{
+          hold=operation;
+          if(finished)return;
+          if(xhrDetails.get(xhr)!==details){finish(false);return;}
+          try{originalSend.apply(context,args);}catch(error){finish(false);}
+        });
+        return;
+      }
+      try { return originalSend.apply(context,args); }
+      catch (error) { finish(false); throw error; }
     };
   }
   // Navigation may mount the map after a previous dashboard request has started.

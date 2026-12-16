@@ -2,6 +2,8 @@
 class Jwt {
   public const WEB_IDLE_SECONDS=300;
   public const WEB_IMPORT_IDLE_SECONDS=3600;
+  public const WEB_OPERATION_IDLE_SECONDS=3600;
+  public const WEB_OPERATION_MAX_ACTIVE=16;
   // Store one lease per signed browser/device identity outside the document root.
   // No SQL or request-time schema changes. Failure to read/write is fail-closed.
   private static function webIdleFile(array $p,string $secret): ?string {
@@ -21,25 +23,45 @@ class Jwt {
     if(!$handle)return false;
     try {
       if(!flock($handle,$action==='check'?LOCK_SH:LOCK_EX))return false;
-      $raw=stream_get_contents($handle,256);
+      $raw=stream_get_contents($handle,4096);
       $record=json_decode((string)$raw,true);
       $same=is_array($record)&&is_string($record['id']??null)&&hash_equals($record['id'],$id)&&is_int($record['at']??null)&&$record['at']>0&&$record['at']<=$now;
       $idleValid=$same&&$now-$record['at']<self::WEB_IDLE_SECONDS;
-      $active=$same&&is_string($record['import_job']??null)&&is_int($record['import_until']??null)&&$record['import_until']>$now;
-      $valid=$idleValid||$active;
+      $importActive=$same&&is_string($record['import_job']??null)&&preg_match('/^[a-f0-9]{32}$/D',$record['import_job'])===1&&is_int($record['import_until']??null)&&$record['import_until']>$now&&$record['import_until']<=$now+self::WEB_IMPORT_IDLE_SECONDS;
+      $operations=[];
+      if($same&&is_array($record['operations']??null))foreach($record['operations'] as $operationId=>$until){
+        if(is_string($operationId)&&preg_match('/^o[a-f0-9]{32}$/D',$operationId)===1&&is_int($until)&&$until>$now&&$until<=$now+self::WEB_OPERATION_IDLE_SECONDS)$operations[$operationId]=$until;
+      }
+      $valid=$idleValid||$importActive||count($operations)>0;
       if($action==='check')return $valid;
       if($action!=='start'&&!$valid)return false;
       if($action==='import_begin'){
-        if(!$idleValid||$active||!is_string($job)||!preg_match('/^[a-f0-9]{32}$/D',$job))return false;
+        if(!$idleValid||$importActive||!is_string($job)||!preg_match('/^[a-f0-9]{32}$/D',$job))return false;
         $nextRecord=['id'=>$id,'at'=>$record['at'],'import_job'=>$job,'import_until'=>$now+max(1,min(self::WEB_IMPORT_IDLE_SECONDS,$duration))];
+        if($operations)$nextRecord['operations']=$operations;
       }elseif($action==='import_finish'||$action==='import_abort'){
-        if(!$active||!is_string($job)||!hash_equals($record['import_job'],$job))return false;
+        if(!$importActive||!is_string($job)||!hash_equals($record['import_job'],$job))return false;
         $nextRecord=['id'=>$id,'at'=>$action==='import_finish'?$now:$record['at']];
+        if($operations)$nextRecord['operations']=$operations;
+      }elseif($action==='operation_begin'){
+        if(!is_string($job)||!preg_match('/^o[a-f0-9]{32}$/D',$job))return false;
+        if(isset($operations[$job]))return true;
+        if(!$idleValid||count($operations)>=self::WEB_OPERATION_MAX_ACTIVE)return false;
+        $operations[$job]=$now+max(1,min(self::WEB_OPERATION_IDLE_SECONDS,$duration));
+        $nextRecord=['id'=>$id,'at'=>$record['at'],'operations'=>(object)$operations];
+        if($importActive){$nextRecord['import_job']=$record['import_job'];$nextRecord['import_until']=$record['import_until'];}
+      }elseif($action==='operation_finish'||$action==='operation_abort'){
+        if(!is_string($job)||!isset($operations[$job]))return false;
+        unset($operations[$job]);
+        $nextRecord=['id'=>$id,'at'=>$action==='operation_finish'?$now:$record['at']];
+        if($operations)$nextRecord['operations']=(object)$operations;
+        if($importActive){$nextRecord['import_job']=$record['import_job'];$nextRecord['import_until']=$record['import_until'];}
       }else{
         $at=$action==='end'?0:($action==='touch'?max((int)$record['at'],min($now,$activityAt??$now)):$now);
         if($action==='touch'&&$at===$record['at'])return true;
         $nextRecord=['id'=>$id,'at'=>$at];
-        if($action==='touch'&&$active){$nextRecord['import_job']=$record['import_job'];$nextRecord['import_until']=$record['import_until'];}
+        if($action!=='end'&&$importActive){$nextRecord['import_job']=$record['import_job'];$nextRecord['import_until']=$record['import_until'];}
+        if($action!=='end'&&$operations)$nextRecord['operations']=(object)$operations;
       }
       $next=json_encode($nextRecord);
       rewind($handle);
@@ -71,6 +93,14 @@ class Jwt {
     if(($u['device_type']??'')!=='web'||empty($u['is_admin']))return false;
     $p=['sub'=>(int)$u['id'],'device_id'=>$u['device_id']??null,'web_idle'=>$u['web_idle']??null];
     return self::webIdleRecord($p,$secret,$success?'import_finish':'import_abort',time(),null,$job);
+  }
+  // Only authenticated browser report/export requests can create
+  // a bounded operation hold. No SQL, request polling or idle-lease revival.
+  public static function webOperationBegin(array $p,string $secret,string $job): bool {
+    return ($p['dt']??'')==='web'&&self::isAccessPayload($p)&&self::webIdleRecord($p,$secret,'operation_begin',time(),null,$job,self::WEB_OPERATION_IDLE_SECONDS);
+  }
+  public static function webOperationFinish(array $p,string $secret,string $job,bool $success): bool {
+    return ($p['dt']??'')==='web'&&self::isAccessPayload($p)&&self::webIdleRecord($p,$secret,$success?'operation_finish':'operation_abort',time(),null,$job);
   }
   private static function b64($d){ return rtrim(strtr(base64_encode($d), '+/', '-_'), '='); }
   private static function b64d($d){ return base64_decode(strtr($d, '-_', '+/')); }

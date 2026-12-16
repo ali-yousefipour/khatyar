@@ -1,23 +1,28 @@
-/* Browser inactivity: trusted human input or confirmed, bounded Excel imports; no heartbeat. */
+/* Browser inactivity: trusted human input or bounded active work; no heartbeat. */
 (function(win){
 'use strict';
 if(win.KhatyarWebIdle)return;
-const storage=win.localStorage, timeout=300000, importTimeout=3600000, spacing=15000;
+const storage=win.localStorage, timeout=300000, importTimeout=3600000, operationTimeout=3600000, spacing=15000;
 const token=()=>storage.getItem('token')||storage.getItem('access')||storage.getItem('access_token')||'';
 function claims(t){try{const b=t.split('.')[1].replace(/-/g,'+').replace(/_/g,'/');return JSON.parse(win.atob(b));}catch(_){return null;}}
 let lease='',last=0,lastSent=0,pending=false,dirty=false,flushTimer=null,expiryTimer=null,expired=false;
 function cancel(){win.clearTimeout(flushTimer);win.clearTimeout(expiryTimer);flushTimer=expiryTimer=null;}
 function readLast(){return Number(storage.getItem('kh_idle_at_'+lease)||0);}
 const importKey=id=>'kh_idle_import_'+id;
+const operationPrefix=id=>'kh_idle_operation_'+id+'_';
+const operationKey=(owner,id)=>operationPrefix(owner)+id;
 function readImport(id=lease){try{const job=JSON.parse(storage.getItem(importKey(id))||'null');return job&&typeof job.id==='string'&&Number.isFinite(job.until)&&job.until>Date.now()&&job.until<=Date.now()+importTimeout?job:null;}catch(_){return null;}}
-function remaining(){return Math.max(timeout-(Date.now()-Math.max(last,readLast())),(readImport()?.until||0)-Date.now());}
+function operationKeys(id){const prefix=operationPrefix(id),keys=[];if(typeof storage.key!=='function')return keys;for(let i=0;i<Number(storage.length||0);i++){const key=storage.key(i);if(typeof key==='string'&&key.startsWith(prefix))keys.push(key);}return keys;}
+function clearOperations(id){for(const key of operationKeys(id))storage.removeItem(key);}
+function readOperations(id=lease){const now=Date.now(),prefix=operationPrefix(id),operations=[];for(const key of operationKeys(id)){const jobId=key.slice(prefix.length);try{const job=JSON.parse(storage.getItem(key)||'null');if(/^o[a-f0-9]{32}$/.test(jobId)&&Number.isFinite(job?.until)&&job.until>now&&job.until<=now+operationTimeout)operations.push({id:jobId,until:job.until});else storage.removeItem(key);}catch(_){storage.removeItem(key);}}return operations.slice(0,16);}
+function remaining(){const operations=readOperations();return Math.max(timeout-(Date.now()-Math.max(last,readLast())),(readImport()?.until||0)-Date.now(),...operations.map(job=>job.until-Date.now()));}
 function expire(){
   if(expired||!lease)return;
   if(remaining()>0){schedule();return;}
   const t=token(),p=claims(t);if(p?.web_idle!==lease)return;
   expired=true;cancel();
   storage.setItem('kh_web_idle_expired','1');
-  storage.removeItem('kh_idle_at_'+lease);storage.removeItem(importKey(lease));
+  storage.removeItem('kh_idle_at_'+lease);storage.removeItem(importKey(lease));clearOperations(lease);
   for(const key of ['token','access','access_token','refresh','refresh_token','user'])storage.removeItem(key);
   try{win.fetch('/api/session/web-signout',{method:'POST',credentials:'same-origin',cache:'no-store',keepalive:true,headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},body:'{}'}).catch(()=>{});}catch(_){}
   win.sessionStorage.setItem('kh_idle_message','نشست به علت پنج دقیقه عدم فعالیت منقضی شد؛ دوباره وارد شوید.');
@@ -35,7 +40,7 @@ function sync(){
       win.sessionStorage.setItem('kh_idle_message','نشست به علت پنج دقیقه عدم فعالیت منقضی شد؛ دوباره وارد شوید.');
       win.location.replace(win.location.pathname==='/app.html'||win.location.pathname==='/app'?'/app.html':'/panel.html');return;
     }
-    if(lease){storage.removeItem('kh_idle_at_'+lease);storage.removeItem(importKey(lease));}
+    if(lease){storage.removeItem('kh_idle_at_'+lease);storage.removeItem(importKey(lease));clearOperations(lease);}
     cancel();lease=next;expired=false;pending=false;dirty=false;lastSent=0;
     if(lease){last=readLast()||Math.min(Date.now(),Number(p.iat||0)*1000);storage.setItem('kh_idle_at_'+lease,String(last));storage.removeItem('kh_web_idle_expired');schedule();}
   }else if(lease&&!expired){last=Math.max(last,readLast());if(remaining()<=0)expire();}
@@ -66,9 +71,8 @@ function input(e){
   if(now-last<1000)return;
   last=now;storage.setItem('kh_idle_at_'+lease,String(last));schedule();dirty=true;queue();
 }
-// Keep local expiry aligned with an actual pending import HTTP request.
- // A marker is shared across tabs so a passive tab cannot sign out the importer.
- // It is not a server credential and cannot extend the server lease on its own.
+// Keep local expiry aligned with an actual bounded import HTTP request.
+// Its shared marker stops another tab from signing out an active importer.
 function beginImport(ms){
   sync();if(!lease||expired||Date.now()-Math.max(last,readLast())>=timeout)throw new Error('نشست منقضی شده است؛ دوباره وارد شوید.');
   if(readImport())throw new Error('ورود اطلاعات دیگری در حال اجرا است.');
@@ -84,9 +88,46 @@ function beginImport(ms){
     storage.removeItem(importKey(owner));schedule();sync();
   };
 }
-win.KhatyarWebIdle={sync,active:()=>{sync();return !!lease&&!expired;},beginImport};
+function newOperationId(){
+  const bytes=new Uint8Array(16);
+  try{win.crypto.getRandomValues(bytes);}catch(_){for(let i=0;i<bytes.length;i++)bytes[i]=Math.floor(Math.random()*256);}
+  return 'o'+Array.from(bytes,value=>value.toString(16).padStart(2,'0')).join('');
+}
+function finishOperation(owner,id,success,authToken){
+  const current=claims(token())?.web_idle===owner&&lease===owner&&!expired;
+  const releaseToken=current?token():authToken;
+  storage.removeItem(operationKey(owner,id));
+  if(current&&success===true){last=Date.now();storage.setItem('kh_idle_at_'+owner,String(last));}
+  if(current)schedule();
+  const fetcher=win.__KHATYAR_NATIVE_FETCH__||win.fetch;
+  try{Promise.resolve(fetcher.call(win,'/api/session/web-operation-end',{method:'POST',credentials:'same-origin',cache:'no-store',keepalive:true,headers:{Authorization:'Bearer '+releaseToken,'Content-Type':'application/json'},body:JSON.stringify({operation_id:id,success:success===true})})).catch(()=>{});}catch(_){}
+}
+function beginOperation(){
+  sync();if(!lease||expired||Date.now()-Math.max(last,readLast())>=timeout)throw new Error('نشست منقضی شده است؛ دوباره وارد شوید.');
+  const owner=lease,authToken=token(),operations=readOperations(owner);
+  if(operations.length>=16)throw new Error('تعداد عملیات هم‌زمان به سقف مجاز رسیده است.');
+  const id=newOperationId(),until=Date.now()+operationTimeout;
+  operations.push({id,until});storage.setItem(operationKey(owner,id),JSON.stringify({until}));schedule();
+  const fetcher=win.__KHATYAR_NATIVE_FETCH__||win.fetch;
+  const request=Promise.resolve().then(()=>fetcher.call(win,'/api/session/web-operation-begin',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{Authorization:'Bearer '+authToken,'Content-Type':'application/json'},body:JSON.stringify({operation_id:id})}));
+  return request.then(response=>{
+    if(!response?.ok)throw new Error('امکان نگه‌داری نشست برای عملیات وجود ندارد.');
+    return typeof response.json==='function'?response.json():{};
+  }).then(result=>{
+    if(result?.operation_id!==id)throw new Error('پاسخ نگه‌داری نشست معتبر نیست.');
+    if(lease!==owner||claims(token())?.web_idle!==owner||expired){finishOperation(owner,id,false,authToken);return null;}
+    let ended=false;
+    return success=>{if(ended)return;ended=true;finishOperation(owner,id,success===true,authToken);};
+  }).catch(error=>{
+    const current=lease===owner&&claims(token())?.web_idle===owner&&!expired;
+    finishOperation(owner,id,false,authToken);
+    if(current)schedule();
+    throw error;
+  });
+}
+win.KhatyarWebIdle={sync,active:()=>{sync();return !!lease&&!expired;},beginImport,beginOperation};
 for(const type of ['pointerdown','pointermove','keydown','wheel','touchstart','input'])win.document.addEventListener(type,input,{capture:true,passive:true});
-win.addEventListener('storage',e=>{if(e.key==='token'||e.key==='access'||e.key==='access_token'||e.key==='kh_idle_at_'+lease||e.key===importKey(lease)){sync();schedule();}});
+win.addEventListener('storage',e=>{if(e.key==='token'||e.key==='access'||e.key==='access_token'||e.key==='kh_idle_at_'+lease||e.key===importKey(lease)||(typeof e.key==='string'&&e.key.startsWith(operationPrefix(lease)))){sync();schedule();}});
 win.addEventListener('pageshow',()=>{sync();schedule();});
 win.document.addEventListener('visibilitychange',()=>{sync();schedule();});
 win.addEventListener('khatyar-session-changed',sync);
