@@ -104,7 +104,9 @@ if($emptyScope['lines']!==[]||$emptyScope['drivers']!==[]||$emptyScope['vehicles
 $GLOBALS['searchCacheLines']=[1];$_SERVER['HTTP_IF_NONE_MATCH']=$emptyScope['etag'];
 $lineOne=$search([],[],['id'=>71,'role_id'=>4,'level'=>2,'is_admin'=>0,'role_title'=>'line user','zone_id'=>9]);
 $driverIds=array_values(array_unique(array_map('intval',array_column($lineOne['drivers'],'id'))));sort($driverIds);
-if($lineOne['scope']===$emptyScope['scope']||$driverIds!==[111,112]||array_map('intval',array_column($lineOne['vehicles'],'id'))!==[122]||array_map('intval',array_column($lineOne['lines'],'id'))!==[1]||empty($lineOne['versioned']))throw new RuntimeException('Online cache must include only assigned-line and authorized temporary drivers');
+if($lineOne['scope']===$emptyScope['scope']||$driverIds!==[99,111,112]||array_map('intval',array_column($lineOne['vehicles'],'id'))!==[122,199]||array_map('intval',array_column($lineOne['lines'],'id'))!==[1]||empty($lineOne['versioned']))throw new RuntimeException('Online cache must include only assigned-line and authorized temporary drivers');
+$importedDriver=null;foreach($lineOne['drivers'] as $row)if((int)$row['id']===99)$importedDriver=$row;
+if(!$importedDriver||($importedDriver['taxi_lic_status']??null)!=='فعال'||($importedDriver['taxi_lic_issue']??null)!=='1405/01/01'||($importedDriver['vehicle']['insurance_expire']??null)!=='1405/09/20'||($importedDriver['vehicle']['vd_role']??null)!=='helper'||($importedDriver['vehicle']['vd_shift']??null)!=='evening'||($importedDriver['vehicle']['line_code_in_line']??null)!=='99-2')throw new RuntimeException('Imported driver and vehicle fields must appear in the authorized offline cache response');
 $temporary=null;foreach($lineOne['drivers'] as $row)if((int)$row['id']===112)$temporary=$row;
 if(!$temporary||$temporary['plate']!==null||$temporary['vehicle_id']!==null)throw new RuntimeException('Temporary driver row must not leak a vehicle from an unrelated line');
 $_SERVER['HTTP_IF_NONE_MATCH']=$lineOne['etag'];Db::$queries=[];
@@ -116,6 +118,6 @@ $lineTwo=$search([],[],['id'=>71,'role_id'=>4,'level'=>2,'is_admin'=>0,'role_tit
 if($lineTwo['scope']===$lineOne['scope']||array_map('intval',array_column($lineTwo['lines'],'id'))!==[2]||array_map('intval',array_column($lineTwo['vehicles'],'id'))!==[123])throw new RuntimeException('Permission scope change must change cache namespace and contents');
 unset($_SERVER['HTTP_IF_NONE_MATCH']);$GLOBALS['searchCacheLines']=null;
 $admin=$search([],[],['id'=>1,'role_id'=>1,'level'=>99,'is_admin'=>1,'role_title'=>'admin','zone_id'=>0]);
-if(count($admin['lines'])!==3||count($admin['vehicles'])!==2)throw new RuntimeException('Admin without assigned lines must receive the authorized organization-wide cache');
+if(count($admin['lines'])!==3||count($admin['vehicles'])!==3)throw new RuntimeException('Admin without assigned lines must receive the authorized organization-wide cache');
 unset($GLOBALS['searchCacheRoute'],$GLOBALS['searchCacheLines']);
 echo "PASS: imported-data revisions invalidate cached payloads and track driver, vehicle, bill, portrait and assignment changes\n";
