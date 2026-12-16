@@ -48,7 +48,7 @@ class Jwt {
         if(isset($operations[$job]))return true;
         if(!$idleValid||count($operations)>=self::WEB_OPERATION_MAX_ACTIVE)return false;
         $operations[$job]=$now+max(1,min(self::WEB_OPERATION_IDLE_SECONDS,$duration));
-        $nextRecord=['id'=>$id,'at'=>$record['at'],'operations'=>(object)$operations];
+        $nextRecord=['id'=>$id,'at'=>$now,'operations'=>(object)$operations];
         if($importActive){$nextRecord['import_job']=$record['import_job'];$nextRecord['import_until']=$record['import_until'];}
       }elseif($action==='operation_finish'||$action==='operation_abort'){
         if(!is_string($job)||!isset($operations[$job]))return false;
@@ -95,7 +95,8 @@ class Jwt {
     return self::webIdleRecord($p,$secret,$success?'import_finish':'import_abort',time(),null,$job);
   }
   // Only authenticated browser report/export requests can create
-  // a bounded operation hold. No SQL, request polling or idle-lease revival.
+  // a bounded operation hold. The explicit start renews activity atomically
+  // with the hold; it cannot start after the ordinary idle lease has expired.
   public static function webOperationBegin(array $p,string $secret,string $job): bool {
     return ($p['dt']??'')==='web'&&self::isAccessPayload($p)&&self::webIdleRecord($p,$secret,'operation_begin',time(),null,$job,self::WEB_OPERATION_IDLE_SECONDS);
   }
