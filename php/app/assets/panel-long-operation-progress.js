@@ -42,7 +42,7 @@
     if (liveMapVisible()) return null;
     const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
     // Polling endpoints must not start a fresh operation lease on every tick.
-    if (/(?:^|\/)(?:progress|status)(?:\/|$)/i.test(url.pathname)) return null;
+    if (url.pathname === '/api/admin/shift-report/progress' || /(?:^|\/)(?:progress|status)(?:\/|$)/i.test(url.pathname)) return null;
     if (excluded.test(url.pathname) || liveMapPolling.test(url.pathname)) return null;
     const report = reports.test(url.pathname) || fileExtensions.test(url.pathname);
     const calculation=calculations.test(url.pathname);
