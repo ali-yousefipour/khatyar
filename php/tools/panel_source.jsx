@@ -8837,7 +8837,7 @@ function Holidays(){
 
 // گزارش کارکرد ماهانه
 // گزارش تردد پرسنل (مدل فینتو) — سطر روزانه + پاپ‌آپ لیست ورود/خروج + ویرایش ساعت توسط ادمین
-function AttendanceDailyReport({initialUserId=null,initialName='',initialFrom='',initialTo='',initialFocusColumn='',onChanged=null}={}){
+function AttendanceDailyReport({initialUserId=null,initialName='',initialFrom='',initialTo='',initialFocusColumn='',initialDetailDate='',onChanged=null}={}){
   const [users,setUsers]=useState([]);
   const [usersLoading,setUsersLoading]=useState(true);
   const [uid,setUid]=useState("");
@@ -9001,6 +9001,12 @@ function AttendanceDailyReport({initialUserId=null,initialName='',initialFrom=''
     setUid(String(initialUserId));setPersonNameQuery(initialName);setFrom(start);setTo(end);
     run(String(initialUserId),start,end);
   },[initialUserId,initialFrom,initialTo]);
+  useEffect(()=>{
+    if(!initialDetailDate||!Array.isArray(data?.days))return;
+    const target=String(initialDetailDate).replaceAll('-','/');
+    const day=data.days.find(item=>String(item?.jdate||item?.date||'').replaceAll('-','/')===target);
+    if(day)setOpenDay(String(day.jdate||day.date||initialDetailDate));
+  },[data,initialDetailDate]);
   useEffect(()=>{
     if(!openDay||!uid){setDayRequests([]);setDayRequestsBusy(false);setDayRequestsError('');return;}
     let active=true;setDayRequestsBusy(true);setDayRequestsError('');setDayRequests([]);
@@ -10002,9 +10008,9 @@ function AttendanceFindingsReport({kind}){
     if(reasons.length)findings.push({person,day,reasons});
   }));
   const fmtTime=v=>v?faPlain(String(v).slice(11,16)):'ثبت نشده';
-  const openDetail=person=>{detailEdited.current=false;setDetail({id:person.user_id,name:person.name});};
+  const openDetail=(person,day)=>{detailEdited.current=false;setDetail({id:person.user_id,name:person.name,jdate:day?.jdate||day?.date||''});};
   const closeDetail=()=>{setDetail(null);if(detailEdited.current){detailEdited.current=false;load();}};
-  const rowKeyDown=(event,person)=>{if(event.target!==event.currentTarget)return;if(event.key==='Enter'||event.key===' '){event.preventDefault();openDetail(person);}};
+  const rowKeyDown=(event,person,day)=>{if(event.target!==event.currentTarget)return;if(event.key==='Enter'||event.key===' '){event.preventDefault();openDetail(person,day);}};
   const applyRange=(mode)=>{
     const limit=kind==='absent'?absenceEnd:todayText;
     const parts=limit.split('/').map(Number),[gy,gm,gd]=jalaliToGreg(...parts);
@@ -10141,8 +10147,8 @@ function AttendanceFindingsReport({kind}){
         <p className="af-help">در دسکتاپ جدول را افقی پیمایش کنید؛ در موبایل هر مورد به‌صورت کارت نمایش داده می‌شود.</p>
         <div className="af-scroller" role="region" tabIndex={0} aria-label="فهرست ترددهای ناقص و غیبت‌ها؛ قابل پیمایش">
           <table className="af-table"><thead><tr><th scope="col">پرسنل</th><th scope="col">تاریخ</th><th scope="col">شیفت مؤثر</th><th scope="col">موظفی</th><th scope="col">ورود / خروج</th><th scope="col">موارد گزارش‌شده</th></tr></thead><tbody>
-            {findings.map(({person,day,reasons},i)=><tr key={`${person.user_id}-${day.jdate}-${i}`} tabIndex={0} aria-label={`جزئیات تردد ${person.name} در ${faPlain(day.jdate)}`} onClick={()=>openDetail(person)} onKeyDown={event=>rowKeyDown(event,person)}>
-              <td data-label="پرسنل"><button className="af-person-btn" type="button" onClick={event=>{event.stopPropagation();openDetail(person);}}>{person.name}</button><span className="af-subtle">{person.role||'—'}</span></td>
+            {findings.map(({person,day,reasons},i)=><tr key={`${person.user_id}-${day.jdate}-${i}`} tabIndex={0} aria-label={`جزئیات تردد ${person.name} در ${faPlain(day.jdate)}`} onClick={()=>openDetail(person,day)} onKeyDown={event=>rowKeyDown(event,person,day)}>
+              <td data-label="پرسنل"><button className="af-person-btn" type="button" onClick={event=>{event.stopPropagation();openDetail(person,day);}}>{person.name}</button><span className="af-subtle">{person.role||'—'}</span></td>
               <td data-label="تاریخ">{faPlain(day.jdate)}</td>
               <td data-label="شیفت مؤثر">{day.effective_shift_title||person.shift||'شیفت نامشخص'}{day.shift_segments?.length?<span className="af-subtle">{day.shift_segments.map(s=>`${s.s||'—'} تا ${s.e||'—'}`).join(' · ')}</span>:null}</td>
               <td data-label="موظفی"><span className="af-time">{day.expected||'00:00'}</span></td>
@@ -10153,8 +10159,8 @@ function AttendanceFindingsReport({kind}){
         </div>
       </>}
     </div>}
-    {detail&&<Modal title={`گزارش تردد ${detail.name}`} onClose={closeDetail} className="attendance-findings-dialog" style={{width:'min(98vw,1500px)',maxHeight:'94vh',overflow:'auto'}}>
-      <AttendanceDailyReport initialUserId={detail.id} initialName={detail.name} initialFrom={applied?.from||from} initialTo={applied?.to||to} onChanged={()=>{detailEdited.current=true;}}/>
+    {detail&&<Modal title={`جزئیات تردد ${detail.name}${detail.jdate?' · '+faPlain(detail.jdate):''}`} onClose={closeDetail} className="attendance-findings-dialog" style={{width:'min(98vw,1500px)',maxHeight:'94vh',overflow:'auto'}}>
+      <AttendanceDailyReport initialUserId={detail.id} initialName={detail.name} initialFrom={detail.jdate||applied?.from||from} initialTo={detail.jdate||applied?.to||to} initialDetailDate={detail.jdate} onChanged={()=>{detailEdited.current=true;}}/>
     </Modal>}
   </section>;
 }

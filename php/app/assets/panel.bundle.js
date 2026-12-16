@@ -15658,7 +15658,7 @@ function Holidays() {
 }
 // گزارش کارکرد ماهانه
 // گزارش تردد پرسنل (مدل فینتو) — سطر روزانه + پاپ‌آپ لیست ورود/خروج + ویرایش ساعت توسط ادمین
-function AttendanceDailyReport({ initialUserId = null, initialName = '', initialFrom = '', initialTo = '', initialFocusColumn = '', onChanged = null } = {}) {
+function AttendanceDailyReport({ initialUserId = null, initialName = '', initialFrom = '', initialTo = '', initialFocusColumn = '', initialDetailDate = '', onChanged = null } = {}) {
     var _a, _b;
     const [users, setUsers] = useState([]);
     const [usersLoading, setUsersLoading] = useState(true);
@@ -15897,6 +15897,14 @@ function AttendanceDailyReport({ initialUserId = null, initialName = '', initial
         setTo(end);
         run(String(initialUserId), start, end);
     }, [initialUserId, initialFrom, initialTo]);
+    useEffect(() => {
+        if (!initialDetailDate || !Array.isArray(data === null || data === void 0 ? void 0 : data.days))
+            return;
+        const target = String(initialDetailDate).replaceAll('-', '/');
+        const day = data.days.find(item => String((item === null || item === void 0 ? void 0 : item.jdate) || (item === null || item === void 0 ? void 0 : item.date) || '').replaceAll('-', '/') === target);
+        if (day)
+            setOpenDay(String(day.jdate || day.date || initialDetailDate));
+    }, [data, initialDetailDate]);
     useEffect(() => {
         if (!openDay || !uid) {
             setDayRequests([]);
@@ -17939,15 +17947,15 @@ function AttendanceFindingsReport({ kind }) {
                 findings.push({ person, day, reasons });
         }));
     const fmtTime = v => v ? faPlain(String(v).slice(11, 16)) : 'ثبت نشده';
-    const openDetail = person => { detailEdited.current = false; setDetail({ id: person.user_id, name: person.name }); };
+    const openDetail = (person, day) => { detailEdited.current = false; setDetail({ id: person.user_id, name: person.name, jdate: (day === null || day === void 0 ? void 0 : day.jdate) || (day === null || day === void 0 ? void 0 : day.date) || '' }); };
     const closeDetail = () => { setDetail(null); if (detailEdited.current) {
         detailEdited.current = false;
         load();
     } };
-    const rowKeyDown = (event, person) => { if (event.target !== event.currentTarget)
+    const rowKeyDown = (event, person, day) => { if (event.target !== event.currentTarget)
         return; if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
-        openDetail(person);
+        openDetail(person, day);
     } };
     const applyRange = (mode) => {
         const limit = kind === 'absent' ? absenceEnd : todayText;
@@ -18145,9 +18153,9 @@ function AttendanceFindingsReport({ kind }) {
                                 React.createElement("th", { scope: "col" }, "\u0645\u0648\u0627\u0631\u062F \u06AF\u0632\u0627\u0631\u0634\u200C\u0634\u062F\u0647"))),
                         React.createElement("tbody", null, findings.map(({ person, day, reasons }, i) => {
                             var _a, _b, _c, _e;
-                            return React.createElement("tr", { key: `${person.user_id}-${day.jdate}-${i}`, tabIndex: 0, "aria-label": `جزئیات تردد ${person.name} در ${faPlain(day.jdate)}`, onClick: () => openDetail(person), onKeyDown: event => rowKeyDown(event, person) },
+                            return React.createElement("tr", { key: `${person.user_id}-${day.jdate}-${i}`, tabIndex: 0, "aria-label": `جزئیات تردد ${person.name} در ${faPlain(day.jdate)}`, onClick: () => openDetail(person, day), onKeyDown: event => rowKeyDown(event, person, day) },
                                 React.createElement("td", { "data-label": "\u067E\u0631\u0633\u0646\u0644" },
-                                    React.createElement("button", { className: "af-person-btn", type: "button", onClick: event => { event.stopPropagation(); openDetail(person); } }, person.name),
+                                    React.createElement("button", { className: "af-person-btn", type: "button", onClick: event => { event.stopPropagation(); openDetail(person, day); } }, person.name),
                                     React.createElement("span", { className: "af-subtle" }, person.role || '—')),
                                 React.createElement("td", { "data-label": "\u062A\u0627\u0631\u06CC\u062E" }, faPlain(day.jdate)),
                                 React.createElement("td", { "data-label": "\u0634\u06CC\u0641\u062A \u0645\u0624\u062B\u0631" },
@@ -18169,8 +18177,8 @@ function AttendanceFindingsReport({ kind }) {
                                             fa((_e = (_b = day.attendance_session_count) !== null && _b !== void 0 ? _b : (_c = day.punches) === null || _c === void 0 ? void 0 : _c.length) !== null && _e !== void 0 ? _e : 0)) : null,
                                         (day.shift_mismatch_details || []).map(item => React.createElement("span", { key: item, className: "af-subtle" }, item)))));
                         })))))),
-        detail && React.createElement(Modal, { title: `گزارش تردد ${detail.name}`, onClose: closeDetail, className: "attendance-findings-dialog", style: { width: 'min(98vw,1500px)', maxHeight: '94vh', overflow: 'auto' } },
-            React.createElement(AttendanceDailyReport, { initialUserId: detail.id, initialName: detail.name, initialFrom: (applied === null || applied === void 0 ? void 0 : applied.from) || from, initialTo: (applied === null || applied === void 0 ? void 0 : applied.to) || to, onChanged: () => { detailEdited.current = true; } })));
+        detail && React.createElement(Modal, { title: `جزئیات تردد ${detail.name}${detail.jdate ? ' · ' + faPlain(detail.jdate) : ''}`, onClose: closeDetail, className: "attendance-findings-dialog", style: { width: 'min(98vw,1500px)', maxHeight: '94vh', overflow: 'auto' } },
+            React.createElement(AttendanceDailyReport, { initialUserId: detail.id, initialName: detail.name, initialFrom: detail.jdate || (applied === null || applied === void 0 ? void 0 : applied.from) || from, initialTo: detail.jdate || (applied === null || applied === void 0 ? void 0 : applied.to) || to, initialDetailDate: detail.jdate, onChanged: () => { detailEdited.current = true; } })));
 }
 function AttendanceReport(props) {
     const [tab, setTab] = useState('daily');
