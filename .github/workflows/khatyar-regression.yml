@@ -25,7 +25,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.2'
-          extensions: mbstring, pdo_mysql, fileinfo, gd
+          extensions: mbstring, pdo_mysql, fileinfo, gd, zip
           coverage: none
       - name: PHP syntax
         run: |
@@ -34,6 +34,12 @@ jobs:
           php -l php/lib/PresenceChallengeGuard.php
           php -l php/lib/routes.php
           php -l php/app/index.php
+      - name: Grouped absence report and XLSX regression
+        run: |
+          php php/tests/absence_grouped_report_test.php
+          node php/tests/absence_grouped_report_ui_test.cjs
+          php php/tests/attendance_findings_test.php
+          node php/tests/attendance_findings_date_test.cjs
       - name: PHP presence and checkout regression
         run: |
           php php/tests/presence_challenge_guard_test.php
