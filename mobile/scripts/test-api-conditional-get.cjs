@@ -1,0 +1,10 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const source=fs.readFileSync(path.join(__dirname,'..','src','api.js'),'utf8');
+assert.match(source,/headers:requestHeaders=null/,'API accepts a conditional read header');
+assert.match(source,/toLowerCase\(\)==='if-none-match'[\s\S]{0,180}headers\['If-None-Match'\]=conditionalTag/,'only a bounded If-None-Match value is copied to HTTP');
+assert.match(source,/res\.status===304&&upper==='GET'\)return\{notModified:true,etag:/,'304 returns a cache-safe sentinel before JSON decoding');
+assert.match(source,/requestConditionalTag\(options\)[\s\S]{0,180}attendanceMutationEpoch/,'conditional validators are part of the canonical in-flight key');
+assert.match(source,/if\(verb==='GET'\)return readSingleFlight[\s\S]{0,180}return requestImpl\(path, options\)/,'GETs coalesce while mutations bypass the registry');
+console.log('PASS: conditional GET validators, HTTP 304, scoped flight keys and mutation isolation');

@@ -4,6 +4,19 @@ on:
   push:
     branches: [main]
     paths:
+      - 'php/lib/Http.php'
+      - 'php/app/station-wizard-api.php'
+      - 'php/app/station-capture-report.php'
+      - 'php/app/line-station-api-v2.php'
+      - 'php/app/station-missing-line-api.php'
+      - 'php/app/api/my/sms-quota-v2.php'
+      - 'php/app/api/company-request-support.php'
+      - 'php/app/.htaccess'
+      - 'php/tests/direct_api_entrypoint_test.php'
+      - 'php/tests/protected_deploy_rollback_test.php'
+      - 'php/tests/api_error_contract_test.php'
+      - 'php/tools/attendance_load_probe.py'
+      - 'php/tests/attendance_load_probe_guard_test.py'
       - 'php/lib/routes.php'
       - 'php/lib/RadioShiftGate.php'
       - 'php/app/radio-api.php'
@@ -17,6 +30,7 @@ on:
       - 'php/lib/GpsWorkIntervals.php'
       - 'php/lib/Db.php'
       - 'php/tests/remaining_load_audit_test.php'
+      - 'php/tests/location_hotpath_regression_test.php'
       - 'php/tests/public_stats_load_test.php'
       - 'php/tests/radio_entry_settings_load_test.cjs'
       - 'mobile/src/radio/RadioContext.js'
@@ -30,10 +44,26 @@ on:
       - 'php/tests/attendance_read_ddl_guard_test.php'
       - 'php/tests/api_periodic_audit_filter_test.php'
       - 'php/app/index.php'
+      - 'php/tests/api_router_bootstrap_test.php'
+      - 'php/tests/panel_settings_recovery_test.cjs'
+      - '.github/workflows/deploy-php.yml'
       - 'php/migrations/20261121_attendance_action_receipts.sql'
       - '.github/workflows/php-attendance-radio-qa.yml'
   pull_request:
     paths:
+      - 'php/lib/Http.php'
+      - 'php/app/station-wizard-api.php'
+      - 'php/app/station-capture-report.php'
+      - 'php/app/line-station-api-v2.php'
+      - 'php/app/station-missing-line-api.php'
+      - 'php/app/api/my/sms-quota-v2.php'
+      - 'php/app/api/company-request-support.php'
+      - 'php/app/.htaccess'
+      - 'php/tests/direct_api_entrypoint_test.php'
+      - 'php/tests/protected_deploy_rollback_test.php'
+      - 'php/tests/api_error_contract_test.php'
+      - 'php/tools/attendance_load_probe.py'
+      - 'php/tests/attendance_load_probe_guard_test.py'
       - 'php/app/radio*.php'
       - 'php/app/radio-admin.js'
       - 'php/app/public-stats.php'
@@ -41,6 +71,7 @@ on:
       - 'php/lib/GpsWorkIntervals.php'
       - 'php/lib/Db.php'
       - 'php/tests/remaining_load_audit_test.php'
+      - 'php/tests/location_hotpath_regression_test.php'
       - 'php/tests/public_stats_load_test.php'
       - 'php/tests/radio_entry_settings_load_test.cjs'
       - 'mobile/src/radio/RadioContext.js'
@@ -84,9 +115,11 @@ jobs:
           php php/tests/radio_admin_load_budget_test.php
           node php/tests/radio_admin_live_test.cjs
           php php/tests/radio_rule_query_test.php
+          php php/tests/radio_auth_query_budget_test.php
           php php/tests/radio_live_test.php
           php php/tests/radio_startup_test.php
           php php/tests/mysql_hotpath_schema_guard_test.php
+          php php/tests/location_hotpath_regression_test.php
           php php/tests/attendance_read_ddl_guard_test.php
           php php/tests/api_periodic_audit_filter_test.php
       - name: Remaining software load audit regressions
@@ -103,5 +136,17 @@ jobs:
           node php/tests/radio_entry_settings_load_test.cjs
           node php/tests/panel_read_dedup_test.cjs
           node php/tests/panel_settings_recovery_test.cjs
+          php php/tests/api_router_bootstrap_test.php
+          php php/tests/api_error_contract_test.php
+          php php/tests/direct_api_entrypoint_test.php
+          php php/tests/protected_deploy_rollback_test.php
+          php -l php/app/station-wizard-api.php
+          php -l php/app/station-capture-report.php
+          php -l php/app/line-station-api-v2.php
+          php -l php/app/station-missing-line-api.php
+          php -l php/app/api/my/sms-quota-v2.php
+          php -l php/app/api/company-request-support.php
+          php -l php/tests/direct_api_entrypoint_test.php
+          python3 php/tests/attendance_load_probe_guard_test.py
           node mobile/scripts/test-radio-connection-recovery.cjs
           node mobile/scripts/test-radio-shift-native.cjs

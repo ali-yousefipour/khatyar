@@ -26,7 +26,7 @@ const ctx=vm.createContext({AbortController,Promise,Date,Math,JSON,Object,Error,
       text:async()=>state.mode==='body'?new Promise(()=>{}):state.mode==='empty'?'':state.mode==='null'?'null':state.mode==='object'?'{}':state.mode==='logical'?'{"ok":false,"error":"failed"}':JSON.stringify({ok:true,id:42})};
   }
 });
-vm.runInContext(src.slice(start,end)+src.slice(src.indexOf('function imageTimeoutForBytes('),src.indexOf('function isQueuedImageAsset('))+src.slice(src.indexOf('async function sendJpegMultipartWire('),src.indexOf('function isTransientPresenceDeliveryFailure('))+ src.slice(upStart,upEnd).replace('export async function','async function')+'\nthis.api={fetchTimeout,uploadFile,retryAfterMilliseconds,decodeApiResponse,observeConnection,getConnection:()=>connectionObservation,resetCapacity:()=>{capacityPauseUntil=0}};',ctx);
+vm.runInContext(src.slice(start,end)+src.slice(src.indexOf('function imageTimeoutForBytes('),src.indexOf('function isQueuedImageAsset('))+src.slice(src.indexOf('async function sendJpegMultipartWire('),src.indexOf('function isTransientPresenceDeliveryFailure('))+ src.slice(upStart,upEnd).replace('export async function','async function')+'\nthis.api={fetchTimeout,uploadFile,retryAfterMilliseconds,decodeApiResponse,observeConnection,observeCapacity,capacityError,getConnection:()=>connectionObservation,resetCapacity:()=>{capacityPauseUntil=0;capacityFailures=0;capacityLastFailure=0}};',ctx);
 (async()=>{
   // A late failure from an older in-flight request cannot overwrite newer
   // successful server evidence, and old account completions are ignored.
@@ -43,6 +43,9 @@ vm.runInContext(src.slice(start,end)+src.slice(src.indexOf('function imageTimeou
   assert.equal(ctx.api.getConnection().ok,false,'old account must not alter banner');
   ctx.api.observeConnection(200,7000,1,8000);
   assert.equal(ctx.api.getConnection().failure_count,0);
+  const envelope={error:'server busy',error_code:'SERVICE_UNAVAILABLE',request_id:'fixture-request',retryable:true};
+  await assert.rejects(ctx.api.decodeApiResponse({ok:false,status:503,headers:{get:()=>null},text:async()=>JSON.stringify(envelope)}),e=>e.status===503&&e.errorCode==='SERVICE_UNAVAILABLE'&&e.requestId==='fixture-request'&&e.serverRetryable===true);
+  await assert.rejects(ctx.api.decodeApiResponse({ok:false,status:403,headers:{get:n=>n==='x-request-id'?'header-id':null},text:async()=>'{"error":"legacy"}'}),e=>e.status===403&&e.errorCode===null&&e.requestId==='header-id'&&e.serverRetryable===false);
   const response=await ctx.api.fetchTimeout('https://example.invalid',{},1000);
   assert.equal((await response.json()).id,42);
   for(const mode of ['headers','body']){
@@ -50,6 +53,23 @@ vm.runInContext(src.slice(start,end)+src.slice(src.indexOf('function imageTimeou
     await assert.rejects(ctx.api.fetchTimeout('https://example.invalid',{},25),/زمان انتظار/);
     assert.equal(state.aborted,true,mode+' deadline aborts transport');
   }
+  // A single outage episode shares a bounded pause across all transports.
+  ctx.api.resetCapacity();
+  const gateway=status=>({status,headers:{get:()=>null}});
+  ctx.api.observeCapacity(gateway(504),1000,900);
+  const firstPause=ctx.api.capacityError(1000).retryAfterMs;
+  assert.ok(firstPause>=3000&&firstPause<4000);
+  ctx.api.observeCapacity(gateway(502),1100,950);
+  assert.ok(ctx.api.capacityError(1100).retryAfterMs<4000,'concurrent failures must not escalate');
+  const next=1100+ctx.api.capacityError(1100).retryAfterMs+1;
+  ctx.api.observeCapacity(gateway(503),next,next);
+  assert.ok(ctx.api.capacityError(next).retryAfterMs>=6000,'successive failed probes increase cooldown');
+  const recovered=next+ctx.api.capacityError(next).retryAfterMs+1;
+  ctx.api.observeCapacity(gateway(200),recovered,recovered);
+  assert.equal(ctx.api.capacityError(recovered),null);
+  ctx.api.observeCapacity(gateway(503),recovered+1,recovered+1);
+  assert.ok(ctx.api.capacityError(recovered+1).retryAfterMs<4000,'recovery resets backoff');
+  ctx.api.resetCapacity();
   // Native transport goes through the same admission/timeout and capacity gate.
   let nativeAttempts=0,nativeCancelled=false;
   await assert.rejects(ctx.api.fetchTimeout('https://example.invalid/api/checklist/durable',{},25,signal=>{

@@ -17,19 +17,22 @@ header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: strict-origin-when-cross-origin');
 header('Permissions-Policy: microphone=(self)');
 
-function radio_json($v,$status=200){ http_response_code($status); echo json_encode($v,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES); exit; }
+function radio_json($v,$status=200){ Http::directJson($v,(int)$status); }
 function radio_error($m,$s=400){ radio_json(['ok'=>false,'error'=>$m],$s); }
 // Radio schema and initial channels are installed by migrations.
 function radio_user(){
   global $CONFIG;
   $tok=Http::bearer(); $payload=$tok?Jwt::verify($tok,$CONFIG['jwt_secret']):null; if(!Jwt::isAccessPayload($payload)||empty($payload['sub'])) radio_error('توکن منقضی یا نامعتبر است',401);
-  $u=Db::one("SELECT u.id,u.first_name,u.last_name,u.username,u.is_active,u.allow_web,u.allow_android,u.must_change_pw,r.title AS role_title,r.level,r.is_admin FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=?",[$payload['sub']]);
-  if(!$u||!$u['is_active']) radio_error('کاربر نامعتبر است',401);
   $dt=$payload['dt']??'web';$device=(string)($payload['device_id']??'');
+  $u=Db::one("SELECT u.id,u.first_name,u.last_name,u.username,u.is_active,u.allow_web,u.allow_android,u.must_change_pw,r.title AS role_title,r.level,r.is_admin,
+    s.user_id AS __radio_session_uid,s.revoked_at AS __radio_session_revoked
+    FROM users u JOIN roles r ON r.id=u.role_id
+    LEFT JOIN user_sessions s ON s.user_id=u.id AND s.device_type=? AND s.device_id=? WHERE u.id=? LIMIT 1",[$dt,$device,$payload['sub']]);
+  if(!$u||!$u['is_active']) radio_error('کاربر نامعتبر است',401);
   if(!in_array($dt,['web','android'],true)||$device==='')radio_error('نشست نامعتبر است',401);
   if(empty($u['allow_'.$dt])||!empty($u['must_change_pw']))radio_error('دسترسی این دستگاه مجاز نیست',403);
-  $sess=Db::one("SELECT device_id,revoked_at FROM user_sessions WHERE user_id=? AND device_type=? AND device_id=? LIMIT 1",[$u['id'],$dt,$device]);
-  if(!$sess||$sess['revoked_at']) radio_error('نشست منقضی یا باطل شده است',401);
+  if($u['__radio_session_uid']===null||$u['__radio_session_revoked']) radio_error('نشست منقضی یا باطل شده است',401);
+  unset($u['__radio_session_uid'],$u['__radio_session_revoked']);
   $u['display_name']=trim(($u['first_name']??'').' '.($u['last_name']??''))?:($u['username']??'کاربر'); return $u;
 }
 function radio_body(){ $raw=file_get_contents('php://input'); $j=json_decode($raw,true); return is_array($j)?$j:$_POST; }

@@ -49,6 +49,7 @@ jobs:
           php php/tests/my_line_members_test.php
           php php/tests/leave_snapshot_period_test.php
           php php/tests/leave_snapshot_current_balance_test.php
+          php php/tests/personnel_leave_export_test.php
           php php/tests/station_image_auth_headers_test.php
           php php/tests/station_image_owner_scope_test.php
           php php/tests/station_schema_metadata_test.php
@@ -63,6 +64,8 @@ jobs:
         run: |
           npm --prefix mobile run test:reliability
           node mobile/scripts/test-mobile-traffic-budget.cjs
+          node mobile/scripts/test-mobile-bootstrap-pressure.cjs
+          php php/tests/mobile_bootstrap_pressure_test.php
           node mobile/scripts/test-network-response-contract.cjs
           node mobile/scripts/test-persistent-media-cache.cjs
           node mobile/scripts/test-notification-counts.cjs
@@ -83,6 +86,7 @@ jobs:
           php php/tests/android_permanent_session_test.php
           php php/tests/radio_auth_security_test.php
           node php/tests/web_idle_manual_refresh_test.cjs
+          node php/tests/panel_api_backpressure_test.cjs
           node php/tests/web_auth_test.cjs
           node php/tests/panel_polling_audit_test.cjs
           node php/tests/dashboard_lifecycle_test.cjs

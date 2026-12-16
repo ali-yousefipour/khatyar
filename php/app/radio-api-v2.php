@@ -4,28 +4,31 @@ $ROOT=__DIR__.'/..';require "$ROOT/lib/Db.php";require "$ROOT/lib/RadioShiftGate
 if (method_exists('Db', 'installApiExceptionHandler')) Db::installApiExceptionHandler(($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET');
 
 header('Content-Type: application/json; charset=utf-8');header('Cache-Control:no-store,max-age=0');header('X-Content-Type-Options:nosniff');header('Permissions-Policy:microphone=(self)');
-function rj($v,$s=200){http_response_code($s);echo json_encode($v,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);exit;}function re($m,$s=400){rj(['ok'=>false,'error'=>$m],$s);}function rb(){ $x=json_decode(file_get_contents('php://input'),true);return is_array($x)?$x:$_POST;}
+function rj($v,$s=200){ Http::directJson($v,(int)$s); }function re($m,$s=400){rj(['ok'=>false,'error'=>$m],$s);}function rb(){ $x=json_decode(file_get_contents('php://input'),true);return is_array($x)?$x:$_POST;}
 function te($t){static $c=[];if(isset($c[$t]))return$c[$t];$r=Db::one("SELECT COUNT(*) c FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?",[$t]);return$c[$t]=(int)($r['c']??0)>0;}function ce($t,$c){static$x=[];$k="$t.$c";if(isset($x[$k]))return$x[$k];$r=Db::one("SELECT COUNT(*) c FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?",[$t,$c]);return$x[$k]=(int)($r['c']??0)>0;}
 // Radio schema is provisioned by deployment migrations, never by requests.
 function au(){
  global $CONFIG;
  $tok=Http::bearer();$p=$tok?Jwt::verify($tok,$CONFIG['jwt_secret']):null;
  if(!Jwt::isAccessPayload($p)||empty($p['sub']))re('توکن منقضی یا نامعتبر است',401);
- $u=Db::one("SELECT u.*,r.title role_title,r.level,r.is_admin FROM users u LEFT JOIN roles r ON r.id=u.role_id WHERE u.id=? LIMIT 1",[$p['sub']]);
- if(!$u||!(int)$u['is_active'])re('کاربر نامعتبر است',401);
  $dt=$p['dt']??'web';$deviceId=(string)($p['device_id']??'');
+ // One indexed read; session status is never cached across polls.
+ $deviceMatch=$deviceId!==''?' AND s.device_id=?':'';
+ $args=$deviceId!==''?[$dt,$deviceId,$p['sub']]:[$dt,$p['sub']];
+ $u=Db::one("SELECT u.*,r.title role_title,r.level,r.is_admin,
+   s.user_id AS __radio_session_uid,s.device_id AS __radio_session_device,s.revoked_at AS __radio_session_revoked
+   FROM users u LEFT JOIN roles r ON r.id=u.role_id
+   LEFT JOIN user_sessions s ON s.user_id=u.id AND s.device_type=?".$deviceMatch."
+   WHERE u.id=? LIMIT 1",$args);
+ if(!$u||!(int)$u['is_active'])re('کاربر نامعتبر است',401);
  if(!in_array($dt,['web','android'],true)||empty($u['allow_'.$dt]))re('دسترسی این دستگاه غیرفعال شده است',403);
- // Match the signed device, as in index.php; another browser may have a newer session.
- if($deviceId!==''){
-   $s=Db::one("SELECT device_id,revoked_at FROM user_sessions WHERE user_id=? AND device_type=? AND device_id=? LIMIT 1",[$u['id'],$dt,$deviceId]);
- }else{
-   $s=Db::one("SELECT device_id,revoked_at FROM user_sessions WHERE user_id=? AND device_type=? LIMIT 1",[$u['id'],$dt]);
- }
+ $s=$u['__radio_session_uid']===null?null:['device_id'=>$u['__radio_session_device'],'revoked_at'=>$u['__radio_session_revoked']];
+ unset($u['__radio_session_uid'],$u['__radio_session_device'],$u['__radio_session_revoked']);
  $unlimitedRole=$dt==='web'&&in_array($u['role_title']??'',['مدیر کل','رییس اداره بازرسی','نیروی اداری ارشد'],true);
  if(!$s||$s['revoked_at']||(!$unlimitedRole&&(string)$s['device_id']!==$deviceId))re('نشست منقضی یا باطل شده است',401);
  return $u;
 }
-function ch($id){$c=Db::one('SELECT * FROM radio_channels WHERE id=? AND is_active=1',[(int)$id]);if(!$c)re('کانال بی‌سیم یافت نشد',404);return$c;}
+function ch($id){$c=Db::one('SELECT c.*,u.first_name AS __speaker_first,u.last_name AS __speaker_last,u.username AS __speaker_username,r.title AS __speaker_role FROM radio_channels c LEFT JOIN users u ON u.id=c.current_speaker_id LEFT JOIN roles r ON r.id=u.role_id WHERE c.id=? AND c.is_active=1',[(int)$id]);if(!$c)re('کانال بی‌سیم یافت نشد',404);return$c;}
 // Batch channel access rules for the channel-list refresh (3 queries in total
 // instead of 3 per channel). Never cache across requests or users.
 function radio_rules_prefetch(array $channelIds): void {
@@ -142,7 +145,7 @@ if($op==='archive'&&$method==='GET'){$cid=(int)($_GET['channel_id']??0);ec($cid,
 if($op==='poll'&&$method==='GET'){$cid=(int)($_GET['channel_id']??0);$after=max(0,(int)($_GET['after']??0));$c=ec($cid,$u);if(!empty($_GET['initialize'])){$latest=Db::one('SELECT COALESCE(MAX(id),0) last_message_id FROM radio_messages WHERE channel_id=?',[$cid]);rj(['ok'=>true,'messages'=>[],'last_message_id'=>(int)$latest['last_message_id']]);}[$rows,$held]=radio_wait_for_change(
   fn()=>Db::all('SELECT id,channel_id,sender_id,sender_name,duration_ms,bytes_size,created_at FROM radio_messages WHERE channel_id=? AND id>? AND created_at>=DATE_SUB(NOW(),INTERVAL 24 HOUR) ORDER BY id ASC LIMIT 10',[$cid,$after]),
   fn()=>!empty(Db::one('SELECT id FROM radio_channels WHERE id=? AND current_speaker_id IS NOT NULL AND lock_until>NOW() LIMIT 1',[$cid]))
-);$c=$held?ch($cid):$c;foreach($rows as&$r)$r['audio_url']=radio_audio_url((int)$r['id'],(int)$u['id']);unset($r);$speakerName=null;$speakerRole=null;if(!empty($c['current_speaker_id'])){if((int)$c['current_speaker_id']===(int)$u['id']){$speakerName='شما';$speakerRole=$u['role_title']??'';}else{$su=Db::one('SELECT u.first_name,u.last_name,u.username,r.title role_title FROM users u LEFT JOIN roles r ON r.id=u.role_id WHERE u.id=? LIMIT 1',[$c['current_speaker_id']]);$speakerName=$su?(trim(($su['first_name']??'').' '.($su['last_name']??''))?:($su['username']??'کاربر')):'کاربر';$speakerRole=$su['role_title']??'';}}rj(['ok'=>true,'messages'=>$rows,'busy'=>!empty($c['current_speaker_id'])&&strtotime((string)$c['lock_until'])>time(),'speaker_id'=>$c['current_speaker_id']?(int)$c['current_speaker_id']:null,'speaker_name'=>$speakerName,'speaker_role'=>$speakerRole,'long_poll'=>$held]);}
+);$c=$held?ch($cid):$c;foreach($rows as&$r)$r['audio_url']=radio_audio_url((int)$r['id'],(int)$u['id']);unset($r);$speakerName=null;$speakerRole=null;if(!empty($c['current_speaker_id'])){if((int)$c['current_speaker_id']===(int)$u['id']){$speakerName='شما';$speakerRole=$u['role_title']??'';}else{$speakerName=trim(($c['__speaker_first']??'').' '.($c['__speaker_last']??''))?:($c['__speaker_username']??'کاربر');$speakerRole=$c['__speaker_role']??'';}}rj(['ok'=>true,'messages'=>$rows,'busy'=>!empty($c['current_speaker_id'])&&strtotime((string)$c['lock_until'])>time(),'speaker_id'=>$c['current_speaker_id']?(int)$c['current_speaker_id']:null,'speaker_name'=>$speakerName,'speaker_role'=>$speakerRole,'long_poll'=>$held]);}
 if($op==='responsible-recent'&&$method==='GET'){$cid=(int)($_GET['channel_id']??0);ec($cid,$u);$sql='SELECT m.id,m.channel_id,m.sender_id,m.sender_name,m.duration_ms,m.bytes_size,m.created_at,r.title role_title,r.level role_level FROM radio_messages m INNER JOIN users su ON su.id=m.sender_id INNER JOIN roles r ON r.id=su.role_id WHERE m.channel_id=? AND m.created_at>=DATE_SUB(NOW(),INTERVAL 24 HOUR) AND r.level BETWEEN 1 AND 5 ORDER BY m.created_at DESC,m.id DESC LIMIT 3';$rows=Db::all($sql,[$cid]);foreach($rows as&$r){$r['role_level']=(int)$r['role_level'];$r['audio_url']=radio_audio_url((int)$r['id'],(int)$u['id']);}unset($r);rj(['ok'=>true,'messages'=>$rows]);}
 if($op==='latest-three'&&$method==='GET'){$cid=(int)($_GET['channel_id']??0);ec($cid,$u);$sql='SELECT m.id,m.channel_id,m.sender_id,m.sender_name,m.duration_ms,m.bytes_size,m.created_at,r.title role_title FROM radio_messages m LEFT JOIN users su ON su.id=m.sender_id LEFT JOIN roles r ON r.id=su.role_id WHERE m.channel_id=? AND m.created_at>=DATE_SUB(NOW(),INTERVAL 24 HOUR) ORDER BY m.created_at DESC,m.id DESC LIMIT 3';$rows=Db::all($sql,[$cid]);foreach($rows as&$r)$r['audio_url']=radio_audio_url((int)$r['id'],(int)$u['id']);unset($r);rj(['ok'=>true,'messages'=>$rows]);}
 if($op==='audio'&&$method==='GET'){kh_radio_shift_require($u); $id=(int)($_GET['id']??0);$m=Db::one('SELECT m.*,c.is_active FROM radio_messages m JOIN radio_channels c ON c.id=m.channel_id WHERE m.id=? AND m.created_at>=DATE_SUB(NOW(),INTERVAL 24 HOUR)',[$id]);if(!$m||!(int)$m['is_active'])re('پیام صوتی یافت نشد',404);if(canListenAll($u))ch($m['channel_id']);else ec($m['channel_id'],$u);$p=__DIR__.'/'.$m['audio_path'];if(!is_file($p))re('فایل صوتی یافت نشد',404);header('Content-Type: '.($m['mime_type']?:'audio/mp4'));header('Content-Length:'.filesize($p));header('Content-Disposition:inline; filename="radio-'.$id.'.m4a"');Db::releaseIdle();readfile($p);exit;}

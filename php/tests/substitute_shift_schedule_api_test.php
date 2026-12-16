@@ -3,6 +3,7 @@ declare(strict_types=1);
 date_default_timezone_set('Asia/Tehran');
 // Exercise the real authenticated route handler with an effective synthetic shift.
 require __DIR__.'/../lib/ShiftCalc.php';
+require __DIR__.'/../lib/WorkReportReadScope.php';
 $source=file_get_contents(__DIR__.'/../lib/routes.php');
 $start=strpos($source,'function gregorian_to_jalali(');
 $end=strpos($source,'function j_to_ts(',$start);

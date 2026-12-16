@@ -47,7 +47,12 @@ jobs:
         run: |
           node scripts/test-dev-tools.cjs
           node scripts/check-quality.cjs
-      - run: node scripts/test-changed.cjs --all
+      - name: Install isolated JSX parser
+        run: npm install --prefix /tmp/khatyar-report-parser --no-save --ignore-scripts --no-audit --no-fund @babel/parser@7.28.4
+      - name: Run node scripts/test-changed.cjs --all
+        env:
+          NODE_PATH: /tmp/khatyar-report-parser/node_modules
+        run: node scripts/test-changed.cjs --all
       - run: node scripts/check-api-contracts.cjs
       - name: PHP analysis smoke
         run: php tools/dev/vendor/phpstan/phpstan/phpstan.phar analyse --configuration=tools/dev/phpstan.neon --memory-limit=512M --no-progress php/lib/Http.php php/lib/Db.php

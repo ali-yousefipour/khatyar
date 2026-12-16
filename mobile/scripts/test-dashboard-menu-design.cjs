@@ -9,8 +9,9 @@ const cards = dashboard.match(/const MENU = \[([\s\S]*?)\];/)?.[1] || '';
 const mapping = dashboard.match(/const MENU_ICONS = \{([\s\S]*?)\};/)?.[1] || '';
 const cardRoutes = [...cards.matchAll(/\br:\s*'([^']+)'/g)].map(m => m[1]);
 const iconRoutes = [...mapping.matchAll(/"([^"]+)":\s*"[^"]+"/g)].map(m => m[1]);
-assert.equal(cardRoutes.length, 37, 'Do not inadvertently remove dashboard features');
-assert.equal(new Set(cardRoutes).size, 37, 'Each dashboard route should be unique');
+assert.equal(cardRoutes.length, 35, 'Three validity cards are intentionally consolidated into one');
+assert.equal(new Set(cardRoutes).size, 35, 'Each dashboard route should be unique');
+assert.ok(cards.includes('اعتبار تاکسیرانان و ناوگان') && !cardRoutes.includes('ExpTaxi') && !cardRoutes.includes('ExpOplic'), 'The unified validity card replaces both legacy validity entries');
 for (const route of cardRoutes) assert.ok(iconRoutes.includes(route), `Missing vector icon for ${route}`);
 assert.doesNotMatch(cards, /icon3d:|glyph:/, 'All menu tiles must use one scalable vector icon family');
 assert.match(dashboard, /\['favorites', 'موارد دلخواه'\]/, 'Favorites tab must exist');
@@ -24,7 +25,7 @@ assert.match(dashboard, /label=\{m\.t\}/, 'Every tool must receive its actual la
 assert.match(tiles, /accessibilityLabel=\{label\}/, 'Every tool must expose its label');
 assert.match(dashboard, /menuTab: \{ minHeight: 48,width:48/, 'Favorites icon needs a 48dp touch target');
 assert.match(dashboard, /orderBtn: \{ width:48,[^\n]*minHeight:48/, 'Sort icon needs a 48dp touch target');
-assert.match(dashboard, /allowed\.includes\(m\.r\)/, 'New visual components must still respect role access');
+assert.match(dashboard, /routeAllowed\(m\.r\)/, 'New visual components must still respect role access, including legacy validity permission aliases');
 
 const itemRoutes = [...(drawer.match(/const ITEMS = \[([\s\S]*?)\];/)?.[1] || '').matchAll(/\['([^']+)'/g)].map(m => m[1]);
 const sections = drawer.match(/const MENU_SECTIONS = \[([\s\S]*?)\];/)?.[1] || '';

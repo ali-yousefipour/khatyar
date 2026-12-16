@@ -14,9 +14,23 @@ let timer = null;
 let appStateSub = null;
 let running = false;
 let lastSentAt = 0;
+let lastSentHydration = null;
 
 const clampInterval = seconds => Math.max(120, Math.min(1800, Number(seconds) || 300));
 const safe = async (fn, fallback = null) => { try { return await fn(); } catch (_) { return fallback; } };
+
+function hydrateLastSentAt() {
+  if (!lastSentHydration) {
+    lastSentHydration = (async () => {
+      try {
+        const raw = await AsyncStorage.getItem(STATE_KEY);
+        const savedAt = Date.parse(JSON.parse(raw || 'null')?.last_sent_at || '');
+        if (Number.isFinite(savedAt) && savedAt <= Date.now()) lastSentAt = Math.max(lastSentAt, savedAt);
+      } catch (_) {}
+    })();
+  }
+  return lastSentHydration;
+}
 
 async function collectSnapshot(reason = 'periodic') {
   const [batteryLevel, batteryState, lowPower, network, ip, freeDisk, totalDisk, apiProbe] = await Promise.all([
@@ -77,6 +91,7 @@ export async function flushHealthQueue() {
 }
 
 export async function sendHealthSnapshot(reason = 'periodic', force = false) {
+  await hydrateLastSentAt();
   if (running) return null;
   if (!force && Date.now() - lastSentAt < 30 * 60 * 1000) return null;
   running = true;
@@ -98,7 +113,9 @@ export function startHealthMonitor({ intervalSeconds = 1800 } = {}) {
   if (timer) return;
   global.__KHATYAR_HEALTH_STARTED_AT = global.__KHATYAR_HEALTH_STARTED_AT || Date.now();
   const ms = clampInterval(intervalSeconds) * 1000;
-  sendHealthSnapshot('monitor_start', true).catch(() => {});
+  // Keep the 30-minute report interval across process restarts. A foreground
+  // reopen must not create another immediate write when a recent snapshot exists.
+  hydrateLastSentAt().then(() => sendHealthSnapshot('monitor_start')).catch(() => {});
   timer = setInterval(() => sendHealthSnapshot('periodic').catch(() => {}), ms);
   appStateSub = AppState.addEventListener('change', state => {
     if (state === 'active') sendHealthSnapshot('app_foreground').catch(() => {});

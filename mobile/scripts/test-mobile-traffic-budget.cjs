@@ -2,7 +2,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const read=p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8');
 const api=read('src/api.js'),auth=read('src/auth.js'),notify=read('src/notify.js'),location=read('src/location.js'),health=read('src/healthMonitor.js'),vpn=read('src/vpnMonitor.js');
 assert.match(auth,/15\*60\*1000/);
-assert.match(notify,/setInterval\(tick, 120000\)/);
+assert.match(notify,/POLL_INTERVAL_MS\s*=\s*120000/);
+assert.match(notify,/scheduleTick\(POLL_INTERVAL_MS \+ jitter\)/);
+assert.match(notify,/Math\.random\(\) \* \(POLL_INTERVAL_JITTER_MS \* 2 \+ 1\)/);
 assert.match(notify,/request\('\/my\/inbox-sync'/);
 assert.doesNotMatch(notify,/request\('\/my\/(?:messages|notifications)'/);
 assert.match(notify,/lastCommandCheckAt<30\*60\*1000/);

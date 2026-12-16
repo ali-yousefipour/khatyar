@@ -11,7 +11,8 @@ assert.match(screen, /if\(active\)\{setAllowed\(fresh\)/, 'Fresh permissions mus
 assert.doesNotMatch(screen, /if \(allowed === null\) return true/, 'Missing permissions cannot allow every item');
 assert.doesNotMatch(screen, /if \(m\.r === 'Complaints'\) return true/, 'Individual cards cannot bypass role permission');
 assert.match(screen, /if \(!permitted\) return false/, 'Every dashboard card requires role permission');
-assert.match(screen, /filter\(\(route\) => allowed\.includes\(route\)\)/, 'Order modal must hide forbidden cards');
+assert.match(screen, /filter\(\(route\) => routeAllowed\(route\)\)/, 'Order modal must hide forbidden cards while respecting the consolidated validity route');
+assert.match(screen, /const routeAllowed = \(route\) => route === 'ExpInsurance'[\s\S]*\['ExpInsurance','ExpTaxi','ExpOplic'\]\.some\(item => allowed\.includes\(item\)\)[\s\S]*allowed\.includes\(route\)/, 'The consolidated validity card must retain legacy grants and keep other routes scoped');
 for (const name of ['Radio', 'Notifications', 'InboxReports', 'Messages']) {
   assert.ok(screen.includes(`allowed.includes('${name}')`), `Header button ${name} must be permission scoped`);
 }

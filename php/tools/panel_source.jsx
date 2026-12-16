@@ -561,6 +561,7 @@ function jalaliToGreg(jy,jm,jd){ jy=+jy; jm=+jm; jd=+jd;
   return [gy,gm,gd]; }
 const J_MONTHS=["فروردین","اردیبهشت","خرداد","تیر","مرداد","شهریور","مهر","آبان","آذر","دی","بهمن","اسفند"];
 function todayJ(){ const n=new Date(); return gregToJalali(n.getFullYear(),n.getMonth()+1,n.getDate()); }
+function previousJalaliDay(parts){ const [gy,gm,gd]=jalaliToGreg(...parts); const date=new Date(gy,gm-1,gd,12); date.setDate(date.getDate()-1); return gregToJalali(date.getFullYear(),date.getMonth()+1,date.getDate()); }
 function todayJStr(){ const [y,m,d]=todayJ(); return `${y}/${String(m).padStart(2,"0")}/${String(d).padStart(2,"0")}`; }
 function isoFromJ(jy,jm,jd){ const [gy,gm,gd]=jalaliToGreg(jy,jm,jd); return `${gy}-${String(gm).padStart(2,"0")}-${String(gd).padStart(2,"0")}`; }
 function jLabel(iso){ if(!iso)return""; const [y,m,d]=iso.split("-").map(Number); const [jy,jm,jd]=gregToJalali(y,m,d); return `${jy}/${String(jm).padStart(2,"0")}/${String(jd).padStart(2,"0")}`; }
@@ -1874,7 +1875,7 @@ function Users(){
       const nationalCheck=offlineNationalIdWeb(u.national_code);
       if(!nationalCheck.valid){alert(nationalCheck.message);return;}
       u={...u,national_code:nationalCheck.value};
-    }if(u.employment_start_date&&u.employment_end_date&&String(u.employment_end_date).replaceAll('/','-')<String(u.employment_start_date).replaceAll('/','-')){alert('تاریخ اتمام همکاری نمی‌تواند قبل از شروع سنوات باشد.');return;}setSavingUser(true);try{const customChanges=customSaveRef.current?await customSaveRef.current('payload'):{};if(customChanges===false)throw new Error('فیلدهای تکمیلی هنوز آماده نیستند');await db.updateUser(u.id,{custom_values:customChanges,new_password:pw||'',employment_start_date:u.seniority_start||u.employment_start_date||null,employment_end_date:u.employment_end_date||null,first_name:u.first_name,last_name:u.last_name,email:u.email,role_id:u.role_id,zone_id:u.zone_id,is_active:u.is_active,allow_android:u.allow_android?1:0,allow_web:u.allow_web?1:0,security_exempt:u.security_exempt?1:0,phone:u.phone,national_code:u.national_code,marital_status:u.marital_status,address:u.address,children_count:u.children_count,presence_required:u.presence_required?1:0,seniority_start:u.seniority_start||u.employment_start_date||null,can_send_sms:u.can_send_sms?1:0,can_be_substitute:u.can_be_substitute?1:0,can_welfare:u.can_welfare?1:0,can_cultural:u.can_cultural?1:0,can_manage_temp_drivers:u.can_manage_temp_drivers?1:0,personnel_code:u.personnel_code||null,birth_date:u.birth_date||null,rank_stars:(u.rank_stars===''||u.rank_stars==null)?null:Math.max(0,Math.min(5,+u.rank_stars||0))});
+    }if(u.employment_start_date&&u.employment_end_date&&String(u.employment_end_date).replaceAll('/','-')<String(u.employment_start_date).replaceAll('/','-')){alert('تاریخ پایان همکاری نمی‌تواند قبل از تاریخ شروع به کار باشد.');return;}setSavingUser(true);try{const customChanges=customSaveRef.current?await customSaveRef.current('payload'):{};if(customChanges===false)throw new Error('فیلدهای تکمیلی هنوز آماده نیستند');await db.updateUser(u.id,{custom_values:customChanges,new_password:pw||'',employment_start_date:u.employment_start_date||null,employment_end_date:u.employment_end_date||null,first_name:u.first_name,last_name:u.last_name,email:u.email,role_id:u.role_id,zone_id:u.zone_id,is_active:u.is_active,allow_android:u.allow_android?1:0,allow_web:u.allow_web?1:0,security_exempt:u.security_exempt?1:0,phone:u.phone,national_code:u.national_code,marital_status:u.marital_status,address:u.address,children_count:u.children_count,presence_required:u.presence_required?1:0,seniority_start:u.seniority_start||null,can_send_sms:u.can_send_sms?1:0,can_be_substitute:u.can_be_substitute?1:0,can_welfare:u.can_welfare?1:0,can_cultural:u.can_cultural?1:0,can_manage_temp_drivers:u.can_manage_temp_drivers?1:0,personnel_code:u.personnel_code||null,birth_date:u.birth_date||null,rank_stars:(u.rank_stars===''||u.rank_stars==null)?null:Math.max(0,Math.min(5,+u.rank_stars||0))});
     // POST has committed atomically. A subsequent verification/read failure
     // must not be mistaken for a failed save or cause the user to resubmit.
     if(customSaveRef.current)await customSaveRef.current('committed');
@@ -1888,7 +1889,7 @@ function Users(){
       return;
     }
     const normalizeDate=v=>String(v||'').trim().replaceAll('/','-');
-    if(normalizeDate(persisted.employment_start_date)!==normalizeDate(u.employment_start_date)||normalizeDate(persisted.employment_end_date)!==normalizeDate(u.employment_end_date)){
+    if(normalizeDate(persisted.seniority_start)!==normalizeDate(u.seniority_start)||normalizeDate(persisted.employment_start_date)!==normalizeDate(u.employment_start_date)||normalizeDate(persisted.employment_end_date)!==normalizeDate(u.employment_end_date)){
       const actualStart=persisted.employment_start_date||'',actualEnd=persisted.employment_end_date||'';
       editBaselineRef.current={...u,employment_start_date:actualStart,employment_end_date:actualEnd};
       setEdit(current=>current&&Number(current.id)===Number(u.id)?{...current,employment_start_date:actualStart,employment_end_date:actualEnd}:current);
@@ -2076,7 +2077,8 @@ function Users(){
       </div>
       <div style={{display:editTab==="employment"?"block":"none"}}>
         <div className="row" style={{gap:12,flexWrap:"wrap"}}>
-          <div style={{flex:1,minWidth:190}}><label>شروع سنوات</label><JDate jalali yearFrom={1350} yearTo={todayJ()[0]+2} value={edit.seniority_start||edit.employment_start_date||""} onChange={v=>setEdit({...edit,seniority_start:v,employment_start_date:v})}/></div>
+          <div style={{flex:1,minWidth:190}}><label>تاریخ شروع به کار</label><JDate jalali yearFrom={1350} yearTo={todayJ()[0]+2} value={edit.employment_start_date||""} onChange={v=>setEdit({...edit,employment_start_date:v})}/></div>
+          <div style={{flex:1,minWidth:190}}><label>تاریخ شروع سنوات</label><JDate jalali yearFrom={1350} yearTo={todayJ()[0]+2} value={edit.seniority_start||""} onChange={v=>setEdit({...edit,seniority_start:v})}/></div>
           <div style={{flex:1,minWidth:190}}><label>تاریخ اتمام همکاری (اختیاری)</label><JDate jalali yearFrom={1350} yearTo={todayJ()[0]+5} value={edit.employment_end_date||""} onChange={v=>setEdit({...edit,employment_end_date:v})}/><button type="button" className="btn g" onClick={()=>setEdit({...edit,employment_end_date:""})}>حذف تاریخ اتمام</button></div>
           <div style={{flex:1,minWidth:170}}><label>تعداد روز سنوات</label><input className="input" type="text" readOnly aria-label="تعداد روز سنوات (فقط نمایش)" value={edit.seniority_loading?"در حال دریافت…":edit.seniority_days==null?"ثبت نشده":fa(edit.seniority_days)} style={{background:"var(--surface,#f2f5f7)",cursor:"default",fontWeight:700}}/><small className="muted">اطلاعات از مدیریت سنوات دریافت می‌شود.</small></div>
         </div>
@@ -2139,7 +2141,7 @@ function Users(){
 }
 
 function AddUser({roles,zones,onClose,onSave}){
-  const [f,setF]=useState(()=>({first_name:"",last_name:"",username:"",email:"",role_id:roles[0]?.id||9,zone_id:null,password:crypto.randomUUID().replace(/-/g,"").slice(0,16),allow_android:1,allow_web:1,birth_date:"",birth_iso:"",seniority_start:""}));
+  const [f,setF]=useState(()=>({first_name:"",last_name:"",username:"",email:"",role_id:roles[0]?.id||9,zone_id:null,password:crypto.randomUUID().replace(/-/g,"").slice(0,16),allow_android:1,allow_web:1,birth_date:"",birth_iso:"",employment_start_date:"",seniority_start:""}));
   const [saving,setSaving]=useState(false);
   const submit=async()=>{
     const national=offlineNationalIdWeb(f.username);
@@ -2156,7 +2158,8 @@ function AddUser({roles,zones,onClose,onSave}){
     <label>نام کاربری (کد ملی)</label><input className="input" dir="ltr" maxLength="32" value={f.username} onChange={e=>setF({...f,username:e.target.value})}/>{f.username&&<small role="status" style={{color:offlineNationalIdWeb(f.username).valid?"var(--ok,#087f5b)":"var(--danger,#bd2929)"}}>{offlineNationalIdWeb(f.username).message}</small>}
     <label>ایمیل (اختیاری)</label><input className="input" dir="ltr" onChange={e=>setF({...f,email:e.target.value})}/>
     <div className="row" style={{gap:10,flexWrap:"wrap"}}><div style={{flex:1,minWidth:170}}><label>تاریخ تولد</label><JDate yearFrom={1320} yearTo={todayJ()[0]} value={f.birth_iso||""} onChange={v=>{ let bd=""; if(v){ const [y,m,d]=v.split("-").map(Number); const [jy,jm,jd]=gregToJalali(y,m,d); bd=`${jy}-${String(jm).padStart(2,"0")}-${String(jd).padStart(2,"0")}`; } setF({...f,birth_iso:v,birth_date:bd}); }}/>{f.birth_date&&<span className="muted" style={{fontSize:11}}>{String(f.birth_date).replace(/-/g,"/")}</span>}</div></div>
-    <label>شروع سنوات (اختیاری)</label><JDate jalali yearFrom={1350} yearTo={todayJ()[0]+2} value={f.seniority_start||""} onChange={value=>setF({...f,seniority_start:value})}/>
+    <label>تاریخ شروع به کار (اختیاری)</label><JDate jalali yearFrom={1350} yearTo={todayJ()[0]+2} value={f.employment_start_date||""} onChange={value=>setF({...f,employment_start_date:value})}/>
+    <label>تاریخ شروع سنوات (اختیاری)</label><JDate jalali yearFrom={1350} yearTo={todayJ()[0]+2} value={f.seniority_start||""} onChange={value=>setF({...f,seniority_start:value})}/>
     <label>سمت</label><select className="input" value={f.role_id} onChange={e=>setF({...f,role_id:+e.target.value})}>{roles.map(r=><option key={r.id} value={r.id}>{r.title}</option>)}</select>
     <label>منطقه</label><select className="input" onChange={e=>setF({...f,zone_id:e.target.value?+e.target.value:null})}><option value="">بدون منطقه</option>{zones.map(z=><option key={z.id} value={z.id}>{z.name}</option>)}</select>
     <label>رمز اولیهٔ تصادفی (حداقل ۱۲ کاراکتر)</label><div className="row" style={{gap:8}}><input className="input" dir="ltr" value={f.password} onChange={e=>setF({...f,password:e.target.value})}/><button type="button" className="btn g" onClick={()=>setF({...f,password:crypto.randomUUID().replace(/-/g,"").slice(0,16)})}>رمز جدید</button></div>
@@ -6373,14 +6376,14 @@ function Officials(){
 function Messages(){
   const [tab,setTab]=useState("compose"); const [list,setList]=useState([]); const [users,setUsers]=useState([]); const [zones,setZones]=useState([]);
   const [target,setTarget]=useState("all"); const [zoneId,setZoneId]=useState(""); const [sel,setSel]=useState([]);
-  const [title,setTitle]=useState(""); const [body,setBody]=useState(""); const [receipts,setReceipts]=useState(null); const [sending,setSending]=useState(false); const [att,setAtt]=useState(null); const [alsoSms,setAlsoSms]=useState(false); const [alsoBale,setAlsoBale]=useState(false);
+  const [title,setTitle]=useState(""); const [body,setBody]=useState(""); const [receipts,setReceipts]=useState(null); const [messageDetail,setMessageDetail]=useState(null); const [sendResult,setSendResult]=useState(null); const [sending,setSending]=useState(false); const [att,setAtt]=useState(null); const [alsoSms,setAlsoSms]=useState(false); const [alsoBale,setAlsoBale]=useState(false);
   const [dataError,setDataError]=useState('');const [dataBusy,setDataBusy]=useState(false);const [dataRetry,setDataRetry]=useState(0);
   const reload=()=>setDataRetry(n=>n+1);
   useEffect(()=>{const source=tab==='sent'?'messages':target==='selected'?'users':target==='zone'?'zones':null;setDataError('');setDataBusy(!!source);if(!source)return;let live=true;const job=source==='messages'?db.messages():source==='users'?GET('/admin/messages/recipient-options',{ttl:60000}):db.zones();job.then(rows=>{if(!live)return;if(!Array.isArray(rows))throw new Error('پاسخ فهرست معتبر نیست');if(source==='messages')setList(rows);else if(source==='users')setUsers(rows);else setZones(rows);}).catch(e=>{if(live)setDataError(e.message||'دریافت اطلاعات ناموفق بود');}).finally(()=>{if(live)setDataBusy(false);});return()=>{live=false;};},[tab,target,dataRetry]);
-  const send=async()=>{ if(!body.trim())return alert("متن پیام را وارد کنید.");if(target==='zone'&&!zoneId||target==='selected'&&!sel.length)return alert('گیرندگان را انتخاب کنید.'); setSending(true);
+  const send=async()=>{ if(!body.trim())return alert("متن پیام را وارد کنید.");if(target==='zone'&&!zoneId||target==='selected'&&!sel.length)return alert('گیرندگان را انتخاب کنید.'); setSending(true);setSendResult(null);
     try{ const r=await db.sendMessage({title,body,target_type:target,zone_id:zoneId?+zoneId:null,user_ids:sel,attachment_name:att?.name,attachment_data:att?.data,also_sms:alsoSms,also_bale:alsoBale,also_messengers:alsoBale});
-      alert(`پیام به ${fa(r.recipients||0)} نفر ارسال شد.`+(alsoSms?` پیامک به ${fa(r.sms_sent||0)} شماره ارسال شد.`:"")+(alsoBale?` ربات‌ها: ${fa(r.messenger_sent||r.bale_sent||0)} ارسال، ${fa(r.messenger_not_connected||r.bale_not_connected||0)} متصل‌نشده.`:"")); setTitle("");setBody("");setSel([]);setAtt(null);setAlsoSms(false);setAlsoBale(false);setTab("sent");reload();
-    }catch(e){alert(e.message);} setSending(false); };
+      setSendResult({recipients:Number(r.recipients)||0,smsEnabled:alsoSms,baleEnabled:alsoBale,smsSent:Number(r.sms_sent)||0,messengerSent:Number(r.messenger_sent??r.bale_sent)||0,messengerNotConnected:Number(r.messenger_not_connected??r.bale_not_connected)||0}); setTitle("");setBody("");setSel([]);setAtt(null);setAlsoSms(false);setAlsoBale(false);setTab("sent");reload();
+    }catch(e){alert(e.message);} finally{setSending(false);} };
   const showReceipts=async m=>{setReceipts({m,rows:null});try{const rows=await db.receipts(m.id);setReceipts(current=>current?.m?.id===m.id?{m,rows}:current);}catch(e){setReceipts(current=>current?.m?.id===m.id?{m,rows:null,error:e.message||'دریافت رسید ناموفق بود'}:current);}};
   const toggleU=id=>setSel(s=>s.includes(id)?s.filter(x=>x!==id):[...s,id]);
   return(<div className="panel admin-workspace-page admin-form-page"><h3>پیام‌رسانی به نیروها
@@ -6388,6 +6391,7 @@ function Messages(){
       <button className={"btn "+(tab==="sent"?"p":"g")} onClick={()=>setTab("sent")}>پیام‌های ارسالی</button></span></h3>
     {dataBusy&&<p role="status" className="muted">در حال دریافت فهرست موردنیاز…</p>}{dataError&&<p role="alert">{dataError} <button className="btn g" onClick={reload}>تلاش مجدد</button></p>}
     {tab==="compose"?<div>
+      {sending&&<div role="status" aria-live="polite" style={{display:'flex',alignItems:'center',gap:12,margin:'12px 0',padding:'12px 14px',border:'1px solid #9ed5c4',borderRadius:12,background:'#effaf5',color:'#075c49'}}><span aria-hidden="true" style={{width:22,height:22,border:'3px solid #b7dfd2',borderTopColor:'#08795e',borderRadius:'50%',display:'inline-block',animation:'khatyarMessageSpin .8s linear infinite',flex:'0 0 auto'}}/><span><strong>در حال ثبت و پردازش ارسال پیام</strong><br/><small>{target==='selected'?`گیرندگان انتخاب‌شده: ${fa(sel.length)} نفر`:target==='zone'?'گیرندگان منطقه پس از پاسخ سرور مشخص می‌شوند':'گیرندگان فعال پس از پاسخ سرور مشخص می‌شوند'}؛ نتیجهٔ دقیق ارسال بلافاصله پس از تکمیل نمایش داده می‌شود.</small></span><style>{'@keyframes khatyarMessageSpin{to{transform:rotate(360deg)}}'}</style></div>}
       <label className="label">گیرندگان</label>
       <div className="row" style={{gap:8}}>
         {[["all","همهٔ نیروها"],["zone","یک منطقه"],["selected","انتخاب نیروها"]].map(([v,t])=>
@@ -6404,10 +6408,11 @@ function Messages(){
       <label className="label">پیوست (اختیاری)</label><input type="file" onChange={async e=>{const file=e.target.files[0]; if(!file)return; const data=await compressImage(file); if(data.length>4000000){alert("حجم فایل پس از فشرده‌سازی هم زیاد است");return;} setAtt({name:file.name,data});}}/>{att&&<p className="muted">پیوست: {att.name}</p>}
       <label className="row" style={{gap:8,marginTop:12}}><input type="checkbox" checked={alsoSms} onChange={e=>setAlsoSms(e.target.checked)}/>همین متن به‌صورت پیامک هم برای گیرندگان ارسال شود (نیازمند فعال‌بودن سرویس پیامک و وجود موبایل کاربران)</label>
       <label className="row" style={{gap:8,marginTop:8}}><input type="checkbox" checked={alsoBale} onChange={e=>setAlsoBale(e.target.checked)}/>همین متن از طریق ربات‌های بله، تلگرام و ایتا برای کاربران متصل ارسال شود</label>
-      <button className="btn p" style={{marginTop:14}} onClick={send} disabled={sending||(target!=='all'&&(dataBusy||!!dataError))}>{sending?"در حال ارسال…":"ارسال پیام"}</button>
+      <button className="btn p" style={{marginTop:14}} onClick={send} disabled={sending||(target!=='all'&&(dataBusy||!!dataError))}>{sending?<><span aria-hidden="true" style={{display:'inline-block',width:13,height:13,marginInlineEnd:7,verticalAlign:'-2px',border:'2px solid rgba(255,255,255,.55)',borderTopColor:'#fff',borderRadius:'50%',animation:'khatyarMessageSpin .8s linear infinite'}}/>در حال ارسال…</>:"ارسال پیام"}</button>
     </div>:<div>
+      {sendResult&&<div role="status" aria-live="polite" className="card-p" style={{marginBottom:12,border:'1px solid #9ed5c4',background:'#effaf5'}}><strong>ارسال تکمیل شد</strong><div>پیام برای {fa(sendResult.recipients)} گیرنده ثبت شد.</div>{sendResult.smsEnabled&&<div>پیامک ارسال‌شده: {fa(sendResult.smsSent)} شماره</div>}{sendResult.baleEnabled&&<div>پیام‌رسان‌ها: {fa(sendResult.messengerSent)} ارسال موفق، {fa(sendResult.messengerNotConnected)} کاربر متصل‌نشده</div>}</div>}
       <table><thead><tr><th>عنوان/متن</th><th>فرستنده</th><th>زمان</th><th>خوانده‌شده</th><th></th></tr></thead>
-      <tbody>{list.map(m=><tr key={m.id}><td>{m.title||m.body.slice(0,40)}</td><td>{m.sender}</td><td>{fj(m.created_at)}</td>
+      <tbody>{list.map(m=><tr key={m.id}><td><button type="button" className="btn g" onClick={()=>setMessageDetail(m)}>{m.title||String(m.body||'').slice(0,40)||'مشاهدهٔ پیام'}</button></td><td>{m.sender}</td><td>{fj(m.created_at)}</td>
         <td><span className={"badge "+(m.read_count===m.total?"b-ok":"b-w")}>{fa(m.read_count)} از {fa(m.total)}</span></td>
         <td><button className="btn g" onClick={()=>showReceipts(m)}>چه کسانی خواندند</button></td></tr>)}</tbody></table>
     </div>}
@@ -6425,6 +6430,7 @@ function Messages(){
       <tbody>{receipts.rows.map(r=><tr key={r.id}><td>{r.name}</td><td>{r.role}</td>
         <td><span className={"badge "+(r.read_at?"b-ok":"b-no")}>{r.read_at?("خوانده — "+fj(r.read_at)):"خوانده‌نشده"}</span></td></tr>)}</tbody></table></>}
     </Modal>}
+    {messageDetail&&<Modal title={messageDetail.title||'متن پیام ارسالی'} onClose={()=>setMessageDetail(null)}><div className="card-p" style={{display:'grid',gap:10}}><div className="muted">فرستنده: {messageDetail.sender||'—'} · زمان ارسال: {fj(messageDetail.created_at)}</div><div style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere',lineHeight:2,padding:12,border:'1px solid var(--line)',borderRadius:10}}>{messageDetail.body||'متنی برای این پیام ثبت نشده است.'}</div><div className="muted">وضعیت خواندن: {fa(messageDetail.read_count||0)} از {fa(messageDetail.total||0)} گیرنده</div></div></Modal>}
   </div>);
 }
 
@@ -7695,6 +7701,7 @@ function WorkPolicy(){
         <HM label={"سقف "+REQ_TABS.find(t=>t[0]===reqTab)[1]+" مجاز در سال"} h={g(reqTab+".year_h")} m={g(reqTab+".year_m")} oh={num(reqTab+".year_h")} om={num(reqTab+".year_m")}/>
         <HM label={"سقف "+REQ_TABS.find(t=>t[0]===reqTab)[1]+" مجاز در ماه"} h={g(reqTab+".month_h")} m={g(reqTab+".month_m")} oh={num(reqTab+".month_h")} om={num(reqTab+".month_m")}/>
         {reqTab==="annual"&&<>
+          <p className="muted" style={{fontSize:12,margin:"4px 0 10px"}}>مقدار ماهانهٔ مرخصی استحقاقی، هم سقف ثبت درخواست در ماه و هم نرخ اعتبار ماهانه برای محاسبهٔ روزشمار مانده است. سقف سالانه برای کنترل درخواست‌هاست و انتقال به سال بعد جداگانه تنظیم می‌شود.</p>
           <label className="row" style={{gap:8}}><input type="checkbox" checked={!!g("annual.allow_over_year")} onChange={chk("annual.allow_over_year")}/>امکان ثبت مرخصی در صورت رسیدن به سقف مجاز سالانه</label>
           <label className="row" style={{gap:8,marginTop:6}}><input type="checkbox" checked={!!g("annual.allow_over_month")} onChange={chk("annual.allow_over_month")}/>امکان ثبت مرخصی در صورت رسیدن به سقف مجاز ماهانه</label>
           <HM label="سقف مرخصی استحقاقی قابل انتقال به سال بعد" h={g("annual.carry_h")} m={g("annual.carry_m")} oh={num("annual.carry_h")} om={num("annual.carry_m")}/>
@@ -9020,8 +9027,8 @@ function AttendanceDailyReport({initialUserId=null,initialName='',initialFrom=''
     try{ const r=await db.attendanceReport(uid,rangeFrom,rangeTo); setData(r); }catch(e){}
   };
   const savePunch=async(punch,ci,co)=>{ try{ await db.attendancePunchEdit(punch.id,{check_in:ci,check_out:co}); setEdit(null); await refresh(); if(onChanged)onChanged(); }catch(e){alert(e.message||"خطا");} };
-  const delPunch=async(punch)=>{ if(!confirm("این تردد حذف شود؟"))return; try{ await db.attendancePunchDelete(punch.id); await refresh(); }catch(e){alert(e.message||"خطا");} };
-  const addPunch=async(jdate,ci,co)=>{ try{ await db.attendancePunchAdd({user_id:+uid,jdate,check_in:ci,check_out:co||null}); setAddModal(null); await refresh(); }catch(e){alert(e.message||"خطا");} };
+  const delPunch=async(punch)=>{ if(!confirm("این تردد حذف شود؟"))return; try{ await db.attendancePunchDelete(punch.id); await refresh(); if(onChanged)onChanged(); }catch(e){alert(e.message||"خطا");} };
+  const addPunch=async(jdate,ci,co)=>{ try{ await db.attendancePunchAdd({user_id:+uid,jdate,check_in:ci,check_out:co||null}); setAddModal(null); await refresh(); if(onChanged)onChanged(); }catch(e){alert(e.message||"خطا");} };
   const n=(v)=>{const s=String(v==null?"":v).replace(/[۰-۹]/g,x=>"۰۱۲۳۴۵۶۷۸۹".indexOf(x)); const m=s.match(/(?:^|[ T])([01]?\d|2[0-3]):([0-5]\d)/); return m?String(+m[1]).padStart(2,"0")+":"+m[2]:"";};
   const pin=(p)=>n(p&& (p.in??p.in_full??p.check_in??p.first_in??p.first_entry));
   const pout=(p)=>n(p&& (p.out??p.out_full??p.check_out??p.last_out??p.last_exit));
@@ -9959,9 +9966,203 @@ function VehicleDutyReport(){
   </div>;
 }
 
+function AttendanceFindingsReport({kind}){
+  const today=todayJ(),todayText=`${today[0]}/${String(today[1]).padStart(2,'0')}/${String(today[2]).padStart(2,'0')}`;
+  const yesterday=previousJalaliDay(today);
+  const absenceEnd=`${yesterday[0]}/${String(yesterday[1]).padStart(2,'0')}/${String(yesterday[2]).padStart(2,'0')}`;
+  const end=kind==='absent'?absenceEnd:todayText;
+  const start=`${today[0]}/${String(today[1]).padStart(2,'0')}/01`;
+  const defaultStart=kind==='absent'&&start>absenceEnd?absenceEnd:start;
+  const [from,setFrom]=useState(defaultStart),[to,setTo]=useState(end),[zone,setZone]=useState(''),[role,setRole]=useState(''),[preset,setPreset]=useState('month');
+  const [zones,setZones]=useState([]),[roles,setRoles]=useState([]),[rows,setRows]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[applied,setApplied]=useState(null),[detail,setDetail]=useState(null);
+  const detailEdited=useRef(false);
+  const req=useRef(0),matches=applied&&applied.from===from&&applied.to===to&&applied.zone===zone&&applied.role===role;
+  useEffect(()=>{let active=true;Promise.all([db.zones(),db.roles()]).then(([z,r])=>{if(active){setZones(Array.isArray(z)?z:[]);setRoles(Array.isArray(r)?r:[]);}}).catch(()=>{if(active)setError('دریافت فهرست مناطق و سمت‌ها ناموفق بود.');});return()=>{active=false;req.current++;};},[]);
+  const load=async()=>{
+    const valid=v=>/^\d{4}\/\d{2}\/\d{2}$/.test(v)&&Boolean(jalaliToGreg(...v.split('/').map(Number)));
+    if(!valid(from)||!valid(to)||from>to){setRows(null);setError('بازهٔ شروع و پایان را با تقویم شمسی بررسی کنید.');return;}
+    if(kind==='absent'&&to>absenceEnd){setRows(null);setError('برای نهایی‌شدن غیبت روزانه، تاریخ پایان باید حداکثر تا دیروز باشد.');return;}
+    const generation=++req.current;setBusy(true);setError('');setRows(null);setApplied(null);
+    const q=new URLSearchParams({from,to,include_attendance_details:'1',...(zone?{zone_id:zone}:{}),...(role?{role_id:role}:{})});
+    try{const data=await GET('/admin/shift-report/range?'+q.toString());if(generation===req.current){setRows(Array.isArray(data.rows)?data.rows:[]);setApplied({from,to,zone,role});}}
+    catch(e){if(generation===req.current)setError(e.message||'دریافت گزارش ناموفق بود.');}
+    finally{if(generation===req.current)setBusy(false);}
+  };
+  const findings=[];
+  if(matches&&rows)rows.forEach(person=>(person.attendance_details||[]).forEach(day=>{
+    const punches=Array.isArray(day.punches)?day.punches:[];
+    const reasons=[];
+    if(kind==='absent'){
+      if(Number(day.absent)>0)reasons.push('غیبت روزانه');
+    }else{
+      if(punches.some(p=>!p.out_full))reasons.push('خروج ثبت نشده');
+      if(day.duplicate_attendance||punches.length>1&&day.shift_segments?.length&&punches.length>day.shift_segments.length)reasons.push('تردد تکراری');
+      if(day.shift_mismatch)reasons.push('عدم انطباق با شیفت');
+    }
+    if(reasons.length)findings.push({person,day,reasons});
+  }));
+  const fmtTime=v=>v?faPlain(String(v).slice(11,16)):'ثبت نشده';
+  const openDetail=person=>{detailEdited.current=false;setDetail({id:person.user_id,name:person.name});};
+  const closeDetail=()=>{setDetail(null);if(detailEdited.current){detailEdited.current=false;load();}};
+  const rowKeyDown=(event,person)=>{if(event.target!==event.currentTarget)return;if(event.key==='Enter'||event.key===' '){event.preventDefault();openDetail(person);}};
+  const applyRange=(mode)=>{
+    const limit=kind==='absent'?absenceEnd:todayText;
+    const parts=limit.split('/').map(Number),[gy,gm,gd]=jalaliToGreg(...parts);
+    const endDate=new Date(gy,gm-1,gd);
+    let startDate=new Date(endDate);if(mode==='week')startDate.setDate(startDate.getDate()-6);else if(mode==='month')startDate.setDate(1);else if(mode==='previous'){startDate.setDate(1);startDate.setMonth(startDate.getMonth()-1);endDate.setDate(0);}
+    if(kind==='absent'&&startDate>endDate)startDate=new Date(endDate);
+    const startJ=gregToJalali(startDate.getFullYear(),startDate.getMonth()+1,startDate.getDate());
+    setFrom(`${startJ[0]}/${String(startJ[1]).padStart(2,'0')}/${String(startJ[2]).padStart(2,'0')}`);
+    const actualEnd=mode==='previous'?endDate:new Date(gy,gm-1,gd),actualEndJ=gregToJalali(actualEnd.getFullYear(),actualEnd.getMonth()+1,actualEnd.getDate());
+    setTo(`${actualEndJ[0]}/${String(actualEndJ[1]).padStart(2,'0')}/${String(actualEndJ[2]).padStart(2,'0')}`);
+    setPreset(mode);
+  };
+  const personCount=new Set(findings.map(x=>x.person.user_id)).size;
+  const reasonClasses={'غیبت روزانه':'absence','خروج ثبت نشده':'open','تردد تکراری':'duplicate','عدم انطباق با شیفت':'mismatch'};
+  const title=kind==='absent'?'گزارش‌گیری غایبین':'ترددهای ناقص';
+  const description=kind==='absent'
+    ?'غیبت فقط برای روزهای کاریِ کامل‌شده و دارای موظفی محاسبه می‌شود. جمعه، تعطیلی، مرخصی تأییدشده و روز بدون شیفت در گزارش نمی‌آیند.'
+    :'جلسهٔ باز، تردد تکراری یا مغایرت با بازهٔ شیفت را پیدا کنید. ورود و خروج کامل در روز بدون شیفت، مورد ناقص محسوب نمی‌شود.';
+  return <section className="card-p attendance-findings-page" style={{marginTop:8}}>
+    <style>{`
+      .attendance-findings-page{display:block;cursor:auto;min-width:0;padding:16px;background:var(--card,#fff);border-radius:18px}
+      .attendance-findings-page .af-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:20px;border:1px solid #d5e8dc;border-radius:16px;background:linear-gradient(120deg,#eff8f2 0%,#fff 72%)}
+      .attendance-findings-page .af-title-wrap{display:flex;align-items:flex-start;gap:14px;min-width:0}
+      .attendance-findings-page .af-mark{display:grid;place-items:center;flex:0 0 46px;width:46px;height:46px;border-radius:14px;background:#d8eee2;color:#12654b;font-size:22px;font-weight:900}
+      .attendance-findings-page .af-eyebrow{margin:0 0 3px;color:#43806a;font-size:11px;font-weight:800;letter-spacing:.02em}
+      .attendance-findings-page .af-title{margin:0;color:#153f32;font-size:19px;line-height:1.6}
+      .attendance-findings-page .af-description{margin:5px 0 0;color:var(--muted,#61746c);font-size:12px;line-height:1.9;max-width:920px}
+      .attendance-findings-page .af-kind{flex:0 0 auto;padding:7px 11px;border:1px solid #cfe2d6;border-radius:999px;background:#fff;color:#245a45;font-size:11px;font-weight:800}
+      .attendance-findings-page .af-controls{margin-top:14px;padding:16px;border:1px solid var(--line,#dce8e2);border-radius:16px;background:#f8fbf9}
+      .attendance-findings-page .af-controls-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+      .attendance-findings-page .af-controls-title{margin:0;color:#254d3f;font-size:13px;font-weight:800}
+      .attendance-findings-page .af-shortcuts{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+      .attendance-findings-page .af-shortcut{min-height:36px;padding:6px 11px;border:1px solid #d5e3db;border-radius:10px;background:#fff;color:#3e6253;font:inherit;font-size:11px;font-weight:700;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+      .attendance-findings-page .af-shortcut:hover,.attendance-findings-page .af-shortcut.active{border-color:#168363;background:#e6f4eb;color:#07583e}
+      .attendance-findings-page .af-filters{display:grid;grid-template-columns:repeat(4,minmax(125px,1fr)) minmax(145px,auto);gap:11px;align-items:end}
+      .attendance-findings-page .af-field{display:flex;flex-direction:column;gap:6px;min-width:0;color:#50665c;font-size:11px;font-weight:700}
+      .attendance-findings-page .af-field .input{width:100%;min-width:0;min-height:42px;border-radius:10px;background:#fff;font-size:12px}
+      .attendance-findings-page .af-run{min-height:42px;white-space:nowrap;border-radius:10px}
+      .attendance-findings-page .af-feedback{display:flex;align-items:center;gap:12px;margin-top:12px;padding:13px 15px;border-radius:12px;line-height:1.8}
+      .attendance-findings-page .af-busy{border:1px solid #cfe7d8;background:#f1faf4;color:#315b48}
+      .attendance-findings-page .af-spinner{width:20px;height:20px;flex:0 0 20px;border:2px solid #c5dfcf;border-top-color:#168363;border-radius:50%;animation:af-spin .8s linear infinite}
+      .attendance-findings-page .af-error{justify-content:space-between;flex-wrap:wrap;border:1px solid #f1c8cc;background:#fff5f5;color:#8e2635}
+      .attendance-findings-page .af-results{margin-top:14px;padding:16px;border:1px solid var(--line,#dce8e2);border-radius:16px;background:#fff}
+      .attendance-findings-page .af-results-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:13px}
+      .attendance-findings-page .af-results-title{margin:0;color:#214a3b;font-size:14px;font-weight:800}
+      .attendance-findings-page .af-results-note{margin:3px 0 0;color:var(--muted,#687b73);font-size:11px}
+      .attendance-findings-page .af-summary{display:flex;align-items:stretch;gap:9px;flex-wrap:wrap}
+      .attendance-findings-page .af-stat{display:flex;align-items:center;gap:9px;min-width:138px;padding:9px 12px;border:1px solid #dbe9e0;border-radius:12px;background:#f7fbf8}
+      .attendance-findings-page .af-stat-icon{display:grid;place-items:center;width:30px;height:30px;border-radius:9px;background:#e4f2e9;color:#17694e;font-size:14px;font-weight:900}
+      .attendance-findings-page .af-stat-label{display:block;color:#60756b;font-size:10px;font-weight:700}
+      .attendance-findings-page .af-stat-value{display:block;color:#173f32;font-size:17px;font-weight:900;line-height:1.35}
+      .attendance-findings-page .af-applied{align-self:center;color:#47675a;font-size:11px;font-weight:700}
+      .attendance-findings-page .af-help{margin:0 0 9px;color:#63776d;font-size:11px}
+      .attendance-findings-page .af-scroller{max-height:65vh;overflow:auto;border:1px solid #dce8e2;border-radius:13px;scrollbar-gutter:stable;overscroll-behavior:contain}
+      .attendance-findings-page .af-table{width:100%;min-width:1050px;margin:0;border-collapse:separate;border-spacing:0;direction:rtl;font-size:12px;font-variant-numeric:tabular-nums}
+      .attendance-findings-page .af-table th{position:sticky;top:0;z-index:2;padding:11px 10px;background:#eaf3ee;color:#214a3e;border-bottom:1px solid #cbded2;font-size:11px;font-weight:800;line-height:1.7;text-align:right;white-space:nowrap}
+      .attendance-findings-page .af-table td{padding:11px 10px;border-bottom:1px solid #e8efeb;color:#334d42;vertical-align:middle;line-height:1.8;text-align:right}
+      .attendance-findings-page .af-table th:first-child,.attendance-findings-page .af-table td:first-child{position:sticky;right:0;z-index:1;min-width:170px;background:#fff;box-shadow:-4px 0 10px #173f320b}
+      .attendance-findings-page .af-table th:first-child{z-index:3;background:#eaf3ee}
+      .attendance-findings-page .af-table tbody tr:nth-child(even) td{background:#fbfdfb}
+      .attendance-findings-page .af-table tbody tr:nth-child(even) td:first-child{background:#fbfdfb}
+      .attendance-findings-page .af-table tbody tr{cursor:pointer;transition:background .12s,box-shadow .12s}
+      .attendance-findings-page .af-table tbody tr:hover td,.attendance-findings-page .af-table tbody tr:focus td{background:#eef8f1;outline:none}
+      .attendance-findings-page .af-table tbody tr:hover td:first-child,.attendance-findings-page .af-table tbody tr:focus td:first-child{background:#eef8f1}
+      .attendance-findings-page .af-table tbody tr:focus-visible{outline:3px solid #168363;outline-offset:-3px}
+      .attendance-findings-page .af-person-btn{min-height:34px;padding:3px 6px;border:0;background:transparent;color:#075b42;font:inherit;font-weight:800;text-align:right;cursor:pointer}
+      .attendance-findings-page .af-person-btn:hover{text-decoration:underline}
+      .attendance-findings-page .af-subtle{display:block;color:#718279;font-size:10px;line-height:1.7}
+      .attendance-findings-page .af-time{display:block;direction:ltr;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+      .attendance-findings-page .af-badges{display:flex;justify-content:flex-start;gap:5px;flex-wrap:wrap}
+      .attendance-findings-page .af-badge{display:inline-flex;align-items:center;min-height:25px;padding:3px 8px;border:1px solid transparent;border-radius:999px;font-size:10px;font-weight:800;white-space:nowrap}
+      .attendance-findings-page .af-badge.absence{background:#fff1e8;color:#9b4a1f;border-color:#f5d6c3}
+      .attendance-findings-page .af-badge.open{background:#fff7dd;color:#805b00;border-color:#eee0ad}
+      .attendance-findings-page .af-badge.duplicate{background:#fce8e7;color:#9f2820;border-color:#f2c9c5}
+      .attendance-findings-page .af-badge.mismatch{background:#eee9ff;color:#5d45a8;border-color:#d8cff7}
+      .attendance-findings-page .af-empty{display:grid;justify-items:center;gap:6px;padding:32px 16px;text-align:center;border:1px dashed #cfe1d5;border-radius:14px;background:#f8fbf9}
+      .attendance-findings-page .af-empty-mark{display:grid;place-items:center;width:42px;height:42px;border-radius:50%;background:#e2f2e8;color:#168363;font-size:20px;font-weight:900}
+      .attendance-findings-page .af-empty strong{color:#254d3f;font-size:13px}
+      .attendance-findings-page .af-empty p{margin:0;color:#697c73;font-size:11px;line-height:1.8}
+      .attendance-findings-dialog{width:min(98vw,1500px);max-height:94vh;overflow:auto}
+      @keyframes af-spin{to{transform:rotate(360deg)}}
+      @media(max-width:1050px){.attendance-findings-page .af-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.attendance-findings-page .af-run{grid-column:1/-1}}
+      @media(max-width:700px){
+        .attendance-findings-page{padding:10px;border-radius:14px}
+        .attendance-findings-page .af-header{padding:14px;gap:9px}
+        .attendance-findings-page .af-kind{display:none}
+        .attendance-findings-page .af-title{font-size:16px}
+        .attendance-findings-page .af-mark{flex-basis:38px;width:38px;height:38px;border-radius:11px;font-size:18px}
+        .attendance-findings-page .af-controls,.attendance-findings-page .af-results{padding:12px}
+        .attendance-findings-page .af-filters{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+        .attendance-findings-page .af-scroller{max-height:none;overflow:visible;border:0}
+        .attendance-findings-page .af-table{display:block;width:100%;min-width:0}
+        .attendance-findings-page .af-table thead{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+        .attendance-findings-page .af-table tbody{display:grid;gap:10px}
+        .attendance-findings-page .af-table tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border:1px solid #dce8e2;border-radius:13px;overflow:hidden;background:#fff;box-shadow:0 3px 10px #173f3208}
+        .attendance-findings-page .af-table tbody tr:nth-child(even) td,.attendance-findings-page .af-table tbody tr td:first-child{background:#fff}
+        .attendance-findings-page .af-table td{position:static!important;min-width:0;padding:8px 10px;border:0;text-align:right;overflow-wrap:anywhere;white-space:normal}
+        .attendance-findings-page .af-table td:before{content:attr(data-label);display:block;margin-bottom:2px;color:#718279;font-size:9px;font-weight:800;line-height:1.5}
+        .attendance-findings-page .af-table td:first-child,.attendance-findings-page .af-table td:nth-child(3),.attendance-findings-page .af-table td:last-child{grid-column:1/-1}
+        .attendance-findings-page .af-table td:first-child{border-bottom:1px solid #e8efeb}
+        .attendance-findings-page .af-table td:last-child{border-top:1px solid #e8efeb}
+        .attendance-findings-page .af-table .af-time{text-align:right}
+      }
+      @media(max-width:430px){.attendance-findings-page .af-filters{grid-template-columns:minmax(0,1fr)}.attendance-findings-page .af-run{grid-column:auto}.attendance-findings-page .af-stat{min-width:calc(50% - 5px);flex:1}.attendance-findings-page .af-shortcuts{display:grid;grid-template-columns:1fr 1fr;width:100%}.attendance-findings-page .af-shortcut{min-width:0}.attendance-findings-page .af-header{align-items:flex-start}}
+      @media(prefers-reduced-motion:reduce){.attendance-findings-page .af-spinner{animation:none}.attendance-findings-page .af-table tbody tr,.attendance-findings-page .af-shortcut{transition:none}}
+    `}</style>
+    <div className="af-header">
+      <div className="af-title-wrap"><span className="af-mark" aria-hidden="true">{kind==='absent'?'غ':'!'}</span><div className="af-copy"><p className="af-eyebrow">گزارش‌ها و آمار · بررسی روزانه</p><h3 className="af-title">{title}</h3><p className="af-description">{description}</p></div></div>
+      <span className="af-kind">{kind==='absent'?'روزهای کامل‌شده':'تا امروز'}</span>
+    </div>
+    <div className="af-controls">
+      <div className="af-controls-head"><h4 className="af-controls-title">فیلتر و بازهٔ گزارش</h4><div className="af-shortcuts" aria-label="بازه‌های آماده">
+        {[['week',kind==='absent'?'۷ روز کامل‌شده':'۷ روز تا امروز'],['month',kind==='absent'?'ماه جاری تا دیروز':'ماه جاری تا امروز'],['previous','ماه قبل']].map(([mode,label])=><button type="button" key={mode} className={'af-shortcut'+(preset===mode?' active':'')} aria-pressed={preset===mode} onClick={()=>applyRange(mode)}>{label}</button>)}
+      </div></div>
+      <div className="af-filters">
+        <label className="af-field">منطقه<select className="input" value={zone} onChange={e=>setZone(e.target.value)}><option value="">همهٔ مناطق</option>{zones.map(z=><option key={z.id} value={z.id}>{z.name}</option>)}</select></label>
+        <label className="af-field">سمت<select className="input" value={role} onChange={e=>setRole(e.target.value)}><option value="">همهٔ سمت‌ها</option>{roles.map(r=><option key={r.id} value={r.id}>{r.title||r.name}</option>)}</select></label>
+        <label className="af-field">از تاریخ<JDate value={from} onChange={value=>{setFrom(value);setPreset('custom');}} jalali/></label>
+        <label className="af-field">تا تاریخ<JDate value={to} onChange={value=>{setTo(value);setPreset('custom');}} jalali/></label>
+        <button className="btn p af-run" type="button" disabled={busy} onClick={load}>{busy?'در حال بررسی شیفت‌ها…':'تهیهٔ گزارش'}</button>
+      </div>
+    </div>
+    {busy&&<div role="status" className="af-feedback af-busy"><span className="af-spinner" aria-hidden="true"/><span>در حال تطبیق ترددها با شیفت مؤثر، تقویم و مرخصی‌های تأییدشده…</span></div>}
+    {!busy&&error&&<div role="alert" className="af-feedback af-error"><span>{error}</span><button type="button" className="btn g" onClick={load}>تلاش دوباره</button></div>}
+    {!busy&&rows&&!matches&&<div role="status" className="af-feedback af-busy">فیلترها تغییر کرده‌اند؛ برای دریافت نتیجهٔ تازه، گزارش را تهیه کنید.</div>}
+    {!busy&&!error&&rows===null&&<div className="af-results"><div className="af-empty" role="status"><span className="af-empty-mark" aria-hidden="true">⌕</span><strong>گزارشی هنوز تهیه نشده است</strong><p>بازه و فیلترهای موردنظر را انتخاب کنید و «تهیهٔ گزارش» را بزنید.</p></div></div>}
+    {!busy&&matches&&rows&&<div className="af-results">
+      <div className="af-results-head"><div><h4 className="af-results-title">نتیجهٔ بررسی</h4><p className="af-results-note">برای دیدن یا اصلاح جزئیات، ردیف هر مورد را انتخاب کنید.</p></div><div className="af-summary" role="status" aria-live="polite">
+        <div className="af-stat"><span className="af-stat-icon" aria-hidden="true">{kind==='absent'?'غ':'!'}</span><span><span className="af-stat-label">{kind==='absent'?'روز غیبت':'روز دارای ایراد'}</span><strong className="af-stat-value">{fa(findings.length)}</strong></span></div>
+        <div className="af-stat"><span className="af-stat-icon" aria-hidden="true">ن</span><span><span className="af-stat-label">افراد</span><strong className="af-stat-value">{fa(personCount)}</strong></span></div>
+      </div></div>
+      <p className="af-applied">بازهٔ گزارش: {faPlain(applied.from)} تا {faPlain(applied.to)}</p>
+      {!findings.length?<div className="af-empty" role="status"><span className="af-empty-mark" aria-hidden="true">✓</span><strong>{kind==='absent'?'غیبتی در این بازه ثبت نشده است':'تردد ناقصی در این بازه یافت نشد'}</strong><p>فیلترها یا بازهٔ زمانی دیگری را برای بررسی انتخاب کنید.</p></div>:<>
+        <p className="af-help">در دسکتاپ جدول را افقی پیمایش کنید؛ در موبایل هر مورد به‌صورت کارت نمایش داده می‌شود.</p>
+        <div className="af-scroller" role="region" tabIndex={0} aria-label="فهرست ترددهای ناقص و غیبت‌ها؛ قابل پیمایش">
+          <table className="af-table"><thead><tr><th scope="col">پرسنل</th><th scope="col">تاریخ</th><th scope="col">شیفت مؤثر</th><th scope="col">موظفی</th><th scope="col">ورود / خروج</th><th scope="col">موارد گزارش‌شده</th></tr></thead><tbody>
+            {findings.map(({person,day,reasons},i)=><tr key={`${person.user_id}-${day.jdate}-${i}`} tabIndex={0} aria-label={`جزئیات تردد ${person.name} در ${faPlain(day.jdate)}`} onClick={()=>openDetail(person)} onKeyDown={event=>rowKeyDown(event,person)}>
+              <td data-label="پرسنل"><button className="af-person-btn" type="button" onClick={event=>{event.stopPropagation();openDetail(person);}}>{person.name}</button><span className="af-subtle">{person.role||'—'}</span></td>
+              <td data-label="تاریخ">{faPlain(day.jdate)}</td>
+              <td data-label="شیفت مؤثر">{day.effective_shift_title||person.shift||'شیفت نامشخص'}{day.shift_segments?.length?<span className="af-subtle">{day.shift_segments.map(s=>`${s.s||'—'} تا ${s.e||'—'}`).join(' · ')}</span>:null}</td>
+              <td data-label="موظفی"><span className="af-time">{day.expected||'00:00'}</span></td>
+              <td data-label="ورود / خروج">{(day.punches||[]).length?(day.punches||[]).map((p,n)=><span className="af-time" key={n}>{fmtTime(p.in_full)} — {p.out_full?fmtTime(p.out_full):'خروج ثبت نشده'}</span>):kind==='absent'?'بدون تردد':'—'}</td>
+              <td data-label="موارد گزارش‌شده"><div className="af-badges">{reasons.map(reason=><span key={reason} className={'af-badge '+(reasonClasses[reason]||'')}>{reason}</span>)}</div>{kind==='absent'?<span className="af-subtle" style={{marginTop:4}}>کسری {day.absence_shortage||day.shortage||'00:00'}</span>:<>{day.duplicate_attendance?<span className="af-subtle" style={{marginTop:4}}>تعداد تردد ثبت‌شده: {fa(day.attendance_session_count??day.punches?.length??0)}</span>:null}{(day.shift_mismatch_details||[]).map(item=><span key={item} className="af-subtle">{item}</span>)}</>}</td>
+            </tr>)}
+          </tbody></table>
+        </div>
+      </>}
+    </div>}
+    {detail&&<Modal title={`گزارش تردد ${detail.name}`} onClose={closeDetail} className="attendance-findings-dialog" style={{width:'min(98vw,1500px)',maxHeight:'94vh',overflow:'auto'}}>
+      <AttendanceDailyReport initialUserId={detail.id} initialName={detail.name} initialFrom={applied?.from||from} initialTo={applied?.to||to} onChanged={()=>{detailEdited.current=true;}}/>
+    </Modal>}
+  </section>;
+}
+
 function AttendanceReport(props){
   const [tab,setTab]=useState('daily');
-  return <div><div className="tabbar" role="tablist" aria-label="بخش‌های گزارش تردد" style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:12}}><button type="button" role="tab" aria-selected={tab==='daily'} className={'tabbtn'+(tab==='daily'?' on':'')} onClick={()=>setTab('daily')}>گزارش تردد</button><button type="button" role="tab" aria-selected={tab==='work'} className={'tabbtn'+(tab==='work'?' on':'')} onClick={()=>setTab('work')}>بررسی کارکرد</button><button type="button" role="tab" aria-selected={tab==='vehicle'} className={'tabbtn'+(tab==='vehicle'?' on':'')} onClick={()=>setTab('vehicle')}>گزارش محاسبه خودرویی و موتوری</button></div>{tab==='daily'?<AttendanceDailyReport {...props}/>:tab==='vehicle'?<VehicleDutyReport/>:<WorkReviewReport/>}</div>;
+  const tabs=[['daily','گزارش تردد'],['work','بررسی کارکرد'],['incomplete','ترددهای ناقص'],['absent','گزارش‌گیری غایبین'],['vehicle','گزارش محاسبه خودرویی و موتوری']];
+  return <div><div className="tabbar" role="tablist" aria-label="بخش‌های گزارش تردد" style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:12}}>{tabs.map(([key,label])=><button key={key} type="button" role="tab" aria-selected={tab===key} className={'tabbtn'+(tab===key?' on':'')} onClick={()=>setTab(key)}>{label}</button>)}</div>{tab==='daily'?<AttendanceDailyReport {...props}/>:tab==='vehicle'?<VehicleDutyReport/>:tab==='work'?<WorkReviewReport/>:<AttendanceFindingsReport key={tab} kind={tab}/>}</div>;
 }
 
 function MonthlyMetricDetails({detail,onClose}){
@@ -12770,15 +12971,16 @@ function PersonnelLeaveReport(){
   const [period,setPeriod]=useState(""); const [tab,setTab]=useState("all");
   const [selectedId,setSelectedId]=useState(0); const [query,setQuery]=useState("");
   const [busy,setBusy]=useState(false); const [error,setError]=useState("");
+  const [exportBusy,setExportBusy]=useState(false); const [exportError,setExportError]=useState("");
   const load=async(nextPeriod)=>{
-    setBusy(true);setError("");
+    setBusy(true);setError("");setExportError("");
     try{const qs=nextPeriod?"?"+nextPeriod:"";const d=await GET("/admin/personnel-leave-report"+qs,{ttl:0});
       setData(d);const chosen=nextPeriod||(d.year&&d.month?`year=${d.year}&month=${d.month}`:"");setPeriod(chosen);
       if(selectedId&&!(d.rows||[]).some(x=>+x.snapshot_id===+selectedId))setSelectedId(0);
     }catch(e){setError(e.message||"دریافت گزارش مرخصی ناموفق بود")}finally{setBusy(false)}
   };
   useEffect(()=>{load("")},[]);
-  const selectPeriod=(v)=>{setSelectedId(0);setTab("all");load(v)};
+  const selectPeriod=(v)=>{setSelectedId(0);setTab("all");setPeriod(v);load(v)};
   const selectPerson=async(row)=>{setSelectedId(+row.snapshot_id);setTab("detail");setBusy(true);setError("");
     try{const q=`?year=${encodeURIComponent(row.period_year)}&month=${encodeURIComponent(row.period_month)}&snapshot_id=${encodeURIComponent(row.snapshot_id)}`;setData(await GET("/admin/personnel-leave-report"+q,{ttl:0}))}
     catch(e){setError(e.message||"دریافت جزئیات ناموفق بود")}finally{setBusy(false)}
@@ -12786,22 +12988,50 @@ function PersonnelLeaveReport(){
   const rows=data.rows||[];const selected=data.selected||rows.find(x=>+x.snapshot_id===selectedId)||null;
   const filtered=rows.filter(r=>`${r.name||r.personnel_name} ${r.personnel_code} ${r.role_title||""}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   const mins=v=>{const n=Number(v||0),sign=n<0?"−":"",a=Math.abs(n);return sign+String(Math.floor(a/60)).padStart(2,"0")+":"+String(a%60).padStart(2,"0")};
+  const optionalMins=v=>v==null?"—":mins(v);
   const count=v=>fa(Number(v||0));
-  const exportAll=()=>{try{exportXlsx(filtered.map(r=>({"نام و نام خانوادگی":r.name||r.personnel_name,"کد پرسنلی":r.personnel_code,"سمت":r.role_title||"","مجاز ماهانه (ساعت:دقیقه)":mins(r.monthly_allowed_min),"مصرف ماهانه (ساعت:دقیقه)":mins(r.monthly_used_min),"تعداد مرخصی ماهانه":Number(r.monthly_used_count||0),"مانده ماهانه (ساعت:دقیقه)":mins(r.monthly_balance_min),"مجاز سالانه (ساعت:دقیقه)":mins(r.yearly_allowed_min),"مصرف سالانه (ساعت:دقیقه)":mins(r.yearly_used_min),"تعداد مرخصی سالانه":Number(r.yearly_used_count||0),"مانده سالانه (ساعت:دقیقه)":mins(r.yearly_balance_min)})),"گزارش کلی",`گزارش_مرخصی_${data.year}_${data.month}.xlsx`)}catch(e){setError(e.message)}};
-  const exportDetail=()=>{if(!selected)return;try{const overview={"نام و نام خانوادگی":selected.name||selected.personnel_name,"کد پرسنلی":selected.personnel_code,"مجاز ماهانه":mins(selected.monthly_allowed_min),"مصرف ماهانه":mins(selected.monthly_used_min),"تعداد مرخصی ماهانه":Number(selected.monthly_used_count||0),"مانده ماهانه":mins(selected.monthly_balance_min),"مجاز سالانه":mins(selected.yearly_allowed_min),"مصرف سالانه":mins(selected.yearly_used_min),"تعداد مرخصی سالانه":Number(selected.yearly_used_count||0),"مانده سالانه":mins(selected.yearly_balance_min)};
-      const req=(data.requests||[]).map(x=>({"نوع":({annual:"استحقاقی",sick:"استعلاجی",unpaid:"بدون حقوق"})[x.type]||x.type,"از تاریخ":x.from_jdate||x.the_date||"","تا تاریخ":x.to_jdate||x.the_date||"","از ساعت":x.from_time||"","تا ساعت":x.to_time||"","مدت (دقیقه)":Number(x.minutes||0),"وضعیت":x.status||"","دلیل":x.reason||"","یادداشت تأیید":x.approver_note||"","ثبت":x.created_at||""}));
-      const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet([overview]),"خلاصه");XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(req),"درخواست‌ها");XLSX.writeFile(wb,`جزئیات_مرخصی_${selected.personnel_code}_${data.year}_${data.month}.xlsx`)
-    }catch(e){setError(e.message)}};
+  const requestStatus=status=>({pending:"در انتظار بررسی",approved:"تأییدشده",rejected:"ردشده",canceled:"لغوشده",cancelled:"لغوشده",draft:"پیش‌نویس"}[String(status||"").toLowerCase()]||"وضعیت نامشخص");
+  const currentStatus=r=>({ready:"محاسبه تا امروز",missing_employment_start:"تاریخ شروع ثبت نشده؛ اعتبار جدید محاسبه نشد",missing_work_policy:"سیاست کاری فعال موجود نیست",unlinked:"اتصال به حساب کاربری ندارد",no_current_snapshot:"snapshot جاری موجود نیست",missing_carry_snapshot:"ماندهٔ پایان سال قبل برای بررسی انتقال ثبت نشده؛ انتقال صفر لحاظ شد",ambiguous_current_snapshot:"چند snapshot جاری؛ محاسبه متوقف شد",invalid_employment_or_snapshot_date:"تاریخ استخدام یا مبنا نامعتبر است",not_started:"شروع همکاری در آینده است",current_balance_unavailable:"محاسبه جاری در دسترس نیست"}[r.current_annual_status]||"—");
+  const serviceLabel=r=>r.current_annual_service_months==null?"—":`${fa(Math.floor(Number(r.current_annual_service_months)/12))} سال و ${fa(Number(r.current_annual_service_months)%12)} ماه`;
+  const showAll=()=>{setTab("all");if(tab==="detail"){setSelectedId(0);load(period)}};
+  const exportReport=async(kind)=>{
+    if(exportBusy)return;
+    if(kind==="detail"&&!selected)return;
+    const params=new URLSearchParams(period||"");
+    if(!params.has("year")&&data.year){params.set("year",data.year);params.set("month",data.month)}
+    params.set("export",kind);
+    if(kind==="all"&&query.trim())params.set("q",query.trim());
+    if(kind==="detail")params.set("snapshot_id",selected.snapshot_id);
+    const base=`گزارش_مرخصی_${data.year||""}_${data.month||""}`;
+    const filename=kind==="detail"?`${base}_${String(selected.personnel_code||selected.snapshot_id).replace(/[\\/:*?"<>|]/g,"-")}.xlsx`:`${base}_تا_${String(rows[0]?.current_annual_as_of||"امروز").replace(/[\\/:*?"<>|]/g,"-")}.xlsx`;
+    setExportBusy(true);setExportError("");
+    try{await downloadProtectedFile(`/admin/personnel-leave-report?${params.toString()}`,filename)}
+    catch(e){setExportError(e.message||"ساخت خروجی Excel ناموفق بود")}
+    finally{setExportBusy(false)}
+  };
   const th={padding:"9px 8px",borderBottom:"2px solid var(--line)",whiteSpace:"nowrap",fontSize:12,textAlign:"right"};
   const td={padding:"8px",borderBottom:"1px solid var(--line)",fontSize:12,whiteSpace:"nowrap"};
-  const headers=["نام و نام خانوادگی","کد پرسنلی","سمت","مجاز ماهانه","مصرف ماهانه","تعداد ماهانه","مانده ماهانه","مجاز سالانه","مصرف سالانه","تعداد سالانه","مانده سالانه"];
-  const valueRow=r=>[r.name||r.personnel_name,r.personnel_code,r.role_title||"—",mins(r.monthly_allowed_min),mins(r.monthly_used_min),count(r.monthly_used_count),mins(r.monthly_balance_min),mins(r.yearly_allowed_min),mins(r.yearly_used_min),count(r.yearly_used_count),mins(r.yearly_balance_min)];
-  return <div className="panel admin-workspace-page personnel-leave-page"><div className="workspace-section-heading"><div><span>منابع انسانی</span><h3>گزارش مرخصی پرسنل</h3><p>آمار تا {data.through_jdate||"—"}؛ همه مدت‌ها به‌صورت ساعت:دقیقه</p></div><div className="row" style={{gap:8,flexWrap:"wrap"}}><select className="input" aria-label="انتخاب دوره گزارش مرخصی" value={period} onChange={e=>selectPeriod(e.target.value)} style={{minWidth:190}}>{data.periods.map(p=>{const v=`year=${p.year}&month=${p.month}`;return <option key={v} value={v}>{fa(p.year)}/{fa(String(p.month).padStart(2,"0"))} · تا {p.through_jdate}</option>})}</select><button className="btn g" disabled={busy} onClick={()=>load(period)}>بازخوانی</button></div></div>
-    <div className="row" style={{gap:8,marginTop:14,flexWrap:"wrap"}}><button className={`btn ${tab==="all"?"p":""}`} onClick={()=>setTab("all")}>گزارش کلی همهٔ نیروها ({count(rows.length)})</button><button className={`btn ${tab==="detail"?"p":""}`} onClick={()=>setTab("detail")} disabled={!selected}>جزئیات مرخصی یک پرسنل</button>{tab==="all"?<><input className="input" placeholder="جستجوی نام یا کد پرسنلی" value={query} onChange={e=>setQuery(e.target.value)} style={{maxWidth:260}}/><button className="btn" onClick={exportAll} disabled={!filtered.length}>دانلود Excel کلی</button></>:<button className="btn" onClick={exportDetail} disabled={!selected}>دانلود Excel جزئیات</button>}</div>
-    {error&&<p className="workspace-inline-error" role="alert">{error}</p>}{busy&&<p className="workspace-empty-state" role="status">در حال دریافت گزارش…</p>}
-    {tab==="all"&&<div className="table-wrap workspace-wide-table personnel-leave-table" role="region" aria-label="گزارش کلی مرخصی؛ قابل پیمایش افقی" tabIndex={0}><table style={{borderCollapse:"collapse",width:"100%",minWidth:1120}}><thead style={{position:"sticky",top:0,background:"var(--paper)",zIndex:1}}><tr>{headers.map(h=><th key={h} style={th}>{h}</th>)}</tr></thead><tbody>{filtered.map(r=><tr key={r.snapshot_id} style={{background:+r.snapshot_id===selectedId?"var(--brand-soft)":""}}>{valueRow(r).map((v,i)=><td key={i} style={td}>{i===0?<button type="button" className="personnel-leave-detail-link" onClick={()=>selectPerson(r)} aria-label={"مشاهده جزئیات مرخصی "+v}>{v}</button>:v}</td>)}</tr>)}</tbody></table>{!filtered.length&&!busy&&<p className="workspace-empty-state">برای این دوره داده‌ای ثبت نشده است.</p>}</div>}
-    {tab==="detail"&&<div style={{marginTop:14}}>{!selected?<p className="muted">برای مشاهدهٔ جزئیات، یک نفر را از تب گزارش کلی انتخاب کنید.</p>:<><div className="row" style={{justifyContent:"space-between",flexWrap:"wrap",gap:10}}><div><b>{selected.name||selected.personnel_name}</b><span className="muted" style={{marginRight:10}}>کد {selected.personnel_code} · {selected.role_title||"سمت نامشخص"}</span></div>{!data.requests_available&&<span className="muted" style={{fontSize:12}}>این ردیف هنوز به حساب کاربری یکتا متصل نیست؛ سوابق درخواست سامانه در دسترس نیست.</span>}</div><div style={{overflow:"auto",marginTop:10}}><table style={{borderCollapse:"collapse",width:"100%"}}><thead><tr>{headers.slice(3).map(h=><th key={h} style={th}>{h}</th>)}</tr></thead><tbody><tr>{valueRow(selected).slice(3).map((v,i)=><td key={i} style={td}>{v}</td>)}</tr></tbody></table></div><h4 style={{marginTop:18}}>درخواست‌های ثبت‌شده در سامانه تا تاریخ مبنا</h4>{!data.requests_available?<p className="muted" style={{fontSize:12}}>برای مشاهدهٔ سوابق درخواست، این پرسنل باید در فایل SQL به حساب کاربری یکتا متصل شود.</p>:<div style={{overflow:"auto",maxHeight:360,marginTop:8}}><table style={{borderCollapse:"collapse",width:"100%",minWidth:850}}><thead style={{position:"sticky",top:0,background:"var(--paper)"}}><tr>{["نوع","از تاریخ","تا تاریخ","ساعت","مدت (دقیقه)","وضعیت","دلیل"].map(h=><th key={h} style={th}>{h}</th>)}</tr></thead><tbody>{(data.requests||[]).map(x=><tr key={x.id}>{[({annual:"استحقاقی",sick:"استعلاجی",unpaid:"بدون حقوق"})[x.type]||x.type,x.from_jdate||x.the_date||"—",x.to_jdate||x.the_date||"—",[x.from_time,x.to_time].filter(Boolean).join(" تا ")||"—",count(x.minutes),x.status||"—",x.reason||"—"].map((v,i)=><td key={i} style={td}>{v}</td>)}</tr>)}</tbody></table>{!data.requests?.length&&<p className="muted" style={{padding:12}}>درخواست مرخصی ثبت‌شده‌ای در سامانه برای این بازه یافت نشد.</p>}</div>}</>}</div>}
-    <p className="muted" style={{fontSize:11,marginTop:12}}>«مجاز» از جمع مصرف و مانده در فایل مبنا محاسبه می‌شود؛ سوابق درخواست فقط از درخواست‌های ثبت‌شده و مرتبط در سامانه می‌آید. مقادیر منفی عیناً حفظ شده‌اند.</p>
+  const headers=["نام و نام خانوادگی","کد پرسنلی","سمت","مجاز ماهانهٔ مبنا","مصرف ماهانهٔ مبنا","تعداد ماهانهٔ مبنا","مانده ماهانهٔ مبنا","مجاز سالانهٔ مبنا","مصرف سالانهٔ مبنا","تعداد سالانهٔ مبنا","مانده سالانهٔ مبنا","مجاز تا امروز","مصرف سال جاری تا امروز","مانده تا امروز","قابل استفاده","وضعیت محاسبه"];
+  const valueRow=r=>[r.name||r.personnel_name,r.personnel_code,r.role_title||"—",mins(r.monthly_allowed_min),mins(r.monthly_used_min),count(r.monthly_used_count),mins(r.monthly_balance_min),mins(r.yearly_allowed_min),mins(r.yearly_used_min),count(r.yearly_used_count),mins(r.yearly_balance_min),optionalMins(r.current_annual_allowed_min),optionalMins(r.current_annual_used_min),optionalMins(r.current_annual_remaining_min),optionalMins(r.current_annual_available_min),currentStatus(r)];
+  const retry=()=>{const row=rows.find(item=>+item.snapshot_id===selectedId);if(selectedId&&row)selectPerson(row);else load(period)};
+  return <div className="panel admin-workspace-page personnel-leave-page" dir="rtl" aria-busy={busy}>
+    <div className="workspace-section-heading"><div><span>منابع انسانی</span><h3>گزارش مرخصی پرسنل</h3><p>{busy?"در حال دریافت اطلاعات دوره…":<>مبنای تاریخی: {data.through_jdate||"—"} · ماندهٔ جاری تا {rows[0]?.current_annual_as_of||"—"} · مدت‌ها به‌صورت ساعت:دقیقه</>}</p></div><div className="row" style={{gap:8,flexWrap:"wrap"}}><select className="input" aria-label="انتخاب دوره گزارش مرخصی" value={period} disabled={busy} onChange={e=>selectPeriod(e.target.value)} style={{minWidth:190}}>{data.periods.map(p=>{const v=`year=${p.year}&month=${p.month}`;return <option key={v} value={v}>{fa(p.year)}/{fa(String(p.month).padStart(2,"0"))} · تا {p.through_jdate}</option>})}</select><button className="btn g" disabled={busy} onClick={()=>load(period)}>بازخوانی</button></div></div>
+    {!busy&&!error&&<div className="row" style={{gap:8,marginTop:14,flexWrap:"wrap"}} role="group" aria-label="نمایش و خروجی گزارش مرخصی"><button className={`btn ${tab==="all"?"p":""}`} aria-pressed={tab==="all"} onClick={showAll}>گزارش کلی همهٔ نیروها ({count(rows.length)})</button><button className={`btn ${tab==="detail"?"p":""}`} aria-pressed={tab==="detail"} onClick={()=>setTab("detail")} disabled={!selected}>جزئیات مرخصی یک پرسنل</button>{tab==="all"?<><input className="input" aria-label="جستجوی نام یا کد پرسنلی" placeholder="جستجوی نام یا کد پرسنلی" value={query} onChange={e=>setQuery(e.target.value)} style={{maxWidth:260}}/><button className="btn" onClick={()=>exportReport("all")} disabled={!filtered.length||exportBusy}>{exportBusy?"در حال آماده‌سازی Excel…":"دانلود Excel کلی"}</button></>:<button className="btn" onClick={()=>exportReport("detail")} disabled={!selected||exportBusy}>{exportBusy?"در حال آماده‌سازی Excel…":"دانلود Excel جزئیات"}</button>}</div>}
+    {error&&<div className="workspace-inline-error" role="alert" style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,flexWrap:"wrap"}}><span>{error}</span><button className="btn g" onClick={retry}>تلاش دوباره</button></div>}
+    {exportError&&<p className="workspace-inline-error" role="alert">{exportError}</p>}
+    {busy&&<div className="workspace-empty-state" role="status" aria-live="polite">در حال دریافت گزارش مرخصی و محاسبهٔ مانده…</div>}
+    {!busy&&!error&&tab==="all"&&<div className="table-wrap workspace-wide-table personnel-leave-table" role="region" aria-label="گزارش کلی مرخصی؛ قابل پیمایش افقی" tabIndex={0}><table style={{borderCollapse:"collapse",width:"100%",minWidth:1120}}><thead style={{position:"sticky",top:0,background:"var(--paper)",zIndex:1}}><tr>{headers.map(h=><th key={h} style={th}>{h}</th>)}</tr></thead><tbody>{filtered.map(r=><tr key={r.snapshot_id} style={{background:+r.snapshot_id===selectedId?"var(--brand-soft)":""}}>{valueRow(r).map((v,i)=><td key={i} style={td}>{i===0?<button type="button" className="personnel-leave-detail-link" onClick={()=>selectPerson(r)} aria-label={"مشاهده جزئیات مرخصی "+v}>{v}</button>:v}</td>)}</tr>)}</tbody></table>{!rows.length&&<p className="workspace-empty-state">برای این دوره داده‌ای ثبت نشده است.</p>}{rows.length>0&&!filtered.length&&<p className="workspace-empty-state">موردی با این جستجو یافت نشد. <button className="btn g" onClick={()=>setQuery("")}>پاک‌کردن جستجو</button></p>}</div>}
+    {!busy&&!error&&tab==="detail"&&!selected&&<p className="muted" style={{marginTop:14}}>برای مشاهدهٔ جزئیات، یک نفر را از گزارش کلی انتخاب کنید.</p>}
+    {!busy&&!error&&tab==="detail"&&selected&&<div style={{marginTop:14}}>
+      <div className="row" style={{justifyContent:"space-between",flexWrap:"wrap",gap:10}}><div><b>{selected.name||selected.personnel_name}</b><span className="muted" style={{marginRight:10}}>کد {selected.personnel_code} · {selected.role_title||"سمت نامشخص"}</span></div>{!data.requests_available&&<span className="muted" style={{fontSize:12}}>این ردیف هنوز به حساب کاربری یکتا متصل نیست؛ سوابق درخواست سامانه در دسترس نیست.</span>}</div>
+      <div style={{overflow:"auto",marginTop:10}}><table style={{borderCollapse:"collapse",width:"100%"}}><thead><tr>{headers.slice(3).map(h=><th key={h} style={th}>{h}</th>)}</tr></thead><tbody><tr>{valueRow(selected).slice(3).map((v,i)=><td key={i} style={td}>{v}</td>)}</tr></tbody></table></div>
+      <h4 style={{marginTop:18}}>درخواست‌های ثبت‌شده تا پایان ماه جاری ({data.requests_through_jdate||"—"})</h4>
+      {!data.requests_available?<p className="muted" style={{fontSize:12}}>برای مشاهدهٔ سوابق درخواست، این پرسنل باید در فایل SQL به حساب کاربری یکتا متصل شود.</p>:<div style={{overflow:"auto",maxHeight:360,marginTop:8}}><table style={{borderCollapse:"collapse",width:"100%",minWidth:850}}><thead style={{position:"sticky",top:0,background:"var(--paper)"}}><tr>{["نوع","از تاریخ","تا تاریخ","ساعت","مدت (دقیقه)","وضعیت","دلیل"].map(h=><th key={h} style={th}>{h}</th>)}</tr></thead><tbody>{(data.requests||[]).map(x=><tr key={x.id}>{[({annual:"استحقاقی",sick:"استعلاجی",unpaid:"بدون حقوق"})[x.type]||x.type,x.from_jdate||x.the_date||"—",x.to_jdate||x.the_date||"—",[x.from_time,x.to_time].filter(Boolean).join(" تا ")||"—",count(x.minutes),requestStatus(x.status),x.reason||"—"].map((v,i)=><td key={i} style={td}>{v}</td>)}</tr>)}</tbody></table>{!data.requests?.length&&<p className="muted" style={{padding:12}}>درخواست مرخصی ثبت‌شده‌ای تا پایان ماه جاری یافت نشد.</p>}</div>}
+      <p className="muted" style={{fontSize:12,marginTop:10}}>تاریخ شروع به کار: {selected.current_annual_employment_start_date||"ثبت نشده"} · سابقهٔ محاسباتی: {serviceLabel(selected)} · شروع دوره سال جاری: {selected.current_annual_period_start_jdate||"—"} · مانده مبنای جاری: {optionalMins(selected.current_annual_base_balance_min)} · نرخ ماهانهٔ سیاست: {optionalMins(selected.current_annual_monthly_accrual_min)} · مانده انتقالی ابتدای سال: {optionalMins(selected.current_annual_carry_in_min)} از سقف انتقال سیاست کاری {optionalMins(selected.current_annual_carry_limit_min)} · ماه‌های مشمول: {selected.current_annual_accrued_months==null?"—":count(selected.current_annual_accrued_months)} · روزهای مشمول سال جاری: {selected.current_annual_accrued_days==null?"—":count(selected.current_annual_accrued_days)} · اعتبار سال جاری: {optionalMins(selected.current_annual_accrued_min)} · آخرین snapshot: {selected.current_annual_snapshot_through||"ندارد"} · محاسبه تا: {selected.current_annual_as_of||"—"}</p>
+      <h4 style={{marginTop:18}}>درخواست‌های استحقاقی اثرگذار بر ماندهٔ جاری تا پایان ماه جاری</h4>
+      <div style={{overflow:"auto",maxHeight:300,marginTop:8}}><table style={{borderCollapse:"collapse",width:"100%",minWidth:850}}><thead style={{position:"sticky",top:0,background:"var(--paper)"}}><tr>{["از تاریخ","تا تاریخ","ساعت","مدت (دقیقه)","وضعیت","دلیل"].map(h=><th key={h} style={th}>{h}</th>)}</tr></thead><tbody>{(data.current_requests||[]).map(x=><tr key={x.id}>{[x.from_jdate||x.the_date||"—",x.to_jdate||x.the_date||"—",[x.from_time,x.to_time].filter(Boolean).join(" تا ")||"—",count(x.minutes),requestStatus(x.status),x.reason||"—"].map((v,i)=><td key={i} style={td}>{v}</td>)}</tr>)}</tbody></table>{!data.current_requests?.length&&<p className="muted" style={{padding:12}}>درخواست استحقاقی تأییدشده یا در انتظار پس از مبنا و تا پایان ماه جاری یافت نشد.</p>}</div>
+    </div>}
+    {!busy&&!error&&<section aria-label="مبنای محاسبه مرخصی" style={{borderTop:"1px solid var(--line)",marginTop:16,paddingTop:12,fontSize:12}}><p className="muted"><b>مبنای محاسبه:</b> ماندهٔ مرخصی تا امروز محاسبه می‌شود. مانده با شروع هر سال شمسی بازنشانی می‌شود؛ برای استخدام‌های همین سال، روز شروع کار هم در اعتبار روزشمار لحاظ می‌شود.</p><details><summary style={{cursor:"pointer",fontWeight:600}}>جزئیات انتقال، مصرف و وضعیت داده‌ها</summary><p className="muted" style={{marginTop:8}}>ماندهٔ مثبت پایان سال قبل فقط تا سقف «انتقال به سال بعد» سیاست کاری منتقل می‌شود. اگر snapshot پایان سال قبل موجود نباشد، انتقال قابل راستی‌آزمایی نیست و صفر لحاظ می‌شود. مرخصی تأییدشدهٔ مصرف‌شده تا امروز از مانده کم می‌شود؛ مرخصی تأییدشدهٔ آینده و درخواست‌های در انتظار فقط از «قابل استفاده» کم می‌شوند. سقف‌های مجاز درخواست در سال و ماه از سیاست کاری خوانده می‌شوند و با سقف انتقال متفاوت‌اند. اگر تاریخ شروع یا سیاست کاری موجود نباشد، اعتبار جدید حدس زده نمی‌شود. مقادیر منفی حفظ شده‌اند.</p></details></section>}
   </div>;
 }
 

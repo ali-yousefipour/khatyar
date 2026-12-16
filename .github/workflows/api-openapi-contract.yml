@@ -1,0 +1,48 @@
+name: API OpenAPI contract
+on:
+  pull_request:
+    paths:
+      - 'docs/openapi/**'
+      - 'php/tests/openapi_contract*'
+      - 'php/app/index.php'
+      - 'php/lib/routes.php'
+      - 'php/lib/Http.php'
+      - 'mobile/src/api.js'
+      - '.github/workflows/api-openapi-contract.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'docs/openapi/**'
+      - 'php/tests/openapi_contract*'
+      - 'php/app/index.php'
+      - 'php/lib/routes.php'
+      - 'php/lib/Http.php'
+      - 'mobile/src/api.js'
+      - '.github/workflows/api-openapi-contract.yml'
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install pinned OpenAPI validator
+        run: python -m pip install openapi-spec-validator==0.7.2
+      - name: Validate schema, PHP fixtures and baseline compatibility
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          php -l php/tests/openapi_contract_fixture.php
+          if [ -n "$BASE_SHA" ] && git cat-file -e "$BASE_SHA:docs/openapi/khatyar-v1.json" 2>/dev/null; then
+            git show "$BASE_SHA:docs/openapi/khatyar-v1.json" > "$RUNNER_TEMP/openapi-baseline.json"
+            python php/tests/openapi_contract_test.py --baseline "$RUNNER_TEMP/openapi-baseline.json"
+          else
+            python php/tests/openapi_contract_test.py
+          fi

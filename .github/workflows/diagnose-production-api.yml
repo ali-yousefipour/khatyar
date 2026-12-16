@@ -86,7 +86,7 @@ jobs:
               // Attribute pressure to execution, lock waits, idle sessions and other states.
               // Exclude the diagnostic connection itself; no SQL text, hosts or process IDs leave MySQL.
               try {
-                  $rows=$db->query("SELECT CASE WHEN COMMAND='Sleep' THEN 'idle' WHEN LOWER(COALESCE(STATE,'')) LIKE '%lock%' THEN 'lock_related' WHEN LOWER(COALESCE(STATE,'')) LIKE '%metadata%' THEN 'metadata_related' WHEN LOWER(COALESCE(STATE,'')) LIKE '%waiting%' THEN 'waiting_other' WHEN COMMAND='Query' THEN 'query_other' WHEN COMMAND='Connect' THEN 'connecting' ELSE 'other' END AS category, COUNT(*) AS n, MAX(TIME) AS max_seconds, SUM(TIME>=5) AS at_least_5s FROM information_schema.PROCESSLIST WHERE USER=SUBSTRING_INDEX(CURRENT_USER(),'@',1) AND ID<>CONNECTION_ID() GROUP BY category")->fetchAll(PDO::FETCH_ASSOC);
+                  $rows=$db->query("SELECT CASE WHEN COMMAND='Sleep' THEN 'idle' WHEN LOWER(COALESCE(STATE,'')) LIKE '%lock%' THEN 'lock_related' WHEN LOWER(COALESCE(STATE,'')) LIKE '%metadata%' THEN 'metadata_related' WHEN LOWER(COALESCE(STATE,'')) LIKE '%waiting%' THEN 'waiting_other' WHEN LOWER(COMMAND) IN ('query','execute','prepare') THEN 'query_other' WHEN COMMAND='Connect' THEN 'connecting' ELSE 'other' END AS category, COUNT(*) AS n, MAX(TIME) AS max_seconds, SUM(TIME>=5) AS at_least_5s FROM information_schema.PROCESSLIST WHERE USER=SUBSTRING_INDEX(CURRENT_USER(),'@',1) AND ID<>CONNECTION_ID() GROUP BY category")->fetchAll(PDO::FETCH_ASSOC);
                   $states=[];
                   foreach($rows as $row)$states[$row['category']]=['count'=>(int)$row['n'],'max_seconds'=>(int)$row['max_seconds'],'at_least_5s'=>(int)$row['at_least_5s']];
                   $out['checks']['account_process_states']=['available'=>true,'excludes_diagnostic'=>true,'states'=>$states];
@@ -275,7 +275,7 @@ jobs:
                   $v['capacity_errors']+=(int)$m[9];$v['connection_attempts']+=(int)$m[8];$v['wrapper_calls']+=(int)$m[11];$v['wrapper_ms']+=(int)$m[12];$v['connection_held_ms']+=(int)$m[14];
                   $v['max_elapsed_ms']=max($v['max_elapsed_ms'],(int)$m[7]);$v['max_wrapper_ms']=max($v['max_wrapper_ms'],(int)$m[13]);unset($v);
                   $operation=$m[15]??'other';
-                  $allowed=['liveness','readiness','app_login_config','web_login_config','admin_settings','auth_me','attendance_report','users_full_report','mobile_bootstrap','inbox_sync','checkin','checkout','presence_check','shift_schedule','work_timer','app_config','my_lines','app_items','full_profile','location','telemetry','device_health','radio_poll','radio_poll-all','radio_channels','radio_policy','radio_presence','radio_bootstrap','radio_state','radio_monitor','radio_archive','radio_audio','radio_monitor-audio','radio_responsible-recent','radio_latest-three','radio_channel-list','radio_access','radio_take','radio_release','radio_send','radio_settings','radio_shift-limit-get','radio_shift-limit-set'];
+                  $allowed=['liveness','readiness','app_login_config','web_login_config','admin_settings','auth_me','attendance_report','users_full_report','mobile_bootstrap','inbox_sync','checkin','checkout','presence_check','shift_schedule','work_timer','app_config','my_lines','app_items','full_profile','location','telemetry','device_health','dashboard','notifications','unread_counts','messages','my_mission','visit_program','operations_dashboard','auth_login','session_start','session_renew','media','checklist','reports','delivery_receipt','public_stats','checkin_config','payslip','subscription_status','school_access','daily_performance','selfie_commands','screenshot_commands','selfie_request','field_alerts','team','requests','shift_cover_status','radio_poll','radio_poll-all','radio_channels','radio_policy','radio_presence','radio_bootstrap','radio_state','radio_monitor','radio_archive','radio_audio','radio_monitor-audio','radio_responsible-recent','radio_latest-three','radio_channel-list','radio_access','radio_take','radio_release','radio_send','radio_settings','radio_shift-limit-get','radio_shift-limit-set'];
                   if(!in_array($operation,$allowed,true))$operation='other';
                   $key=$family.'/'.$operation;
                   if(!isset($operations[$key]))$operations[$key]=['samples'=>0,'503'=>0,'capacity_errors'=>0,'wrapper_calls'=>0,'connection_held_ms'=>0,'max_elapsed_ms'=>0];
@@ -301,17 +301,24 @@ jobs:
               ini_get('error_log'), __DIR__.'/error_log', dirname(__DIR__).'/error_log',
               dirname(__DIR__,2).'/error_log', dirname(__DIR__,3).'/error_log',
           ]));
+          $seenPhpLogs=[];$bestSample=null;$bestScore=-1;$readablePhpLogs=0;
           foreach ($candidates as $candidate) {
-              if (!is_file($candidate) || !is_readable($candidate)) continue;
-              $size = @filesize($candidate);
+              $real=realpath($candidate);
+              if(!$real||isset($seenPhpLogs[$real])||!is_file($real)||!is_readable($real))continue;
+              $seenPhpLogs[$real]=true;
+              $size = @filesize($real);
               if ($size===false) continue;
-              $fp = @fopen($candidate, 'rb');
+              $fp = @fopen($real, 'rb');
               if (!$fp) continue;
-              if ($size > 262144) fseek($fp, -262144, SEEK_END);
-              $tail = stream_get_contents($fp, 262144);
+              // At most 1 MiB per fixed candidate; do not open arbitrary host logs.
+              if ($size > 1048576) {fseek($fp, -1048576, SEEK_END);fgets($fp);}
+              $tail = stream_get_contents($fp, 1048576);
               fclose($fp);
               if (!is_string($tail)) continue;
-              $out['checks']['php_api_audit_sample']=khApiAuditAggregate($tail,time());
+              $readablePhpLogs++;
+              $sample=khApiAuditAggregate($tail,time());
+              if($bestSample===null||($sample['to_utc']??'')>($bestSample['to_utc']??'')||
+                  (($sample['to_utc']??'')===($bestSample['to_utc']??'')&&$sample['sampled_requests']>$bestSample['sampled_requests']))$bestSample=$sample;
               $found = [];
               $slow=[];
               foreach (preg_split('/\r?\n/', $tail) as $line) {
@@ -352,14 +359,24 @@ jobs:
                   $key = $route.'|'.$type.'|'.$category.'|'.$where;
                   $found[$key] = ['route'=>$route,'exception'=>$type,'category'=>$category,'at'=>$where,'occurrences'=>($found[$key]['occurrences']??0)+1];
               }
-              $out['errors'] = array_slice(array_values($found), -30);
-              uasort($slow,static fn($a,$b)=>$b['max_ms']<=>$a['max_ms']);
-              $out['checks']['slow_api_recent_log']=array_slice($slow,0,15,true);
-              $out['checks']['php_log_readable'] = true;
-              break;
+              // Select the most informative tail without merging duplicate/mirrored logs.
+              $score=count($found)+count($slow);
+              if($score>$bestScore){
+                  $bestScore=$score;
+                  $out['errors']=array_slice(array_values($found),-30);
+                  uasort($slow,static fn($a,$b)=>$b['max_ms']<=>$a['max_ms']);
+                  $out['checks']['slow_api_recent_log']=array_slice($slow,0,15,true);
+              }
+              $out['checks']['php_log_readable']=true;
           }
           if (!isset($out['checks']['php_log_readable'])) $out['checks']['php_log_readable'] = false;
-          if (!isset($out['checks']['php_api_audit_sample'])) $out['checks']['php_api_audit_sample']=khApiAuditAggregate('',time());
+          $out['checks']['php_log_files_read']=$readablePhpLogs;
+          $privateAudit=['tail'=>'','files'=>0,'bytes'=>0,'limited'=>false];
+          if(class_exists('Db')&&method_exists('Db','readApiAuditTail'))$privateAudit=Db::readApiAuditTail();
+          $privateSample=khApiAuditAggregate($privateAudit['tail'],time());
+          $out['checks']['api_audit_storage']=['files'=>$privateAudit['files'],'bytes'=>$privateAudit['bytes'],'limited'=>$privateAudit['limited'],'available'=>$privateSample['available']];
+          // Prefer the dedicated ring without double-counting mirrored fallback logs.
+          $out['checks']['php_api_audit_sample']=$privateSample['available']?$privateSample:($bestSample??khApiAuditAggregate('',time()));
           function khTrafficSample(array $files, int $now, int $cap=8388608): array {
               $minutes=[];$hours=[];$sources=[];$families=[];$codes=[];$agents=[];$routes503=[];$auth=[];$valid=0;$skipped=0;$bytes=0;$earliest=null;$latest=null;$readFiles=0;$truncated=0;$seen=[];
               // Only predefined categories are emitted. Never output URI, IP, UA, referrer or headers.

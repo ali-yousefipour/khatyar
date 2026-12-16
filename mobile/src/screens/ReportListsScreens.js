@@ -1,6 +1,6 @@
 import {useAuth} from '../auth';
 import React, { useEffect, useState, useMemo, useRef, useCallback } from 'react';
-import { View, Image, StyleSheet, ScrollView, FlatList, Alert, Modal, Linking } from 'react-native';
+import { View, StyleSheet, ScrollView, FlatList, Alert, Modal, Linking } from 'react-native';
 import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { request, cachedValue, cachedReadSnapshot, imageSource } from '../api';
@@ -12,6 +12,7 @@ import PlateSearch from '../components/PlateSearch';
 import TaxiPlate, { parseTaxiPlate } from '../components/TaxiPlate';
 import ActivityIndicator from '../components/PulseLoadingIndicator';
 import DriverPhotoAvatar from '../components/DriverPhotoAvatar';
+import CachedImage from '../components/CachedImage';
 
 function useFetch(path) {
   const {user}=useAuth();
@@ -224,16 +225,28 @@ function ExpiryFilterDates({ from, to, setFrom, setTo, setPick }) {
   </View>;
 }
 export function ExpInsuranceScreen({ navigation }) {
-  const insurance = useFetch('/my/expiring?type=insurance');
-  const inspection = useFetch('/my/expiring?type=inspection');
+  const insurance = useFetch('/my/expiring?type=insurance&include_missing=1');
+  const inspection = useFetch('/my/expiring?type=inspection&include_missing=1');
+  const taxiLicense = useFetch('/my/expiring?type=taxi&include_missing=1');
+  const operationLicense = useFetch('/my/expiring?type=oplic&include_missing=1');
   const ins=insurance.data,insp=inspection.data;
   const lineResource=useMyLines();
   const myLines=lineResource.data||[];
+  const taxi=taxiLicense.data,operation=operationLicense.data;
   const [q, setQ] = useState(''); const [f, setF] = useState('all');
   const [plateQ, setPlateQ] = useState(''); const [lineFilter, setLineFilter] = useState(null);
   const [page, setPage] = useState(1);
   const [from, setFrom] = useState(null); const [to, setTo] = useState(null); const [pick, setPick] = useState(null);
   const [smsing, setSmsing] = useState(null);
+  const openDriver = async (r) => {
+    const nationalId=String(r.owner_national_id||r.national_id||'').trim();
+    if(!nationalId){Alert.alert('پرونده تاکسیران','کد ملی تاکسیران به این رکورد پیوند نشده است.');return;}
+    try{
+      const result=await request('/search?national_id='+encodeURIComponent(nationalId),{noStore:true});
+      if(result?.type!=='driver'||!result.driver)throw new Error('اطلاعات تاکسیران یافت نشد.');
+      navigation.navigate('Driver',{driver:result.driver,vehicle:result.vehicle||{},warnings:Array.isArray(result.warnings)?result.warnings:[],temp_lines:Array.isArray(result.temp_lines)?result.temp_lines:[]});
+    }catch(error){Alert.alert('دریافت پرونده ناموفق بود',error?.message||'اطلاعات تاکسیران دریافت نشد.');}
+  };
   const openNotice = async (r) => {
     const nid = r.owner_national_id || r.national_id;
     if (!nid) { Alert.alert('توجه', 'کد ملی راننده موجود نیست.'); return; }
@@ -242,60 +255,72 @@ export function ExpInsuranceScreen({ navigation }) {
     } catch (e) { Alert.alert('خطا', 'راننده یافت نشد.'); }
   };
   const sendSms = async (r) => {
-    const kind = r._k === 'بیمه' ? 'insurance' : 'inspection';
-    setSmsing(r.plate + kind);
+    const key=String(r.plate||r.national_id||'')+r._type;
+    setSmsing(key);
     try {
-      await request('/admin/expiry-sms', { method: 'POST', body: { plate: r.plate, kind } });
-      Alert.alert('ارسال شد', `پیامک ${r._k} برای راننده ارسال شد.`);
+      if(r._type==='insurance'||r._type==='inspection')await request('/admin/expiry-sms', { method: 'POST', body: { plate: r.plate, kind:r._type } });
+      else await request('/admin/license-sms', { method:'POST', body:{national_id:r.national_id,kind:r._type==='taxi'?'taxi':'oplic'} });
+      Alert.alert('ارسال شد', `پیامک یادآوری ${r._k} برای راننده ارسال شد.`);
     } catch (e) { Alert.alert('خطا', e.message || 'ارسال ناموفق بود.'); }
     finally { setSmsing(null); }
   };
   const lineCode = useMemo(() => { const l = myLines.find((x) => String(x.id) === String(lineFilter)); return l ? String(l.code) : null; }, [lineFilter, myLines]);
   const list = useMemo(() => {
-    if (ins === null || insp === null) return null;
+    if (ins === null || insp === null || taxi === null || operation === null) return null;
     let l = [];
-    if (f === 'all' || f === 'ins') l = l.concat(ins.map((r) => ({ ...r, _k: 'بیمه' })));
-    if (f === 'all' || f === 'insp') l = l.concat(insp.map((r) => ({ ...r, _k: 'معاینه فنی' })));
-    l = l.filter((r) => matchq({ plate: r.plate, model: r.model_name, line: r.line, k: r._k, nid: r.national_id || r.owner_national_id }, q));
+    const records=[['insurance',ins,'بیمه'],['inspection',insp,'معاینه فنی'],['oplic',operation,'بهره‌برداری'],['taxi',taxi,'پروانه تاکسیرانی']];
+    for(const [type,items,label] of records)if(f==='all'||f===type)l=l.concat(items.map(r=>({...r,_type:type,_k:label})));
+    l = l.filter((r) => matchq({ plate:r.plate,model:r.model_name||r.model,line:r.line,k:r._k,nid:r.national_id||r.owner_national_id,name:[r.first_name,r.last_name,r.beneficiary].filter(Boolean).join(' ') },q));
     if (plateQ) l = l.filter((r) => plateMatch(r.plate, plateQ));
     if (lineCode) l = l.filter((r) => String(r.line) === lineCode);
     if (from || to) { const ff = from ? [from.jy, from.jm, from.jd] : null; const tt = to ? [to.jy, to.jm, to.jd] : null; l = l.filter((r) => inJRange(r.expire, ff, tt)); }
     l.sort((a, b) => expKey(a.expire) - expKey(b.expire));
     return l;
-  }, [ins, insp, q, f, from, to, plateQ, lineCode]);
+  }, [ins, insp, taxi, operation, q, f, from, to, plateQ, lineCode]);
   useEffect(() => { setPage(1); }, [q, f, from, to, plateQ, lineFilter]);
-  if (list === null) return <ReportFeedback full states={[insurance,inspection,lineResource]}/>;
+  if (list === null) return <ReportFeedback full states={[insurance,inspection,taxiLicense,operationLicense,lineResource]}/>;
   const shown = list.slice(0, page * PAGE);
-  const Chip = ({ id, label }) => (
-    <TouchableOpacity style={[s.fchip, f === id && s.fchipOn]} onPress={() => setF(id)}><Text style={[s.fchipTxt, f === id && { color: '#fff' }]}>{label}</Text></TouchableOpacity>
-  );
+  const total=(ins?.length||0)+(insp?.length||0)+(taxi?.length||0)+(operation?.length||0);
+  const typeOptions=[['all','همهٔ موارد'],['insurance','بیمه'],['inspection','معاینه فنی'],['oplic','بهره‌برداری'],['taxi','پروانه تاکسیرانی']];
+  const profileName=r=>[r.first_name,r.last_name].filter(Boolean).join(' ')||r.beneficiary||'';
+  const validityTone=status=>status==='فاقد اعتبار'||status==='تاریخ نامعتبر'||status==='منقضی'
+    ?{backgroundColor:'#fdebed',color:'#a52d38'}
+    :status==='رو به انقضا'?{backgroundColor:'#fff2d8',color:'#8a5a00'}
+    :{backgroundColor:'#e8f6ef',color:C.brand};
+  const sendingKey=r=>String(r.plate||r.national_id||'')+r._type;
   return (
     <View style={s.wrap}>
       <FlatList contentContainerStyle={{ padding: 14 }} data={shown} keyExtractor={(_, i) => String(i)}
         onEndReached={() => { if (shown.length < list.length) setPage((p) => p + 1); }} onEndReachedThreshold={0.4}
         ListHeaderComponent={<>
-          <ReportFeedback states={[insurance,inspection,lineResource]}/>
-          <ExpiryHero title="بیمه و معاینه فنی خودروها" description="پیگیری اعتبار مدارک خودروها و اطلاع‌رسانی انقضا" total={(ins?.length||0)+(insp?.length||0)} filtered={list.length} icon="shield-car"/>
-          <View style={op.filters}><Text style={op.filterTitle}>جستجو و پالایش خودروها</Text>
+          <ReportFeedback states={[insurance,inspection,taxiLicense,operationLicense,lineResource]}/>
+          <ExpiryHero title="اعتبار تاکسیرانان و ناوگان" description="بیمه، معاینه فنی، بهره‌برداری و پروانه تاکسیرانی؛ شامل موارد فاقد تاریخ، منقضی و نزدیک به انقضا." total={total} filtered={list.length} icon="shield-car"/>
+          <View style={op.filters}><Text style={op.filterTitle}>نوع اعتبار و فیلتر نتایج</Text>
+            <View style={[s.frow,{flexWrap:'wrap',marginTop:10}]}>{typeOptions.map(([id,label])=><TouchableOpacity key={id} accessibilityRole="button" accessibilityState={{selected:f===id}} style={[s.fchip,f===id&&s.fchipOn]} onPress={()=>setF(id)}><Text style={[s.fchipTxt,f===id&&{color:'#fff'}]}>{label}</Text></TouchableOpacity>)}</View>
             <ExpiryFilters q={q} setQ={setQ} plateQ={plateQ} setPlateQ={setPlateQ} lineFilter={lineFilter} setLineFilter={setLineFilter} lines={myLines} />
-            <View style={[s.frow,{flexWrap:'wrap',marginTop:12}]}><Chip id="all" label="همه" /><Chip id="ins" label="بیمه" /><Chip id="insp" label="معاینه فنی" /></View>
             <ExpiryFilterDates from={from} to={to} setFrom={setFrom} setTo={setTo} setPick={setPick}/>
           </View>
-          <View style={op.resultRow}><Text style={op.resultText}>{faNum(list.length)} خودرو</Text><Text style={op.resultHint}>بر اساس نزدیک‌ترین تاریخ انقضا</Text></View>
+          <View style={op.resultRow}><Text style={op.resultText}>{faNum(list.length)} نتیجه</Text><Text style={op.resultHint}>مرتب‌شده بر اساس نزدیک‌ترین تاریخ انقضا</Text></View>
         </>}
         ListEmptyComponent={<Empty />}
         ListFooterComponent={shown.length < list.length ? <Text style={s.more}>در حال بارگذاری بیشتر…</Text> : null}
         renderItem={({ item: r }) => (
           <View style={op.vehicleCard}>
-            <View style={op.cardTop}><View style={op.cardHeading}><MaterialCommunityIcons name="shield-alert-outline" size={20} color={C.brand}/><Text style={op.cardHeadingText}>بررسی اعتبار خودرو</Text></View><View style={op.statusTag}><Text style={op.statusText}>{r._k}</Text></View></View>
-            <ExpiryVehiclePlate plate={r.plate}/>
+            <View style={op.cardTop}>
+              {r.first_name?<DriverPhotoAvatar driver={r} size={44}/>:<View style={op.cardHeading}><MaterialCommunityIcons name={r._type==='oplic'?'file-document-alert-outline':'shield-alert-outline'} size={20} color={C.brand}/><Text style={op.cardHeadingText}>{r._type==='oplic'?'اعتبار بهره‌برداری':'اعتبار خودرو'}</Text></View>}
+              {profileName(r)?<TouchableOpacity accessibilityRole="button" disabled={!(r.national_id||r.owner_national_id)} onPress={()=>openDriver(r)}><Text style={op.plateTitle}>{profileName(r)}</Text></TouchableOpacity>:null}
+              <View style={{flexDirection:'row-reverse',flexWrap:'wrap',gap:5}}><View style={op.statusTag}><Text style={op.statusText}>{r._k}</Text></View><View style={[op.statusTag,{backgroundColor:validityTone(r.validity_status).backgroundColor}]}><Text style={[op.statusText,{color:validityTone(r.validity_status).color}]}>{r.validity_status||'وضعیت نامشخص'}</Text></View></View>
+            </View>
+            {r.plate?<TouchableOpacity accessibilityRole="button" disabled={!(r.national_id||r.owner_national_id)} onPress={()=>openDriver(r)}><ExpiryVehiclePlate plate={r.plate}/></TouchableOpacity>:null}
             <View style={op.cardDivider}/>
-            <ExpiryInfo label="مدل خودرو" value={r.model_name||'نامشخص'}/>
+            <ExpiryInfo label="تاکسیران / بهره‌بردار" value={profileName(r)||'نامشخص'}/>
+            {r.model_name||r.model?<ExpiryInfo label="مدل خودرو" value={r.model_name||r.model}/>:null}
             <ExpiryInfo label="خط فعالیت" value={r.line?'خط '+faNum(r.line):'نامشخص'}/>
             <View style={op.expiryRow}><Text style={op.expiryValue}>{faNum(r.expire||'نامشخص')}</Text><Text style={op.expiryLabel}>تاریخ انقضای {r._k}</Text></View>
             <View style={op.actionRow}>
               <TouchableOpacity accessibilityRole="button" style={op.actionNotice} onPress={() => openNotice(r)}><MaterialCommunityIcons name="pencil-outline" size={18} color="#2746a6"/><Text style={op.actionNoticeText}>ثبت تذکر</Text></TouchableOpacity>
-              <TouchableOpacity accessibilityRole="button" style={op.actionSms} disabled={smsing === r.plate + (r._k === 'بیمه' ? 'insurance' : 'inspection')} onPress={() => sendSms(r)}><MaterialCommunityIcons name="message-text-outline" size={18} color={C.brand}/><Text style={op.actionSmsText}>{smsing === r.plate + (r._k === 'بیمه' ? 'insurance' : 'inspection') ? 'در حال ارسال…' : 'ارسال پیامک'}</Text></TouchableOpacity>
+              {(r.national_id||r.owner_national_id)?<TouchableOpacity accessibilityRole="button" style={op.actionNotice} onPress={()=>openDriver(r)}><MaterialCommunityIcons name="account-details-outline" size={18} color="#2746a6"/><Text style={op.actionNoticeText}>پرونده تاکسیران</Text></TouchableOpacity>:null}
+              <TouchableOpacity accessibilityRole="button" style={op.actionSms} disabled={smsing===sendingKey(r)||['فاقد اعتبار','تاریخ نامعتبر'].includes(r.validity_status)} onPress={() => sendSms(r)}><MaterialCommunityIcons name="message-text-outline" size={18} color={C.brand}/><Text style={op.actionSmsText}>{smsing===sendingKey(r)?'در حال ارسال…':['فاقد اعتبار','تاریخ نامعتبر'].includes(r.validity_status)?'تاریخ اعتبار ثبت نشده':'ارسال پیامک'}</Text></TouchableOpacity>
             </View>
           </View>
         )} />
@@ -524,7 +549,7 @@ export function TeamReportScreen() {
           <TouchableOpacity accessibilityRole="button" accessibilityLabel="بستن تصویر" style={tm.photoPreviewClose} onPress={() => setPhotoPreview(null)}>
             <MaterialCommunityIcons name="close" size={27} color="#fff"/>
           </TouchableOpacity>
-          {photoPreview?.source ? <Image source={photoPreview.source} style={tm.photoPreviewImage} resizeMode="contain"/> : null}
+          {photoPreview?.source ? <CachedImage source={photoPreview.source} style={tm.photoPreviewImage} resizeMode="contain"/> : null}
           <Text style={tm.photoPreviewName}>{photoPreview?.name}</Text>
         </View>
       </Modal>
@@ -543,7 +568,7 @@ function TeamMemberAvatar({name,photo,onPress}) {
     if(usable)source=imageSource(usable);
   }
   return <TouchableOpacity style={tm.avatar} accessibilityRole="button" accessibilityLabel={`نمایش تصویر ${name||'کاربر'}`} accessibilityState={{disabled: !source || failed}} disabled={!source || failed} onPress={() => onPress?.(source)} activeOpacity={0.75}>
-    {source&&!failed?<Image source={source} style={tm.avatarImage} resizeMode="cover" onError={()=>setFailed(true)}/>
+    {source&&!failed?<CachedImage source={source} style={tm.avatarImage} resizeMode="cover" onError={()=>setFailed(true)}/>
       :<MaterialCommunityIcons name="account-outline" size={23} color={C.brand}/>}
   </TouchableOpacity>;
 }

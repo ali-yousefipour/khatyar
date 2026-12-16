@@ -14,10 +14,7 @@ register_shutdown_function(function () {
 });
 if (!headers_sent() && extension_loaded('zlib') && !ini_get('zlib.output_compression')) { @ob_start('ob_gzhandler'); }
 $ROOT = __DIR__ . '/..';
-require "$ROOT/lib/Db.php"; require "$ROOT/lib/Jwt.php"; require "$ROOT/lib/Http.php"; require "$ROOT/lib/Push.php"; require "$ROOT/lib/Sms.php"; require "$ROOT/lib/Bale.php"; require "$ROOT/lib/MessengerBots.php";
-require "$ROOT/lib/ShiftCalc.php"; require "$ROOT/lib/Media.php"; require "$ROOT/lib/XlsxWriter.php"; require "$ROOT/lib/Backup.php";
-if (is_file("$ROOT/lib/DeliveryQueue.php")) require "$ROOT/lib/DeliveryQueue.php";
-if (is_file("$ROOT/lib/SubstituteShift.php")) require "$ROOT/lib/SubstituteShift.php";
+require "$ROOT/lib/Db.php"; require "$ROOT/lib/Jwt.php"; require "$ROOT/lib/Http.php";
 $CONFIG = require "$ROOT/config.php";
 if (method_exists('Db', 'installApiExceptionHandler') && strpos($_SERVER['REQUEST_URI'] ?? '', '/api') === 0) Db::installApiExceptionHandler();
 // A reused hosting .env may still point at the previous virtual host.
@@ -28,7 +25,7 @@ header('Permissions-Policy: camera=(self), microphone=(self), geolocation=(self)
 if (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') header('Strict-Transport-Security: max-age=31536000; includeSubDomains; preload');
 if (strpos($_SERVER['REQUEST_URI'] ?? '', '/api') === 0) header('Cache-Control: no-store, max-age=0');
 $allowed = array_filter([$CONFIG['public_url'] ?: 'https://khat-yar.ir', 'https://admin.yousefipour.ir']); $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
-if ($origin && in_array($origin, $allowed, true)) header('Access-Control-Allow-Origin: ' . $origin); header('Vary: Origin'); header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Access-Token, X-Requested-With'); header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
+if ($origin && in_array($origin, $allowed, true)) header('Access-Control-Allow-Origin: ' . $origin); header('Vary: Origin'); header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Access-Token, X-Requested-With'); header('Access-Control-Allow-Methods: GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS');
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') { http_response_code(204); exit; }
 $method = $_SERVER['REQUEST_METHOD']; $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH); $path = rtrim($path, '/'); if ($path === '') $path = '/';
 $apiRequestStart = microtime(true);
@@ -66,14 +63,14 @@ if ($path === '/health' || $path === '/api/health') {
     if (method_exists('Db', 'capacityResponse')) Db::capacityResponse($e);
     error_log('health db unavailable type='.get_class($e).' driver_code='.(int)($e instanceof PDOException ? ($e->errorInfo[1] ?? 0) : 0));
   } finally { Db::releaseIdle(); }
-  $siteV = '2.0.41'; $appV = '2.0.41';
+  $siteV = '2.0.42'; $appV = '2.0.42';
   $releaseNotes = [
-    'version' => '2.0.41',
-    'title' => 'تغییرات نسخه ۲.۰.۴۱',
+    'version' => '2.0.42',
+    'title' => 'تغییرات نسخه ۲.۰.۴۲',
     'items' => [
-      'رعایت الزام سلفی تردد دستی مطابق سیاست کاری فعال کاربر',
-      'پایداری نقشه ثبت حضور، به‌روزرسانی موقعیت و بازیابی تایل‌های ناموفق',
-      'رفع توقف پردازش تصویر چک‌لیست و امکان تلاش مجدد بدون از دست رفتن فرم',
+      'باز شدن پرونده تاکسیران با لمس پلاک ناوگان و نام بهره‌بردار یا کمکی در خطوط مجاز',
+      'کاهش درخواست‌های تکراری فهرست خطوط مجاز با کش کوتاه‌مدت و تفکیک‌شده برای هر کاربر',
+      'حذف اعلان تکراری هنگام جست‌وجوی پرونده؛ هشدارهای انقضا مطابق تنظیمات و دوره تکرار کاربر',
     ],
     'download_url' => 'https://github.com/ali-yousefipour/khatyar-releases/releases/latest/download/khat-yar.apk',
     'release_url' => 'https://github.com/ali-yousefipour/khatyar-releases/releases/latest',
@@ -87,7 +84,7 @@ if ($path === '/health' || $path === '/api/health') {
     'db' => $db_ok,
     'site_version' => $siteV,
     'app_version' => $appV,
-    'api_build' => '2026-12-06-v2.0.41-uiux',
+    'api_build' => '2026-12-15-v2.0.42-line-members',
     'release_notes' => $releaseNotes,
   ], $db_ok ? 200 : 503);
 }
@@ -175,6 +172,22 @@ if (strpos($path, '/api') !== 0) {
   }
   http_response_code(404); echo 'Not Found'; exit;
 }
+// Public pages, liveness, readiness and browser activity exit before any
+// optional application module is loaded. Keep class-only services lazy.
+spl_autoload_register(static function(string $class) use ($ROOT): void {
+  $files=[
+    'push'=>'Push.php','sms'=>'Sms.php','balebot'=>'Bale.php',
+    'messengerbot'=>'MessengerBots.php','telegrambot'=>'MessengerBots.php',
+    'eitaabot'=>'MessengerBots.php','messengerhub'=>'MessengerBots.php',
+    'xlsxwriter'=>'XlsxWriter.php','backup'=>'Backup.php',
+    'deliveryqueue'=>'DeliveryQueue.php','substituteshift'=>'SubstituteShift.php',
+  ];
+  $file=$files[strtolower($class)]??null;
+  if($file!==null&&is_file("$ROOT/lib/$file"))require_once "$ROOT/lib/$file";
+});
+// ShiftCalc and Media remain eagerly available for existing function and
+// multipart contracts in route modules. Do not alter legacy CLI bootstraps.
+require_once "$ROOT/lib/ShiftCalc.php"; require_once "$ROOT/lib/Media.php";
 // IMPORTANT: do not reconcile substitute shifts in the global request bootstrap.
 // It performs schema writes and scans request data, potentially blocking API calls.
 // Reconciliation belongs to its dedicated workflow, not API authentication.
@@ -274,6 +287,7 @@ route('POST', '/api/admin/attendance-internet-waiver', function($p,$b,$u) {
   Db::run('INSERT INTO internet_work_waivers(user_id,start_at,end_at,reason,actor_id) VALUES(?,?,?,?,?)',[$uid,$start,$end,$reason,(int)$u['id']]);
   return ['ok'=>true,'removed_minutes'=>(int)ceil((strtotime($end)-strtotime($start))/60)];
 }, false, 3);
+$GLOBALS['KHATYAR_HTTP_ROUTE_PATH']=$path;
 require __DIR__ . '/api/daily-performance-gps-separate.php'; require "$ROOT/lib/routes.php";
 if (strpos($path,'/api/admin/attendance-correction/')===0) {
   if (!is_file(__DIR__.'/api/attendance-correction.php')) Http::error('ماژول اصلاح تردد هنوز آماده نیست',503);
@@ -288,7 +302,29 @@ if (strpos($path,'/api/admin/work-contracts')===0) {
   } else {
     error_log('work contracts module not deployed yet; skipping contract routes');
   }
-} if (is_file("$ROOT/lib/presence_reverse_geocode.php")) require "$ROOT/lib/presence_reverse_geocode.php"; if (is_file("$ROOT/lib/subscription_invoice_routes.php")) require "$ROOT/lib/subscription_invoice_routes.php"; if (is_file("$ROOT/lib/complaints_routes_extra.php")) require "$ROOT/lib/complaints_routes_extra.php"; if (is_file("$ROOT/lib/school_complaints_routes.php")) require "$ROOT/lib/school_complaints_routes.php"; // Read a user's employment period directly from the authoritative table.
+}
+// Keep optional feature registration out of unrelated HTTP requests. Only
+// known, fixed module paths may be loaded; never construct paths from input.
+// Reverse geocoding is also called by presence handlers, so keep its helper registered.
+if(is_file("$ROOT/lib/presence_reverse_geocode.php"))require_once "$ROOT/lib/presence_reverse_geocode.php";
+$scopedRouteModules=[
+  'subscription_invoice_routes.php'=>['/api/admin/invoice-signers','/api/admin/subscription-customers','/api/admin/subscription-invoices'],
+  'complaints_routes_extra.php'=>['/api/complaints','/api/admin/complaints'],
+  'school_complaints_routes.php'=>['/api/school-complaints'],
+];
+foreach($scopedRouteModules as $module=>$prefixes){
+  foreach($prefixes as $prefix){
+    if($path!==$prefix&&!str_starts_with($path,$prefix.'/'))continue;
+    if(!is_file("$ROOT/lib/$module"))break;
+    try{require_once "$ROOT/lib/$module";}
+    catch(Throwable $e){
+      error_log('optional route module unavailable: '.$module.' '.get_class($e));
+      Http::error('ماژول موردنظر موقتاً در دسترس نیست',503);
+    }
+    break;
+  }
+}
+ // Read a user's employment period directly from the authoritative table.
 // This endpoint is independent of the variable-shaped admin/users list response.
 $routes[] = [
   'm' => 'GET',
@@ -300,12 +336,12 @@ $routes[] = [
     if($id<=0) Http::error('شناسه کاربر معتبر نیست',422);
     $fields=Db::one("SELECT COUNT(*) AS n FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='users' AND column_name IN ('employment_start_date','employment_end_date')");
     if((int)($fields['n']??0)!==2) Http::error('ستون‌های تاریخ همکاری در پایگاه داده ایجاد نشده‌اند',503);
-    $record=Db::one('SELECT id,seniority_start,COALESCE(NULLIF(seniority_start,\'\'),employment_start_date) AS employment_start_date,employment_end_date FROM users WHERE id=?',[$id]);
+    $record=Db::one('SELECT id,seniority_start,NULLIF(employment_start_date,\'\') AS employment_start_date,employment_end_date FROM users WHERE id=?',[$id]);
     if(!$record) Http::error('کاربر یافت نشد',404);
     return $record;
   }
 ];
-$body = Http::body(false);
+// Request content is parsed only after route matching and authorization.
 // Extend existing authenticated user routes without altering their authorization checks.
 foreach ($routes as &$employmentRoute) {
   $routePath = (string)($employmentRoute['p'] ?? '');
@@ -314,14 +350,13 @@ foreach ($routes as &$employmentRoute) {
   if (!in_array($routeMethod, ['GET','PUT'], true)) continue;
   $originalHandler = $employmentRoute['fn'];
   $employmentRoute['fn'] = static function($params,$body,$user) use ($originalHandler,$routeMethod,$routePath) {
-    // Canonical write contract: seniority_start is authoritative; legacy
-    // employment_start_date remains synchronized for older Android clients
-    // and employment-window payroll calculations.
+    // Employment start controls employment windows and leave accrual; seniority
+    // start remains a separate input for seniority and payroll calculations.
     if ($routeMethod === 'PUT' && isset($params['id']) && is_array($body)) {
       $hasSeniority = array_key_exists('seniority_start',$body);
       $hasLegacy = array_key_exists('employment_start_date',$body);
       if ($hasSeniority || $hasLegacy) {
-        $normalize = static function($value): ?string {
+        $normalize = static function($value,string $label): ?string {
           if ($value === null || trim((string)$value) === '') return null;
           $date = strtr(trim((string)$value),[
             '۰'=>'0','۱'=>'1','۲'=>'2','۳'=>'3','۴'=>'4',
@@ -330,18 +365,13 @@ foreach ($routes as &$employmentRoute) {
             '٥'=>'5','٦'=>'6','٧'=>'7','٨'=>'8','٩'=>'9'
           ]);
           $date = str_replace('/','-',$date);
-          if (!preg_match('/^1[34][0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/',$date)) Http::error('تاریخ شروع سنوات معتبر نیست',422);
+          if (!preg_match('/^1[34][0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/',$date)) Http::error('تاریخ '.$label.' معتبر نیست',422);
           [$y,$m,$d]=array_map('intval',explode('-',$date));
-          if ($d>IranCalendar::monthLength($y,$m)) Http::error('روز تاریخ شروع سنوات معتبر نیست',422);
+          if ($d>IranCalendar::monthLength($y,$m)) Http::error('روز تاریخ '.$label.' معتبر نیست',422);
           return $date;
         };
-        $seniority = $hasSeniority ? $normalize($body['seniority_start']) : null;
-        $legacy = $hasLegacy ? $normalize($body['employment_start_date']) : null;
-        if ($hasSeniority && $hasLegacy && $seniority!==$legacy)
-          Http::error('تاریخ شروع سنوات و فیلد قدیمی شروع همکاری متفاوت هستند',422);
-        $canonical = $hasSeniority ? $seniority : $legacy;
-        $body['seniority_start'] = $canonical;
-        $body['employment_start_date'] = $canonical;
+        if($hasSeniority)$body['seniority_start']=$normalize($body['seniority_start'],'شروع سنوات');
+        if($hasLegacy)$body['employment_start_date']=$normalize($body['employment_start_date'],'شروع به کار');
       }
     }
     $hasColumns = Db::one("SELECT COUNT(*) AS n FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='users' AND column_name IN ('employment_start_date','employment_end_date')");
@@ -507,19 +537,95 @@ foreach ($routes as $candidate) {
   $key=array_search($candidate['p'],$mobileBootstrapMap,true);
   if($key!==false)$mobileBootstrapHandlers[$key]=$candidate['fn'];
 }
-if(count($mobileBootstrapHandlers)===count($mobileBootstrapMap))route('GET','/api/my/mobile-bootstrap',static function($p,$b,$u)use($mobileBootstrapHandlers){
-  $data=[];$oldGet=$_GET;
+// Partial responses are explicitly negotiated; old apps retain their full
+// bootstrap contract. Required configuration and permission sections fail closed.
+function kh_mobile_bootstrap(array $handlers,array $user,bool $partial=false): array {
+  $data=[];$unavailable=[];$oldGet=$_GET;
+  $optional=['shift_schedule','profile'];
+  if($partial){
+    $ordered=[];
+    foreach(['app_config','app_items','school_access','lines','checkin_config','shift_schedule','profile'] as $key)$ordered[$key]=$handlers[$key];
+    $handlers=$ordered;
+  }
+  $stop=false;
   try{
-    foreach($mobileBootstrapHandlers as $key=>$handler){
+    foreach($handlers as $key=>$handler){
+      if($stop){$unavailable[$key]='temporary_unavailable';continue;}
       $_GET=$oldGet;
       if($key==='shift_schedule')$_GET['scope']='current-month';
-      $data[$key]=$handler([],[],$u);
+      try{$data[$key]=$handler([],[],$user);}
+      catch(Throwable $e){
+        if(!$partial||!in_array($key,$optional,true))throw $e;
+        $unavailable[$key]='temporary_unavailable';
+        error_log('mobile_bootstrap section='.$key.' type='.get_class($e));
+        if(method_exists('Db','isTransientReadError')&&Db::isTransientReadError($e))$stop=true;
+      }
     }
   }finally{$_GET=$oldGet;}
-  return ['schema_version'=>1,'user_id'=>(int)$u['id'],'revision'=>hash('sha256',json_encode($data,JSON_INVALID_UTF8_SUBSTITUTE)),'generated_at'=>time(),'data'=>$data];
+  $response=['schema_version'=>1,'user_id'=>(int)$user['id'],'revision'=>hash('sha256',json_encode($data,JSON_INVALID_UTF8_SUBSTITUTE)),'generated_at'=>time(),'data'=>$data];
+  if($partial){$response['complete']=!$unavailable;$response['unavailable']=(object)$unavailable;}
+  return $response;
+}
+if(count($mobileBootstrapHandlers)===count($mobileBootstrapMap))route('GET','/api/my/mobile-bootstrap',static function($p,$b,$u)use($mobileBootstrapHandlers){
+  return kh_mobile_bootstrap($mobileBootstrapHandlers,$u,($_GET['partial']??null)==='1');
 });
-foreach ($routes as $r) {
-  if ($r['m'] !== $method) continue; $regex = '#^' . preg_replace('#\{(\w+)\}#', '(?P<$1>[^/]+)', $r['p']) . '$#'; if (!preg_match($regex, $path, $mm)) continue; $params = array_filter($mm, 'is_string', ARRAY_FILTER_USE_KEY); $user = null;
+// Match static routes without compiling a regex. Dynamic routes retain the
+// existing first-match semantics, named captures, and legacy regex fallback.
+function kh_route_params(string $pattern,string $path): ?array {
+  if($pattern!==''&&$pattern[0]==='/'&&strspn($pattern,'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789/_-')===strlen($pattern))
+    return $pattern===$path||$pattern."\n"===$path?[]:null;
+  if(preg_match('~^/[A-Za-z0-9/_{}-]+$~D',$pattern)){
+    $brace=strpos($pattern,'{');
+    if($brace!==false&&!str_starts_with($path,substr($pattern,0,$brace)))return null;
+  }
+  $regex='#^'.preg_replace('#\\{(\\w+)\\}#','(?P<$1>[^/]+)',$pattern).'$#';
+  if(!preg_match($regex,$path,$matches))return null;
+  return array_filter($matches,'is_string',ARRAY_FILTER_USE_KEY);
+}
+// Compile after all optional modules, compatibility overrides and bootstrap
+// registration have finished. Preserve the historical first-match order,
+// including dynamic patterns that precede a matching literal route.
+final class KhatyarRouteRegistry {
+  private array $exact=[];
+  private array $dynamic=[];
+  private array $duplicates=[];
+  public function __construct(array $routes) {
+    $seen=[];
+    $ordinal=0;
+    foreach($routes as $route) {
+      $order=$ordinal++;
+      $method=$route['m'];
+      $pattern=(string)$route['p'];
+      // Duplicate registrations cannot win under first-match dispatch.
+      // Record them for diagnostics instead of silently changing precedence.
+      if(isset($seen[$method][$pattern])){
+        $this->duplicates[$method.' '.$pattern]=true;
+        continue;
+      }
+      $seen[$method][$pattern]=true;
+      if($pattern!==''&&$pattern[0]==='/'&&strspn($pattern,'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789/_-')===strlen($pattern))
+        $this->exact[$method][$pattern]=[$order,$route];
+      else
+        $this->dynamic[$method][]=[$order,$route];
+    }
+  }
+  public function duplicates(): array {return array_keys($this->duplicates);}
+  public function resolve(string $method,string $path): ?array {
+    $key=str_ends_with($path,"\n")?substr($path,0,-1):$path;
+    $literal=$this->exact[$method][$key]??null;
+    foreach($this->dynamic[$method]??[] as [$order,$route]){
+      if($literal!==null&&$order>$literal[0])break;
+      $params=kh_route_params((string)$route['p'],$path);
+      if($params!==null)return [$route,$params];
+    }
+    return $literal===null?null:[$literal[1],[]];
+  }
+}
+$registry=new KhatyarRouteRegistry($routes);
+$resolved=$registry->resolve($method,$path);
+if($resolved!==null){
+  [$r,$params]=$resolved;
+  $user = null;
   try {
   if (!$r['public']) {
     $tok = Http::bearer(); $payload = $tok ? Jwt::verify($tok, $GLOBALS['CONFIG']['jwt_secret']) : null;
@@ -546,19 +652,26 @@ foreach ($routes as $r) {
       Http::error('توکن منقضی یا نامعتبر است', 401);
     }
     Http::$currentToken = $tok;
-    // Optional user columns differ across older shared-host installations.
-    // Hydrate the existing user row without referencing optional columns in SQL;
-    // their absence must not break every authenticated API request.
-    $user = Db::one("SELECT u.*,r.title AS role_title,r.level,r.is_admin FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=?", [$payload['sub']]);
-    if (!$user || !$user['is_active']) Http::error('کاربر نامعتبر', 401); $dt = $payload['dt'] ?? 'web'; $tokenDeviceId = (string)($payload['device_id'] ?? '');
-    if (!in_array($dt, ['web','android'], true) || !(int)$user['allow_'.$dt]) Http::error('دسترسی این دستگاه غیرفعال شده است', 403);
-    // Match the exact device session. Looking up only by user/device_type can select another
-    // browser's session and incorrectly reject a valid token when the user has multiple sessions.
-    if ($tokenDeviceId !== '') {
-      $sess = Db::one("SELECT device_id,revoked_at FROM user_sessions WHERE user_id=? AND device_type=? AND device_id=? LIMIT 1", [$user['id'], $dt, $tokenDeviceId]);
-    } else {
-      $sess = Db::one("SELECT device_id,revoked_at FROM user_sessions WHERE user_id=? AND device_type=? LIMIT 1", [$user['id'], $dt]);
-    }
+    // Read the user and exact session in one indexed query. LEFT JOIN keeps
+    // the distinction between an inactive user, a disabled device and a revoked
+    // or missing session. No session status is cached across requests.
+    $dt = $payload['dt'] ?? 'web';
+    $tokenDeviceId = (string)($payload['device_id'] ?? '');
+    if (!in_array($dt, ['web','android'], true)) Http::error('دسترسی این دستگاه غیرفعال شده است', 403);
+    $sessionMatch = $tokenDeviceId !== '' ? ' AND s.device_id=?' : '';
+    $authParams = $tokenDeviceId !== '' ? [$dt,$tokenDeviceId,$payload['sub']] : [$dt,$payload['sub']];
+    $user = Db::one("SELECT u.*,r.title AS role_title,r.level,r.is_admin,
+      s.user_id AS __auth_session_user_id,s.device_id AS __auth_session_device_id,s.revoked_at AS __auth_session_revoked_at
+      FROM users u JOIN roles r ON r.id=u.role_id
+      LEFT JOIN user_sessions s ON s.user_id=u.id AND s.device_type=?".$sessionMatch."
+      WHERE u.id=? LIMIT 1", $authParams);
+    if (!$user || !$user['is_active']) Http::error('کاربر نامعتبر', 401);
+    if (!(int)$user['allow_'.$dt]) Http::error('دسترسی این دستگاه غیرفعال شده است', 403);
+    $sess = $user['__auth_session_user_id'] === null ? null : [
+      'device_id'=>$user['__auth_session_device_id'],
+      'revoked_at'=>$user['__auth_session_revoked_at'],
+    ];
+    unset($user['__auth_session_user_id'],$user['__auth_session_device_id'],$user['__auth_session_revoked_at']);
     $unlimitedRole = $dt === 'web' && in_array($user['role_title']??'', ['مدیر کل', 'رییس اداره بازرسی', 'نیروی اداری ارشد'], true);
     if (!$sess || $sess['revoked_at'] || (!$unlimitedRole && $sess['device_id'] !== ($payload['device_id'] ?? ''))) Http::error('نشست این دستگاه توسط مدیر باطل شده یا دستگاه دیگری جایگزین شده است', 401);
     $user['device_id'] = $payload['device_id'] ?? null; $user['device_type'] = $dt; $user['web_idle']=$payload['web_idle']??null;
@@ -590,6 +703,10 @@ foreach ($routes as $r) {
        && !in_array('workcontracts',is_array($permConfig[$rid])?$permConfig[$rid]:[],true))
       Http::error('دسترسی ایجاد و پرینت قرارداد برای سمت شما فعال نیست',403);
   }
+  // Avoid holding a database slot during expensive JPEG validation. The
+  // matched route has already passed every applicable authorization check.
+  if ($user && stripos((string)($_SERVER['CONTENT_TYPE']??''),'multipart/form-data')!==false) Db::releaseIdle();
+  $body = Http::body(false);
   // Reserve the request only after the matched route's authorization succeeds.
   // Older Http.php versions reserve inside body(), so keep rolling FTP compatibility.
   $telemetryPolicy=null;
@@ -630,6 +747,11 @@ foreach ($routes as $r) {
        error_log('API database connection capacity reached method=' . $method . ' route=' . $path);
        if (!headers_sent() && !method_exists('Db', 'capacityResponse')) header('Retry-After: 3');
        Http::error('سرور به‌دلیل تعداد زیاد درخواست‌های هم‌زمان موقتاً در دسترس نیست. درخواست خود را با همان شناسه دوباره ارسال کنید.', 503);
+     }
+     if (in_array($method,['GET','HEAD'],true) && method_exists('Db','isTransientReadError') && Db::isTransientReadError($e)) {
+       if (!headers_sent()) header('Retry-After: 5');
+       error_log('api_transient_read request_id='.Db::requestAuditId().' driver_code='.$mysqlCode.' operation='.Db::auditOperation($path));
+       Http::error('پاسخ پایگاه داده موقتاً در دسترس نیست؛ کمی بعد دوباره تلاش کنید.',503);
      }
      error_log('API error [' . $method . ' ' . $path . '] ' . get_class($e) . ': ' . $e->getMessage() . ' at ' . basename($e->getFile()) . ':' . $e->getLine());
      $debug = getenv('API_DEBUG') === '1' || (defined('API_DEBUG') && API_DEBUG);

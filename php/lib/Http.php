@@ -477,14 +477,56 @@ class Http {
     }
     return $data;
   }
+  // Additive error contract: retain the legacy error message and any domain
+  // fields. Retryability is advisory and never grants permission to replay a write.
+  public static function normalizeError($data,int $status,string $method,string $requestId) {
+    if($status<400||!is_array($data)||!isset($data['error'])||!is_string($data['error']))return $data;
+    $codes=[400=>'BAD_REQUEST',401=>'UNAUTHENTICATED',403=>'FORBIDDEN',404=>'NOT_FOUND',
+      405=>'METHOD_NOT_ALLOWED',408=>'REQUEST_TIMEOUT',409=>'CONFLICT',410=>'GONE',
+      413=>'PAYLOAD_TOO_LARGE',415=>'UNSUPPORTED_MEDIA_TYPE',422=>'VALIDATION_ERROR',
+      429=>'RATE_LIMITED',500=>'INTERNAL_ERROR',502=>'BAD_GATEWAY',503=>'SERVICE_UNAVAILABLE',504=>'GATEWAY_TIMEOUT'];
+    $data['error_code']=$data['error_code']??($codes[$status]??($status>=500?'SERVER_ERROR':'CLIENT_ERROR'));
+    $data['request_id']=$data['request_id']??$requestId;
+    $data['retryable']=in_array(strtoupper($method),['GET','HEAD'],true)&&in_array($status,[408,429,502,503,504],true);
+    return $data;
+  }
+  private static function errorRequestId(): string {
+    if(class_exists('Db',false)&&method_exists('Db','requestAuditId'))return Db::requestAuditId();
+    static $id=null;
+    return $id??=bin2hex(random_bytes(12));
+  }
+  // Direct PHP entrypoints keep their existing success payload and do not
+  // use the canonical router's receipt lifecycle or signed-media stamping.
+  public static function directJson($data,int $status=200): void {
+    if($status>=400&&is_array($data)&&isset($data['error'])&&is_string($data['error'])){
+      $id=self::errorRequestId();
+      // A legacy GET operation may mutate state; retry advice stays false
+      // until the individual operation has a verified read-only contract.
+      $data=self::normalizeError($data,$status,'',$id);
+      if(!headers_sent())header('X-Request-ID: '.$id);
+    }
+    $encoded=json_encode($data,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE);
+    if($encoded===false){
+      $status=500;
+      $id=self::errorRequestId();
+      $encoded=json_encode(self::normalizeError(['error'=>'خطای داخلی سرور'],500,'',$id),JSON_UNESCAPED_UNICODE);
+      if(!headers_sent())header('X-Request-ID: '.$id);
+    }
+    http_response_code($status);
+    header('Content-Type: application/json; charset=utf-8');
+    echo $encoded;
+    exit;
+  }
   public static function json($data, $code = 200) {
+    if($code>=400&&is_array($data)&&isset($data['error'])&&is_string($data['error']))
+      $data=self::normalizeError($data,(int)$code,(string)($_SERVER['REQUEST_METHOD']??''),self::errorRequestId());
     $receiptData=$data;
     if (self::$currentToken) $data = self::stampMediaUrls($data);
     $encoded = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
     if ($encoded === false) {
       error_log('HTTP JSON serialization failed: '.json_last_error_msg());
       $code = 500;
-      $data = ['error'=>'خطا در تولید پاسخ سرور؛ لطفاً دوباره تلاش کنید.'];
+      $data = self::normalizeError(['error'=>'خطا در تولید پاسخ سرور؛ لطفاً دوباره تلاش کنید.'],500,(string)($_SERVER['REQUEST_METHOD']??''),self::errorRequestId());
       $encoded = json_encode($data, JSON_UNESCAPED_UNICODE);
     }
     self::finishClientRequest($code>=200&&$code<300?$receiptData:$data,$code);
@@ -504,6 +546,72 @@ class Http {
     exit;
   }
   public static function error($msg, $code = 400) { self::json(['error' => $msg], $code); }
+  public static function notModified(string $etag): never {
+    if (!preg_match('/^"[a-f0-9]{64}"$/D', $etag)) throw new InvalidArgumentException('Invalid response ETag');
+    header('ETag: '.$etag);
+    header('Cache-Control: private, no-cache, must-revalidate');
+    header('Vary: Authorization, X-Access-Token');
+    http_response_code(304);
+    exit;
+  }
+  // Standalone endpoints bypass index.php, but must enforce the same token
+  // purpose, active account, device and session rules before any domain work.
+  public static function directAccessUser(string $secret,callable $reject): array {
+    $deny=static function(string $message,int $status)use($reject){
+      $reject($message,$status);
+      throw new LogicException('Authentication rejection must terminate');
+    };
+    $token=self::bearer();
+    $payload=$token?Jwt::verify($token,$secret):null;
+    if(!Jwt::isAccessPayload($payload)||empty($payload['sub']))$deny('توکن منقضی یا نامعتبر است',401);
+    $dt=$payload['dt']??'web';
+    $device=(string)($payload['device_id']??'');
+    if(!in_array($dt,['web','android'],true))$deny('دسترسی این دستگاه غیرفعال شده است',403);
+    $match=$device!==''?' AND s.device_id=?':'';
+    $args=$device!==''?[$dt,$device,$payload['sub']]:[$dt,$payload['sub']];
+    $user=Db::one("SELECT u.*,r.title AS role_title,r.level,r.is_admin,
+      s.user_id AS __direct_session_uid,s.device_id AS __direct_session_device,s.revoked_at AS __direct_session_revoked
+      FROM users u JOIN roles r ON r.id=u.role_id
+      LEFT JOIN user_sessions s ON s.user_id=u.id AND s.device_type=?".$match."
+      WHERE u.id=? LIMIT 1",$args);
+    if(!$user||empty($user['is_active']))$deny('کاربر نامعتبر است',401);
+    if(empty($user['allow_'.$dt]))$deny('دسترسی این دستگاه غیرفعال شده است',403);
+    $unlimited=$dt==='web'&&in_array($user['role_title']??'', ['مدیر کل','رییس اداره بازرسی','نیروی اداری ارشد'],true);
+    if(($user['__direct_session_uid']??null)===null||!empty($user['__direct_session_revoked'])||
+      (!$unlimited&&($user['__direct_session_device']??null)!==($payload['device_id']??'')))
+      $deny('نشست منقضی یا باطل شده است',401);
+    if(!empty($user['must_change_pw']))$deny('برای ادامه ابتدا رمز عبور پیش‌فرض را تغییر دهید',403);
+    unset($user['__direct_session_uid'],$user['__direct_session_device'],$user['__direct_session_revoked']);
+    if(empty($user['is_admin'])){
+      $row=Db::one("SELECT value FROM app_settings WHERE ".chr(96)."key".chr(96)."='maintenance_mode'");
+      $maintenance=$row?json_decode($row['value'],true):null;
+      if(!empty($maintenance['enabled']))$deny((string)($maintenance['message']??'')?:'سامانه موقتاً برای تعمیرات غیرفعال است',503);
+    }
+    self::$currentToken=$token;
+    return $user;
+  }
+  // Standalone station APIs must never perform DDL or seed writes.
+  public static function requireStationCaptureSchema(): void {
+    $row=Db::one("SELECT value FROM app_settings WHERE ".chr(96)."key".chr(96)."=? LIMIT 1",['operational_schema_station_capture_v1']);
+    if($row!==null&&json_decode((string)$row['value'],true)===true)return;
+    // Existing installations can remain available during rolling deployment.
+    $tables=[
+      'line_station_locations'=>'id,line_id,station_code,station_status,station_name,latitude,longitude,accuracy_m,physical_address,street,location_photo_path,captured_by,captured_at,updated_at',
+      'line_station_signs'=>'id,station_location_id,sign_type_id,photo_path,created_at',
+      'station_sign_types'=>'id,title,code,is_active,sort_order,created_at,updated_at',
+      'lines'=>'id,latitude,longitude,location_accuracy_m,station_name,location_photo_path,location_updated_by,location_updated_at,station_location_id,station_physical_address,station_street',
+      'geofences'=>'id,station_location_id,station_code,purpose,base_radius_m,edge_tolerance_m',
+    ];
+    try{
+      foreach($tables as $table=>$cols){
+        $projection=implode(',',array_map(static fn($c)=>chr(96).$c.chr(96),explode(',',$cols)));
+        Db::run('SELECT '.$projection.' FROM '.chr(96).$table.chr(96).' LIMIT 0');
+      }
+    }catch(PDOException $e){
+      if(!in_array((int)($e->errorInfo[1]??0),[1054,1146],true))throw $e;
+      self::error('ساختار ثبت ایستگاه هنوز آماده نیست؛ کمی بعد دوباره تلاش کنید.',503);
+    }
+  }
   public static function bearer() {
     $h = $_SERVER['HTTP_AUTHORIZATION'] ?? ($_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '');
     if (!$h && function_exists('apache_request_headers')) { $hdrs = apache_request_headers(); $h = $hdrs['Authorization'] ?? ($hdrs['authorization'] ?? ''); }

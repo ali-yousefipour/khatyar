@@ -19,7 +19,9 @@ testProfileForm('legacy fallback works before additive migration',$default['vers
 $schema=$default['schema'];UserProfileForms::validate($schema);
 $employmentFields=$schema['sections'][2]['fields'];
 $startFields=array_values(array_filter($employmentFields,static fn($f)=>in_array($f['key'],['employment_start_date','seniority_start'],true)));
-testProfileForm('canonical seniority start retains system storage without duplicate employment start',count($startFields)===1&&$startFields[0]['key']==='seniority_start'&&$startFields[0]['binding']==='system'&&$startFields[0]['label']==='شروع سنوات');
+testProfileForm('employment and seniority dates keep separate system fields',count($startFields)===2&&
+  $startFields[0]['key']==='employment_start_date'&&$startFields[0]['binding']==='system'&&$startFields[0]['label']==='تاریخ شروع به کار'&&
+  $startFields[1]['key']==='seniority_start'&&$startFields[1]['binding']==='system'&&$startFields[1]['label']==='شروع سنوات');
 testProfileForm('custom field IDs stay mapped to existing records',$schema['sections'][3]['fields'][0]['key']==='cf_7'&&$schema['sections'][3]['fields'][0]['custom_field_id']===7);
 testProfileForm('private bank account remains readonly',$schema['sections'][3]['fields'][0]['readonly']===true);
 $repeat=$schema['sections'][3]['fields'][2];

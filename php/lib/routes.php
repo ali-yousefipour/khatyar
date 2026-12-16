@@ -6,8 +6,8 @@ require_once __DIR__.'/SeniorityPeriods.php';
 const ADMIN = 3; // سطح ۳ و بالاتر = مدیریتی
 // از این نسخه به بعد، به‌درخواست کارفرما، شمارهٔ نسخهٔ سایت و اپ اندروید و نام فایل زیپ پروژه
 // همیشه یکسان و هماهنگ نگه داشته می‌شوند (به‌جای دو شمارندهٔ جداگانه مثل قبل).
-const SITE_VERSION = '2.0.41';   // نسخهٔ سایت — همیشه با نسخهٔ اپ و نام فایل پروژه یکی است
-const APP_VERSION = '2.0.41'; // نسخهٔ اپ اندروید — با هر تغییر افزایش می‌یابد
+const SITE_VERSION = '2.0.42';   // نسخهٔ سایت — همیشه با نسخهٔ اپ و نام فایل پروژه یکی است
+const APP_VERSION = '2.0.42'; // نسخهٔ اپ اندروید — با هر تغییر افزایش می‌یابد
 
 
 /* Phase 7.8 — زمان واقعی ثبت کلاینت برای عملیات آفلاین/آنلاین */
@@ -941,11 +941,14 @@ route('GET', '/api/my/presence-random-schedule', function($p,$b,$u){
 
 // Notify responsible levels 1-4 only when a saved verification is genuinely outside
 // every configured geofence of the submitting user's assigned lines.
-function _presence_outside_lines_bale_alert($checkId,$userId,$lat,$lng,$slot) {
+function _presence_outside_lines_bale_alert($checkId,$userId,$lat,$lng,$slot,$accuracy=null,$capturedAt=null) {
   try {
     if (!is_numeric($lat) || !is_numeric($lng)) return;
     $lat=(float)$lat; $lng=(float)$lng;
     if (!is_finite($lat) || !is_finite($lng) || $lat < -90 || $lat > 90 || $lng < -180 || $lng > 180 || ($lat == 0.0 && $lng == 0.0)) return;
+    // Preserve the 150 m buffer for old clients. A reported fix less precise
+    // than that buffer is insufficient evidence for an outside alert.
+    if ($accuracy!==null && (!is_numeric($accuracy) || !is_finite((float)$accuracy) || (float)$accuracy<0 || (float)$accuracy>150)) return;
     // The verification scope is ALL lines assigned for viewing, not the narrower
     // user_line_checkin_permissions subset used for check-in/check-out.
     $lineIds=array_values(array_unique(array_filter(array_map('intval',array_column(Db::all('SELECT line_id FROM user_lines WHERE user_id=?',[(int)$userId]),'line_id')),fn($id)=>$id>0)));
@@ -956,11 +959,8 @@ function _presence_outside_lines_bale_alert($checkId,$userId,$lat,$lng,$slot) {
     $placeholders=implode(',',array_fill(0,count($lineIds),'?'));
     $fenceCount=Db::one("SELECT COUNT(*) AS n FROM geofences WHERE line_id IN ($placeholders)",$lineIds);
     if ((int)($fenceCount['n']??0)===0 || station_at_point($lat,$lng,$lineIds,150)!==null) return;
-    // A station geofence is not the entire taxi line. Absence from all station
-    // polygons does NOT prove that a person is outside their permitted line.
-    // Only report when the position positively matches a different line's fence.
-    $matchedElsewhere=station_at_point($lat,$lng,null,150);
-    if (!$matchedElsewhere || (int)($matchedElsewhere['line_id']??0)<=0 || in_array((int)$matchedElsewhere['line_id'],$lineIds,true)) return;
+    // Outside all assigned stations is review evidence even if no other line
+    // matches. This is a warning only, never a rejection of attendance.
     Db::run("CREATE TABLE IF NOT EXISTS presence_outside_bale_alerts (check_id BIGINT NOT NULL PRIMARY KEY, user_id INT NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
     // A unique check ID prevents a repeated submission from messaging management again.
     $inserted=Db::exec('INSERT IGNORE INTO presence_outside_bale_alerts(check_id,user_id) VALUES(?,?)',[(int)$checkId,(int)$userId]);
@@ -968,7 +968,7 @@ function _presence_outside_lines_bale_alert($checkId,$userId,$lat,$lng,$slot) {
     $staff=Db::one('SELECT first_name,last_name FROM users WHERE id=?',[(int)$userId]);
     $name=trim((string)($staff['first_name']??'').' '.(string)($staff['last_name']??''));
     if ($name==='') $name='شناسه '.(int)$userId;
-    $time=date('H:i');
+    $time=$capturedAt!==null?substr((string)$capturedAt,11,5):date('H:i');
     $mapUrl='https://www.google.com/maps?q='.sprintf('%.6F',$lat).','.sprintf('%.6F',$lng);
     $managers=Db::all('SELECT u.id FROM users u JOIN roles r ON r.id=u.role_id WHERE u.is_active=1 AND r.level BETWEEN 1 AND 4');
     $recipients=array_values(array_unique(array_map('intval',array_column($managers,'id'))));
@@ -1180,12 +1180,8 @@ route('POST', '/api/my/presence-check', function($p,$b,$u){
   }
   // Notifications/geofencing are best-effort and must never reverse a durable save.
   try {
-    $modeRow=Db::one("SELECT value FROM app_settings WHERE `key`='presence_check'");
-    $mode=$modeRow?json_decode($modeRow['value'],true):[];
-    // Bale outside-line alerts only apply to fixed scheduled checks.
-    if(empty($mode['random_enabled']) && empty($b['random']) && empty($b['immediate'])) {
-      _presence_outside_lines_bale_alert($id,(int)$u['id'],$b['lat']??null,$b['lng']??null,$slot);
-    }
+    // Evaluate all saved checks, including random, immediate and offline replay.
+    _presence_outside_lines_bale_alert($id,(int)$u['id'],$b['lat']??null,$b['lng']??null,$slot,$b['gps_accuracy_m']??null,$capturedAt);
   }
   catch(Throwable $notificationError){error_log('presence-check auxiliary alert failed: '.get_class($notificationError));}
   return ['ok'=>true,'id'=>$id];
@@ -2200,8 +2196,10 @@ function _special_line_codes(){
   return _nobat_line_codes(); // پیش‌فرض: همان ۳۰۰،۵۰۰،۵۰۱،۵۰۲،۵۰۳،۵۰۵،۷۰۰
 }
 function _ensure_temp_line_drivers(){
-  try {
-    if (_khatyar_hotpath_schema_ready(['temp_line_drivers','temp_line_driver_history'])) return;
+  _kh_operational_schema_require('temp_drivers');
+}
+function _kh_migrate_temp_drivers(){
+  _kh_operational_migration_authorized();
     Db::run("CREATE TABLE IF NOT EXISTS temp_line_drivers (
       id INT AUTO_INCREMENT PRIMARY KEY,
       driver_id INT NOT NULL,
@@ -2228,7 +2226,7 @@ function _ensure_temp_line_drivers(){
       INDEX idx_tldh_line (line_id, created_at),
       INDEX idx_tldh_temp (temp_line_driver_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
-  } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
+
 }
 // شناسهٔ خطوطی که این راننده به‌صورت موقت در آن‌ها فعال است
 function _driver_temp_line_ids($driverId){
@@ -2869,18 +2867,53 @@ route('GET', '/api/my/app-config', function($p,$b,$u){
 // دیتای سبک رانندگان خطوط کاربر برای کش روزانه و جستجوی آفلاین
 route('GET', '/api/my/search-cache', function($p,$b,$u){
   $ids = user_line_ids($u);
-  if (!is_array($ids) || !$ids) return ['drivers'=>[], 'lines'=>[]];
+  if ($ids === null) $ids = array_map('intval', array_column(Db::all("SELECT id FROM `lines` ORDER BY id"), 'id'));
+  $ids = array_values(array_unique(array_filter(array_map('intval',is_array($ids)?$ids:[]),static fn($id)=>$id>0)));
   $in = implode(',', array_fill(0, count($ids), '?'));
+  $etag=null;$scope=null;$revision=null;
+  try {
+    $revisionRows=$ids
+      ?Db::all("SELECT m.schema_version,r.line_id,r.revision FROM search_cache_revision_meta m LEFT JOIN search_cache_line_revisions r ON r.line_id IN ($in) WHERE m.id=1 ORDER BY r.line_id",$ids)
+      :Db::all("SELECT schema_version,NULL AS line_id,NULL AS revision FROM search_cache_revision_meta WHERE id=1");
+    $revisionPairs=[];$schemaReady=false;
+    foreach($revisionRows as $row){if((int)($row['schema_version']??0)!==1)continue;$schemaReady=true;if(isset($row['line_id']))$revisionPairs[]=[(int)$row['line_id'],(int)$row['revision']];}
+    if($schemaReady&&count($revisionPairs)===count($ids)){
+      $scopePayload=[(int)$u['id'],(int)($u['role_id']??0),(int)($u['level']??0),!empty($u['is_admin']),trim((string)($u['role_title']??'')),(int)($u['zone_id']??0),$ids];
+      $scope=hash('sha256',json_encode($scopePayload,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR));
+      $revision=hash('sha256',json_encode($revisionPairs,JSON_THROW_ON_ERROR));
+      $etag='"'.hash('sha256',$scope.':'.$revision).'"';
+      header('ETag: '.$etag);
+      header('Cache-Control: private, no-cache, must-revalidate');
+      header('Vary: Authorization, X-Access-Token');
+      $clientTags=(string)($_SERVER['HTTP_IF_NONE_MATCH']??'');
+      if(strlen($clientTags)<=4096){foreach(explode(',',$clientTags) as $tag){$tag=trim($tag);if($tag==='*'||$tag===$etag||$tag==='W/'.$etag)Http::notModified($etag);}}
+    }
+  } catch (PDOException $e) {
+    $info=$e->errorInfo??[];
+    $missing=(int)($info[1]??0)===1146||(string)$e->getCode()==='42S02';
+    if(!$missing||stripos($e->getMessage(),'search_cache_')===false)throw $e;
+  }
+  if(!$ids){$reply=['drivers'=>[],'vehicles'=>[],'lines'=>[],'cached_at'=>date('c')];if($etag!==null)$reply+=['versioned'=>true,'revision'=>$revision,'scope'=>$scope,'etag'=>$etag];return $reply;}
   $lines = Db::all("SELECT id,code,origin,destination FROM `lines` WHERE id IN ($in) ORDER BY code", $ids);
-  $drivers = Db::all(
-    "SELECT DISTINCT d.id, d.first_name, d.last_name, d.national_id, d.mobile, COALESCE(v.plate,d.plate) plate, v.id vehicle_id, l.code line_code
+  $driverSql=
+    "SELECT DISTINCT d.id, d.first_name, d.last_name, d.national_id, d.mobile, v.plate plate, v.id vehicle_id, l.code line_code
      FROM drivers d LEFT JOIN vehicle_drivers vd ON vd.driver_id=d.id
      LEFT JOIN vehicles v ON v.id=vd.vehicle_id LEFT JOIN `lines` l ON l.id=v.line_id
-     WHERE v.line_id IN ($in) LIMIT 5000", $ids);
+     WHERE v.line_id IN ($in)
+     UNION
+     SELECT DISTINCT d.id, d.first_name, d.last_name, d.national_id, d.mobile, NULL plate, NULL vehicle_id, l.code line_code
+     FROM temp_line_drivers t JOIN drivers d ON d.id=t.driver_id JOIN `lines` l ON l.id=t.line_id
+     WHERE t.line_id IN ($in) AND t.is_active=1
+       AND NOT EXISTS (SELECT 1 FROM vehicle_drivers vd2 JOIN vehicles v2 ON v2.id=vd2.vehicle_id WHERE vd2.driver_id=d.id AND v2.line_id IN ($in))
+     ORDER BY id,vehicle_id,line_code LIMIT 5000";
+  try{$drivers=Db::all($driverSql,array_merge($ids,$ids,$ids));}
+  catch(PDOException $e){$info=$e->errorInfo??[];$missing=(int)($info[1]??0)===1146||(string)$e->getCode()==='42S02';if(!$missing||stripos($e->getMessage(),'temp_line_drivers')===false)throw $e;$drivers=Db::all("SELECT DISTINCT d.id,d.first_name,d.last_name,d.national_id,d.mobile,v.plate plate,v.id vehicle_id,l.code line_code FROM drivers d JOIN vehicle_drivers vd ON vd.driver_id=d.id JOIN vehicles v ON v.id=vd.vehicle_id LEFT JOIN `lines` l ON l.id=v.line_id WHERE v.line_id IN ($in) ORDER BY d.id,v.id LIMIT 5000",$ids);}
   $vehicles = Db::all("SELECT v.id, v.plate, v.model_name, v.model_year, v.line_id, COALESCE(l.code,v.line_text) line_code FROM vehicles v LEFT JOIN `lines` l ON l.id=v.line_id WHERE v.line_id IN ($in) LIMIT 5000", $ids);
   foreach($drivers as &$dr){ $dr['plate_normalized']=_taxi12_plate_norm($dr['plate']??''); $dr['national_id_digits']=_digits_only($dr['national_id']??''); } unset($dr);
   foreach($vehicles as &$vv){ $vv['plate_normalized']=_taxi12_plate_norm($vv['plate']??''); } unset($vv);
-  return ['drivers'=>$drivers, 'vehicles'=>$vehicles, 'lines'=>$lines, 'cached_at'=>date('c')];
+  $reply=['drivers'=>$drivers, 'vehicles'=>$vehicles, 'lines'=>$lines, 'cached_at'=>date('c')];
+  if($etag!==null)$reply+=['versioned'=>true,'revision'=>$revision,'scope'=>$scope,'etag'=>$etag];
+  return $reply;
 });
 
 route('GET', '/api/my/checkin-config', function($p,$b,$u){
@@ -2905,9 +2938,12 @@ route('GET', '/api/my/checkin-config', function($p,$b,$u){
     }
     unset($gf);
     $idents = Db::all("SELECT line_id, kind, value, label FROM line_idents WHERE line_id IN ($in)", $ids);
+    $fencesByLine=[];$identsByLine=[];
+    foreach($fences as $gf)$fencesByLine[(int)$gf['line_id']][]=$gf;
+    foreach($idents as $ident)$identsByLine[(int)$ident['line_id']][]=$ident;
     foreach ($lines as &$l) {
-      $l['geofences'] = array_values(array_filter($fences, fn($g)=> (int)$g['line_id']===(int)$l['id']));
-      $l['idents'] = array_values(array_filter($idents, fn($x)=> $x['line_id']==$l['id']));
+      $l['geofences'] = $fencesByLine[(int)$l['id']]??[];
+      $l['idents'] = $identsByLine[(int)$l['id']]??[];
       // روش‌های مجاز ثبت حضور این خط؛ اگر null باشد، همهٔ روش‌ها مجازند
       $m = $l['checkin_methods'] ?? null;
       $l['checkin_methods'] = $m ? (json_decode($m, true) ?: null) : null;
@@ -3383,6 +3419,7 @@ route('POST', '/api/my/shift-handover/accept', function($p,$b,$u){
 route('GET', '/api/my/work-timer', function($p,$b,$u){
   _ensure_attendance_phase1_schema();
   $autoClosed = _attendance_auto_close_stale((int)$u['id']);
+  return WorkReportReadScope::run(static function()use($u,$autoClosed){
 
   // تایمر روزانه بر اساس مجموع همهٔ بازه‌های حضور همان روز است؛
   // بنابراین خروج و ورود مجدد در میانهٔ روز، زمان قبلی را از بین نمی‌برد.
@@ -3443,6 +3480,7 @@ route('GET', '/api/my/work-timer', function($p,$b,$u){
     'jdate'=>$jdate,'server_now'=>date('c'),'server_now_ts'=>time(),'check_in_ts'=>$checkInTs,'check_in_at'=>$open['check_in']??null,
     'night_start'=>$shift['night_start']??'22:00','night_end'=>$shift['night_end']??'06:00','next_sync_sec'=>60
   ];
+  });
 });
 
 // تاریخچهٔ ثبت حضور شخصی
@@ -3808,24 +3846,37 @@ function _user_role_title($userId){
   try { $r=Db::one("SELECT r.title, r.`key` role_key FROM users u LEFT JOIN roles r ON r.id=u.role_id WHERE u.id=?",[(int)$userId]); return $r ?: ['title'=>'','role_key'=>'']; } catch (\Throwable $e) { return ['title'=>'','role_key'=>'']; }
 }
 function _ensure_role_work_rules(){
-  static $done=false; if($done) return; $done=true;
-  try {
-    Db::run("CREATE TABLE IF NOT EXISTS role_work_rules (id INT AUTO_INCREMENT PRIMARY KEY, role_key VARCHAR(80) NOT NULL UNIQUE, title VARCHAR(120) NULL, duty_minutes INT NOT NULL DEFAULT 453, overtime_limit_minutes INT NOT NULL DEFAULT 27, surplus_after_minutes INT NOT NULL DEFAULT 480, night_start TIME NOT NULL DEFAULT '22:00:00', night_end TIME NOT NULL DEFAULT '06:00:00', is_active TINYINT(1) NOT NULL DEFAULT 1, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  _kh_operational_schema_require('work_rules');
+}
+function _kh_migrate_work_rules(){
+  _kh_operational_migration_authorized();
+  Db::run("CREATE TABLE IF NOT EXISTS role_work_rules (id INT AUTO_INCREMENT PRIMARY KEY, role_key VARCHAR(80) NOT NULL UNIQUE, title VARCHAR(120) NULL, duty_minutes INT NOT NULL DEFAULT 453, overtime_limit_minutes INT NOT NULL DEFAULT 27, surplus_after_minutes INT NOT NULL DEFAULT 480, night_start TIME NOT NULL DEFAULT '22:00:00', night_end TIME NOT NULL DEFAULT '06:00:00', is_active TINYINT(1) NOT NULL DEFAULT 1, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='include_friday_in_duty'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN include_friday_in_duty TINYINT(1) NOT NULL DEFAULT 0");
+  if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='include_holiday_in_duty'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN include_holiday_in_duty TINYINT(1) NOT NULL DEFAULT 0");
+  if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='max_open_session_minutes'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN max_open_session_minutes INT NOT NULL DEFAULT 960");
+  if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='auto_close_enabled'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN auto_close_enabled TINYINT(1) NOT NULL DEFAULT 0");
+  if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='auto_close_after_minutes'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN auto_close_after_minutes INT NOT NULL DEFAULT 0");
+  if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='checkout_grace_minutes'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN checkout_grace_minutes INT NOT NULL DEFAULT 15");
+  if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='auto_shift_enabled'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN auto_shift_enabled TINYINT(1) NOT NULL DEFAULT 1");
+  if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='checkin_any_time'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN checkin_any_time TINYINT(1) NOT NULL DEFAULT 1");
+  if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='allowed_checkin_from'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN allowed_checkin_from TIME NULL");
+  if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='allowed_checkin_to'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN allowed_checkin_to TIME NULL");
+  if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='warn_before_overtime_cap_minutes'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN warn_before_overtime_cap_minutes INT NOT NULL DEFAULT 15");
+  if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='require_checkout_after_cap'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN require_checkout_after_cap TINYINT(1) NOT NULL DEFAULT 0");
+  if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='night_calc'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN night_calc TINYINT(1) NOT NULL DEFAULT 1");
+  if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='friday_calc'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN friday_calc TINYINT(1) NOT NULL DEFAULT 1");
+  if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='holiday_calc'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN holiday_calc TINYINT(1) NOT NULL DEFAULT 1");
+  if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='description'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN description TEXT NULL");
+  Db::run("CREATE TABLE IF NOT EXISTS user_work_rule_overrides (id INT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL UNIQUE, title VARCHAR(160) NULL, duty_minutes INT NULL, overtime_limit_minutes INT NULL, surplus_after_minutes INT NULL, night_start TIME NULL, night_end TIME NULL, auto_shift_enabled TINYINT(1) NULL, checkin_any_time TINYINT(1) NULL, allowed_checkin_from TIME NULL, allowed_checkin_to TIME NULL, warn_before_overtime_cap_minutes INT NULL, require_checkout_after_cap TINYINT(1) NULL, night_calc TINYINT(1) NULL, friday_calc TINYINT(1) NULL, holiday_calc TINYINT(1) NULL, include_friday_in_duty TINYINT(1) NULL, include_holiday_in_duty TINYINT(1) NULL, max_open_session_minutes INT NULL, auto_close_enabled TINYINT(1) NULL, auto_close_after_minutes INT NULL, checkout_grace_minutes INT NULL, is_active TINYINT(1) NOT NULL DEFAULT 1, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP, INDEX idx_uwro_user(user_id,is_active)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  Db::run("CREATE TABLE IF NOT EXISTS shift_assignment_audit (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL, shift_id INT NULL, from_jdate VARCHAR(10) NULL, to_jdate VARCHAR(10) NULL, action VARCHAR(30) NOT NULL, actor_id INT NULL, note TEXT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX idx_saa_user_time(user_id,created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+  Db::run("CREATE TABLE IF NOT EXISTS attendance_recalculate_logs (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id INT NULL, from_jdate VARCHAR(10) NULL, to_jdate VARCHAR(10) NULL, rows_count INT NOT NULL DEFAULT 0, actor_id INT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX idx_recalc_user_time(user_id,created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
     $rules = [
       ['operator','اپراتور',453,27,480], ['line_chief','رئیس خط',453,27,480],
       ['inspector','بازرس',453,147,600], ['senior_inspector','سربازرس',453,147,600], ['chief_inspector','سربازرس ارشد',453,147,600],
       ['office','نیروی اداری',453,240,693], ['default','پیش‌فرض',453,27,480]
     ];
     foreach($rules as $r) Db::run("INSERT IGNORE INTO role_work_rules(role_key,title,duty_minutes,overtime_limit_minutes,surplus_after_minutes) VALUES(?,?,?,?,?)", $r);
-  } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='include_friday_in_duty'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN include_friday_in_duty TINYINT(1) NOT NULL DEFAULT 0"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='include_holiday_in_duty'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN include_holiday_in_duty TINYINT(1) NOT NULL DEFAULT 0"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='max_open_session_minutes'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN max_open_session_minutes INT NOT NULL DEFAULT 960"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='auto_close_enabled'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN auto_close_enabled TINYINT(1) NOT NULL DEFAULT 0"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='auto_close_after_minutes'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN auto_close_after_minutes INT NOT NULL DEFAULT 0"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='checkout_grace_minutes'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN checkout_grace_minutes INT NOT NULL DEFAULT 15"); } catch (Throwable $e) {}
-  try { Db::run("CREATE TABLE IF NOT EXISTS user_work_rule_overrides (id INT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL UNIQUE, title VARCHAR(160) NULL, duty_minutes INT NULL, overtime_limit_minutes INT NULL, surplus_after_minutes INT NULL, night_start TIME NULL, night_end TIME NULL, auto_shift_enabled TINYINT(1) NULL, checkin_any_time TINYINT(1) NULL, allowed_checkin_from TIME NULL, allowed_checkin_to TIME NULL, warn_before_overtime_cap_minutes INT NULL, require_checkout_after_cap TINYINT(1) NULL, night_calc TINYINT(1) NULL, friday_calc TINYINT(1) NULL, holiday_calc TINYINT(1) NULL, include_friday_in_duty TINYINT(1) NULL, include_holiday_in_duty TINYINT(1) NULL, max_open_session_minutes INT NULL, auto_close_enabled TINYINT(1) NULL, auto_close_after_minutes INT NULL, checkout_grace_minutes INT NULL, is_active TINYINT(1) NOT NULL DEFAULT 1, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP, INDEX idx_uwro_user(user_id,is_active)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"); } catch (Throwable $e) {}
-  try { Db::run("CREATE TABLE IF NOT EXISTS shift_assignment_audit (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL, shift_id INT NULL, from_jdate VARCHAR(10) NULL, to_jdate VARCHAR(10) NULL, action VARCHAR(30) NOT NULL, actor_id INT NULL, note TEXT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX idx_saa_user_time(user_id,created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"); } catch (Throwable $e) {}
+
 }
 function _merge_user_rule_override($base,$userId){
   try {
@@ -4131,19 +4182,23 @@ function _work_month_daily_attendance_totals(array $report, int $lastDay): ?arra
     $tot['expected'] += $expected;
     $tot['in_shift'] += $inShift;
     $tot['presence_for_shortage'] += $presence;
-    // Only approved leave may cover a duty gap here. Mission is reported
-    // independently; the organization Excel export applies its own policy.
+    // Displayed leave duration is request consumption, not proof of duty overlap.
+    // The canonical daily report has already applied schedule-aware leave credit.
     $request=$parse($day['annual_leave']??0)+$parse($day['sick_leave']??0)
       +$parse($day['unpaid_leave']??0);
     $uncoveredDay=max(0,$expected-min($expected,$presence));
     $credited=min($uncoveredDay,$request);
-    $tot['credited_exemption'] += $credited;
     $punches=$day['punches']??[];
     if (empty($punches)) {
-      $tot['absent_min'] += max(0,$expected-$credited);
+      // Do not recompute credit from raw request duration: the day's shortage
+      // is authoritative and already reflects the exact scheduled overlap.
+      $remaining=array_key_exists('absence_shortage',$day)?$parse($day['absence_shortage']):$shortage;
+      $credited=min($uncoveredDay,max(0,$uncoveredDay-$remaining));
+      $tot['absent_min'] += min($expected,$remaining);
     } else {
       $tot['shortage'] += $shortage;
     }
+    $tot['credited_exemption'] += $credited;
   }
   return $tot;
 }
@@ -4164,10 +4219,10 @@ function _work_employment_windows(): array {
 function _work_employment_contains(array $window,string $date): bool {
   return (empty($window['start'])||$date>=$window['start'])&&(empty($window['end'])||$date<=$window['end']);
 }
-function _shift_month_report($jy, $jm, $throughJdate=null, $onlyUserId=null, $fromJdate=null, $allowedUserIds=null, $organization=false) {
-  return WorkReportReadScope::run(static fn()=>_shift_month_report_impl($jy,$jm,$throughJdate,$onlyUserId,$fromJdate,$allowedUserIds,$organization));
+function _shift_month_report($jy, $jm, $throughJdate=null, $onlyUserId=null, $fromJdate=null, $allowedUserIds=null, $organization=false, $includeAttendanceDetails=false) {
+  return WorkReportReadScope::run(static fn()=>_shift_month_report_impl($jy,$jm,$throughJdate,$onlyUserId,$fromJdate,$allowedUserIds,$organization,$includeAttendanceDetails));
 }
-function _shift_month_report_impl($jy, $jm, $throughJdate=null, $onlyUserId=null, $fromJdate=null, $allowedUserIds=null, $organization=false) {
+function _shift_month_report_impl($jy, $jm, $throughJdate=null, $onlyUserId=null, $fromJdate=null, $allowedUserIds=null, $organization=false, $includeAttendanceDetails=false) {
   // Restricted work review must not calculate every employee before applying filters.
   if ($allowedUserIds !== null && !$allowedUserIds) return [];
   // رکوردهای بازِ قدیمی باید قبل از گزارش مطابق سیاست Auto-Close بسته شوند؛
@@ -4227,6 +4282,7 @@ function _shift_month_report_impl($jy, $jm, $throughJdate=null, $onlyUserId=null
   $progressUsers=count(array_unique(array_column($assigns,'user_id')));
   $progressMax=in_array($GLOBALS['kh_work_progress']['mode']??'',['organization','template-preview'],true)?55:96;
   $employmentWindows=_work_employment_windows();
+  $attendanceDetailsByUser=[];
   foreach ($assigns as $a) {
     // Several shift assignments can overlap one month; calculate each user only once.
     $reportUid=(int)$a['user_id'];
@@ -4259,18 +4315,22 @@ function _shift_month_report_impl($jy, $jm, $throughJdate=null, $onlyUserId=null
       foreach (Db::all("SELECT jdate,segments,is_off,day_config FROM shift_days WHERE shift_id=? AND jdate LIKE ?", [$a['shift_id'], $prefix.'%']) as $dr)
         $dayRows[$dr['jdate']] = $dr;
     }
-    // مرخصی/ماموریت تأییدشده باید از کسری همان روز کم شود؛ بازه‌های چندروزه
-    // مطابق گزارش روزانه بین روزهای بازه تقسیم می‌شوند.
+    // مرخصی تأییدشده باید از کسری همان روز کم شود؛ بازه‌های چندروزه
+    // مطابق گزارش روزانه بین روزهای بازه تقسیم می‌شوند. مأموریت مستقل می‌ماند.
     $reqAgg = ['annual_min'=>0,'sick_min'=>0,'mission_min'=>0,'unpaid_min'=>0,'ot_req_min'=>0];
-    $approvedExemptByJdate=[];
+    $approvedLeaveCoverageByJdate=[];
+    $seenApprovedLeaveRequests=[];
     $rqs=Db::all("SELECT type,unit,from_jdate,to_jdate,the_date,from_time,to_time,MAX(minutes) AS minutes
       FROM requests WHERE user_id=? AND status='approved' AND type IN('annual','sick','unpaid','mission','overtime')
       GROUP BY type,unit,from_jdate,to_jdate,the_date,from_time,to_time",[$a['user_id']]);
-    $normSummaryDate=static function($v){$v=trim(str_replace('/','-',(string)$v));if(!preg_match('/^(\\d{4})-(\\d{1,2})-(\\d{1,2})$/',$v,$m))return null;return sprintf('%04d-%02d-%02d',(int)$m[1],(int)$m[2],(int)$m[3]);};
+    $normSummaryDate=static function($v){$v=trim(strtr(str_replace('/','-',(string)$v),['۰'=>'0','۱'=>'1','۲'=>'2','۳'=>'3','۴'=>'4','۵'=>'5','۶'=>'6','۷'=>'7','۸'=>'8','۹'=>'9','٠'=>'0','١'=>'1','٢'=>'2','٣'=>'3','٤'=>'4','٥'=>'5','٦'=>'6','٧'=>'7','٨'=>'8','٩'=>'9']));if(!preg_match('/^(\\d{4})-(\\d{1,2})-(\\d{1,2})$/',$v,$m))return null;return sprintf('%04d-%02d-%02d',(int)$m[1],(int)$m[2],(int)$m[3]);};
     foreach($rqs as $rq){
       $from=(($rq['unit']??'')==='hourly'?$normSummaryDate($rq['the_date']??''):null)?:$normSummaryDate($rq['from_jdate']??'')?:$normSummaryDate($rq['the_date']??'');
       $to=(($rq['unit']??'')==='hourly'?$from:null)?:$normSummaryDate($rq['to_jdate']??'')?:$normSummaryDate($rq['the_date']??'')?:$from;
       if(!$from||!$to||$to<$from)continue;
+      $signature=implode("\x1f",[(string)($rq['type']??''),(string)($rq['unit']??'daily'),$from,$to,trim((string)($rq['from_time']??'')),trim((string)($rq['to_time']??''))]);
+      if(isset($seenApprovedLeaveRequests[$signature]))continue;
+      $seenApprovedLeaveRequests[$signature]=true;
       $fromTs=j_to_ts($from);$toTs=j_to_ts($to);
       if($fromTs===false||$fromTs===null||$toTs===false||$toTs===null||$toTs<$fromTs)continue;
       if(($rq['unit']??'')==='hourly'){
@@ -4294,9 +4354,19 @@ function _shift_month_report_impl($jy, $jm, $throughJdate=null, $onlyUserId=null
         elseif($rq['type']==='unpaid')$reqAgg['unpaid_min']+=$mins;
         elseif($rq['type']==='mission')$reqAgg['mission_min']+=$mins;
         elseif($rq['type']==='overtime')$reqAgg['ot_req_min']+=$mins;
-        if(in_array($rq['type'],['annual','sick','unpaid'],true))$approvedExemptByJdate[$reqDate]=($approvedExemptByJdate[$reqDate]??0)+$mins;
+        if(in_array($rq['type'],['annual','sick','unpaid'],true))$approvedLeaveCoverageByJdate[$reqDate][]=[
+          'jdate'=>$reqDate,'unit'=>($rq['unit']??'daily')==='hourly'?'hourly':'daily','minutes'=>(int)$mins,
+          'from_time'=>$rq['from_time']??null,'to_time'=>$rq['to_time']??null
+        ];
       }
     }
+    $leaveCoverageForDate=static function(string $jdate)use($approvedLeaveCoverageByJdate):array{
+      $requests=$approvedLeaveCoverageByJdate[$jdate]??[];
+      $next=ShiftCalc::jdateAddDays($jdate,1);
+      foreach($approvedLeaveCoverageByJdate[$next]??[] as $request)
+        if(($request['unit']??'')==='hourly')$requests[]=$request;
+      return $requests;
+    };
     // جلسات ثبت‌حضور کاربر در این ماه (بر اساس تاریخ میلادیِ متناظر با هر روز شمسی)
     $tot = ['friday_overtime'=>0,'worked'=>0,'in_shift'=>0,'expected'=>0,'overtime'=>0,'shortage'=>0,'night'=>0,'friday'=>0,'holiday'=>0,'late_in'=>0,'early_out'=>0,'surplus'=>0,'adjusted_ot'=>0,'present_days'=>0,'absent_min'=>0];
     if($organization&&$lastDay<$firstIncludedDay)$tot['gps_inactive_minutes']=$tot['internet_inactive_minutes']=0;
@@ -4308,7 +4378,25 @@ function _shift_month_report_impl($jy, $jm, $throughJdate=null, $onlyUserId=null
       // Resolve the effective assignment on each date, including substitute shifts.
       // A single month may span several shift assignments.
       $dayShift = _active_user_shift_assignment($a['user_id'], $jdate);
-      if (!$dayShift) continue;
+      if (!$dayShift) {
+        // A punch on a date with no effective shift is still an attendance
+        // finding even though it contributes no scheduled work or absence.
+        if($includeAttendanceDetails){
+          $unassignedRows=_attendance_rows_for_jdate($a['user_id'],$jdate,true,false,$batchRows);
+          if($unassignedRows){
+            $findingDay=['jdate'=>str_replace('-','/',$jdate),
+              'punches'=>array_values(array_map(static fn($row)=>[
+                'in_full'=>$row['check_in']??null,'out_full'=>$row['check_out']??null
+              ],$unassignedRows)),
+              'expected'=>'00:00','shortage'=>'00:00','absence_shortage'=>'00:00',
+              'absent'=>0,'late_in'=>'00:00','early_out'=>'00:00'];
+            $findingDay=_attendance_finding_day_metadata_for_shift($findingDay,null,null);
+            $findingDay['effective_shift_title']='بدون شیفت';
+            $attendanceDetailsByUser[$reportUid][]=$findingDay;
+          }
+        }
+        continue;
+      }
       $shift = $dayShift;
       // Monthly work owns the complete session on its check-in date, including next-day checkout.
       $rows = _attendance_rows_for_jdate($a['user_id'], $jdate, true, false,$batchRows);
@@ -4332,16 +4420,34 @@ function _shift_month_report_impl($jy, $jm, $throughJdate=null, $onlyUserId=null
         // غیبت همان موظفیِ انجام‌نشده است؛ بنابراین حذف expected از
         // این روزها باعث کم‌نمایی موظفی ماهانه می‌شد.
         $dayExpected = max(0, (int)($w['expected'] ?? 0));
-        $dayExempt=min($dayExpected,max(0,(int)($approvedExemptByJdate[$jdate]??0)));
+        $dayExempt=ShiftCalc::approvedLeaveCoverageMinutes($shift,$jdate,$dr,$leaveCoverageForDate($jdate));
         $dayAbsent=($isAsOfDay&&$elapsedExpected===null)?0:max(0,$dayExpected-$dayExempt);
         $tot['expected'] += $dayExpected;
         $tot['absent_min'] += $dayAbsent;
+        if($includeAttendanceDetails){
+          $absenceFlag=(!$isHol&&!ShiftCalc::isFriday($jdate)&&$dayExpected>0&&$dayExempt<=0)?1:0;
+          $findingDay=['jdate'=>str_replace('-','/',$jdate),'punches'=>[],
+            'expected'=>_hm_min($dayExpected),'shortage'=>_hm_min($dayAbsent),
+            'absence_shortage'=>_hm_min($dayAbsent),'absent'=>$absenceFlag,
+            'late_in'=>'00:00','early_out'=>'00:00'];
+          $attendanceDetailsByUser[$reportUid][]=_attendance_finding_day_metadata_for_shift($findingDay,$shift,$dr);
+        }
         continue;
       }
       if($hasOpenSession)$w['shortage']=0;
       if($hasOpenSession)$w['early_out']=0;
-      $dayExempt=min(max(0,(int)($w['expected']??0)),max(0,(int)($approvedExemptByJdate[$jdate]??0)));
+      $dayExempt=ShiftCalc::approvedLeaveCoverageMinutes($shift,$jdate,$dr,$leaveCoverageForDate($jdate));
       if($dayExempt>0)$w['shortage']=max(0,(int)($w['shortage']??0)-$dayExempt);
+      if($includeAttendanceDetails){
+        $findingPunches=array_values(array_map(static fn($row)=>[
+          'in_full'=>$row['check_in']??null,'out_full'=>$row['check_out']??null
+        ],$rows));
+        $findingDay=['jdate'=>str_replace('-','/',$jdate),'punches'=>$findingPunches,
+          'expected'=>_hm_min($w['expected']??0),'shortage'=>_hm_min($w['shortage']??0),
+          'absence_shortage'=>_hm_min($w['shortage']??0),'absent'=>0,
+          'late_in'=>_hm_min($w['late_in']??0),'early_out'=>_hm_min($w['early_out']??0)];
+        $attendanceDetailsByUser[$reportUid][]=_attendance_finding_day_metadata_for_shift($findingDay,$shift,$dr);
+      }
       $adj = _attendance_adjusted_overtime($a['user_id'],$jdate);
       if ($adj > 0) { $use = min($adj, (int)($w['surplus'] ?? 0)); $w['overtime'] = (int)($w['overtime'] ?? 0) + $use; $w['surplus'] = max(0, (int)($w['surplus'] ?? 0) - $use); $w['adjusted_ot'] = $use; }
       foreach (['worked','in_shift','expected','overtime','shortage','night','friday','holiday','late_in','early_out','surplus','adjusted_ot'] as $k) $tot[$k]+=($w[$k] ?? 0);
@@ -4364,11 +4470,15 @@ function _shift_month_report_impl($jy, $jm, $throughJdate=null, $onlyUserId=null
     // Reconcile the monthly detail with the canonical report returned to the
     // attendance UI. Previously this independent loop could show 02:02 shortage
     // when all visible daily rows showed 00:00.
-    if ($lastDay > 0) {
+    // Findings tabs consume the daily details collected above. Re-running the
+    // full owned daily report for every employee repeats the same shift/session
+    // work and can exceed the browser's report timeout for organization ranges.
+    if ($lastDay > 0 && !$includeAttendanceDetails) {
       try {
         require_once (is_file(__DIR__.'/../app/api/admin-attendance-report-owned.php')?__DIR__.'/../app/api/admin-attendance-report-owned.php':__DIR__.'/../khat-yar.ir/api/admin-attendance-report-owned.php');
         $monthlyTo=$prefix.str_pad($lastDay,2,'0',STR_PAD_LEFT);
         $dailyReport=WorkReportReadScope::totals(static fn()=>attendance_report_owned_by_entry_date($reportUid,$fromJdate,$monthlyTo,true));
+        if($includeAttendanceDetails&&isset($dailyReport['days'])&&is_array($dailyReport['days']))$attendanceDetailsByUser[$reportUid]=array_values(array_filter($dailyReport['days'],static function($day)use($employment){$date=ShiftCalc::normJdate($day['jdate']??$day['date']??'');return $date&&_work_employment_contains($employment,$date);}));
         $dailyTotals=_work_month_daily_attendance_totals($dailyReport,max(0,$lastDay-$firstIncludedDay+1));
         if ($dailyTotals !== null) {
           foreach ($dailyTotals as $field=>$minutes) $tot[$field]=$minutes;
@@ -4402,7 +4512,7 @@ function _shift_month_report_impl($jy, $jm, $throughJdate=null, $onlyUserId=null
     $tot['payable_regular_overtime']=$monthlyCap>0?min($tot['regular_overtime'],$monthlyCap):$tot['regular_overtime'];
     $tot['capped_overtime_minutes']=$tot['regular_overtime']-$tot['payable_regular_overtime'];
     $tot['payable_total_overtime']=$tot['payable_regular_overtime']+$tot['holiday_friday_overtime'];
-    $out[] = array_merge(['user_id'=>$a['user_id'],'name'=>$a['name'],'role'=>$a['role'],'shift'=>$shift['title'],'shift_type'=>$shift['type']??'auto','metric_details'=>$metricDetails], $tot, $reqAgg);
+    $out[] = array_merge(['user_id'=>$a['user_id'],'name'=>$a['name'],'role'=>$a['role'],'shift'=>$shift['title'],'shift_type'=>$shift['type']??'auto','metric_details'=>$metricDetails], $tot, $reqAgg, $includeAttendanceDetails?['attendance_details'=>$attendanceDetailsByUser[$reportUid]??[]]:[]);
   }
   return $out;
 }
@@ -4427,6 +4537,85 @@ function _attendance_work_review_need($u){
   if(!is_array($cfg)||!array_key_exists($rid,$cfg))return;
   $items=is_array($cfg[$rid])?$cfg[$rid]:[];
   if(!in_array('attreport',$items,true))Http::error('دسترسی گزارش تردد برای سمت شما فعال نیست',403);
+}
+
+function _attendance_finding_segments($shift,$jdate,$dayRow=null){
+  if(!$shift)return [];
+  if(!empty($dayRow['composite_parts'])){
+    $segments=[];
+    foreach($dayRow['composite_parts'] as $part){
+      foreach(_attendance_finding_segments($part['shift']??null,$jdate,$part['day_row']??null) as $segment)$segments[]=$segment;
+    }
+    return $segments;
+  }
+  if(($shift['type']??'')==='advanced'&&!$dayRow)$dayRow=_shift_day_row($shift['shift_id']??$shift['id']??0,$jdate);
+  return ShiftCalc::daySegments($shift,$jdate,$dayRow)?:[];
+}
+
+function _attendance_finding_day_metadata_for_shift(array $day,$shift,$dayRow=null): array {
+  $jdate=ShiftCalc::normJdate($day['jdate']??$day['date']??'');
+  if(!$jdate)return $day;
+  $segments=_attendance_finding_segments($shift,$jdate,$dayRow);
+  $punches=is_array($day['punches']??null)?$day['punches']:[];
+  $segmentCount=count($segments);
+  $minutes=static function($value){
+    if(is_numeric($value))return max(0,(int)$value);
+    if(preg_match('/^(\d+):(\d{2})$/',(string)$value,$m))return (int)$m[1]*60+(int)$m[2];
+    return 0;
+  };
+  $checkins=[];$segmentAttendanceCounts=array_fill(0,$segmentCount,0);$outsideMismatch=false;
+  if($punches){
+    $base=ShiftCalc::jdateToTs($jdate);
+    foreach($punches as $punch){
+      $in=!empty($punch['in_full'])?strtotime((string)$punch['in_full']):0;
+      $out=!empty($punch['out_full'])?strtotime((string)$punch['out_full']):time();
+      if(!$in||!$out)continue;
+      [$in,$out]=ShiftCalc::normalizeSessionPair($in,$out);
+      if($out<=$in)continue;
+      $inKey=date('Y-m-d H:i:s',$in);
+      $checkins[$inKey]=($checkins[$inKey]??0)+1;
+      // Automatic/floating shifts, off-days, and unassigned days may have no
+      // fixed windows. Without a window, attendance itself cannot prove a
+      // mismatch; repeated check-ins are still detected below.
+      if($segmentCount===0)continue;
+      $matchedSegments=[];
+      foreach($segments as $segmentIndex=>$segment){
+        $allowed=$segment;
+        $allowed['s']=$segment['es']??$segment['s']??null;
+        $allowed['e']=$segment['le']??$segment['e']??null;
+        $window=ShiftCalc::segmentWindow($allowed,$base);
+        if($window&&ShiftCalc::overlapMinutes($in,$out,$window[0],$window[1])>0){$matchedSegments[]=$segmentIndex;$segmentAttendanceCounts[$segmentIndex]++;}
+      }
+      if(!$matchedSegments)$outsideMismatch=true;
+    }
+  }
+  $mismatchDetails=[];
+  if($outsideMismatch)$mismatchDetails[]='جلسه خارج از پنجره‌های مجاز شیفت';
+  if($segmentCount>0&&$minutes($day['late_in']??0)>0)$mismatchDetails[]='دیرکرد ورود فراتر از مهلت مجاز';
+  if($segmentCount>0&&$minutes($day['early_out']??0)>0)$mismatchDetails[]='تعجیل خروج فراتر از مهلت مجاز';
+  $duplicate=(bool)array_filter($checkins,static fn($count)=>$count>1);
+  if((bool)array_filter($segmentAttendanceCounts,static fn($count)=>$count>1))$duplicate=true;
+  if($segmentCount>0&&count($punches)>$segmentCount)$duplicate=true;
+  $day['effective_shift_title']=$shift['title']??$shift['name']??null;
+  $day['effective_shift_type']=$shift['type']??null;
+  $day['shift_segments']=array_values(array_map(static fn($segment)=>[
+    's'=>$segment['s']??null,'e'=>$segment['e']??null,
+    'es'=>$segment['es']??null,'ls'=>$segment['ls']??null,
+    'ee'=>$segment['ee']??null,'le'=>$segment['le']??null,
+  ],$segments));
+  $day['attendance_session_count']=count($punches);
+  $day['duplicate_attendance']=$duplicate;
+  $day['shift_mismatch']=(bool)$mismatchDetails;
+  $day['shift_mismatch_details']=$mismatchDetails;
+  return $day;
+}
+
+function _attendance_finding_day_metadata(int $userId,array $day): array {
+  $jdate=ShiftCalc::normJdate($day['jdate']??$day['date']??'');
+  if(!$jdate)return $day;
+  $shift=_active_user_shift_assignment($userId,$jdate);
+  $dayRow=$shift&&($shift['type']??'')==='advanced'?_shift_day_row($shift['shift_id']??$shift['id']??0,$jdate):null;
+  return _attendance_finding_day_metadata_for_shift($day,$shift,$dayRow);
 }
 
 function _final_work_month($y,$m){
@@ -4647,6 +4836,7 @@ route('GET', '/api/admin/shift-report/range', function($p,$b,$u){
   if($fy<1300||$ty>1500||($ty-$fy)*12+$tm-$fm>11)Http::error('حداکثر بازه گزارش ۱۲ ماه است',422);
   $zoneId=filter_var($_GET['zone_id']??0,FILTER_VALIDATE_INT);
   $roleId=filter_var($_GET['role_id']??0,FILTER_VALIDATE_INT);
+  $includeAttendanceDetails=($_GET['include_attendance_details']??'')==='1';
   if($zoneId===false||$roleId===false||$zoneId<0||$roleId<0)Http::error('فیلتر منطقه یا سمت نامعتبر است',422);
   $people=Db::all('SELECT id,zone_id,role_id FROM users WHERE is_active=1');
   $allowed=[];
@@ -4656,6 +4846,7 @@ route('GET', '/api/admin/shift-report/range', function($p,$b,$u){
     $allowed[(int)$person['id']]=true;
   }
   if (!$allowed) return ['from'=>$from,'to'=>$to,'rows'=>[]];
+  $employmentWindows=$includeAttendanceDetails?_work_employment_windows():[];
   $rows=[];
   for($year=$fy,$month=$fm;$year<$ty||($year===$ty&&$month<=$tm);){
     $monthStart=sprintf('%04d-%02d-01',$year,$month);
@@ -4663,20 +4854,54 @@ route('GET', '/api/admin/shift-report/range', function($p,$b,$u){
     $partFrom=max($from,$monthStart);$partTo=min($to,$monthEnd);
     $complete=$partFrom===$monthStart&&$partTo===$monthEnd;
     $final=_final_work_month($year,$month);
-    if(!$complete&&$final)Http::error('برای بازهٔ جزئی از ماه نهایی‌شده، کارکرد ماه کامل را انتخاب کنید؛ باز‌محاسبهٔ تاریخچه مجاز نیست',422);
-    $monthly=$final?_work_only_active_users(_work_snapshot_decode($final['monthly_json']))
-      :_shift_month_report($year,$month,$complete?null:$partTo,null,$complete?null:$partFrom,$allowed);
+    if(!$complete&&$final&&!$includeAttendanceDetails)Http::error('برای بازهٔ جزئی از ماه نهایی‌شده، کارکرد ماه کامل را انتخاب کنید؛ باز‌محاسبهٔ تاریخچه مجاز نیست',422);
+    if($final){
+      $monthly=_work_only_active_users(_work_snapshot_decode($final['monthly_json']));
+      if($includeAttendanceDetails){
+        $daily=_work_snapshot_decode($final['daily_json']);
+        foreach($monthly as &$person){
+          $report=$daily[(int)($person['user_id']??0)]??[];
+          $personId=(int)($person['user_id']??0);$employment=$employmentWindows[$personId]??[];
+          $person['attendance_details']=array_values(array_filter($report['days']??[],static function($day)use($partFrom,$partTo,$employment){$date=ShiftCalc::normJdate($day['jdate']??$day['date']??'');return $date&&$date>=$partFrom&&$date<=$partTo&&_work_employment_contains($employment,$date);}));
+        }
+        unset($person);
+      }
+    }else{
+      $monthly=_shift_month_report($year,$month,$complete?null:$partTo,null,$complete?null:$partFrom,$allowed,false,$includeAttendanceDetails);
+      if($includeAttendanceDetails){
+        foreach($monthly as &$person){
+          $person['attendance_details']=array_values(array_filter($person['attendance_details']??[],static function($day)use($partFrom,$partTo){$date=ShiftCalc::normJdate($day['jdate']??$day['date']??'');return $date&&$date>=$partFrom&&$date<=$partTo;}));
+        }
+        unset($person);
+      }
+    }
     foreach($monthly as $person){
       $id=(int)($person['user_id']??0);
       if(!isset($allowed[$id]))continue;
       if(!isset($rows[$id])){$rows[$id]=$person;continue;}
       foreach($person as $key=>$value){
+        if($includeAttendanceDetails&&$key==='attendance_details'){$rows[$id][$key]=array_merge($rows[$id][$key]??[],$value);continue;}
         if(is_numeric($value)&&!in_array($key,['user_id','monthly_ot_cap'],true))$rows[$id][$key]=(int)($rows[$id][$key]??0)+(int)$value;
       }
     }
     if(++$month>12){$month=1;$year++;}
   }
-  return ['from'=>$from,'to'=>$to,'rows'=>array_values($rows)];
+  $rows=array_values($rows);
+  if($includeAttendanceDetails){
+    $rows=WorkReportReadScope::run(static function()use($rows){
+      foreach($rows as &$person){
+        $uid=(int)($person['user_id']??0);
+        if($uid<=0)continue;
+        foreach(($person['attendance_details']??[]) as $index=>$day){
+          if(!array_key_exists('shift_mismatch',$day)||!array_key_exists('duplicate_attendance',$day))
+            $person['attendance_details'][$index]=_attendance_finding_day_metadata($uid,$day);
+        }
+      }
+      unset($person);
+      return $rows;
+    });
+  }
+  return ['from'=>$from,'to'=>$to,'rows'=>$rows];
 }, false, ADMIN);
 
 // Vehicle duty allowance: unique entry dates, including weekends and holidays.
@@ -4970,6 +5195,7 @@ function _attendance_report_impl($userId,$fromJ,$toJ,$ownedByEntry=false){
   // درخواست‌های تأییدشدهٔ مرخصی/ماموریت باید مستقیماً در گزارش ۲۹ ستونه منعکس شوند.
   // تاریخ‌های قدیمی ممکن است با «/» یا «-» ذخیره شده باشند.
   $approvedRequests=[];
+  $seenApprovedRequests=[];
   try {
     // درخواست‌های کاملاً تکراری قدیمی نباید در گزارش دو برابر شوند.
     $reqRows=Db::all("SELECT type,unit,from_jdate,to_jdate,the_date,from_time,to_time,MAX(minutes) AS minutes
@@ -4977,7 +5203,7 @@ function _attendance_report_impl($userId,$fromJ,$toJ,$ownedByEntry=false){
       WHERE user_id=? AND status='approved' AND type IN ('annual','sick','unpaid','mission')
       GROUP BY type,unit,from_jdate,to_jdate,the_date,from_time,to_time",[$userId]);
     $normReqDate=function($v){
-      $v=trim(str_replace('/','-',(string)$v));
+      $v=trim(strtr(str_replace('/','-',(string)$v),['۰'=>'0','۱'=>'1','۲'=>'2','۳'=>'3','۴'=>'4','۵'=>'5','۶'=>'6','۷'=>'7','۸'=>'8','۹'=>'9','٠'=>'0','١'=>'1','٢'=>'2','٣'=>'3','٤'=>'4','٥'=>'5','٦'=>'6','٧'=>'7','٨'=>'8','٩'=>'9']));
       if(!preg_match('/^(\\d{4})-(\\d{1,2})-(\\d{1,2})$/',$v,$m)) return null;
       return sprintf('%04d-%02d-%02d',(int)$m[1],(int)$m[2],(int)$m[3]);
     };
@@ -4985,6 +5211,9 @@ function _attendance_report_impl($userId,$fromJ,$toJ,$ownedByEntry=false){
       $rf=(($rr['unit']??'')==='hourly'?$normReqDate($rr['the_date']??''):null) ?: $normReqDate($rr['from_jdate']??'') ?: $normReqDate($rr['the_date']??'');
       $rt=(($rr['unit']??'')==='hourly'?$rf:null) ?: $normReqDate($rr['to_jdate']??'') ?: $rf;
       if(!$rf||!$rt||$rf>$rt) continue;
+      $signature=implode("\x1f",[(string)($rr['type']??''),(string)($rr['unit']??'daily'),$rf,$rt,trim((string)($rr['from_time']??'')),trim((string)($rr['to_time']??''))]);
+      if(isset($seenApprovedRequests[$signature]))continue;
+      $seenApprovedRequests[$signature]=true;
       if($rr['unit']==='hourly'){
         $mins=(int)($rr['minutes']??0);
         if($mins<=0 && !empty($rr['from_time']) && !empty($rr['to_time'])){
@@ -4992,7 +5221,12 @@ function _attendance_report_impl($userId,$fromJ,$toJ,$ownedByEntry=false){
           [$th,$tm]=array_map('intval',explode(':',(string)$rr['to_time']));
           $mins=max(0,($th*60+$tm)-($fh*60+$fm));
         }
-        if($mins>0) $approvedRequests[$rf][$rr['type']]=($approvedRequests[$rf][$rr['type']]??0)+$mins;
+        if($mins>0){
+          $type=(string)$rr['type'];
+          if(!isset($approvedRequests[$rf][$type])||!is_array($approvedRequests[$rf][$type]))$approvedRequests[$rf][$type]=['minutes'=>0,'coverage'=>[]];
+          $approvedRequests[$rf][$type]['minutes']+=$mins;
+          $approvedRequests[$rf][$type]['coverage'][]=['jdate'=>$rf,'unit'=>'hourly','minutes'=>$mins,'from_time'=>$rr['from_time']??null,'to_time'=>$rr['to_time']??null];
+        }
       } else {
         $a=j_to_ts($rf); $z=j_to_ts($rt);
         if($a===false||$a===null||$z===false||$z===null||$z<$a) continue;
@@ -5002,7 +5236,11 @@ function _attendance_report_impl($userId,$fromJ,$toJ,$ownedByEntry=false){
         for($dts=$a;$dts<=$z;$dts+=86400,$idx++){
           [$ry,$rm,$rd]=gregorian_to_jalali((int)date('Y',$dts),(int)date('n',$dts),(int)date('j',$dts));
           $rk=sprintf('%04d-%02d-%02d',$ry,$rm,$rd);
-          $approvedRequests[$rk][$rr['type']]=($approvedRequests[$rk][$rr['type']]??0)+$base+($idx<$rem?1:0);
+          $minutesForDate=$base+($idx<$rem?1:0);
+          $type=(string)$rr['type'];
+          if(!isset($approvedRequests[$rk][$type])||!is_array($approvedRequests[$rk][$type]))$approvedRequests[$rk][$type]=['minutes'=>0,'coverage'=>[]];
+          $approvedRequests[$rk][$type]['minutes']+=$minutesForDate;
+          $approvedRequests[$rk][$type]['coverage'][]=['jdate'=>$rk,'unit'=>'daily','minutes'=>$minutesForDate];
         }
       }
     }
@@ -5040,11 +5278,16 @@ function _attendance_report_impl($userId,$fromJ,$toJ,$ownedByEntry=false){
     $adj = _attendance_adjusted_overtime($userId,$jdateDash);
     if ($adj > 0) { $use = min($adj, (int)($w['surplus'] ?? 0)); $w['overtime'] = (int)($w['overtime'] ?? 0) + $use; $w['surplus'] = max(0, (int)($w['surplus'] ?? 0) - $use); $w['adjusted_ot'] = $use; }
     $rq=$approvedRequests[$jdateDash]??[];
-    $annualLeave=(int)($rq['annual']??0); $sickLeave=(int)($rq['sick']??0); $unpaidLeave=(int)($rq['unpaid']??0); $mission=(int)($rq['mission']??0);
-    $approvedExempt=min((int)($w['expected']??0),$annualLeave+$sickLeave+$unpaidLeave);
+    $annualLeave=(int)($rq['annual']['minutes']??0); $sickLeave=(int)($rq['sick']['minutes']??0); $unpaidLeave=(int)($rq['unpaid']['minutes']??0); $mission=(int)($rq['mission']['minutes']??0);
+    $leaveCoverageRequests=array_merge($rq['annual']['coverage']??[],$rq['sick']['coverage']??[],$rq['unpaid']['coverage']??[]);
+    $nextJdate=ShiftCalc::jdateAddDays($jdateDash,1);
+    foreach(['annual','sick','unpaid'] as $leaveType)
+      foreach($approvedRequests[$nextJdate][$leaveType]['coverage']??[] as $request)
+        if(($request['unit']??'')==='hourly')$leaveCoverageRequests[]=$request;
+    $approvedExempt=ShiftCalc::approvedLeaveCoverageMinutes($shift,$jdateDash,$dr,$leaveCoverageRequests);
     if($approvedExempt>0) $w['shortage']=max(0,(int)($w['shortage']??0)-$approvedExempt);
     $hm=fn($m)=>sprintf('%02d:%02d',intdiv(max(0,(int)$m),60),max(0,(int)$m)%60);
-    $days[]=[
+    $dayDetail=[
       'jdate'=>$jdate,
       'weekday'=>_jweekday_name($jy,$jm,$jd),
       'is_holiday'=>$isHol,
@@ -5076,17 +5319,13 @@ function _attendance_report_impl($userId,$fromJ,$toJ,$ownedByEntry=false){
       'sick_leave'=>$hm($sickLeave),
       'unpaid_leave'=>$hm($unpaidLeave),
     ];
+    $reportedDay=_attendance_finding_day_metadata_for_shift($dayDetail,$shift,$dr);
+    if($ownedByEntry)$reportedDay['_approved_leave_credit_minutes']=$approvedExempt;
+    $days[]=$reportedDay;
   }
   return ['user'=>$u,'shift'=>$shift?['title'=>$shift['title']]:null,'from'=>$fromJ,'to'=>$toJ,'days'=>$days];
 }
-route('GET', '/api/admin/attendance-report', function($p,$b,$u){
-  $uid=(int)($_GET['user_id']??0);
-  $from=trim($_GET['from']??''); $to=trim($_GET['to']??'');
-  if(!$uid||!$from||!$to) Http::error('پرسنل و بازهٔ تاریخ را مشخص کنید',400);
-  require_once (is_file(__DIR__.'/../app/api/admin-attendance-report-owned.php')?__DIR__.'/../app/api/admin-attendance-report-owned.php':__DIR__.'/../khat-yar.ir/api/admin-attendance-report-owned.php');
-  if(!Db::one('SELECT id FROM users WHERE id=? AND is_active=1',[$uid]))Http::error('پرسنل فعال یافت نشد',404);
-  return attendance_report_owned_by_entry_date($uid,$from,$to);
-}, false, ADMIN);
+// The canonical attendance-report route is registered in app/index.php.
 
 route('GET', '/api/admin/seniority', function($p,$b,$u){
   return Seniority::listRows();
@@ -5131,14 +5370,7 @@ route('GET', '/api/admin/seniority/{id}/history', function($p,$b,$u){
 
 // Durable before/after history for administrative attendance changes.
 function _attendance_change_audit_schema(){
-  static $ready=false;if($ready)return;
-  Db::run("CREATE TABLE IF NOT EXISTS attendance_change_audit (
-    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL,
-    jdate VARCHAR(10) NOT NULL, punch_id BIGINT NULL, action VARCHAR(40) NOT NULL,
-    actor_id INT NOT NULL, before_json JSON NULL, after_json JSON NULL,
-    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    INDEX idx_attendance_audit_person_day(user_id,jdate,created_at)
-  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");$ready=true;
+  _kh_operational_schema_require('attendance_audit');
 }
 function _attendance_change_day($datetime){
   $ts=strtotime((string)$datetime);if(!$ts)return '';
@@ -6907,6 +7139,7 @@ route('GET', '/api/my/daily-performance', function($p,$b,$u){
 
 // برنامهٔ شیفت کاری کاربر — بازهٔ آینده برای تب «شیفت کاری»
 route('GET', '/api/my/shift-schedule', function($p,$b,$u){
+  return WorkReportReadScope::run(static function()use($u){
   [$gy,$gm,$gd]=[date('Y'),date('m'),date('d')];
   [$jy,$jm,$jd]=array_slice(gregorian_to_jalali((int)$gy,(int)$gm,(int)$gd),0,3);
   $todayJ=sprintf('%04d-%02d-%02d',$jy,$jm,$jd);
@@ -6975,6 +7208,7 @@ route('GET', '/api/my/shift-schedule', function($p,$b,$u){
     'days'=>$days,
     'message'=>$displayShift?null:'برای این ماه شیفت فعالی تعریف نشده است.'
   ];
+  });
 });
 route('GET', '/api/my/work-summary', function($p,$b,$u){
   $jy=(int)($_GET['year']??0); $jm=(int)($_GET['month']??0);
@@ -7025,6 +7259,51 @@ function _personnel_leave_report_need($u){
   if(!in_array('leavereport',$items,true))Http::error('دسترسی گزارش مرخصی برای سمت شما فعال نیست',403);
 }
 
+function _personnel_leave_report_status_title($status): string {
+  return [
+    'pending'=>'در انتظار بررسی','approved'=>'تأییدشده','rejected'=>'ردشده',
+    'canceled'=>'لغوشده','cancelled'=>'لغوشده','draft'=>'پیش‌نویس',
+  ][strtolower(trim((string)$status))]??'وضعیت نامشخص';
+}
+
+function _personnel_leave_report_calculation_status_title($status): string {
+  return [
+    'ready'=>'محاسبه تا امروز','missing_employment_start'=>'تاریخ شروع ثبت نشده؛ اعتبار جدید محاسبه نشد',
+    'missing_work_policy'=>'سیاست کاری فعال موجود نیست','unlinked'=>'اتصال به حساب کاربری ندارد',
+    'no_current_snapshot'=>'snapshot جاری موجود نیست','missing_carry_snapshot'=>'ماندهٔ پایان سال قبل برای بررسی انتقال ثبت نشده؛ انتقال صفر لحاظ شد',
+    'ambiguous_current_snapshot'=>'چند snapshot جاری؛ محاسبه متوقف شد','invalid_employment_or_snapshot_date'=>'تاریخ استخدام یا مبنا نامعتبر است',
+    'not_started'=>'شروع همکاری در آینده است','current_balance_unavailable'=>'محاسبه جاری در دسترس نیست',
+  ][(string)$status]??'وضعیت محاسبه نامشخص';
+}
+
+function _personnel_leave_report_export_digits($value): string {
+  return strtr((string)$value,['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹']);
+}
+
+function _personnel_leave_report_export_minutes($value): string {
+  $minutes=(int)($value??0);$absolute=abs($minutes);
+  return ($minutes<0?'−':'')._personnel_leave_report_export_digits(sprintf('%02d:%02d',intdiv($absolute,60),$absolute%60));
+}
+
+function _personnel_leave_report_export_datetime($value): string {
+  return $value?_personnel_leave_report_export_digits(fa_datetime($value)):'—';
+}
+
+function _personnel_leave_report_export_service($row): string {
+  if(!array_key_exists('current_annual_service_months',$row)||$row['current_annual_service_months']===null)return '—';
+  $months=max(0,(int)$row['current_annual_service_months']);
+  return _personnel_leave_report_export_digits(intdiv($months,12)).' سال و '._personnel_leave_report_export_digits($months%12).' ماه';
+}
+
+function _personnel_leave_report_export_writer(array $headers,array $rows,string $title,string $subtitle,string $summary,array $widths=[]): XlsxWriter {
+  require_once __DIR__.'/XlsxWriter.php';
+  $writer=new XlsxWriter($headers);$writer->setProfessionalStyle(true);$writer->setFontName('Vazirmatn');
+  $writer->setReportHeading($title,$subtitle,$summary);
+  foreach($widths as $column=>$width)$writer->setColWidth((int)$column,(float)$width);
+  foreach($rows as $row)$writer->addRow($row);
+  return $writer;
+}
+
 route('GET', '/api/admin/personnel-leave-report', function($p,$b,$u){
   _personnel_leave_report_need($u);
   _ensure_personnel_leave_snapshots();
@@ -7034,6 +7313,9 @@ route('GET', '/api/admin/personnel-leave-report', function($p,$b,$u){
   if(($year===0)!==($month===0))Http::error('سال و ماه گزارش را با هم مشخص کنید',422);
   if($year===0&&$periods){$year=(int)$periods[0]['year'];$month=(int)$periods[0]['month'];}
   if($year&&($year<1300||$year>1500||$month<1||$month>12))Http::error('دورهٔ گزارش نامعتبر است',422);
+  $now=new DateTimeImmutable('today',new DateTimeZone('Asia/Tehran'));
+  [$requestYear,$requestMonth]=array_slice(gregorian_to_jalali((int)$now->format('Y'),(int)$now->format('m'),(int)$now->format('d')),0,2);
+  $requestThrough=sprintf('%04d-%02d-%02d',$requestYear,$requestMonth,ShiftCalc::jMonthDays($requestYear,$requestMonth));
   $sql="SELECT s.id AS snapshot_id,s.user_id,s.personnel_code,s.personnel_name,
       COALESCE(NULLIF(CONCAT_WS(' ',u.first_name,u.last_name),''),s.personnel_name) AS name,
       r.title AS role_title,s.period_year,s.period_month,s.through_jdate,s.source_reported_at,
@@ -7047,44 +7329,270 @@ route('GET', '/api/admin/personnel-leave-report', function($p,$b,$u){
   $rows=$year?Db::all($sql,$args):[];
   $details=[];$selected=$rows?($rows[0]):null;
   if($snapshotId>0&&$selected&&!empty($selected['user_id'])){
-    $yearStart=sprintf('%04d-01-01',$year);$through=ShiftCalc::normJdate($selected['through_jdate'])?:sprintf('%04d-%02d-31',$year,$month);
+    $yearStart=sprintf('%04d-01-01',$year);
     $details=Db::all("SELECT id,type,unit,from_jdate,to_jdate,the_date,from_time,to_time,minutes,status,reason,approver_note,created_at,decided_at
       FROM requests WHERE user_id=? AND type IN('annual','sick','unpaid')
         AND COALESCE(NULLIF(REPLACE(from_jdate,'/','-'),''),NULLIF(REPLACE(the_date,'/','-'),''))<=?
         AND COALESCE(NULLIF(REPLACE(to_jdate,'/','-'),''),NULLIF(REPLACE(the_date,'/','-'),''),NULLIF(REPLACE(from_jdate,'/','-'),''))>=?
       ORDER BY COALESCE(NULLIF(REPLACE(from_jdate,'/','-'),''),NULLIF(REPLACE(the_date,'/','-'),'')) DESC,id DESC LIMIT 500",
-      [(int)$selected['user_id'],$through,$yearStart]);
+      [(int)$selected['user_id'],$requestThrough,$yearStart]);
   }
-  return ['year'=>$year,'month'=>$month,'periods'=>$periods,'through_jdate'=>$selected['through_jdate']??($periods[0]['through_jdate']??null),
+  $rows=_personnel_leave_report_current_balances($rows);
+  $selected=$snapshotId>0?($rows[0]??null):($selected??($rows[0]??null));
+  if($snapshotId>0&&$selected&&!empty($selected['user_id'])&&!empty($selected['current_annual_accounting_cutoff_jdate'])){
+    $currentCutoff=(string)$selected['current_annual_accounting_cutoff_jdate'];
+    $currentRequests=Db::all("SELECT id,type,unit,from_jdate,to_jdate,the_date,from_time,to_time,minutes,status,reason,approver_note,created_at,decided_at
+      FROM requests WHERE user_id=? AND type='annual' AND status IN('approved','pending')
+        AND COALESCE(NULLIF(REPLACE(to_jdate,'/','-'),''),NULLIF(REPLACE(the_date,'/','-'),''),NULLIF(REPLACE(from_jdate,'/','-'),''))>?
+        AND COALESCE(NULLIF(REPLACE(from_jdate,'/','-'),''),NULLIF(REPLACE(the_date,'/','-'),''))<=?
+      ORDER BY COALESCE(NULLIF(REPLACE(from_jdate,'/','-'),''),NULLIF(REPLACE(the_date,'/','-'),'')) DESC,id DESC LIMIT 500",
+      [(int)$selected['user_id'],$currentCutoff,$requestThrough]);
+  }else $currentRequests=[];
+  $export=(string)($_GET['export']??'');
+  if($export!==''){
+    if(!in_array($export,['all','detail'],true))Http::error('نوع خروجی گزارش مرخصی نامعتبر است',422);
+    $reportDate=_personnel_leave_report_export_digits($selected['through_jdate']??($periods[0]['through_jdate']??'—'));
+    $todayDate=_personnel_leave_report_export_digits($selected['current_annual_as_of']??($rows[0]['current_annual_as_of']??''));
+    $reportTitle='خطیار | گزارش مرخصی پرسنل';
+    if($export==='all'){
+      $search=trim((string)($_GET['q']??''));$exportRows=$rows;
+      if($search!=='')$exportRows=array_values(array_filter($exportRows,static function($row)use($search){
+        $haystack=implode(' ',[(string)($row['name']??$row['personnel_name']??''),(string)($row['personnel_code']??''),(string)($row['role_title']??'')]);
+        return function_exists('mb_stripos')?mb_stripos($haystack,$search)!==false:stripos($haystack,$search)!==false;
+      }));
+      $headers=['نام و نام خانوادگی','کد پرسنلی','سمت','مجاز ماهانهٔ مبنا (ساعت:دقیقه)','مصرف ماهانهٔ مبنا (ساعت:دقیقه)','تعداد مرخصی ماهانهٔ مبنا','مانده ماهانهٔ مبنا (ساعت:دقیقه)','مجاز سالانهٔ مبنا (ساعت:دقیقه)','مصرف سالانهٔ مبنا (ساعت:دقیقه)','تعداد مرخصی سالانهٔ مبنا','مانده سالانهٔ مبنا (ساعت:دقیقه)','تاریخ شروع به کار','سابقهٔ محاسباتی','اعتبار ماهانهٔ سیاست (ساعت:دقیقه)','شروع دورهٔ سال جاری','ماندهٔ مبنای جاری (ساعت:دقیقه)','ماندهٔ انتقالی ابتدای سال (ساعت:دقیقه)','سقف انتقال سیاست کاری (ساعت:دقیقه)','ماه‌های مشمول سال جاری','روزهای مشمول سال جاری','اعتبار سال جاری تا امروز (ساعت:دقیقه)','مجاز تا امروز (ساعت:دقیقه)','مصرف سال جاری تا امروز (ساعت:دقیقه)','مصرف تأییدشدهٔ آینده (ساعت:دقیقه)','درخواست‌های در انتظار (ساعت:دقیقه)','مانده تا امروز (ساعت:دقیقه)','قابل استفاده (ساعت:دقیقه)','محاسبه تا','وضعیت محاسبه'];
+      $exportData=[];
+      foreach($exportRows as $row)$exportData[]=[
+        (string)($row['name']??$row['personnel_name']??''),(string)($row['personnel_code']??''),(string)($row['role_title']??'—'),
+        _personnel_leave_report_export_minutes($row['monthly_allowed_min']??0),_personnel_leave_report_export_minutes($row['monthly_used_min']??0),(int)($row['monthly_used_count']??0),_personnel_leave_report_export_minutes($row['monthly_balance_min']??0),
+        _personnel_leave_report_export_minutes($row['yearly_allowed_min']??0),_personnel_leave_report_export_minutes($row['yearly_used_min']??0),(int)($row['yearly_used_count']??0),_personnel_leave_report_export_minutes($row['yearly_balance_min']??0),
+        _personnel_leave_report_export_digits($row['current_annual_employment_start_date']??'—'),_personnel_leave_report_export_service($row),
+        ($row['current_annual_monthly_accrual_min']??null)===null?'—':_personnel_leave_report_export_minutes($row['current_annual_monthly_accrual_min']),
+        _personnel_leave_report_export_digits($row['current_annual_period_start_jdate']??'—'),
+        ($row['current_annual_base_balance_min']??null)===null?'—':_personnel_leave_report_export_minutes($row['current_annual_base_balance_min']),
+        ($row['current_annual_carry_in_min']??null)===null?'—':_personnel_leave_report_export_minutes($row['current_annual_carry_in_min']),
+        ($row['current_annual_carry_limit_min']??null)===null?'—':_personnel_leave_report_export_minutes($row['current_annual_carry_limit_min']),
+        ($row['current_annual_accrued_months']??null)===null?'—':(int)$row['current_annual_accrued_months'],(int)($row['current_annual_accrued_days']??0),
+        ($row['current_annual_accrued_min']??null)===null?'—':_personnel_leave_report_export_minutes($row['current_annual_accrued_min']),
+        ($row['current_annual_allowed_min']??null)===null?'—':_personnel_leave_report_export_minutes($row['current_annual_allowed_min']),
+        ($row['current_annual_used_min']??null)===null?'—':_personnel_leave_report_export_minutes($row['current_annual_used_min']),
+        ($row['current_annual_approved_future_min']??null)===null?'—':_personnel_leave_report_export_minutes($row['current_annual_approved_future_min']),
+        ($row['current_annual_pending_min']??null)===null?'—':_personnel_leave_report_export_minutes($row['current_annual_pending_min']),
+        ($row['current_annual_remaining_min']??null)===null?'—':_personnel_leave_report_export_minutes($row['current_annual_remaining_min']),
+        ($row['current_annual_available_min']??null)===null?'—':_personnel_leave_report_export_minutes($row['current_annual_available_min']),
+        _personnel_leave_report_export_digits($row['current_annual_as_of']??'—'),_personnel_leave_report_calculation_status_title($row['current_annual_status']??''),
+      ];
+      $widths=[0=>24,1=>18,2=>20,11=>16,12=>20,14=>16,27=>16,28=>48];
+      foreach($headers as $index=>$header)if(!isset($widths[$index]))$widths[$index]=str_contains($header,'ساعت:دقیقه')?22:18;
+      $writer=_personnel_leave_report_export_writer($headers,$exportData,$reportTitle,'دورهٔ مبنا: '._personnel_leave_report_export_digits($year.'/'.$month).' · تاریخ مبنا: '.$reportDate,'مانده تا: '.$todayDate.' · تعداد نیرو: '._personnel_leave_report_export_digits(count($exportData)),$widths);
+      $writer->setTextCol(1);
+      $writer->output('leave-report.xlsx','گزارش کلی مرخصی');
+    }
+    if($snapshotId<=0)Http::error('برای خروجی جزئیات باید یک پرسنل انتخاب شود',422);
+    if(!$selected)Http::error('پرسنل انتخاب‌شده برای خروجی جزئیات یافت نشد',404);
+    $overview=[
+      ['نام و نام خانوادگی',(string)($selected['name']??$selected['personnel_name']??'')],['کد پرسنلی',(string)($selected['personnel_code']??'')],['سمت',(string)($selected['role_title']??'—')],
+      ['دورهٔ مبنا',_personnel_leave_report_export_digits($year.'/'.$month)],['تاریخ مبنای تاریخی',_personnel_leave_report_export_digits($selected['through_jdate']??'—')],
+      ['تاریخ شروع به کار',_personnel_leave_report_export_digits($selected['current_annual_employment_start_date']??'—')],['سابقهٔ محاسباتی',_personnel_leave_report_export_service($selected)],
+      ['شروع دورهٔ سال جاری',_personnel_leave_report_export_digits($selected['current_annual_period_start_jdate']??'—')],['آخرین مبنای ثبت‌شده',_personnel_leave_report_export_digits($selected['current_annual_snapshot_through']??'—')],['محاسبه تا',_personnel_leave_report_export_digits($selected['current_annual_as_of']??'—')],
+      ['ماندهٔ مبنای جاری (ساعت:دقیقه)',($selected['current_annual_base_balance_min']??null)===null?'—':_personnel_leave_report_export_minutes($selected['current_annual_base_balance_min'])],
+      ['انتقال ابتدای سال (ساعت:دقیقه)',($selected['current_annual_carry_in_min']??null)===null?'—':_personnel_leave_report_export_minutes($selected['current_annual_carry_in_min'])],['سقف انتقال سیاست کاری (ساعت:دقیقه)',($selected['current_annual_carry_limit_min']??null)===null?'—':_personnel_leave_report_export_minutes($selected['current_annual_carry_limit_min'])],
+      ['اعتبار ماهانهٔ سیاست (ساعت:دقیقه)',($selected['current_annual_monthly_accrual_min']??null)===null?'—':_personnel_leave_report_export_minutes($selected['current_annual_monthly_accrual_min'])],['ماه‌های مشمول سال جاری',($selected['current_annual_accrued_months']??null)===null?'—':_personnel_leave_report_export_digits($selected['current_annual_accrued_months'])],['روزهای مشمول سال جاری',_personnel_leave_report_export_digits($selected['current_annual_accrued_days']??0)],
+      ['اعتبار سال جاری تا امروز (ساعت:دقیقه)',($selected['current_annual_accrued_min']??null)===null?'—':_personnel_leave_report_export_minutes($selected['current_annual_accrued_min'])],['مجاز تا امروز (ساعت:دقیقه)',($selected['current_annual_allowed_min']??null)===null?'—':_personnel_leave_report_export_minutes($selected['current_annual_allowed_min'])],
+      ['مصرف سال جاری تا امروز (ساعت:دقیقه)',($selected['current_annual_used_min']??null)===null?'—':_personnel_leave_report_export_minutes($selected['current_annual_used_min'])],['مصرف تأییدشدهٔ آینده (ساعت:دقیقه)',($selected['current_annual_approved_future_min']??null)===null?'—':_personnel_leave_report_export_minutes($selected['current_annual_approved_future_min'])],
+      ['درخواست‌های در انتظار (ساعت:دقیقه)',($selected['current_annual_pending_min']??null)===null?'—':_personnel_leave_report_export_minutes($selected['current_annual_pending_min'])],['مانده تا امروز (ساعت:دقیقه)',($selected['current_annual_remaining_min']??null)===null?'—':_personnel_leave_report_export_minutes($selected['current_annual_remaining_min'])],['قابل استفاده (ساعت:دقیقه)',($selected['current_annual_available_min']??null)===null?'—':_personnel_leave_report_export_minutes($selected['current_annual_available_min'])],
+      ['مصرف ماهانهٔ مبنا (ساعت:دقیقه)',_personnel_leave_report_export_minutes($selected['monthly_used_min']??0)],['مانده ماهانهٔ مبنا (ساعت:دقیقه)',_personnel_leave_report_export_minutes($selected['monthly_balance_min']??0)],['مصرف سالانهٔ مبنا (ساعت:دقیقه)',_personnel_leave_report_export_minutes($selected['yearly_used_min']??0)],['مانده سالانهٔ مبنا (ساعت:دقیقه)',_personnel_leave_report_export_minutes($selected['yearly_balance_min']??0)],
+      ['دسترسی به درخواست‌های سامانه',!empty($selected['user_id'])?'متصل به حساب کاربری':'به حساب کاربری متصل نیست'],
+      ['وضعیت محاسبه',_personnel_leave_report_calculation_status_title($selected['current_annual_status']??'')],
+    ];
+    $requestHeaders=['بخش گزارش','شماره درخواست','نوع درخواست','تاریخ شروع','تاریخ پایان','بازهٔ ساعت','مدت (دقیقه)','وضعیت درخواست','دلیل','یادداشت بررسی‌کننده','زمان ثبت'];$requestData=[];
+    $typeTitle=['annual'=>'استحقاقی','sick'=>'استعلاجی','unpaid'=>'بدون حقوق'];
+    foreach($details as $request)$requestData[]=['سوابق درخواست تا پایان ماه جاری',(int)($request['id']??0),$typeTitle[$request['type']??'']??(string)($request['type']??'—'),_personnel_leave_report_export_digits($request['from_jdate']??$request['the_date']??'—'),_personnel_leave_report_export_digits($request['to_jdate']??$request['the_date']??'—'),implode(' تا ',array_filter([(string)($request['from_time']??''),(string)($request['to_time']??'')])),(int)($request['minutes']??0),_personnel_leave_report_status_title($request['status']??''),(string)($request['reason']??''),(string)($request['approver_note']??''),_personnel_leave_report_export_datetime($request['created_at']??'')];
+    foreach($currentRequests as $request)$requestData[]=['اثرگذار بر ماندهٔ جاری',(int)($request['id']??0),$typeTitle[$request['type']??'annual']??(string)($request['type']??'annual'),_personnel_leave_report_export_digits($request['from_jdate']??$request['the_date']??'—'),_personnel_leave_report_export_digits($request['to_jdate']??$request['the_date']??'—'),implode(' تا ',array_filter([(string)($request['from_time']??''),(string)($request['to_time']??'')])),(int)($request['minutes']??0),_personnel_leave_report_status_title($request['status']??''),(string)($request['reason']??''),(string)($request['approver_note']??''),_personnel_leave_report_export_datetime($request['created_at']??'')];
+    $subtitle='پرسنل: '.(string)($selected['name']??$selected['personnel_name']??'').' · دورهٔ مبنا: '._personnel_leave_report_export_digits($year.'/'.$month);
+    $summaryWriter=_personnel_leave_report_export_writer(['شاخص','مقدار'],$overview,$reportTitle,$subtitle,'تاریخ محاسبهٔ مانده: '._personnel_leave_report_export_digits($selected['current_annual_as_of']??'—'),[0=>38,1=>56]);
+    $requestWriter=_personnel_leave_report_export_writer($requestHeaders,$requestData,'گزارش درخواست‌های مرخصی',$subtitle,'سوابق تا: '._personnel_leave_report_export_digits($requestThrough).' · درخواست‌های اثرگذار بر مانده تا پایان ماه جاری · تعداد ردیف: '._personnel_leave_report_export_digits(count($requestData)),[0=>30,1=>16,2=>20,3=>16,4=>16,5=>24,6=>16,7=>20,8=>42,9=>42,10=>24]);
+    $summaryWriter->setTextCol(0);$requestWriter->setTextCol(1);
+    XlsxWriter::outputTwoSheets($summaryWriter,$requestWriter,'leave-detail.xlsx','خلاصه','درخواست‌ها');
+  }
+  return ['year'=>$year,'month'=>$month,'periods'=>$periods,'through_jdate'=>$selected['through_jdate']??($periods[0]['through_jdate']??null),'requests_through_jdate'=>$requestThrough,
     'source_reported_at'=>$selected['source_reported_at']??($periods[0]['source_reported_at']??null),'rows'=>$rows,
-    'selected'=>$selected,'requests'=>$details,'requests_available'=>!empty($selected['user_id'])];
+    'selected'=>$snapshotId>0?$selected:null,'requests'=>$details,'current_requests'=>$currentRequests,'requests_available'=>!empty($selected['user_id'])];
 },false,ADMIN);
 
 // مانده مرخصی/ماموریت/اضافه‌کار یک کاربر (سقف منهای مصرف)
-function _req_snapshot_annual_balance(array $snapshot,array $rows,int $monthlyMinutes,?DateTimeImmutable $today=null): ?array {
+function _req_snapshot_annual_balance(?array $snapshot,array $rows,int $monthlyMinutes,?DateTimeImmutable $today=null,$employmentStartDate=null,$employmentEndDate=null,int $carryoverMinutes=0): ?array {
   $today=($today??new DateTimeImmutable('today',new DateTimeZone('Asia/Tehran')))->setTime(0,0);
-  $cutoff=_req_policy_date($snapshot['through_jdate']??null);
-  if(!$cutoff||$cutoff>$today)return null;
-  [$cy,$cm]=gregorian_to_jalali((int)$cutoff->format('Y'),(int)$cutoff->format('m'),(int)$cutoff->format('d'));
   [$jy,$jm]=gregorian_to_jalali((int)$today->format('Y'),(int)$today->format('m'),(int)$today->format('d'));
-  $months=max(0,($jy-$cy)*12+$jm-$cm);$used=0;$future=0;$pending=0;
-  $yearStart=_req_policy_date(sprintf('%04d-01-01',$jy));$usedThisYear=$cy===$jy?(int)($snapshot['yearly_used_min']??0):0;
+  $currentYearStart=_req_policy_date(sprintf('%04d-01-01',$jy));
+  $yearBeforeStart=$currentYearStart->modify('-1 day');
+  $cutoff=$snapshot?_req_policy_date($snapshot['through_jdate']??null):null;
+  if(($snapshot&&!$cutoff)||($cutoff&&$cutoff>$today))return null;
+  $snapshotYear=$cutoff?gregorian_to_jalali((int)$cutoff->format('Y'),(int)$cutoff->format('m'),(int)$cutoff->format('d'))[0]:null;
+  $sourceCutoff=$cutoff??$yearBeforeStart;
+  $employmentAware=func_num_args()>=5;
+  $startText=trim((string)$employmentStartDate);$endText=trim((string)$employmentEndDate);
+  $start=$startText!==''?_req_policy_date($startText):null;$end=$endText!==''?_req_policy_date($endText):null;
+  if(($startText!==''&&!$start)||($endText!==''&&!$end)||($start&&$end&&$end<$start))return null;
+  $monthKey=static function(DateTimeImmutable $date){[$y,$m]=gregorian_to_jalali((int)$date->format('Y'),(int)$date->format('m'),(int)$date->format('d'));return $y*12+$m;};
+  $serviceThrough=$end&&$end<$today?$end:$today;
+  $prorate=static function(DateTimeImmutable $from,DateTimeImmutable $through)use($monthlyMinutes):array{
+    $from=$from->setTime(0,0);$through=$through->setTime(0,0);$creditDays=0;$months=0;$earned=0;
+    if($monthlyMinutes<=0||$from>$through)return ['days'=>0,'months'=>0,'minutes'=>0];
+    [$creditYear,$creditMonth]=gregorian_to_jalali((int)$from->format('Y'),(int)$from->format('m'),(int)$from->format('d'));
+    [$throughYear,$throughMonth]=gregorian_to_jalali((int)$through->format('Y'),(int)$through->format('m'),(int)$through->format('d'));
+    while($creditYear<$throughYear||($creditYear===$throughYear&&$creditMonth<=$throughMonth)){
+      $daysInMonth=IranCalendar::monthLength($creditYear,$creditMonth);
+      $monthStart=_req_policy_date(sprintf('%04d-%02d-01',$creditYear,$creditMonth));
+      $monthEnd=_req_policy_date(sprintf('%04d-%02d-%02d',$creditYear,$creditMonth,$daysInMonth));
+      if($monthStart&&$monthEnd){
+        $eligibleStart=$from>$monthStart?$from:$monthStart;$eligibleEnd=$through<$monthEnd?$through:$monthEnd;
+        if($eligibleStart<=$eligibleEnd){$days=(int)$eligibleStart->diff($eligibleEnd)->days+1;$creditDays+=$days;$months++;$earned+=intdiv(max(0,$monthlyMinutes)*$days,$daysInMonth);}
+      }
+      if($creditMonth===12){$creditYear++;$creditMonth=1;}else $creditMonth++;
+    }
+    return ['days'=>$creditDays,'months'=>$months,'minutes'=>$earned];
+  };
+  $approvedByYear=[];$usedAfterSnapshot=0;$future=0;$pending=0;
   foreach($rows as $row){
     $span=_req_policy_span($row);if(!$span)continue;
     for($i=0;$i<$span['days'];$i++){
       $day=$span['start']->setTime(0,0)->modify('+'.$i.' days');
-      if($day<=$cutoff)continue;
+      if($start&&$day<$start->setTime(0,0))continue;
+      if($end&&$day>$end->setTime(0,0))continue;
+      [$requestYear]=gregorian_to_jalali((int)$day->format('Y'),(int)$day->format('m'),(int)$day->format('d'));
       $minutes=$span['unit']==='daily'?480:$span['minutes'];
       if(($row['balance_status']??'pending')==='approved'){
-        if($day>$today)$future+=$minutes;else {$used+=$minutes;if($day>=$yearStart)$usedThisYear+=$minutes;}
-      }else $pending+=$minutes;
+        if($day>$today){if($requestYear===$jy)$future+=$minutes;continue;}
+        if($day>$sourceCutoff){$approvedByYear[$requestYear]=($approvedByYear[$requestYear]??0)+$minutes;$usedAfterSnapshot+=$minutes;}
+      }elseif($requestYear===$jy)$pending+=$minutes;
     }
   }
-  $base=(int)$snapshot['yearly_balance_min'];$earned=$months*max(0,$monthlyMinutes);$remaining=$base+$earned-$used;
-  return ['source'=>'official_snapshot_plus_policy_monthly','through_jdate'=>$snapshot['through_jdate'],'base_balance_min'=>$base,
-    'monthly_accrual_min'=>max(0,$monthlyMinutes),'accrued_months'=>$months,'accrued_min'=>$earned,'used_after_snapshot_min'=>$used,
-    'used_current_year_min'=>$usedThisYear,'approved_future_min'=>$future,'pending_min'=>$pending,'remaining_min'=>$remaining,'available_min'=>$remaining-$future-$pending,
-    'as_of'=>sprintf('%04d-%02d-%02d',...gregorian_to_jalali((int)$today->format('Y'),(int)$today->format('m'),(int)$today->format('d')))];
+  $baselineApplies=(bool)($snapshot&&(!$start||$start<=$cutoff));
+  $base=0;$carryIn=0;$creditStart=$currentYearStart;$accountingCutoff=$yearBeforeStart;$sameYearSnapshot=$snapshot&&$snapshotYear===$jy;
+  if($sameYearSnapshot){
+    $accountingCutoff=$cutoff;$baselineApplies=(bool)$baselineApplies;$base=$baselineApplies?(int)($snapshot['yearly_balance_min']??0):0;
+    $creditStart=$cutoff->modify('+1 day');if($creditStart<$currentYearStart)$creditStart=$currentYearStart;
+    if($start&&$start>$creditStart)$creditStart=$start->setTime(0,0);
+    $credit=$employmentAware&&!$start?['days'=>0,'months'=>0,'minutes'=>0]:$prorate($creditStart,$serviceThrough);
+    $earned=$credit['minutes'];$creditDays=$credit['days'];$months=$credit['months'];
+    $used=$approvedByYear[$jy]??0;
+    $usedThisYear=$baselineApplies?(int)($snapshot['yearly_used_min']??0)+$used:$used;
+  }else{
+    if($snapshot&&$snapshotYear<$jy){
+      $bank=$baselineApplies?(int)($snapshot['yearly_balance_min']??0):0;
+      for($year=(int)$snapshotYear;$year<$jy;$year++){
+        $yearStart=_req_policy_date(sprintf('%04d-01-01',$year));$yearDays=IranCalendar::monthLength($year,12);
+        $yearEnd=_req_policy_date(sprintf('%04d-12-%02d',$year,$yearDays));
+        if(!$yearStart||!$yearEnd)continue;
+        if($start&&$start>$yearEnd){$bank=0;continue;}
+        if($end&&$end<$yearStart){$bank=0;continue;}
+        $from=$yearStart;
+        if($year===$snapshotYear&&$cutoff->modify('+1 day')>$from)$from=$cutoff->modify('+1 day');
+        if($start&&$start>$from)$from=$start->setTime(0,0);
+        $through=$yearEnd;if($end&&$end<$through)$through=$end;
+        $historicalCredit=$employmentAware&&!$start?['minutes'=>0]:$prorate($from,$through);
+        $bank+=$historicalCredit['minutes']-($approvedByYear[$year]??0);
+        $nextYearStart=_req_policy_date(sprintf('%04d-01-01',$year+1));
+        if(($end&&$nextYearStart&&$end<$nextYearStart)||$carryoverMinutes<=0)$bank=0;
+        else $bank=min(max(0,$bank),max(0,$carryoverMinutes));
+      }
+      $carryIn=$bank;$base=$bank;
+    }
+    $accountingCutoff=$yearBeforeStart;$creditStart=$currentYearStart;
+    if($start&&$start>$creditStart)$creditStart=$start->setTime(0,0);
+    $credit=$employmentAware&&!$start?['days'=>0,'months'=>0,'minutes'=>0]:$prorate($creditStart,$serviceThrough);
+    $earned=$credit['minutes'];$creditDays=$credit['days'];$months=$credit['months'];
+    $used=$approvedByYear[$jy]??0;$usedThisYear=$used;
+    if($end&&$end<$currentYearStart){$base=0;$carryIn=0;$earned=0;$creditDays=0;$months=0;$used=0;$usedThisYear=0;}
+  }
+  if($end&&$end<$currentYearStart){$base=0;$carryIn=0;$earned=0;$creditDays=0;$months=0;$used=0;$usedThisYear=0;$future=0;$pending=0;}
+  $remaining=$base+$earned-$used;
+  $startJ=$start?sprintf('%04d-%02d-%02d',...gregorian_to_jalali((int)$start->format('Y'),(int)$start->format('m'),(int)$start->format('d'))):null;
+  $endJ=$end?sprintf('%04d-%02d-%02d',...gregorian_to_jalali((int)$end->format('Y'),(int)$end->format('m'),(int)$end->format('d'))):null;
+  $serviceMonths=$start&&$serviceThrough>=$start?$monthKey($serviceThrough)-$monthKey($start)+1:0;
+  $todayJ=sprintf('%04d-%02d-%02d',...gregorian_to_jalali((int)$today->format('Y'),(int)$today->format('m'),(int)$today->format('d')));
+  $currentYearStartJ=sprintf('%04d-01-01',$jy);$accountingCutoffJ=sprintf('%04d-%02d-%02d',...gregorian_to_jalali((int)$accountingCutoff->format('Y'),(int)$accountingCutoff->format('m'),(int)$accountingCutoff->format('d')));
+  return ['source'=>$snapshot?'official_snapshot_annual_reset_policy':'current_year_policy_without_snapshot','through_jdate'=>$snapshot['through_jdate']??null,'accounting_cutoff_jdate'=>$accountingCutoffJ,'current_year_start_jdate'=>$currentYearStartJ,
+    'base_balance_min'=>$base,'carry_in_min'=>$carryIn,'carry_limit_min'=>max(0,$carryoverMinutes),
+    'carryover_unverified'=>!$snapshot&&$carryoverMinutes>0&&$start&&$start<$currentYearStart,
+    'monthly_accrual_min'=>max(0,$monthlyMinutes),'accrued_months'=>$months,'accrued_days'=>$creditDays,'accrued_min'=>$earned,'used_after_snapshot_min'=>$usedAfterSnapshot,
+    'used_current_year_min'=>$usedThisYear,'approved_future_min'=>$future,'pending_min'=>$pending,'entitled_min'=>$base+$earned,'remaining_min'=>$remaining,'available_min'=>$remaining-$future-$pending,
+    'employment_start_date'=>$startJ,'employment_end_date'=>$endJ,'service_months'=>$serviceMonths,'baseline_applies'=>$baselineApplies,
+    'status'=>$employmentAware&&!$start?'missing_employment_start':($start&&$start>$today?'not_started':'ready'),'as_of'=>$todayJ];
+}
+
+function _personnel_leave_report_current_balances(array $rows): array {
+  if(!$rows)return $rows;
+  $today=new DateTimeImmutable('today',new DateTimeZone('Asia/Tehran'));
+  $todayJ=sprintf('%04d-%02d-%02d',...gregorian_to_jalali((int)$today->format('Y'),(int)$today->format('m'),(int)$today->format('d')));
+  $userIds=array_values(array_unique(array_filter(array_map(static fn($row)=>(int)($row['user_id']??0),$rows))));
+  foreach($rows as &$row){$row['current_annual_status']=empty($row['user_id'])?'unlinked':'current_balance_unavailable';$row['current_annual_as_of']=$todayJ;}
+  unset($row);
+  if(!$userIds)return $rows;
+  try{
+    _ensure_work_policies();
+    _ensure_requests_table();
+    $marks=implode(',',array_fill(0,count($userIds),'?'));
+    try{
+      $profiles=Db::all("SELECT u.id,NULLIF(u.employment_start_date,'') AS employment_start_date,NULLIF(u.employment_end_date,'') AS employment_end_date,wp.id AS leave_policy_id,wp.config AS leave_policy_config
+        FROM users u LEFT JOIN work_policies wp ON wp.id=u.work_policy_id AND wp.is_active=1 WHERE u.id IN({$marks})",$userIds);
+    }catch(\Throwable $error){
+      $profiles=Db::all("SELECT u.id,NULL AS employment_start_date,NULL AS employment_end_date,wp.id AS leave_policy_id,wp.config AS leave_policy_config
+        FROM users u LEFT JOIN work_policies wp ON wp.id=u.work_policy_id AND wp.is_active=1 WHERE u.id IN({$marks})",$userIds);
+    }
+    $profileById=[];foreach($profiles as $profile)$profileById[(int)$profile['id']]=$profile;
+    $snapshots=Db::all("SELECT * FROM personnel_leave_snapshots WHERE user_id IN({$marks}) AND through_jdate<=? ORDER BY user_id,period_year DESC,period_month DESC,id DESC",array_merge($userIds,[$todayJ]));
+    $snapshotById=[];$ambiguousSnapshotIds=[];
+    foreach($snapshots as $snapshot){
+      $uid=(int)$snapshot['user_id'];
+      if(!isset($snapshotById[$uid])){$snapshotById[$uid]=$snapshot;continue;}
+      $current=$snapshotById[$uid];
+      if((int)$snapshot['period_year']===(int)$current['period_year']&&(int)$snapshot['period_month']===(int)$current['period_month'])$ambiguousSnapshotIds[$uid]=true;
+    }
+    $requestRows=Db::all("SELECT user_id,unit,from_jdate,to_jdate,the_date,from_time,to_time,
+        CASE WHEN MAX(status='approved')=1 THEN 'approved' ELSE 'pending' END AS balance_status
+      FROM requests WHERE user_id IN({$marks}) AND type='annual' AND status IN('pending','approved')
+      GROUP BY user_id,unit,from_jdate,to_jdate,the_date,from_time,to_time",$userIds);
+    $requestsById=[];foreach($requestRows as $request)$requestsById[(int)$request['user_id']][]=$request;
+  }catch(\Throwable $error){
+    error_log('personnel leave current balance unavailable: '.$error->getMessage());
+    foreach($rows as &$row)if(!empty($row['user_id']))$row['current_annual_status']='current_balance_unavailable';
+    unset($row);return $rows;
+  }
+  foreach($rows as &$row){
+    $uid=(int)($row['user_id']??0);if($uid<=0)continue;
+    $profile=$profileById[$uid]??null;$snapshot=$snapshotById[$uid]??null;
+    if(isset($ambiguousSnapshotIds[$uid])){$row['current_annual_status']='ambiguous_current_snapshot';continue;}
+    $config=$profile['leave_policy_config']??null;if(!is_array($config))$config=json_decode((string)$config,true);
+    $monthlyMinutes=0;$policyReady=!empty($profile['leave_policy_id'])&&is_array($config)&&is_array($config['annual']??null);
+    $carryoverMinutes=0;
+    if($policyReady){$annual=$config['annual'];$monthlyMinutes=max(0,(int)($annual['month_h']??0))*60+max(0,(int)($annual['month_m']??0));$carryoverMinutes=max(0,(int)($annual['carry_h']??0))*60+max(0,(int)($annual['carry_m']??0));}
+    $start=$profile['employment_start_date']??'';$end=$profile['employment_end_date']??'';
+    $balance=_req_snapshot_annual_balance($snapshot,$requestsById[$uid]??[],$monthlyMinutes,$today,$start,$end,$carryoverMinutes);
+    if(!$balance){$row['current_annual_status']='invalid_employment_or_snapshot_date';continue;}
+    $row['current_annual_snapshot_through']=$balance['through_jdate'];
+    $row['current_annual_accounting_cutoff_jdate']=$balance['accounting_cutoff_jdate'];
+    $row['current_annual_period_start_jdate']=$balance['current_year_start_jdate'];
+    $row['current_annual_base_balance_min']=$balance['base_balance_min'];
+    $row['current_annual_employment_start_date']=$balance['employment_start_date'];
+    $row['current_annual_service_months']=$balance['service_months'];
+    $row['current_annual_entitled_min']=$balance['entitled_min'];
+    $row['current_annual_used_min']=$balance['used_current_year_min'];
+    $row['current_annual_allowed_min']=$balance['used_current_year_min']+$balance['remaining_min'];
+    $row['current_annual_approved_future_min']=$balance['approved_future_min'];
+    $row['current_annual_pending_min']=$balance['pending_min'];
+    $row['current_annual_remaining_min']=$balance['remaining_min'];
+    $row['current_annual_available_min']=$balance['available_min'];
+    $row['current_annual_accrued_min']=$balance['accrued_min'];
+    $row['current_annual_accrued_days']=$balance['accrued_days'];
+    $row['current_annual_monthly_accrual_min']=$balance['monthly_accrual_min'];
+    $row['current_annual_accrued_months']=$balance['accrued_months'];
+    $row['current_annual_carry_in_min']=$balance['carry_in_min'];$row['current_annual_carry_limit_min']=$balance['carry_limit_min'];
+    $row['current_annual_status']=$balance['status']==='missing_employment_start'?'missing_employment_start':($balance['status']==='not_started'?'not_started':(!empty($balance['carryover_unverified'])?'missing_carry_snapshot':($policyReady?'ready':'missing_work_policy')));
+  }
+  unset($row);
+  return $rows;
 }
 
 function _req_balance($uid){
@@ -7108,14 +7616,15 @@ function _req_balance($uid){
   $policy=_req_active_work_policy($uid);
   if(!$policy)Http::error('برای نمایش مانده، ابتدا سیاست کاری فعال به این کاربر تخصیص دهید.',422);
   $annualCurrent=null;
-  if($officialSnapshot){
-    $rows=Db::all("SELECT unit,from_jdate,to_jdate,the_date,from_time,to_time,type,CASE WHEN MAX(status='approved')=1 THEN 'approved' ELSE 'pending' END balance_status
-      FROM requests WHERE user_id=? AND type='annual' AND status IN ('pending','approved')
-      GROUP BY type,unit,from_jdate,to_jdate,the_date,from_time,to_time",[(int)$uid]);
-    $annualConfig=$policy['config']['annual']??[];
-    $monthlyMinutes=max(0,(int)($annualConfig['month_h']??0))*60+max(0,(int)($annualConfig['month_m']??0));
-    $annualCurrent=_req_snapshot_annual_balance($officialSnapshot,$rows,$monthlyMinutes);
-  }
+  try{$employment=Db::one("SELECT NULLIF(employment_start_date,'') AS employment_start_date,NULLIF(employment_end_date,'') AS employment_end_date FROM users WHERE id=?",[(int)$uid]);}
+  catch(\Throwable $error){error_log('leave employment start lookup failed: '.$error->getMessage());$employment=['employment_start_date'=>null,'employment_end_date'=>null];}
+  $rows=Db::all("SELECT unit,from_jdate,to_jdate,the_date,from_time,to_time,type,CASE WHEN MAX(status='approved')=1 THEN 'approved' ELSE 'pending' END balance_status
+    FROM requests WHERE user_id=? AND type='annual' AND status IN ('pending','approved')
+    GROUP BY type,unit,from_jdate,to_jdate,the_date,from_time,to_time",[(int)$uid]);
+  $annualConfig=$policy['config']['annual']??[];
+  $monthlyMinutes=max(0,(int)($annualConfig['month_h']??0))*60+max(0,(int)($annualConfig['month_m']??0));
+  $carryoverMinutes=max(0,(int)($annualConfig['carry_h']??0))*60+max(0,(int)($annualConfig['carry_m']??0));
+  $annualCurrent=_req_snapshot_annual_balance($officialSnapshot,$rows,$monthlyMinutes,null,$employment['employment_start_date']??'',$employment['employment_end_date']??'',$carryoverMinutes);
   return ['year'=>$jy,'month'=>$jm,'balance'=>_req_policy_balance($uid,$policy,$jy,$jm),'official_snapshot'=>$officialSnapshot,'annual_current'=>$annualCurrent,
     'policy_id'=>(int)$policy['id'],'policy_title'=>$policy['title']??'','source'=>'work_policy'];
 }
@@ -8454,14 +8963,8 @@ route('GET', '/api/search', function($p, $b, $u) {
     $w = [];
     if ($d['taxi_lic_status'] && $d['taxi_lic_status'] !== 'فعال') $w[] = 'پروانه تاکسیرانی نامعتبر است';
     if ($d['op_lic_status'] && $d['op_lic_status'] !== 'فعال') $w[] = 'پروانه بهره‌برداری نامعتبر است';
-    if ($w && $driverLookupId === null) {
-      $rec = [$u['id']];
-      $ln = Db::one("SELECT l.id FROM vehicle_drivers vd JOIN vehicles v ON v.id=vd.vehicle_id JOIN `lines` l ON l.id=v.line_id WHERE vd.driver_id=? LIMIT 1", [$d['id']]);
-      if ($ln) foreach (Db::all("SELECT user_id FROM user_lines WHERE line_id=?", [$ln['id']]) as $f) $rec[] = $f['user_id'];
-      Push::notify($rec, 'هشدار انقضای پروانه',
-        "پروانهٔ راننده {$d['first_name']} {$d['last_name']} (کد ملی {$d['national_id']}) نامعتبر است. لطفاً تذکر ثبت شود.",
-        ['type'=>'license_expiry','national_id'=>$d['national_id']]);
-    }
+    // Profile lookup is read-only. License expiry alerts are produced by
+    // expiry_alerts() using each user's notification settings and repeat period.
     // خودرو + خط + کد در خط + نوع فعالیت + شیفت + بهره‌بردار برای نمایش در صفحهٔ نتیجه
     $veh = Db::one("SELECT v.plate, v.model_name, v.model_year, v.tech_inspection_expire, v.insurance_expire,
         COALESCE(l.code, v.line_text) AS line_code, l.origin AS line_origin, l.destination AS line_destination,
@@ -9580,26 +10083,32 @@ function _notify_attendance_action($kind,$userId,$lineId,$method,$station,$event
 }
 
 /* ---------------- موقعیت ---------------- */
-route('POST', '/api/locations', function($p, $b, $u) {
-  $n = 0; $lineIds = user_line_ids($u); $lastLat=null; $lastLng=null; $lastAt=null; $lastAccuracy=null; $lastViaGsm=false;
-  // Never execute blind ALTER TABLE on every location report. The compatibility
-  // fallback below is used only for an old schema with missing diagnostics.
-  foreach (($b['pings'] ?? []) as $pg) {
-    [$lat, $lng] = validGeo($pg['lat'] ?? null, $pg['lng'] ?? null);
-    if ($lat === null) continue;
-    try {
+// Preserve the per-point write/receipt semantics; negotiate old schemas once per request.
+function _kh_insert_location_ping($uid,$lat,$lng,$capturedAt,array $pg,bool &$legacy): void {
+  $args=[$uid,$lat,$lng,$capturedAt,!empty($pg['mocked'])?1:0];
+  if(!$legacy){
+    try{
       Db::run("INSERT INTO location_pings(user_id,lat,lng,captured_at,mocked,via_gsm,accuracy_m,provider) VALUES(?,?,?,?,?,?,?,?)",
-        [$u['id'], $lat, $lng, date('Y-m-d H:i:s', strtotime($pg['captured_at'])), !empty($pg['mocked'])?1:0, !empty($pg['via_gsm'])?1:0,
-         isset($pg['accuracy'])?(float)$pg['accuracy']:null, substr((string)($pg['provider'] ?? (!empty($pg['via_gsm'])?'network':'gps')),0,20)]);
-    } catch (PDOException $e) {
-      // Only unknown-column errors prove that no INSERT was executed. Never
-      // repeat an ambiguous write after a timeout, capacity error or disconnect.
+        array_merge($args,[!empty($pg['via_gsm'])?1:0,isset($pg['accuracy'])?(float)$pg['accuracy']:null,
+          substr((string)($pg['provider']??(!empty($pg['via_gsm'])?'network':'gps')),0,20)]));
+      return;
+    }catch(PDOException $e){
+      // Unknown column means the write never executed. Never replay an ambiguous write.
       if((int)($e->errorInfo[1]??0)!==1054)throw $e;
-      Db::run("INSERT INTO location_pings(user_id,lat,lng,captured_at,mocked) VALUES(?,?,?,?,?)",
-        [$u['id'], $lat, $lng, date('Y-m-d H:i:s', strtotime($pg['captured_at'])), !empty($pg['mocked'])?1:0]);
+      $legacy=true;
     }
+  }
+  Db::run("INSERT INTO location_pings(user_id,lat,lng,captured_at,mocked) VALUES(?,?,?,?,?)",$args);
+}
+route('POST', '/api/locations', function($p, $b, $u) {
+  $n=0; $lineIds=user_line_ids($u); $lastLat=null; $lastLng=null; $lastAt=null; $lastAccuracy=null; $lastViaGsm=false; $legacy=false;
+  foreach (($b['pings'] ?? []) as $pg) {
+    [$lat,$lng]=validGeo($pg['lat']??null,$pg['lng']??null);
+    if($lat===null)continue;
+    $capturedAt=date('Y-m-d H:i:s',strtotime($pg['captured_at']));
+    _kh_insert_location_ping($u['id'],$lat,$lng,$capturedAt,$pg,$legacy);
     $n++;
-    $lastLat=$lat; $lastLng=$lng; $lastAt=date('Y-m-d H:i:s', strtotime($pg['captured_at'])); $lastAccuracy=isset($pg['accuracy'])?(float)$pg['accuracy']:null; $lastViaGsm=!empty($pg['via_gsm']);
+    $lastLat=$lat; $lastLng=$lng; $lastAt=$capturedAt; $lastAccuracy=isset($pg['accuracy'])?(float)$pg['accuracy']:null; $lastViaGsm=!empty($pg['via_gsm']);
   }
   // پایش ورود/خروج از محدودهٔ ایستگاه بر اساس آخرین نقطه
   if ($lastLat !== null) {
@@ -9608,16 +10117,7 @@ route('POST', '/api/locations', function($p, $b, $u) {
       $accBuffer = $lastAccuracy !== null ? (int)ceil(min(100, max(0, $lastAccuracy)) * 0.75) : 0;
       $effectiveBuffer = $baseBuffer + $accBuffer;
       $st = station_at_point($lastLat, $lastLng, $lineIds, $effectiveBuffer);
-      // Read schema only on a cold cache; legacy installations may add these
-      // columns once, never repeatedly acquire metadata locks on an existing column.
-      $stationSchemaKey='khatyar.station.columns.v1.'.hash('sha256',__DIR__);
-      $stationSchemaReady=function_exists('apcu_fetch')&&apcu_fetch($stationSchemaKey)===true;
-      if(!$stationSchemaReady){
-        $stationCols=array_column(Db::all("SHOW COLUMNS FROM user_station_state"),'Field');
-        if(!in_array('outside_count',$stationCols,true))Db::run("ALTER TABLE user_station_state ADD COLUMN outside_count INT NOT NULL DEFAULT 0");
-        if(!in_array('last_outside_at',$stationCols,true))Db::run("ALTER TABLE user_station_state ADD COLUMN last_outside_at DATETIME NULL");
-        if(function_exists('apcu_store'))@apcu_store($stationSchemaKey,true,3600);
-      }
+      _kh_operational_schema_require('location_monitoring');
       $cur = Db::one("SELECT geofence_id,outside_count,last_outside_at FROM user_station_state WHERE user_id=?", [$u['id']]);
       $insideId = $st ? (int)$st['id'] : null;
       $prevId = $cur ? ($cur['geofence_id']!==null?(int)$cur['geofence_id']:null) : null;
@@ -9665,6 +10165,7 @@ route('POST', '/api/locations', function($p, $b, $u) {
   // New mobile clients report VPN separately at transitions/20-minute cadence.
   // Old clients that explicitly include vpn_on remain supported.
   if (array_key_exists('vpn_on',$b)||array_key_exists('vpn_country',$b)) try {
+    _kh_operational_schema_require('location_monitoring');
     $ip = $_SERVER['HTTP_X_FORWARDED_FOR'] ?? $_SERVER['REMOTE_ADDR'] ?? null;
     if ($ip && strpos($ip, ',') !== false) $ip = trim(explode(',', $ip)[0]);
     $vpnReported = array_key_exists('vpn_on', $b) ? (!empty($b['vpn_on']) ? 1 : 0) : null;
@@ -9680,10 +10181,6 @@ route('POST', '/api/locations', function($p, $b, $u) {
       // ذخیرهٔ کشور IP در رویداد (در صورت ارسال)
       $reportedCountry = (array_key_exists('vpn_country',$b) && $b['vpn_country']) ? substr($b['vpn_country'],0,4) : null;
       $evCountry = _verified_ip_country($ip,$reportedCountry);
-      try {
-        $vc = array_column(Db::all("SHOW COLUMNS FROM vpn_events"), 'Field');
-        if (!in_array('country', $vc)) Db::run("ALTER TABLE vpn_events ADD COLUMN country VARCHAR(4) NULL");
-      } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
       Db::run("INSERT INTO vpn_events(user_id,state,ip,country) VALUES(?,?,?,?)", [$u['id'], $vpnNow, $ip, $evCountry]);
       // اعلان روشن‌شدن VPN برای مسئول(ان) پیکربندی‌شده (فقط لحظهٔ روشن‌شدن، نه خاموش‌شدن)
       if ($vpnNow === 1 && $prevVpn === 0) { try { _notify_vpn_on($u['id'], $lastAt ?: date('Y-m-d H:i:s'), $ip, $evCountry, $prevCountry); } catch (\Throwable $e) { error_log('vpn field alert failed: '.$e->getMessage()); } }
@@ -9693,8 +10190,6 @@ route('POST', '/api/locations', function($p, $b, $u) {
     // ذخیرهٔ کشور IP (در صورت ارسال توسط اپ)
     if (array_key_exists('vpn_country', $b) && $b['vpn_country']) {
       try {
-        $cc = array_column(Db::all("SHOW COLUMNS FROM user_net_state"), 'Field');
-        if (!in_array('ip_country', $cc)) Db::run("ALTER TABLE user_net_state ADD COLUMN ip_country VARCHAR(4) NULL");
         Db::run("UPDATE user_net_state SET ip_country=? WHERE user_id=?", [_verified_ip_country($ip,$b['vpn_country']), $u['id']]);
       } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
     }
@@ -9702,9 +10197,7 @@ route('POST', '/api/locations', function($p, $b, $u) {
   // ذخیرهٔ سطح باتری (در صورت ارسال) برای نمایش در فعالیت کاربران
   if (isset($b['battery']) && is_array($b['battery']) && isset($b['battery']['level'])) {
     try {
-      $cols = array_column(Db::all("SHOW COLUMNS FROM user_net_state"), 'Field');
-      if (!in_array('battery_level', $cols)) Db::run("ALTER TABLE user_net_state ADD COLUMN battery_level INT NULL");
-      if (!in_array('battery_charging', $cols)) Db::run("ALTER TABLE user_net_state ADD COLUMN battery_charging TINYINT(1) NULL");
+      _kh_operational_schema_require('location_monitoring');
       $lvl = (int)$b['battery']['level']; $chg = !empty($b['battery']['charging']) ? 1 : 0;
       Db::run("UPDATE user_net_state SET battery_level=?, battery_charging=? WHERE user_id=?", [$lvl, $chg, $u['id']]);
     } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
@@ -9726,7 +10219,12 @@ route('GET', '/api/admin/station-exits', function($p,$b,$u){
 // می‌پذیرد؛ اپ موبایل از قبل با هدر Authorization درخواست می‌دهد.
 route('GET', '/api/media', function($p,$b,$u){
   $rel = $_GET['path'] ?? '';
-  if (!$rel) Http::error('مسیر تصویر مشخص نیست', 400);
+  if (!is_string($rel) || $rel === '') Http::error('مسیر تصویر مشخص نیست', 400);
+  if (preg_match('#^uploads/driver-profiles/([0-9]{10})\.jpg$#D', $rel, $match)) {
+    $driver = Db::one('SELECT id FROM drivers WHERE national_id=? LIMIT 1', [$match[1]]);
+    if (!$driver) Http::error('راننده یافت نشد', 404);
+    _driver_photo_access((int)$driver['id'], $u);
+  }
   // Authentication is complete; file hashing and slow clients must not hold a MySQL slot.
   Db::releaseIdle();
   Media::serve($rel); // خروجی مستقیم فایل + exit
@@ -9739,7 +10237,11 @@ function _live_location_sql($shiftOnly){
   // entire history by a computed COALESCE expression on every map refresh.
   // Build against the actual deployed schema; a missing optional telemetry column
   // must not turn the entire online map into HTTP 500.
-  $pingColumns=array_column(Db::all("SHOW COLUMNS FROM location_pings"),'Field');
+  // One read for both schemas; keep optional columns compatible with old deployments.
+  $metadata=Db::all("SELECT TABLE_NAME AS table_name,COLUMN_NAME AS column_name FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('location_pings','user_net_state')");
+  $columns=[];
+  foreach($metadata as $column)$columns[$column['table_name']][]=$column['column_name'];
+  $pingColumns=$columns['location_pings']??[];
   $receiptColumns=[];
   foreach(['received_at','synced_at'] as $column)if(in_array($column,$pingColumns,true))$receiptColumns[]='lp.'.$column;
   $receiptColumns[]='lp.captured_at';
@@ -9748,8 +10250,8 @@ function _live_location_sql($shiftOnly){
   $onlineSeconds=max(240,$interval*3+60);
   $viaGsm=in_array('via_gsm',$pingColumns,true)?'COALESCE(lp.via_gsm,0)':'0';
   // Some older deployments do not have the optional network-state table.
-  $hasNetState=(bool)Db::one("SHOW TABLES LIKE 'user_net_state'");
-  $netColumns=$hasNetState?array_column(Db::all("SHOW COLUMNS FROM user_net_state"),'Field'):[];
+  $netColumns=$columns['user_net_state']??[];
+  $hasNetState=in_array('user_id',$netColumns,true);
   $netJoin=$hasNetState?'LEFT JOIN user_net_state ns ON ns.user_id=lp.user_id':'';
   $ipCountry=in_array('ip_country',$netColumns,true)?'ns.ip_country':'NULL';
   $vpnOn=in_array('vpn_on',$netColumns,true)?'COALESCE(ns.vpn_on,0)':'0';
@@ -10326,8 +10828,8 @@ route('POST', '/api/devices/push-token', function($p, $b, $u) {
   Db::run("INSERT INTO push_tokens(user_id,token,platform) VALUES(?,?,?) ON DUPLICATE KEY UPDATE updated_at=NOW()",
     [$u['id'], $b['token'] ?? '', $b['platform'] ?? null]); return ['ok'=>true];
 });
-function _notification_visibility_scope($u){
-  $types=expiry_notification_settings((int)$u['id'])['types']??[];
+function _notification_visibility_scope($u,$cfg=null){
+  $types=($cfg??expiry_notification_settings((int)$u['id']))['types']??[];
   $disabled=[];
   foreach(['taxi_license','operation_license','technical_inspection','third_party_insurance'] as $key){
     if(($types[$key]??true)===false)$disabled[]=$key;
@@ -10356,12 +10858,13 @@ function _notification_visible_unread_count($u,$scope=null){
   return (int)(Db::one("SELECT COUNT(*) n FROM notifications WHERE $where AND is_read=0",$args)['n']??0);
 }
 route('GET', '/api/my/notifications', function($p, $b, $u) {
-  $scope=_notification_visibility_scope($u);[$where,$args]=$scope;
+  $cfg=expiry_notification_settings((int)$u['id']);
+  $scope=_notification_visibility_scope($u,$cfg);[$where,$args]=$scope;
   $rows = Db::all("SELECT id,title,body,data,is_read,created_at FROM notifications WHERE $where ORDER BY created_at DESC LIMIT 100", $args);
   foreach ($rows as &$r) { $r['data'] = $r['data'] ? json_decode($r['data'], true) : null; $r['is_read'] = (bool)$r['is_read']; }
   // هشدارهای زندهٔ انقضا فقط برای رانندگان/خودروهای خطوط مجاز کاربر.
   // هشدار خوانده‌شده تا پایان دورهٔ تکرار تنظیم‌شده دوباره ساخته نمی‌شود.
-  $alerts = expiry_alerts($u);
+  $alerts = expiry_alerts($u,$cfg);
   $items = array_merge($alerts, $rows);
   $unreadRows = _notification_visible_unread_count($u,$scope);
   return ['unread'=>$unreadRows + count($alerts), 'items'=>$items, 'alerts'=>$alerts];
@@ -10633,43 +11136,56 @@ route('PUT', '/api/admin/tracking-windows', function($p,$b,$u){
   Db::run("INSERT INTO app_settings(`key`,value) VALUES('tracking_windows',?) ON DUPLICATE KEY UPDATE value=VALUES(value)", [json_encode($all, JSON_UNESCAPED_UNICODE)]);
   return ['ok'=>true];
 }, false, ADMIN);
+// Start with routes belonging to the authenticated recipient, not a global
+// GROUP BY over the entire routing history. A later route to anyone supersedes it.
+function _my_inbox_report_count(int $uid,bool $unreadOnly=false): int {
+  $sql="SELECT COUNT(*) n FROM report_routes rr JOIN reports r ON r.id=rr.report_id
+    WHERE rr.to_user_id=? AND r.deleted_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM report_routes newer WHERE newer.report_id=rr.report_id AND newer.id>rr.id)
+    AND NOT EXISTS (SELECT 1 FROM report_archives ra WHERE ra.report_id=r.id AND ra.user_id=?)
+    AND NOT EXISTS (SELECT 1 FROM report_deletions rd WHERE rd.report_id=r.id AND rd.user_id=?)";
+  $args=[$uid,$uid,$uid];
+  if($unreadOnly){
+    $sql.=" AND NOT EXISTS (SELECT 1 FROM report_reads rd WHERE rd.report_id=r.id AND rd.user_id=?)";
+    $args[]=$uid;
+  }
+  return (int)(Db::one($sql,$args)['n']??0);
+}
 route('GET', '/api/my/unread-counts', function($p,$b,$u){
-  $uid=(int)$u['id']; $messages=0; $reports=0;
-  try { $messages=(int)(Db::one("SELECT COUNT(*) n FROM message_recipients WHERE user_id=? AND read_at IS NULL",[$uid])['n']??0); } catch(\Throwable $e) { error_log('unread messages count: '.$e->getMessage()); }
-  try {
-    _ensure_reports_index();
-    $sql="SELECT COUNT(*) n FROM reports r JOIN (SELECT rr.report_id,rr.to_user_id FROM report_routes rr JOIN (SELECT report_id,MAX(id) mx FROM report_routes GROUP BY report_id) lm ON lm.report_id=rr.report_id AND lm.mx=rr.id) lr ON lr.report_id=r.id LEFT JOIN report_reads rd ON rd.report_id=r.id AND rd.user_id=? WHERE lr.to_user_id=? AND r.deleted_at IS NULL AND rd.report_id IS NULL";
-    $params=[$uid,$uid];
-    $hasArchives=false; $hasDeletions=false;
-    try { $hasArchives=(bool)Db::one("SHOW TABLES LIKE 'report_archives'"); } catch(\Throwable $e) {}
-    try { $hasDeletions=(bool)Db::one("SHOW TABLES LIKE 'report_deletions'"); } catch(\Throwable $e) {}
-    if($hasArchives){$sql.=" AND NOT EXISTS(SELECT 1 FROM report_archives ra WHERE ra.report_id=r.id AND ra.user_id=?)";$params[]=$uid;}
-    if($hasDeletions){$sql.=" AND NOT EXISTS(SELECT 1 FROM report_deletions rx WHERE rx.report_id=r.id AND rx.user_id=?)";$params[]=$uid;}
-    $reports=(int)(Db::one($sql,$params)['n']??0);
-  } catch(\Throwable $e) { error_log('unread reports count: '.$e->getMessage()); }
+  $uid=(int)$u['id'];
+  _ensure_reports_index();
+  // Infrastructure errors must reach the router, not masquerade as zero unread.
+  $messages=(int)(Db::one("SELECT COUNT(*) n FROM message_recipients WHERE user_id=? AND read_at IS NULL",[$uid])['n']??0);
+  $reports=_my_inbox_report_count($uid,true);
   return ['messages'=>$messages,'reports'=>$reports,'total'=>$messages+$reports];
 });
 
 route('GET', '/api/my/dashboard', function($p, $b, $u) {
   _ensure_reports_index();
-  $i = fn($sql) => (int)Db::one($sql, [$u['id']])['n'];
-  // هشدارهای انقضا برای خطوط مجاز کاربر → به‌صورت اعلان شمرده می‌شوند
-  $alerts = expiry_alerts($u);
-  $alertCount = $alerts ? count($alerts) : 0;
-  $faType = "JSON_UNQUOTE(JSON_EXTRACT(data,'$.type'))";
+  $uid=(int)$u['id'];
+  $cfg=expiry_notification_settings($uid);
+  $alerts=expiry_alerts($u,$cfg);
+  $scope=_notification_visibility_scope($u,$cfg);
+  // Independent indexed scalar counts share one network round trip.
+  $counts=Db::one("SELECT
+    (SELECT COUNT(*) FROM attendances WHERE user_id=? AND created_at>=CURDATE() AND created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY)) today,
+    (SELECT COUNT(*) FROM checklist_submissions WHERE user_id=? AND created_at>=DATE_SUB(CURDATE(),INTERVAL (DAYOFMONTH(CURDATE())-1) DAY) AND created_at<DATE_ADD(LAST_DAY(CURDATE()),INTERVAL 1 DAY)) checklists,
+    (SELECT COUNT(*) FROM notices WHERE user_id=? AND created_at>=CURDATE() AND created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY)) notices,
+    (SELECT COUNT(*) FROM reports WHERE sender_id=?) reports,
+    (SELECT COUNT(*) FROM message_recipients WHERE user_id=? AND read_at IS NULL) unread_messages",array_fill(0,5,$uid));
+  $faType = "JSON_UNQUOTE(JSON_EXTRACT(CASE WHEN JSON_VALID(data) THEN data ELSE '{}' END,'$.type'))";
+  // The same field-alert predicate is evaluated in a single user-scoped scan.
+  $field=Db::one("SELECT COUNT(*) total,COUNT(CASE WHEN is_read=0 THEN 1 END) unread FROM notifications WHERE user_id=? AND $faType IN ('station_exit','station_enter','vpn_on','gps_off','attendance_checkin','attendance_checkout')",[$uid]);
   return [
-    'today'=>$i("SELECT COUNT(*) n FROM attendances WHERE user_id=? AND DATE(created_at)=CURDATE()"),
-    'checklists'=>$i("SELECT COUNT(*) n FROM checklist_submissions WHERE user_id=? AND DATE_FORMAT(created_at,'%Y-%m')=DATE_FORMAT(NOW(),'%Y-%m')"),
-    'notices'=>$i("SELECT COUNT(*) n FROM notices WHERE user_id=? AND DATE(created_at)=CURDATE()"),
-    'reports'=>$i("SELECT COUNT(*) n FROM reports WHERE sender_id=?"),
-    'unread'=>_notification_visible_unread_count($u) + $alertCount,
-    'unread_messages'=>$i("SELECT COUNT(*) n FROM message_recipients WHERE user_id=? AND read_at IS NULL"),
-    'inbox_reports'=>(int)Db::one("SELECT COUNT(*) n FROM reports r JOIN (SELECT rr.report_id, rr.to_user_id FROM report_routes rr JOIN (SELECT report_id, MAX(id) mx FROM report_routes GROUP BY report_id) m ON m.report_id=rr.report_id AND m.mx=rr.id) lr ON lr.report_id=r.id WHERE lr.to_user_id=? AND (r.deleted_at IS NULL) AND NOT EXISTS (SELECT 1 FROM report_archives ra WHERE ra.report_id=r.id AND ra.user_id=?) AND NOT EXISTS (SELECT 1 FROM report_deletions rd WHERE rd.report_id=r.id AND rd.user_id=?)", [$u['id'],$u['id'],$u['id']])['n'],
-    // «هشدارهای میدانی» (خروج از خط/VPN/GPS): شمارش جدا از پیام‌های عمومی تا
-    // آیتم اختصاصی «هشدارها» در اپ فقط برای کسانی که واقعاً این هشدارها را
-    // دریافت کرده‌اند (یعنی به‌عنوان مسئول پیکربندی شده‌اند) نمایش داده شود.
-    'field_alerts_total'=>$i("SELECT COUNT(*) n FROM notifications WHERE user_id=? AND $faType IN ('station_exit','station_enter','vpn_on','gps_off','attendance_checkin','attendance_checkout')"),
-    'field_alerts_unread'=>$i("SELECT COUNT(*) n FROM notifications WHERE user_id=? AND is_read=0 AND $faType IN ('station_exit','station_enter','vpn_on','gps_off','attendance_checkin','attendance_checkout')"),
+    'today'=>(int)$counts['today'],
+    'checklists'=>(int)$counts['checklists'],
+    'notices'=>(int)$counts['notices'],
+    'reports'=>(int)$counts['reports'],
+    'unread'=>_notification_visible_unread_count($u,$scope)+count($alerts),
+    'unread_messages'=>(int)$counts['unread_messages'],
+    'inbox_reports'=>_my_inbox_report_count($uid),
+    'field_alerts_total'=>(int)$field['total'],
+    'field_alerts_unread'=>(int)$field['unread'],
   ];
 });
 
@@ -11162,11 +11678,176 @@ route('GET', '/api/my/managers', function($p,$b,$u){
 
 // اطمینان از وجود ایندکس روی sender_id/created_at جدول reports؛ نبود آن باعث می‌شد
 // بررسی سقف روزانه و فاصلهٔ زمانی بین دو گزارش (اسکن کامل جدول) با رشد داده‌ها کند شود
-function _ensure_reports_index(){
-  static $done = false; if ($done) return; $done = true;
+// Versioned, read-only readiness checks for frequently called API modules.
+// Deployment is the only writer of the verified marker. A legacy installation
+// without a marker can still serve existing schemas during a rolling upload.
+function _kh_operational_schema_contract(string $group): array {
+  $groups=[
+    'reports'=>[
+      'reports'=>'id,sender_id,deleted_at,deleted_by,updated_at,priority,read_at,read_by,rejected_at,rejected_by,reject_reason,confidential_history',
+      'report_deletions'=>'report_id,user_id,reason,created_at','report_edits'=>'id,report_id,editor_id,old_subject,old_body,new_subject,new_body,created_at',
+      'report_attachments'=>'id,report_id,file_name,file_path,thumbnail_path,mime_type,created_at','report_audit'=>'id,report_id,actor_id,action,note,meta,created_at',
+      'report_reads'=>'report_id,user_id,created_at','report_cc'=>'id,report_id,to_user_id,added_by,note,created_at','report_archives'=>'report_id,user_id',
+    ],
+    'mission'=>[
+      'mission_metric_catalog'=>'metric_key,title,unit,applicable_roles,description,is_active,sort_order',
+      'mission_templates'=>'id,title,role_key,period,zone_id,is_default,is_active,effective_from,effective_to,created_by,created_at,updated_at',
+      'mission_template_targets'=>'id,template_id,metric_key,target_percent,weight,is_required,minimum_count,config',
+      'user_mission_overrides'=>'id,user_id,period,title,is_active,effective_from,effective_to,created_by,created_at,updated_at',
+      'user_mission_override_targets'=>'id,override_id,metric_key,target_percent,weight,is_required,minimum_count,config',
+      'mission_visit_sessions'=>'id,user_id,line_id,role_mode,started_at,finished_at,start_lat,start_lng,finish_lat,finish_lng,start_photo_data,finish_photo_data,report_text,actual_present_count,status,validated,validation_percent,validation_details,created_at,updated_at',
+      'mission_daily_progress'=>'id,user_id,progress_date,role_key,mission_source,mission_id,assigned_lines_count,visited_lines_count,validated_lines_count,target_json,actual_json,progress_json,weighted_achievement,updated_at',
+      'mission_timeline_events'=>'id,user_id,line_id,visit_session_id,event_type,target_type,target_id,title,details,lat,lng,occurred_at,created_at',
+      'mission_execution_settings'=>'setting_key,setting_value,updated_by,updated_at',
+    ],
+    'scoring'=>[
+      'score_rules'=>'rule_key,title,base_points,is_negative,is_active,updated_at',
+      'role_score_coefficients'=>'role_key,coefficient','line_score_coefficients'=>'line_id,coefficient,note,updated_at',
+      'mission_score_daily'=>'id,user_id,score_date,rule_key,role_key,count,base_points,role_coefficient,line_coefficient,points,updated_at,is_adjusted,adjustment_reason',
+      'mission_score_adjustments'=>'id,user_id,score_date,rule_key,original_points,adjusted_points,reason,adjusted_by,adjusted_at',
+    ],
+    'visit'=>['mission_visit_sessions'=>'start_photo_path,finish_photo_path,start_accuracy,finish_accuracy,start_provider,finish_provider,checked_count,attendance_count,notice_count,coverage_percent'],
+    'badges'=>['mission_badges'=>'id,user_id,badge_key,period_type,period_key,rank,points,awarded_at'],
+    'health'=>[
+      'mobile_device_health'=>'id,user_id,device_key,app_version,build_version,android_sdk,manufacturer,model_name,device_name,app_state,reason,battery_level,battery_state,low_power_mode,network_connected,internet_reachable,network_type,local_ip,total_memory_bytes,free_disk_bytes,total_disk_bytes,api_ok,api_latency_ms,api_status,monitor_uptime_seconds,captured_at,received_at,raw_payload',
+      'mobile_device_health_latest'=>'user_id,device_key,health_id,app_version,android_sdk,manufacturer,model_name,battery_level,free_disk_bytes,api_ok,api_latency_ms,network_connected,internet_reachable,app_state,captured_at,updated_at',
+    ],
+    'attendance_audit'=>['attendance_change_audit'=>'id,user_id,jdate,punch_id,action,actor_id,before_json,after_json,created_at'],
+    'station_capture'=>[
+      'line_station_locations'=>'id,line_id,station_code,station_status,station_name,latitude,longitude,accuracy_m,physical_address,street,location_photo_path,captured_by,captured_at,updated_at',
+      'line_station_signs'=>'id,station_location_id,sign_type_id,photo_path,created_at',
+      'station_sign_types'=>'id,title,code,is_active,sort_order,created_at,updated_at',
+      'lines'=>'id,latitude,longitude,location_accuracy_m,station_name,location_photo_path,location_updated_by,location_updated_at,station_location_id,station_physical_address,station_street',
+      'geofences'=>'id,station_location_id,station_code,purpose,base_radius_m,edge_tolerance_m',
+    ],
+    'location_monitoring'=>[
+      'user_station_state'=>'user_id,geofence_id,line_id,updated_at,outside_count,last_outside_at',
+      'user_net_state'=>'user_id,vpn_on,last_ip,updated_at,ip_country,battery_level,battery_charging',
+      'vpn_events'=>'user_id,state,ip,country',
+    ],
+    'temp_drivers'=>[
+      'temp_line_drivers'=>'id,driver_id,line_id,line_code_in_line,note,is_active,added_by,created_at,ended_at',
+      'temp_line_driver_history'=>'id,action,temp_line_driver_id,driver_id,line_id,user_id,meta,created_at',
+    ],
+    'work_rules'=>[
+      'role_work_rules'=>'id,role_key,title,duty_minutes,overtime_limit_minutes,surplus_after_minutes,night_start,night_end,is_active,created_at,updated_at,include_friday_in_duty,include_holiday_in_duty,max_open_session_minutes,auto_close_enabled,auto_close_after_minutes,checkout_grace_minutes,auto_shift_enabled,checkin_any_time,allowed_checkin_from,allowed_checkin_to,warn_before_overtime_cap_minutes,require_checkout_after_cap,night_calc,friday_calc,holiday_calc,description',
+      'user_work_rule_overrides'=>'id,user_id,title,duty_minutes,overtime_limit_minutes,surplus_after_minutes,night_start,night_end,auto_shift_enabled,checkin_any_time,allowed_checkin_from,allowed_checkin_to,warn_before_overtime_cap_minutes,require_checkout_after_cap,night_calc,friday_calc,holiday_calc,include_friday_in_duty,include_holiday_in_duty,max_open_session_minutes,auto_close_enabled,auto_close_after_minutes,checkout_grace_minutes,is_active,created_at,updated_at',
+      'shift_assignment_audit'=>'id,user_id,shift_id,from_jdate,to_jdate,action,actor_id,note,created_at',
+      'attendance_recalculate_logs'=>'id,user_id,from_jdate,to_jdate,rows_count,actor_id,created_at',
+    ],
+    'legacy_visit'=>[
+      'inspector_modes'=>'user_id,mode,is_active,updated_by,updated_at',
+      'line_visit_reports'=>'id,user_id,line_id,visit_type,started_at,finished_at,lat,lng,declared_present_count,actual_present_count,total_line_vehicles,expired_present_count,present_notice_count,supervisor_user_id,supervisor_score,supervisor_note,report_text,photo_path,status,created_at',
+      'subordinate_daily_reviews'=>'id,reviewer_id,subject_user_id,review_date,line_id,attendance_score,checklist_score,notice_score,coverage_score,quality_score,total_score,note,created_at,updated_at',
+    ],
+  ];
+  if(!isset($groups[$group]))throw new InvalidArgumentException('Unknown operational schema');
+  return $groups[$group];
+}
+function _kh_operational_schema_key(string $group): string {
+  return $group==='reports'?'report_schema_verified_v1':'operational_schema_'.$group.'_v1';
+}
+function _kh_operational_schema_verified(string $group): bool {
+  $row=Db::one("SELECT value FROM app_settings WHERE `key`=? LIMIT 1",[_kh_operational_schema_key($group)]);
+  return $row!==null && json_decode((string)$row['value'],true)===true;
+}
+function _kh_operational_schema_verify(string $group): void {
+  foreach(_kh_operational_schema_contract($group) as $table=>$cols){
+    // Fixed identifiers from the internal contract, not client input.
+    $projection=implode(',',array_map(static fn($c)=>'`'.$c.'`',explode(',',$cols)));
+    Db::run('SELECT '.$projection.' FROM `'.$table.'` LIMIT 0');
+  }
+}
+function _kh_operational_schema_require(string $group): void {
+  static $ready=[];
+  if(isset($ready[$group]))return;
+  if(!_kh_operational_schema_verified($group))_kh_operational_schema_verify($group);
+  $ready[$group]=true;
+}
+function _kh_operational_migration_authorized(): void {
+  if(!defined('KHATYAR_OPERATIONAL_SCHEMA_DEPLOY') || KHATYAR_OPERATIONAL_SCHEMA_DEPLOY!==true)
+    throw new LogicException('Operational schema migration is deployment-only');
+}
+function _kh_migrate_operational_schemas(): void {
+  _kh_operational_migration_authorized();
+  $pdo=Db::pdo();
+  if($pdo->inTransaction())throw new LogicException('Schema migration cannot run inside a transaction');
+  $lockName='kh_schema_'.substr(hash('sha256',(string)$pdo->query('SELECT DATABASE()')->fetchColumn()),0,32);
+  $lock=$pdo->prepare('SELECT GET_LOCK(?,5)');$lock->execute([$lockName]);
+  if((int)$lock->fetchColumn()!==1)throw new RuntimeException('Operational schema migration lock unavailable');
   try {
-    $verified=Db::one("SELECT value FROM app_settings WHERE `key`='report_schema_verified_v1' LIMIT 1");
-    if($verified&&json_decode((string)$verified['value'],true)===true)return;
+    $pdo->exec('SET SESSION lock_wait_timeout=5');
+    foreach(['reports','mission','scoring','visit','badges','health','legacy_visit','temp_drivers','work_rules','location_monitoring','station_capture','attendance_audit'] as $group){
+      if(!_kh_operational_schema_verified($group)){
+        $migrate='_kh_migrate_'.$group;
+        $migrate();
+      }
+      try {
+        _kh_operational_schema_verify($group);
+      } catch (Throwable $e) {
+        // Never publish or retain a positive marker for a failed verification.
+        Db::run("DELETE FROM app_settings WHERE `key`=?",[_kh_operational_schema_key($group)]);
+        throw $e;
+      }
+      Db::run("INSERT INTO app_settings (`key`,value) VALUES (?,'true') ON DUPLICATE KEY UPDATE value=VALUES(value)",[_kh_operational_schema_key($group)]);
+    }
+  } finally {
+    $unlock=$pdo->prepare('SELECT RELEASE_LOCK(?)');$unlock->execute([$lockName]);
+    Db::releaseIdle();
+  }
+}
+
+function _kh_migrate_attendance_audit(){
+  _kh_operational_migration_authorized();
+  Db::run("CREATE TABLE IF NOT EXISTS attendance_change_audit (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL,
+    jdate VARCHAR(10) NOT NULL, punch_id BIGINT NULL, action VARCHAR(40) NOT NULL,
+    actor_id INT NOT NULL, before_json JSON NULL, after_json JSON NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_attendance_audit_person_day(user_id,jdate,created_at)
+  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+}
+
+function _kh_migrate_station_capture(){
+  _kh_operational_migration_authorized();
+  $addColumn=static function($table,$column,$definition){
+    if(!Db::one("SHOW COLUMNS FROM `$table` WHERE Field=?",[$column]))
+      Db::run("ALTER TABLE `$table` ADD COLUMN `$column` ".$definition);
+  };
+
+ Db::run("CREATE TABLE IF NOT EXISTS line_station_locations (id BIGINT AUTO_INCREMENT PRIMARY KEY,line_id INT NOT NULL,station_code VARCHAR(80) NULL,station_status VARCHAR(30) NOT NULL DEFAULT 'registered',station_name VARCHAR(190) NULL,latitude DECIMAL(10,7) NOT NULL,longitude DECIMAL(10,7) NOT NULL,accuracy_m DECIMAL(10,2) NULL,physical_address TEXT NULL,street VARCHAR(190) NULL,location_photo_path VARCHAR(500) NULL,captured_by INT NOT NULL,captured_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,INDEX idx_lsl_line(line_id),INDEX idx_lsl_captured(captured_by,captured_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+ foreach([['station_code','VARCHAR(80) NULL'],['station_status',"VARCHAR(30) NOT NULL DEFAULT 'registered'"],['station_name','VARCHAR(190) NULL'],['physical_address','TEXT NULL'],['street','VARCHAR(190) NULL'],['location_photo_path','VARCHAR(500) NULL'],['updated_at','DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP']] as $x)$addColumn('line_station_locations',$x[0],$x[1]);
+ Db::run("CREATE TABLE IF NOT EXISTS line_station_signs (id BIGINT AUTO_INCREMENT PRIMARY KEY,station_location_id BIGINT NOT NULL,sign_type_id INT NOT NULL,photo_path VARCHAR(500) NOT NULL,created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,INDEX idx_lss_station(station_location_id),INDEX idx_lss_type(sign_type_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+ foreach([['latitude','DECIMAL(10,7) NULL'],['longitude','DECIMAL(10,7) NULL'],['location_accuracy_m','DECIMAL(10,2) NULL'],['station_name','VARCHAR(190) NULL'],['location_photo_path','VARCHAR(500) NULL'],['location_updated_by','INT NULL'],['location_updated_at','DATETIME NULL'],['station_location_id','BIGINT NULL'],['station_physical_address','TEXT NULL'],['station_street','VARCHAR(190) NULL']] as $x)$addColumn('lines',$x[0],$x[1]);
+ Db::run("CREATE TABLE IF NOT EXISTS station_sign_types(id INT AUTO_INCREMENT PRIMARY KEY,title VARCHAR(190) NOT NULL,code VARCHAR(80) NULL,is_active TINYINT(1) NOT NULL DEFAULT 1,sort_order INT NOT NULL DEFAULT 0,created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,UNIQUE KEY uq_sst_code(code)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+ foreach([['تابلو ایستگاه تاکسی ساده','simple',1],['تابلو ایستگاه تاکسی دارای بارکرد','barcard',2],['تابلو ایستگاه تاکسی حمل با جرثقیل','crane',3],['تابلو ایستگاه دارای دوربین نظارتی پلیس','police_camera',4]] as $t)Db::run('INSERT IGNORE INTO station_sign_types(title,code,is_active,sort_order) VALUES(?,?,1,?)',$t);
+  foreach([['station_location_id','BIGINT NULL'],['station_code','VARCHAR(80) NULL'],['purpose',"VARCHAR(40) NOT NULL DEFAULT 'station_attendance'"],['base_radius_m','INT NOT NULL DEFAULT 100'],['edge_tolerance_m','INT NOT NULL DEFAULT 0']] as $x)$addColumn('geofences',$x[0],$x[1]);
+}
+
+function _kh_migrate_location_monitoring(){
+  _kh_operational_migration_authorized();
+  // Core tables already exist; only additive legacy monitoring columns are installed.
+  $columns=[
+    'user_station_state'=>['outside_count'=>'INT NOT NULL DEFAULT 0','last_outside_at'=>'DATETIME NULL'],
+    'user_net_state'=>['ip_country'=>'VARCHAR(4) NULL','battery_level'=>'INT NULL','battery_charging'=>'TINYINT(1) NULL'],
+    'vpn_events'=>['country'=>'VARCHAR(4) NULL'],
+  ];
+  foreach($columns as $table=>$defs){
+    foreach($defs as $column=>$definition){
+      if(!Db::one("SHOW COLUMNS FROM `$table` WHERE Field=?",[$column])){
+        Db::run("ALTER TABLE `$table` ADD COLUMN `$column` $definition");
+      }
+    }
+  }
+}
+
+function _ensure_reports_index(){
+  _kh_operational_schema_require('reports');
+}
+// Deployment-only migration; never invoked by a route or cron handler.
+function _kh_migrate_reports(){
+  _kh_operational_migration_authorized();
+  static $done = false; if ($done) return; $done = true;
 
     if (!Db::one("SHOW INDEX FROM reports WHERE Key_name='idx_reports_sender_created'")) {
       Db::run("ALTER TABLE reports ADD INDEX idx_reports_sender_created (sender_id, created_at)");
@@ -11195,7 +11876,6 @@ function _ensure_reports_index(){
     // رونوشت گزارش: برخلاف ارجاع (forward)، مالکیت/کارتابل گزارش را تغییر نمی‌دهد؛
     // فقط یک نسخهٔ اطلاع‌رسانی برای شخص دیگری ثبت می‌کند تا در تب «رونوشت‌های من» ببیند.
     Db::run("CREATE TABLE IF NOT EXISTS report_cc (id INT AUTO_INCREMENT PRIMARY KEY, report_id INT NOT NULL, to_user_id INT NOT NULL, added_by INT NOT NULL, note TEXT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX idx_report_cc_report(report_id), INDEX idx_report_cc_to(to_user_id,created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
-  } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
 }
 function _report_audit($reportId,$actorId,$action,$note=null,$meta=null){
   try { Db::run("INSERT INTO report_audit(report_id,actor_id,action,note,meta) VALUES(?,?,?,?,?)", [(int)$reportId,(int)$actorId,$action,$note,$meta?json_encode($meta,JSON_UNESCAPED_UNICODE):null]); } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
@@ -12269,9 +12949,8 @@ route('POST', '/api/admin/users', function($p,$b,$u){
   if(array_key_exists('national_code',$b))
     $b['national_code']=_identity_save_national_code($b['national_code']);
 
-  // New accounts persist one canonical Jalali date in both compatibility fields.
-  $seniorityRaw = array_key_exists('seniority_start',$b) ? $b['seniority_start'] : ($b['employment_start_date'] ?? null);
-  $normalizeSeniority = static function($v) {
+  // Employment and seniority are independent dates with different business meanings.
+  $normalizePersonnelDate = static function($v,$label) {
     if ($v===null || trim((string)$v)==='') return null;
     $date=strtr(trim((string)$v),[
       '۰'=>'0','۱'=>'1','۲'=>'2','۳'=>'3','۴'=>'4','۵'=>'5','۶'=>'6','۷'=>'7','۸'=>'8','۹'=>'9',
@@ -12279,16 +12958,14 @@ route('POST', '/api/admin/users', function($p,$b,$u){
     ]);
     $date=str_replace('/','-',$date);
     if(!preg_match('/^1[34][0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$/',$date))
-      Http::error('تاریخ شروع سنوات معتبر نیست',422);
+      Http::error('تاریخ '.$label.' معتبر نیست',422);
     [$y,$m,$d]=array_map('intval',explode('-',$date));
     if($d>IranCalendar::monthLength($y,$m))
-      Http::error('روز شروع سنوات نامعتبر است',422);
+      Http::error('روز '.$label.' نامعتبر است',422);
     return $date;
   };
-  $seniorityDate=$normalizeSeniority($seniorityRaw);
-  if (array_key_exists('seniority_start',$b) && array_key_exists('employment_start_date',$b)
-    && $seniorityDate!==$normalizeSeniority($b['employment_start_date']))
-      Http::error('دو تاریخ شروع سنوات با یکدیگر مغایرت دارند',422);
+  $seniorityDate=$normalizePersonnelDate($b['seniority_start']??null,'شروع سنوات');
+  $employmentStartDate=$normalizePersonnelDate($b['employment_start_date']??null,'شروع به کار');
   $initialPassword = (string)($b['password'] ?? '');
   if (strlen($initialPassword) < 12 || in_array($initialPassword, ['123456', '12345678', '123456789', 'password123'], true))
     Http::error('رمز اولیه باید حداقل ۱۲ کاراکتر و غیرقابل حدس باشد', 422);
@@ -12299,7 +12976,7 @@ route('POST', '/api/admin/users', function($p,$b,$u){
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)", [$b['username'],$b['first_name'],$b['last_name'],
     password_hash($initialPassword, PASSWORD_BCRYPT), $b['role_id'], $b['zone_id'] ?? null, $b['manager_id'] ?? null, $b['phone'] ?? null,
     $b['email'] ?? null, isset($b['allow_android'])?(int)!!$b['allow_android']:1, isset($b['allow_web'])?(int)!!$b['allow_web']:1,
-    $b['national_code'] ?? null, $b['marital_status'] ?? null, $b['address'] ?? null, isset($b['children_count'])?(int)$b['children_count']:null, $b['birth_date'] ?? null, $seniorityDate, $seniorityDate]);
+    $b['national_code'] ?? null, $b['marital_status'] ?? null, $b['address'] ?? null, isset($b['children_count'])?(int)$b['children_count']:null, $b['birth_date'] ?? null, $seniorityDate, $employmentStartDate]);
   // ذخیرهٔ مقام‌های بالاسری (چند مدیر)
   $mgrs = $b['manager_ids'] ?? ($b['manager_id'] ? [$b['manager_id']] : []);
   if (is_array($mgrs)) foreach (array_unique(array_map('intval',$mgrs)) as $mid) if ($mid) Db::run("INSERT IGNORE INTO user_managers(user_id,manager_id) VALUES(?,?)", [$id,$mid]);
@@ -13811,9 +14488,10 @@ route('GET', '/api/admin/messages/recipient-options', fn($p,$b,$u)=>Db::all("SEL
 
 route('GET', '/api/admin/messages', fn($p,$b,$u) => Db::all(
   "SELECT m.id, m.title, m.body, m.target_type, m.created_at, CONCAT(s.first_name,' ',s.last_name) sender,
-          CAST(COUNT(mr.user_id) AS UNSIGNED) total, CAST(SUM(mr.read_at IS NOT NULL) AS UNSIGNED) read_count
-   FROM messages m JOIN users s ON s.id=m.sender_id LEFT JOIN message_recipients mr ON mr.message_id=m.id
-   GROUP BY m.id ORDER BY m.created_at DESC LIMIT 200"), false, ADMIN);
+          CAST(COALESCE(r.total,0) AS UNSIGNED) total, CAST(COALESCE(r.read_count,0) AS UNSIGNED) read_count
+   FROM messages m JOIN users s ON s.id=m.sender_id
+   LEFT JOIN (SELECT message_id,COUNT(*) total,SUM(read_at IS NOT NULL) read_count FROM message_recipients GROUP BY message_id) r ON r.message_id=m.id
+   ORDER BY m.created_at DESC,m.id DESC LIMIT 200"), false, ADMIN);
 
 route('GET', '/api/admin/messages/{id}/receipts', fn($p,$b,$u) => Db::all(
   "SELECT u.id, CONCAT(u.first_name,' ',u.last_name) name, r.title role, mr.read_at
@@ -14041,8 +14719,15 @@ route('GET','/api/my/lines/{id}/members',function($p,$b,$u){
   $page=filter_var($_GET['page']??1,FILTER_VALIDATE_INT,['options'=>['min_range'=>1,'max_range'=>10000]]);
   if($page===false)Http::error('صفحه معتبر نیست.',422);
   $offset=($page-1)*50;
-  if($kind==='fleet')$rows=Db::all("SELECT id,plate,model_name FROM vehicles WHERE line_id=? ORDER BY id LIMIT 51 OFFSET $offset",[$id]);
-  else $rows=Db::all("SELECT DISTINCT d.id,d.first_name,d.last_name FROM vehicle_drivers vd JOIN vehicles v ON v.id=vd.vehicle_id JOIN drivers d ON d.id=vd.driver_id WHERE v.line_id=? AND vd.role=? ORDER BY d.id LIMIT 51 OFFSET $offset",[$id,$kind]);
+  if($kind==='fleet')$rows=Db::all("SELECT v.id,v.plate,v.model_name,
+      d.id driver_id,d.first_name,d.last_name
+    FROM vehicles v LEFT JOIN drivers d ON d.id=COALESCE(
+      (SELECT vd.driver_id FROM vehicle_drivers vd WHERE vd.vehicle_id=v.id ORDER BY (vd.role='beneficiary') DESC,vd.driver_id LIMIT 1),
+      (SELECT d2.id FROM drivers d2 WHERE d2.national_id=COALESCE(v.beneficiary_national_id,v.owner_national_id) LIMIT 1))
+    WHERE v.line_id=? ORDER BY v.id LIMIT 51 OFFSET $offset",[$id]);
+  else $rows=Db::all("SELECT DISTINCT d.id,d.first_name,d.last_name
+    FROM vehicle_drivers vd JOIN vehicles v ON v.id=vd.vehicle_id JOIN drivers d ON d.id=vd.driver_id
+    WHERE v.line_id=? AND vd.role=? ORDER BY d.id LIMIT 51 OFFSET $offset",[$id,$kind]);
   return ['items'=>array_slice($rows,0,50),'has_more'=>count($rows)>50,'page'=>$page];
 });
 route('GET', '/api/my/reports', function($p,$b,$u){
@@ -14297,8 +14982,23 @@ route('GET', '/api/my/driver-activity', function($p,$b,$u){
 });
 
 // فهرست‌های انقضا: type = insurance | inspection | taxi | oplic
+function _my_expiring_validity_status($expire,int $days=10): string {
+  $expire=trim((string)$expire);
+  if($expire==='')return 'فاقد اعتبار';
+  $normalized=strtr($expire,['۰'=>'0','۱'=>'1','۲'=>'2','۳'=>'3','۴'=>'4','۵'=>'5','۶'=>'6','۷'=>'7','۸'=>'8','۹'=>'9']);
+  if(!preg_match('/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})$/',$normalized,$parts))return 'تاریخ نامعتبر';
+  $year=(int)$parts[1];$month=(int)$parts[2];$day=(int)$parts[3];
+  if($month<1||$month>12||$day<1||$day>IranCalendar::monthLength($year,$month))return 'تاریخ نامعتبر';
+  $timestamp=j_to_ts($normalized);
+  if($timestamp===null)return 'تاریخ نامعتبر';
+  if($timestamp<strtotime('today'))return 'منقضی';
+  if($timestamp<=strtotime('+'.max(0,$days).' days'))return 'رو به انقضا';
+  return 'معتبر';
+}
+
 route('GET', '/api/my/expiring', function($p,$b,$u){
   $type = $_GET['type'] ?? 'insurance'; $days = 10;
+  $includeMissing=($_GET['include_missing']??'')==='1';
   $ids = user_line_ids($u);
   $lineCond = ''; $params = [];
   if ($ids !== null) { if (!$ids) return []; $lineCond = "v.line_id IN (".implode(',',array_fill(0,count($ids),'?')).")"; $params=$ids; }
@@ -14306,21 +15006,35 @@ route('GET', '/api/my/expiring', function($p,$b,$u){
   $out = [];
   if ($type === 'insurance' || $type === 'inspection') {
     $col = $type === 'insurance' ? 'insurance_expire' : 'tech_inspection_expire';
+    $expiryFilter=$includeMissing?'':" AND v.$col IS NOT NULL AND v.$col<>''";
     $rows = Db::all("SELECT v.plate, v.model_name, v.$col expire, l.code line,
-        COALESCE(v.beneficiary_national_id, v.owner_national_id) national_id, v.owner_national_id
-      FROM vehicles v LEFT JOIN `lines` l ON l.id=v.line_id WHERE $lineCond AND v.$col IS NOT NULL AND v.$col<>''", $params);
-    foreach ($rows as $r) if (is_expiring($r['expire'], $days)) $out[] = $r;
+        COALESCE(v.beneficiary_national_id, v.owner_national_id) national_id, v.owner_national_id,d.first_name,d.last_name
+      FROM vehicles v LEFT JOIN `lines` l ON l.id=v.line_id
+      LEFT JOIN drivers d ON d.national_id=COALESCE(v.beneficiary_national_id,v.owner_national_id)
+      WHERE $lineCond$expiryFilter", $params);
+    foreach ($rows as $r) {
+      $status=_my_expiring_validity_status($r['expire']??null,$days);
+      if($includeMissing?$status!=='معتبر':in_array($status,['منقضی','رو به انقضا'],true)){$r['validity_status']=$status;$out[]=$r;}
+    }
   } elseif ($type === 'taxi') {
+    $expiryFilter=$includeMissing?'':" AND d.taxi_lic_expire IS NOT NULL AND d.taxi_lic_expire<>''";
     $rows = Db::all("SELECT DISTINCT d.first_name, d.last_name, d.national_id, d.taxi_lic_expire expire, l.code line, v.plate
       FROM drivers d JOIN vehicle_drivers vd ON vd.driver_id=d.id JOIN vehicles v ON v.id=vd.vehicle_id LEFT JOIN `lines` l ON l.id=v.line_id
-      WHERE $lineCond AND d.taxi_lic_expire IS NOT NULL AND d.taxi_lic_expire<>''", $params);
-    foreach ($rows as $r) if (is_expiring($r['expire'], $days)) $out[] = $r;
+      WHERE $lineCond$expiryFilter", $params);
+    foreach ($rows as $r) {
+      $status=_my_expiring_validity_status($r['expire']??null,$days);
+      if($includeMissing?$status!=='معتبر':in_array($status,['منقضی','رو به انقضا'],true)){$r['validity_status']=$status;$out[]=$r;}
+    }
   } elseif ($type === 'oplic') {
+    $expiryFilter=$includeMissing?'':" AND d.op_lic_expire IS NOT NULL AND d.op_lic_expire<>''";
     $rows = Db::all("SELECT v.plate, v.model_name, l.code line, d.op_lic_expire expire,
-        CONCAT(d.first_name,' ',d.last_name) beneficiary, d.national_id, d.national_id owner_national_id
+        CONCAT(d.first_name,' ',d.last_name) beneficiary,d.first_name,d.last_name,d.national_id,d.national_id owner_national_id
       FROM vehicles v LEFT JOIN `lines` l ON l.id=v.line_id LEFT JOIN drivers d ON d.national_id=COALESCE(v.beneficiary_national_id,v.owner_national_id)
-      WHERE $lineCond AND d.op_lic_expire IS NOT NULL AND d.op_lic_expire<>''", $params);
-    foreach ($rows as $r) if (is_expiring($r['expire'], $days)) $out[] = $r;
+      WHERE $lineCond$expiryFilter", $params);
+    foreach ($rows as $r) {
+      $status=_my_expiring_validity_status($r['expire']??null,$days);
+      if($includeMissing?$status!=='معتبر':in_array($status,['منقضی','رو به انقضا'],true)){$r['validity_status']=$status;$out[]=$r;}
+    }
   }
   return $out;
 });
@@ -14459,10 +15173,12 @@ function expiry_dismiss_alerts($userId, $fingerprints) {
     ['dismissed_expiry_alerts_'.(int)$userId, json_encode($map, JSON_UNESCAPED_UNICODE)]);
 }
 
-function expiry_alerts($u) {
+function expiry_alerts($u,$cfg=null) {
   $uid = (int)($u['id'] ?? 0);
-  $cfg = expiry_notification_settings($uid);
+  $cfg = $cfg??expiry_notification_settings($uid);
   $enabled = $cfg['types'];
+  // No expiry categories enabled: avoid line, dismissal and fleet queries.
+  if (!array_filter($enabled)) return [];
   $checkDays = (int)$cfg['check_days'];
   $repeatSeconds = max(1,(int)$cfg['repeat_days']) * 86400;
   $dismissed = expiry_dismissed_map($uid);
@@ -14921,21 +15637,6 @@ function _phase5_ensure_core_tables(){
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
   } catch (Throwable $e) {}
   try {
-    Db::run("CREATE TABLE IF NOT EXISTS role_work_rules (
-      id INT AUTO_INCREMENT PRIMARY KEY,
-      role_key VARCHAR(80) NOT NULL UNIQUE,
-      title VARCHAR(120) NULL,
-      duty_minutes INT NOT NULL DEFAULT 453,
-      overtime_limit_minutes INT NOT NULL DEFAULT 27,
-      surplus_after_minutes INT NOT NULL DEFAULT 480,
-      night_start TIME NOT NULL DEFAULT '22:00:00',
-      night_end TIME NOT NULL DEFAULT '06:00:00',
-      is_active TINYINT(1) NOT NULL DEFAULT 1,
-      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      updated_at DATETIME NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-  } catch (Throwable $e) {}
-  try {
     Db::run("CREATE TABLE IF NOT EXISTS system_health_logs (
       id BIGINT AUTO_INCREMENT PRIMARY KEY,
       level VARCHAR(20) NOT NULL DEFAULT 'info',
@@ -14963,23 +15664,8 @@ function _phase5_ensure_core_tables(){
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
   } catch (Throwable $e) {}
 
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='auto_shift_enabled'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN auto_shift_enabled TINYINT(1) NOT NULL DEFAULT 1"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='checkin_any_time'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN checkin_any_time TINYINT(1) NOT NULL DEFAULT 1"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='allowed_checkin_from'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN allowed_checkin_from TIME NULL"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='allowed_checkin_to'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN allowed_checkin_to TIME NULL"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='warn_before_overtime_cap_minutes'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN warn_before_overtime_cap_minutes INT NOT NULL DEFAULT 15"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='require_checkout_after_cap'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN require_checkout_after_cap TINYINT(1) NOT NULL DEFAULT 0"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='night_calc'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN night_calc TINYINT(1) NOT NULL DEFAULT 1"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='friday_calc'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN friday_calc TINYINT(1) NOT NULL DEFAULT 1"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='holiday_calc'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN holiday_calc TINYINT(1) NOT NULL DEFAULT 1"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='description'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN description TEXT NULL"); } catch (Throwable $e) {}
 
-  try {
-    foreach (_phase5_role_rules_default() as $rk=>$rr) {
-      Db::run("INSERT IGNORE INTO role_work_rules(role_key,title,duty_minutes,overtime_limit_minutes,surplus_after_minutes) VALUES(?,?,?,?,?)",
-        [$rk, $rk, (int)$rr['duty_minutes'], (int)$rr['overtime_limit_minutes'], (int)$rr['surplus_after_minutes']]);
-    }
-  } catch (Throwable $e) {}
+  _ensure_role_work_rules();
 }
 function _phase5_health($level,$source,$message,$context=[]){
   try { _phase5_ensure_core_tables(); Db::run("INSERT INTO system_health_logs(level,source,message,context) VALUES(?,?,?,?)", [$level,$source,$message,json_encode($context,JSON_UNESCAPED_UNICODE)]); } catch (Throwable $e) {}
@@ -15687,15 +16373,6 @@ route('GET', '/api/project-version-v7p6', function($p,$b,$u){ return ['site_vers
 // Phase 7.7 - Remaining shift scheduling and auto-shift hardening
 function _phase7p7_ensure(){
   _ensure_role_work_rules();
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='include_friday_in_duty'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN include_friday_in_duty TINYINT(1) NOT NULL DEFAULT 0"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='include_holiday_in_duty'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN include_holiday_in_duty TINYINT(1) NOT NULL DEFAULT 0"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='max_open_session_minutes'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN max_open_session_minutes INT NOT NULL DEFAULT 960"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='auto_close_enabled'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN auto_close_enabled TINYINT(1) NOT NULL DEFAULT 0"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='auto_close_after_minutes'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN auto_close_after_minutes INT NOT NULL DEFAULT 0"); } catch (Throwable $e) {}
-  try { if (!Db::one("SHOW COLUMNS FROM role_work_rules WHERE Field='checkout_grace_minutes'")) Db::run("ALTER TABLE role_work_rules ADD COLUMN checkout_grace_minutes INT NOT NULL DEFAULT 15"); } catch (Throwable $e) {}
-  try { Db::run("CREATE TABLE IF NOT EXISTS user_work_rule_overrides (id INT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL UNIQUE, title VARCHAR(160) NULL, duty_minutes INT NULL, overtime_limit_minutes INT NULL, surplus_after_minutes INT NULL, night_start TIME NULL, night_end TIME NULL, auto_shift_enabled TINYINT(1) NULL, checkin_any_time TINYINT(1) NULL, allowed_checkin_from TIME NULL, allowed_checkin_to TIME NULL, warn_before_overtime_cap_minutes INT NULL, require_checkout_after_cap TINYINT(1) NULL, night_calc TINYINT(1) NULL, friday_calc TINYINT(1) NULL, holiday_calc TINYINT(1) NULL, include_friday_in_duty TINYINT(1) NULL, include_holiday_in_duty TINYINT(1) NULL, max_open_session_minutes INT NULL, auto_close_enabled TINYINT(1) NULL, auto_close_after_minutes INT NULL, checkout_grace_minutes INT NULL, is_active TINYINT(1) NOT NULL DEFAULT 1, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NULL DEFAULT NULL ON UPDATE CURRENT_TIMESTAMP, INDEX idx_uwro_user(user_id,is_active)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"); } catch (Throwable $e) {}
-  try { Db::run("CREATE TABLE IF NOT EXISTS shift_assignment_audit (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL, shift_id INT NULL, from_jdate VARCHAR(10) NULL, to_jdate VARCHAR(10) NULL, action VARCHAR(30) NOT NULL, actor_id INT NULL, note TEXT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX idx_saa_user_time(user_id,created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"); } catch (Throwable $e) {}
-  try { Db::run("CREATE TABLE IF NOT EXISTS attendance_recalculate_logs (id BIGINT AUTO_INCREMENT PRIMARY KEY, user_id INT NULL, from_jdate VARCHAR(10) NULL, to_jdate VARCHAR(10) NULL, rows_count INT NOT NULL DEFAULT 0, actor_id INT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX idx_recalc_user_time(user_id,created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"); } catch (Throwable $e) {}
   try { if (function_exists('_phase6_set')) { _phase6_set('site_version', SITE_VERSION); _phase6_set('app_version', APP_VERSION); _phase6_set('db_upgrade_version','phase7-part7-1.0.10'); } } catch (Throwable $e) {}
 }
 function _phase7p7_clean_time($v){ $v=trim((string)$v); return preg_match('/^\d{1,2}:\d{2}/',$v) ? substr($v,0,5).':00' : null; }
@@ -16943,7 +17620,10 @@ function _khatyar_hotpath_schema_ready(array $tables): bool {
   return true;
 }
 function _v182_health_tables(){
-  if(_khatyar_hotpath_schema_ready(['mobile_device_health','mobile_device_health_latest']))return;
+  _kh_operational_schema_require('health');
+}
+function _kh_migrate_health(){
+  _kh_operational_migration_authorized();
   Db::run("CREATE TABLE IF NOT EXISTS mobile_device_health (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     user_id BIGINT NOT NULL,
@@ -17045,8 +17725,10 @@ route('GET','/api/admin/device-health/{user_id}/history',function($p,$b,$u){
 
 /* ================= v183: برنامه بازدید و پوشش خطوط ================= */
 function _v183_visit_tables(){
-  static $done=false; if($done) return; $done=true;
-  if(_khatyar_hotpath_schema_ready(['inspector_modes','line_visit_reports','subordinate_daily_reviews']))return;
+  _kh_operational_schema_require('legacy_visit');
+}
+function _kh_migrate_legacy_visit(){
+  _kh_operational_migration_authorized();
   Db::run("CREATE TABLE IF NOT EXISTS inspector_modes (
     user_id BIGINT PRIMARY KEY,
     mode VARCHAR(30) NOT NULL DEFAULT 'auto',
@@ -17121,14 +17803,13 @@ function _v183_role_mode($userId){
 function _v183_line_snapshot($lineId){
   $lineId=(int)$lineId;
   $total=(int)(Db::one("SELECT COUNT(*) n FROM vehicles WHERE line_id=?",[$lineId])['n']??0);
-  $present=(int)(Db::one("SELECT COUNT(DISTINCT a.driver_id) n FROM attendances a WHERE a.line_id=? AND DATE(a.created_at)=CURDATE()",[$lineId])['n']??0);
+  $present=(int)(Db::one("SELECT COUNT(DISTINCT a.driver_id) n FROM attendances a WHERE a.line_id=? AND a.created_at>=CURDATE() AND a.created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY)",[$lineId])['n']??0);
   $declared=$present;
-  $expired=(int)(Db::one("SELECT COUNT(DISTINCT a.driver_id) n FROM attendances a JOIN drivers d ON d.id=a.driver_id LEFT JOIN vehicle_drivers vd ON vd.driver_id=d.id LEFT JOIN vehicles v ON v.id=vd.vehicle_id WHERE a.line_id=? AND DATE(a.created_at)=CURDATE() AND (COALESCE(d.taxi_lic_status,'') LIKE '%منقض%' OR COALESCE(d.op_lic_status,'') LIKE '%منقض%' OR COALESCE(v.tech_inspection_expire,'')<>'' AND v.tech_inspection_expire < DATE_FORMAT(CURDATE(),'%Y/%m/%d') OR COALESCE(v.insurance_expire,'')<>'' AND v.insurance_expire < DATE_FORMAT(CURDATE(),'%Y/%m/%d'))",[$lineId])['n']??0);
-  $noticeCount=(int)(Db::one("SELECT COUNT(*) n FROM notices n JOIN attendances a ON a.driver_id=n.driver_id WHERE a.line_id=? AND DATE(a.created_at)=CURDATE() AND n.created_at>=DATE_SUB(NOW(),INTERVAL 30 DAY)",[$lineId])['n']??0);
+  $expired=(int)(Db::one("SELECT COUNT(DISTINCT a.driver_id) n FROM attendances a JOIN drivers d ON d.id=a.driver_id LEFT JOIN vehicle_drivers vd ON vd.driver_id=d.id LEFT JOIN vehicles v ON v.id=vd.vehicle_id WHERE a.line_id=? AND a.created_at>=CURDATE() AND a.created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY) AND (COALESCE(d.taxi_lic_status,'') LIKE '%منقض%' OR COALESCE(d.op_lic_status,'') LIKE '%منقض%' OR COALESCE(v.tech_inspection_expire,'')<>'' AND v.tech_inspection_expire < DATE_FORMAT(CURDATE(),'%Y/%m/%d') OR COALESCE(v.insurance_expire,'')<>'' AND v.insurance_expire < DATE_FORMAT(CURDATE(),'%Y/%m/%d'))",[$lineId])['n']??0);
+  $noticeCount=(int)(Db::one("SELECT COUNT(*) n FROM notices n JOIN attendances a ON a.driver_id=n.driver_id WHERE a.line_id=? AND a.created_at>=CURDATE() AND a.created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY) AND n.created_at>=DATE_SUB(NOW(),INTERVAL 30 DAY)",[$lineId])['n']??0);
   $line=Db::one("SELECT id,code,origin,destination FROM `lines` WHERE id=?",[$lineId]);
   $supervisors=Db::all("SELECT u.id,TRIM(CONCAT(COALESCE(u.first_name,''),' ',COALESCE(u.last_name,''))) name,r.title role_title FROM user_lines ul JOIN users u ON u.id=ul.user_id LEFT JOIN roles r ON r.id=u.role_id WHERE ul.line_id=? AND (r.title LIKE '%ناظر خط%' OR r.title LIKE '%بازرس مقیم%')",[$lineId]);
-  $today=Db::one("SELECT COUNT(DISTINCT a.driver_id) attendance_count FROM attendances a WHERE a.line_id=? AND DATE(a.created_at)=CURDATE()",[$lineId]);
-  return ['line'=>$line,'total_line_vehicles'=>$total,'current_present_count'=>$present,'declared_present_count'=>$declared,'expired_present_count'=>$expired,'present_notice_count'=>$noticeCount,'today_attendance_count'=>(int)($today['attendance_count']??0),'supervisors'=>$supervisors];
+  return ['line'=>$line,'total_line_vehicles'=>$total,'current_present_count'=>$present,'declared_present_count'=>$declared,'expired_present_count'=>$expired,'present_notice_count'=>$noticeCount,'today_attendance_count'=>$present,'supervisors'=>$supervisors];
 }
 function _v191_line_snapshots(array $lineIds,$userId=null){
   $ids=array_values(array_unique(array_map('intval',$lineIds)));
@@ -17231,6 +17912,11 @@ route('POST','/api/subordinate-daily-reviews',function($p,$b,$u){
 
 /* ================= v191/v192: موتور مأموریت واقعی (هم‌گام با نسخهٔ Node) ================= */
 function _v191_mission_tables(){
+  _kh_operational_schema_require('mission');
+}
+// Deployment-only migration; never invoked by a route or cron handler.
+function _kh_migrate_mission(){
+  _kh_operational_migration_authorized();
   static $done=false; if($done) return; $done=true;
   Db::run("CREATE TABLE IF NOT EXISTS mission_metric_catalog (
     metric_key VARCHAR(100) NOT NULL,
@@ -17361,6 +18047,8 @@ function _v191_mission_tables(){
     PRIMARY KEY (setting_key)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
 
+  $seedPdo=Db::pdo(); $seedPdo->beginTransaction();
+  try {
   // بذر یک‌بارهٔ کاتالوگ معیارها (اگر خالی باشد)
   if (!Db::one("SELECT metric_key FROM mission_metric_catalog LIMIT 1")) {
     $metrics = [
@@ -17416,6 +18104,8 @@ function _v191_mission_tables(){
       'visit_photo_width'=>'1280','visit_photo_quality'=>'70'];
     foreach ($defs as $k=>$v) Db::run("INSERT INTO mission_execution_settings(setting_key,setting_value) VALUES(?,?) ON DUPLICATE KEY UPDATE setting_key=setting_key", [$k,$v]);
   }
+  $seedPdo->commit();
+  } catch (Throwable $e) { if($seedPdo->inTransaction())$seedPdo->rollBack(); throw $e; }
 }
 
 function _v191_setting($key,$fallback){
@@ -17429,6 +18119,12 @@ function _v217_col_exists($table,$column){
 }
 function _v217_visit_schema(){
   _v191_mission_tables();
+  _kh_operational_schema_require('visit');
+}
+// Deployment-only migration; never invoked by a route or cron handler.
+function _kh_migrate_visit(){
+  _kh_operational_migration_authorized();
+  // Base mission migration is performed first by the deployment runner.
   $adds=[
     'start_photo_path'=>"VARCHAR(500) NULL",'finish_photo_path'=>"VARCHAR(500) NULL",
     'start_accuracy'=>"DECIMAL(8,2) NULL",'finish_accuracy'=>"DECIMAL(8,2) NULL",
@@ -17436,7 +18132,7 @@ function _v217_visit_schema(){
     'checked_count'=>"INT NOT NULL DEFAULT 0",'attendance_count'=>"INT NOT NULL DEFAULT 0",
     'notice_count'=>"INT NOT NULL DEFAULT 0",'coverage_percent'=>"DECIMAL(6,2) NOT NULL DEFAULT 0"
   ];
-  foreach($adds as $c=>$def){ if(!_v217_col_exists('mission_visit_sessions',$c)) Db::run("ALTER TABLE mission_visit_sessions ADD COLUMN `$c` $def"); }
+  foreach($adds as $c=>$def){ if(!Db::one("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='mission_visit_sessions' AND COLUMN_NAME=?",[$c])) Db::run("ALTER TABLE mission_visit_sessions ADD COLUMN `$c` $def"); }
   if(!Db::one("SELECT INDEX_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='mission_visit_sessions' AND INDEX_NAME='idx_mvs_day_status'")){
     Db::run("ALTER TABLE mission_visit_sessions ADD INDEX idx_mvs_day_status(user_id,line_id,started_at,status)");
   }
@@ -17523,7 +18219,7 @@ function _v191_mission_line_counters(array $lineIds){
     'expired_present_count'=>"SELECT a.line_id,COUNT(DISTINCT a.driver_id) n FROM attendances a JOIN drivers d ON d.id=a.driver_id LEFT JOIN vehicle_drivers vd ON vd.driver_id=d.id LEFT JOIN vehicles v ON v.id=vd.vehicle_id
       WHERE a.line_id IN ($q) AND a.created_at>=CURDATE() AND a.created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY) AND (COALESCE(d.taxi_lic_status,'') LIKE '%منقض%' OR COALESCE(d.op_lic_status,'') LIKE '%منقض%' OR COALESCE(v.tech_inspection_expire,'')<>'' AND v.tech_inspection_expire<DATE_FORMAT(CURDATE(),'%Y/%m/%d') OR COALESCE(v.insurance_expire,'')<>'' AND v.insurance_expire<DATE_FORMAT(CURDATE(),'%Y/%m/%d')) GROUP BY a.line_id",
     'debt_count'=>"SELECT a.line_id,COUNT(DISTINCT a.driver_id) n FROM attendances a JOIN drivers d ON d.id=a.driver_id WHERE a.line_id IN ($q) AND a.created_at>=CURDATE() AND a.created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY)
-      AND EXISTS(SELECT 1 FROM bills b WHERE (b.driver_id=d.id OR b.national_id=d.national_id) AND (b.status IS NULL OR b.status NOT LIKE '%پرداخت%')) GROUP BY a.line_id"
+      AND (EXISTS(SELECT 1 FROM bills b WHERE b.driver_id=d.id AND (b.status IS NULL OR b.status NOT LIKE '%پرداخت%')) OR EXISTS(SELECT 1 FROM bills b WHERE b.national_id=d.national_id AND (b.status IS NULL OR b.status NOT LIKE '%پرداخت%'))) GROUP BY a.line_id"
   ];
   foreach($queries as $key=>$sql){
     foreach(Db::all($sql,$ids) as $row){
@@ -17545,15 +18241,19 @@ function _v191_actual_metrics($u){
     $expiredTotal += (int)$snap['expired_present_count'];
     $debtTotal += (int)$snap['debt_count'];
   }
-  $att = (int)(Db::one("SELECT COUNT(DISTINCT driver_id) n FROM attendances WHERE user_id=? AND DATE(created_at)=CURDATE()", [$uid])['n'] ?? 0);
-  $checks = (int)(Db::one("SELECT COUNT(DISTINCT COALESCE(vehicle_id,driver_id)) n FROM checklist_submissions WHERE user_id=? AND DATE(created_at)=CURDATE()", [$uid])['n'] ?? 0);
-  $notices = (int)(Db::one("SELECT COUNT(*) n FROM notices WHERE user_id=? AND DATE(created_at)=CURDATE()", [$uid])['n'] ?? 0);
-  $expiredNotices = (int)(Db::one("SELECT COUNT(*) n FROM notices WHERE user_id=? AND DATE(created_at)=CURDATE() AND (body LIKE '%منقض%' OR body LIKE '%اعتبار%')", [$uid])['n'] ?? 0);
-  $debtNotices = (int)(Db::one("SELECT COUNT(*) n FROM notices WHERE user_id=? AND DATE(created_at)=CURDATE() AND (body LIKE '%آبونمان%' OR body LIKE '%بدهکار%')", [$uid])['n'] ?? 0);
-  $visits = (int)(Db::one("SELECT COUNT(DISTINCT line_id) n FROM mission_visit_sessions WHERE user_id=? AND DATE(started_at)=CURDATE() AND status='submitted'", [$uid])['n'] ?? 0);
-  $validVisits = (int)(Db::one("SELECT COUNT(DISTINCT line_id) n FROM mission_visit_sessions WHERE user_id=? AND DATE(started_at)=CURDATE() AND validated=1", [$uid])['n'] ?? 0);
+  $att = (int)(Db::one("SELECT COUNT(DISTINCT driver_id) n FROM attendances WHERE user_id=? AND created_at>=CURDATE() AND created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY)", [$uid])['n'] ?? 0);
+  $checks = (int)(Db::one("SELECT COUNT(DISTINCT COALESCE(vehicle_id,driver_id)) n FROM checklist_submissions WHERE user_id=? AND created_at>=CURDATE() AND created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY)", [$uid])['n'] ?? 0);
+  $noticeCounts=Db::one("SELECT COUNT(*) n,
+    COUNT(CASE WHEN body LIKE '%منقض%' OR body LIKE '%اعتبار%' THEN 1 END) expired,
+    COUNT(CASE WHEN body LIKE '%آبونمان%' OR body LIKE '%بدهکار%' THEN 1 END) debt
+    FROM notices WHERE user_id=? AND created_at>=CURDATE() AND created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY)",[$uid]);
+  $notices=(int)$noticeCounts['n'];$expiredNotices=(int)$noticeCounts['expired'];$debtNotices=(int)$noticeCounts['debt'];
+  $visitCounts=Db::one("SELECT COUNT(DISTINCT CASE WHEN status='submitted' THEN line_id END) submitted,
+    COUNT(DISTINCT CASE WHEN validated=1 THEN line_id END) validated
+    FROM mission_visit_sessions WHERE user_id=? AND started_at>=CURDATE() AND started_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY)",[$uid]);
+  $visits=(int)$visitCounts['submitted'];$validVisits=(int)$visitCounts['validated'];
   $reviews = (int)(Db::one("SELECT COUNT(DISTINCT subject_user_id) n FROM subordinate_daily_reviews WHERE reviewer_id=? AND review_date=CURDATE()", [$uid])['n'] ?? 0);
-  $reports = (int)(Db::one("SELECT COUNT(*) n FROM reports WHERE sender_id=? AND DATE(created_at)=CURDATE() AND (subject LIKE '%پایان شیفت%' OR body LIKE '%پایان شیفت%')", [$uid])['n'] ?? 0);
+  $reports = (int)(Db::one("SELECT COUNT(*) n FROM reports WHERE sender_id=? AND created_at>=CURDATE() AND created_at<DATE_ADD(CURDATE(),INTERVAL 1 DAY) AND (subject LIKE '%پایان شیفت%' OR body LIKE '%پایان شیفت%')", [$uid])['n'] ?? 0);
   $subs = _v191_subordinate_count($uid);
   $denominators = [
     'driver_attendance_percent'=>$presentTotal ?: $totalVehicles,
@@ -17888,6 +18588,11 @@ route('DELETE','/api/admin/user-mission-overrides/{user_id}',function($p,$b,$u){
 
 /* ================= v195: موتور امتیازدهی واقعی (فاز ۳ عملیات میدانی) ================= */
 function _v195_scoring_tables(){
+  _kh_operational_schema_require('scoring');
+}
+// Deployment-only migration; never invoked by a route or cron handler.
+function _kh_migrate_scoring(){
+  _kh_operational_migration_authorized();
   static $done=false; if($done) return; $done=true;
   Db::run("CREATE TABLE IF NOT EXISTS score_rules(
     rule_key VARCHAR(64) PRIMARY KEY, title VARCHAR(190) NOT NULL, base_points DECIMAL(6,2) NOT NULL DEFAULT 1,
@@ -17908,8 +18613,8 @@ function _v195_scoring_tables(){
     points DECIMAL(9,2) NOT NULL DEFAULT 0, updated_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     UNIQUE KEY uq_user_date_rule(user_id,score_date,rule_key)
   ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
-  try { if (!Db::one("SHOW COLUMNS FROM mission_score_daily WHERE Field='is_adjusted'")) Db::run("ALTER TABLE mission_score_daily ADD COLUMN is_adjusted TINYINT(1) NOT NULL DEFAULT 0"); } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
-  try { if (!Db::one("SHOW COLUMNS FROM mission_score_daily WHERE Field='adjustment_reason'")) Db::run("ALTER TABLE mission_score_daily ADD COLUMN adjustment_reason VARCHAR(300) NULL"); } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
+  if (!Db::one("SHOW COLUMNS FROM mission_score_daily WHERE Field='is_adjusted'")) Db::run("ALTER TABLE mission_score_daily ADD COLUMN is_adjusted TINYINT(1) NOT NULL DEFAULT 0");
+  if (!Db::one("SHOW COLUMNS FROM mission_score_daily WHERE Field='adjustment_reason'")) Db::run("ALTER TABLE mission_score_daily ADD COLUMN adjustment_reason VARCHAR(300) NULL");
   Db::run("CREATE TABLE IF NOT EXISTS mission_score_adjustments(
     id INT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL, score_date DATE NOT NULL, rule_key VARCHAR(64) NOT NULL,
     original_points DECIMAL(9,2) NOT NULL, adjusted_points DECIMAL(9,2) NOT NULL, reason VARCHAR(300) NOT NULL,
@@ -18169,7 +18874,8 @@ function _v213_empty_mission_payload($u,$error=''){
 route('GET','/api/operations/my-mission',function($p,$b,$u){
   try { return _v191_mission_progress($u); }
   catch(\Throwable $e){
-    error_log('operations/my-mission: '.$e->getMessage().' in '.$e->getFile().':'.$e->getLine());
+    if(method_exists('Db','isTransientReadError')&&Db::isTransientReadError($e))throw $e;
+    error_log('operations/my-mission: '.get_class($e).' at '.basename($e->getFile()).':'.$e->getLine());
     Http::json([
       'error'=>'خطا در محاسبه مأموریت روزانه',
       'code'=>'MISSION_CALCULATION_FAILED',
@@ -18184,14 +18890,23 @@ route('GET','/api/operations/visit-program',function($p,$b,$u){
     $lineIds=array_values(array_unique(array_map('intval',array_column(Db::all("SELECT line_id FROM user_lines WHERE user_id=? ORDER BY line_id",[(int)$u['id']]),'line_id'))));
     $lines=[]; $errors=[];
     try{$snapshots=_v191_line_snapshots($lineIds,$u['id']);}
-    catch(\Throwable $e){$snapshots=null;error_log('visit batch fallback: '.$e->getMessage());}
+    catch(\Throwable $e){
+      // Never turn a capacity/timeout error into a burst of per-line SQL.
+      // The compatibility fallback is bounded to eight lines for other failures.
+      if ((method_exists('Db','isTransientReadError')&&Db::isTransientReadError($e)) || count($lineIds)>8) throw $e;
+      $snapshots=null;error_log('visit batch fallback: '.get_class($e));
+    }
     foreach($lineIds as $lid){
       try{$lines[]=$snapshots!==null?$snapshots[$lid]:_v191_line_snapshot($lid,$u['id']);}
-      catch(\Throwable $e){$errors[]=['line_id'=>$lid,'message'=>$e->getMessage()];error_log('visit snapshot '.$lid.': '.$e->getMessage());}
+      catch(\Throwable $e){
+        if(method_exists('Db','isTransientReadError')&&Db::isTransientReadError($e))throw $e;
+        $errors[]=['line_id'=>$lid,'message'=>'اطلاعات خط قابل دریافت نیست.'];error_log('visit snapshot '.$lid.': '.get_class($e));
+      }
     }
     return ['ok'=>true,'mode'=>$prog['role_key']??_v191_role_key((int)$u['id']),'date'=>date('Y-m-d'),'summary'=>$prog['summary']??[],'targets'=>$prog['targets']??[],'lines'=>$lines,'assigned_lines'=>count($lineIds),'partial_errors'=>$errors];
   } catch(\Throwable $e){
-    error_log('operations/visit-program: '.$e->getMessage().' in '.$e->getFile().':'.$e->getLine());
+    if(method_exists('Db','isTransientReadError')&&Db::isTransientReadError($e))throw $e;
+    error_log('operations/visit-program: '.get_class($e).' at '.basename($e->getFile()).':'.$e->getLine());
     Http::json(['error'=>'خطا در دریافت برنامه بازدید و پوشش خط','code'=>'VISIT_PROGRAM_FAILED','message'=>'اطلاعات برنامه بازدید قابل دریافت نیست. جزئیات خطا در گزارش سرور ثبت شد.'],500);
   }
 });
@@ -18217,6 +18932,11 @@ route('GET','/api/operations/my-dashboard',function($p,$b,$u){
 
 /* ================= v197: رتبه‌بندی و نشان‌ها (فاز ۵ عملیات میدانی) ================= */
 function _v197_badge_tables(){
+  _kh_operational_schema_require('badges');
+}
+// Deployment-only migration; never invoked by a route or cron handler.
+function _kh_migrate_badges(){
+  _kh_operational_migration_authorized();
   static $done=false; if($done) return; $done=true;
   Db::run("CREATE TABLE IF NOT EXISTS mission_badges(
     id INT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL, badge_key VARCHAR(32) NOT NULL,
@@ -19212,7 +19932,14 @@ route('PUT','/api/school-service/schools/{id}',function($p,$b,$u){
   return ['ok'=>true,'id'=>$id];
 });
 route('DELETE','/api/school-service/schools/{id}',function($p,$b,$u){_ssv_need($u,'delete');_ssv_tables();Db::run("UPDATE school_service_schools SET is_active=0 WHERE id=?",[(int)$p['id']]);return ['ok'=>true];});
-route('GET','/api/school-service/access',function($p,$b,$u){_ssv_tables();return ['allowed'=>_ssv_perm($u,'view'),'can_create'=>_ssv_perm($u,'create'),'can_edit'=>_ssv_perm($u,'edit'),'can_delete'=>_ssv_perm($u,'delete'),'can_import'=>_ssv_perm($u,'import'),'can_report'=>_ssv_perm($u,'report')];});
+route('GET','/api/school-service/access',function($p,$b,$u){
+  // Permission probe is read-only. Never run fleet/schema maintenance at login.
+  $admin=_ssv_role_is_admin($u);
+  $r=$admin?[]:Db::one("SELECT can_view,can_create,can_edit,can_delete,can_import,can_report FROM school_service_permissions WHERE role_id=?",[(int)$u['role_id']]);
+  $out=['allowed'=>$admin||!empty($r['can_view'])];
+  foreach(['create','edit','delete','import','report'] as $action)$out['can_'.$action]=$admin||!empty($r['can_'.$action]);
+  return $out;
+});
 route('GET','/api/school-service/bootstrap',function($p,$b,$u){
   _ssv_need($u,'view'); _ssv_tables(); _ssv_autoseed_schools();
   $districtRows=Db::all("SELECT DISTINCT TRIM(educational_district) AS title FROM school_service_schools WHERE is_active=1 AND educational_district IS NOT NULL AND TRIM(educational_district)<>'' ORDER BY title");
@@ -19656,21 +20383,22 @@ route('GET','/api/school-service/permissions',function($p,$b,$u){_ssv_need($u,'v
 route('POST','/api/school-service/permissions/{role_id}',function($p,$b,$u){_ssv_need($u,'view');_ssv_tables();if(empty($u['is_admin']) && !in_array(($u['role_title']??''),['مدیر کل','رییس اداره بازرسی','نیروی اداری ارشد'],true))Http::error('فقط مدیر سامانه می‌تواند دسترسی‌ها را مدیریت کند.',403);$rid=(int)$p['role_id'];if(!Db::one("SELECT id FROM roles WHERE id=?",[$rid]))Http::error('سمت نامعتبر است',422);$vals=[];foreach(['view','create','edit','delete','import','report'] as $k)$vals[$k]=!empty($b['can_'.$k])?1:0;Db::run("INSERT INTO school_service_permissions(role_id,can_view,can_create,can_edit,can_delete,can_import,can_report) VALUES(?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE can_view=VALUES(can_view),can_create=VALUES(can_create),can_edit=VALUES(can_edit),can_delete=VALUES(can_delete),can_import=VALUES(can_import),can_report=VALUES(can_report)",[$rid,$vals['view'],$vals['create'],$vals['edit'],$vals['delete'],$vals['import'],$vals['report']]);return ['ok'=>true];},false,99);
 
 
-try {
-  require_once __DIR__.'/school_service_routes_extra.php';
-} catch (Throwable $e) {
-  // A failure in the optional school-service extension must never take down
-  // authentication, public settings, health, or the rest of the API.
-  error_log('school-service routes bootstrap failed: '.$e->getMessage().' @ '.basename($e->getFile()).':'.$e->getLine());
+// This family includes helper functions called by core school-service routes.
+// Keep full registration for CLI/installation consumers of routes.php.
+$schoolModulePath=$GLOBALS['KHATYAR_HTTP_ROUTE_PATH']??null;
+if($schoolModulePath===null||$schoolModulePath==='/api/school-service'||str_starts_with($schoolModulePath,'/api/school-service/')){
+  foreach(['school_service_routes_extra.php','school_service_sepand.php'] as $schoolModule){
+    try{
+      if(!is_file(__DIR__.'/'.$schoolModule))throw new RuntimeException('Module not installed');
+      require_once __DIR__.'/'.$schoolModule;
+    }catch(Throwable $e){
+      error_log('school-service module unavailable: '.$schoolModule.' '.get_class($e));
+      // Preserve CLI registration and keep unrelated API families available.
+      if($schoolModulePath!==null)Http::error('ماژول سرویس مدارس موقتاً در دسترس نیست',503);
+    }
+  }
 }
-// The protected /lib directory is installed separately from public assets on
-// shared hosting. Never take authentication and public APIs offline if the
-// optional Sepand module has not finished deploying yet.
-if (is_file(__DIR__.'/school_service_sepand.php')) {
-  require_once __DIR__.'/school_service_sepand.php';
-} else {
-  error_log('school-service Sepand module is not installed yet');
-}
+unset($schoolModulePath,$schoolModule);
 
 // BEGIN CLIENT CRASH REPORTS
 /** Authenticated Android/PWA diagnostic reports. Never retain the raw request body. */

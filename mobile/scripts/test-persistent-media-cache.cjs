@@ -1,6 +1,9 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),crypto=require('node:crypto');
 const read=p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8');
+const {spawnSync}=require('node:child_process');
+const syntax=spawnSync(process.execPath,['--input-type=module','--check'],{input:read('src/mapCache.js'),encoding:'utf8'});
+assert.equal(syntax.status,0,syntax.stderr);
 const strip=s=>s.replace(/^import .*;\s*$/gm,'').replace(/^export /gm,'');
 const digest=bytes=>crypto.createHash('md5').update(bytes).digest('hex');
 const png=tag=>Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),Buffer.from(tag)]);
@@ -83,6 +86,13 @@ const src=(version='1',id=7)=>({uri:'https://khat-yar.ir/api/media?path=uploads%
  assert.equal(downloads.length,pausedStart+1,'media circuit prevents second download during server overload');
  now+=7000;reply={status:200,body:png('recovered'),headers:{'Content-Type':'image/png'}};
  assert.ok(await ctx.media.resolvePersistentImage(thumb),'media retries after cooldown');
+ // Driver portraits retain offline bytes only while the account's line scope check is recent.
+ const driverPortrait={uri:'https://khat-yar.ir/api/media?path=uploads%2Fdriver-profiles%2F0099999999.jpg&v=1',headers:src().headers};
+ reply={status:200,body:png('driver-scope'),headers:{'Content-Type':'image/png',ETag:'"driver-scope"'}};
+ const scopedPortrait=await ctx.media.resolvePersistentImage(driverPortrait);assert.ok(scopedPortrait?.uri);
+ now+=25*60*60*1000;reply={error:true};let exposedStalePortrait=false;
+ assert.equal(await ctx.media.resolvePersistentImage(driverPortrait,()=>{exposedStalePortrait=true;}),null,'portrait cache older than the 24-hour permission TTL is hidden offline');
+ assert.equal(exposedStalePortrait,false);assert.ok(files.has(scopedPortrait.uri),'permission expiry does not destructively delete cached image bytes');
  // Map tiles are independently cached, even with no active account.
  const m={FileSystem,AsyncStorage,Date:DateMock,Math,Promise,setTimeout,clearTimeout};
  vm.createContext(m);vm.runInContext(strip(read('src/mapCache.js'))+'\nthis.tile=resolveVisibleOsmTile;',m);

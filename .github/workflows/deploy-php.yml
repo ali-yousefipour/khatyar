@@ -53,6 +53,8 @@ jobs:
           node --check app/assets/web-idle-session.js
           node tests/web_idle_manual_refresh_test.cjs
           php tests/web_idle_session_test.php
+          php tests/driver_search_read_only_test.php
+          node ../mobile/scripts/test-release-version.cjs
           node --check app/assets/panel-toast.js
           node tests/panel_long_operation_progress_test.cjs
           node tests/panel_post_login_loading_test.cjs
@@ -118,6 +120,8 @@ jobs:
           php -l lib/PresenceChallengeGuard.php
           php tests/presence_challenge_guard_test.php
           php -l lib/LeaveSubstituteCoverage.php
+          php -l lib/XlsxWriter.php
+          php tests/personnel_leave_export_test.php
           php tests/leave_substitute_pending_guard_test.php
           php tests/substitute_reservation_notification_test.php
           php tests/substitute_jalali_date_validation_test.php
@@ -283,7 +287,7 @@ jobs:
 
           # Always reconcile critical production files, even when they fall outside
           # the rolling 10-commit window or were regenerated in this job.
-          for rel in app/index.php app/cron.php app/cron_cleanup.php app/migrate_images.php app/legacy_image_audit.php lib/Media.php lib/FormAnswerMedia.php lib/LineImageCompressor.php lib/school_service_routes_extra.php lib/SchoolInspectionDocx.php app/.user.ini app/api/personnel-vehicle-asset-photo.php app/api/personnel-vehicle-asset-upload.php app/api/personnel-vehicle-assets.php app/api/station-image.php lib/DatabaseLogRetention.php app/api/presence-immediate-api.php app/presence-immediate-api.php app/api/admin-attendance-report.php app/api/admin-attendance-report-owned.php app/api/admin-holiday-seed.php lib/Db.php lib/Jwt.php lib/Http.php lib/ShiftCalc.php lib/SeniorityPeriods.php lib/DeliveryQueue.php lib/Bale.php lib/BalePresentation.php lib/BaleManagement.php lib/Xlsx.php lib/XlsxWriter.php lib/IranCalendar.php lib/GpsWorkIntervals.php lib/InternetWorkIntervals.php lib/presence_reverse_geocode.php lib/subscription_invoice_routes.php lib/complaints_routes_extra.php lib/school_complaints_routes.php lib/school_complaint_accounts.php lib/SchoolComplaintNotifications.php lib/LeaveSubstituteCoverage.php lib/PresenceChallengeGuard.php app/cron_bale.php migrations/20261121_school_complaint_notification_outbox.sql migrations/2026_11_18_school_complaints.sql migrations/2026_11_21_school_complaint_accounts.sql app/school-complaints-portal.html app/assets/school-complaints-portal.js app/assets/school-complaints-qr.js app/assets/school-complaints-pdf.js migrations/2026_11_19_dashboard_discipline_cache.sql lib/school_service_sepand.php lib/RadioShiftGate.php lib/DashboardDiscipline.php lib/WorkReportReadScope.php lib/OrganizationWorkPlacement.php lib/WorkReportDefaultPlacement.php lib/WorkReportSnapshot.php lib/WorkReportTemplateArchive.php lib/WorkReportTemplateParser.php lib/WorkReportTemplateExporter.php lib/WorkReportTemplateRepository.php lib/organization-template.xlsx lib/work_report_template_routes.php migrations/20261120_work_report_templates.sql migrations/20261121_attendance_action_receipts.sql migrations/20261130_checklist_action_receipts.sql migrations/20261130_image_operation_receipts_v1.sql migrations/20261122_user_profile_forms.sql migrations/20261123_user_profile_attachments.sql lib/routes.php migrations/20261127_substitute_service_snapshots.sql lib/OrgChart.php lib/ZoneChartSync.php lib/Push.php lib/ZoneWorkflow.php lib/RegionalTeam.php lib/EmploymentAttendance.php lib/IdentityBankingValidation.php lib/KhatyarFormsSchema.php lib/UserProfileRules.php lib/UserProfileForms.php lib/UserProfileFormValues.php lib/UserProfileAttachments.php lib/UserFullReport.php lib/UserFullReportPresets.php lib/WorkContracts.php app/assets/work-contracts-admin.js app/assets/users-full-report-config.js app/assets/identity-banking-inputs.js app/assets/identity-banking-audit.js app/assets/panel.bundle.js app/assets/khatyar-emerald-system.css app/assets/panel-long-operation-progress.js app/assets/panel-fetch-resilience.js app/assets/web-idle-session.js app/assets/panel-toast.js app/assets/dashboard-no-charts.js app/assets/work-report-default-placement-ui.js app/assets/school-complaints-admin.js app/assets/substitute-calendar-pdf.js app/assets/school-complaints-admin.css app/assets/school-service-admin.js app/panel.html app/landing.html app/khatyar-transparent.png app/assets/public-accurate.css app/assets/organizational-public.css app/assets/login-accurate.css app/assets/organizational-login.css app/assets/zone-workflow.css app/assets/login-premium.js app/assets/khatyar-reference-home-art.webp app/assets/khatyar-reference-login-art.webp app/assets/khatyar-reference-about-art.webp app/assets/khatyar-reference-contact-art.webp app/assets/khatyar-hero-emerald-v3.webp app/assets/khatyar-footer-emerald-v3.webp app/assets/khatyar-login-emerald-v3.webp app/assets/khatyar-login-razavi.webp app/contact-submit.php app/public-stats.php app/robots.txt app/sitemap.xml app/.htaccess app/app.html app/line-location.html app/public-form.html app/vendor/fetch.php; do
+          for rel in app/index.php app/cron.php app/cron_cleanup.php app/migrate_images.php app/legacy_image_audit.php lib/Media.php lib/FormAnswerMedia.php lib/LineImageCompressor.php lib/school_service_routes_extra.php lib/SchoolInspectionDocx.php app/.user.ini app/api/personnel-vehicle-asset-photo.php app/api/personnel-vehicle-asset-upload.php app/api/personnel-vehicle-assets.php app/api/station-image.php lib/DatabaseLogRetention.php app/api/presence-immediate-api.php app/presence-immediate-api.php app/api/admin-attendance-report.php app/api/admin-attendance-report-owned.php app/api/admin-holiday-seed.php lib/Db.php lib/Jwt.php lib/Http.php lib/ShiftCalc.php lib/SeniorityPeriods.php lib/DeliveryQueue.php lib/Bale.php lib/BalePresentation.php lib/BaleManagement.php lib/Xlsx.php lib/XlsxWriter.php lib/IranCalendar.php lib/GpsWorkIntervals.php lib/InternetWorkIntervals.php lib/presence_reverse_geocode.php lib/subscription_invoice_routes.php lib/complaints_routes_extra.php lib/school_complaints_routes.php lib/school_complaint_accounts.php lib/SchoolComplaintNotifications.php lib/LeaveSubstituteCoverage.php lib/PresenceChallengeGuard.php app/cron_bale.php migrations/20261121_school_complaint_notification_outbox.sql migrations/2026_11_18_school_complaints.sql migrations/2026_11_21_school_complaint_accounts.sql app/school-complaints-portal.html app/assets/school-complaints-portal.js app/assets/school-complaints-qr.js app/assets/school-complaints-pdf.js migrations/2026_11_19_dashboard_discipline_cache.sql lib/school_service_sepand.php lib/RadioShiftGate.php lib/DashboardDiscipline.php lib/OperationalQueryIndexes.php lib/WorkReportReadScope.php lib/OrganizationWorkPlacement.php lib/WorkReportDefaultPlacement.php lib/WorkReportSnapshot.php lib/WorkReportTemplateArchive.php lib/WorkReportTemplateParser.php lib/WorkReportTemplateExporter.php lib/WorkReportTemplateRepository.php lib/organization-template.xlsx lib/work_report_template_routes.php migrations/20261120_work_report_templates.sql migrations/20261121_attendance_action_receipts.sql migrations/20261130_checklist_action_receipts.sql migrations/20261130_image_operation_receipts_v1.sql migrations/20261122_user_profile_forms.sql migrations/20261123_user_profile_attachments.sql lib/routes.php migrations/20261127_substitute_service_snapshots.sql lib/OrgChart.php lib/ZoneChartSync.php lib/Push.php lib/ZoneWorkflow.php lib/RegionalTeam.php lib/EmploymentAttendance.php lib/IdentityBankingValidation.php lib/KhatyarFormsSchema.php lib/UserProfileRules.php lib/UserProfileForms.php lib/UserProfileFormValues.php lib/UserProfileAttachments.php lib/UserFullReport.php lib/UserFullReportPresets.php lib/WorkContracts.php app/assets/work-contracts-admin.js app/assets/users-full-report-config.js app/assets/identity-banking-inputs.js app/assets/identity-banking-audit.js app/assets/panel.bundle.js app/assets/khatyar-emerald-system.css app/assets/panel-long-operation-progress.js app/assets/panel-fetch-resilience.js app/assets/web-idle-session.js app/assets/panel-toast.js app/assets/dashboard-no-charts.js app/assets/work-report-default-placement-ui.js app/assets/school-complaints-admin.js app/assets/substitute-calendar-pdf.js app/assets/school-complaints-admin.css app/assets/school-service-admin.js app/panel.html app/landing.html app/khatyar-transparent.png app/assets/public-accurate.css app/assets/organizational-public.css app/assets/login-accurate.css app/assets/organizational-login.css app/assets/zone-workflow.css app/assets/login-premium.js app/assets/khatyar-reference-home-art.webp app/assets/khatyar-reference-login-art.webp app/assets/khatyar-reference-about-art.webp app/assets/khatyar-reference-contact-art.webp app/assets/khatyar-hero-emerald-v3.webp app/assets/khatyar-footer-emerald-v3.webp app/assets/khatyar-login-emerald-v3.webp app/assets/khatyar-login-razavi.webp app/contact-submit.php app/public-stats.php app/robots.txt app/sitemap.xml app/.htaccess app/app.html app/line-location.html app/public-form.html app/vendor/fetch.php; do
             if [ -f "php/${rel}" ]; then
               mkdir -p "deploy-payload/$(dirname "${rel}")"
               cp "php/${rel}" "deploy-payload/${rel}"
@@ -291,10 +295,15 @@ jobs:
             fi
           done
 
-          # Required receipt migrations must be present even after a failed
-          # deployment or when the original SQL falls outside the diff window.
-          for migration in 20261121_attendance_action_receipts.sql 20261130_checklist_action_receipts.sql 20261130_image_operation_receipts_v1.sql; do
-            test -s "deploy-payload/migrations/${migration}" || { echo "ERROR: Required receipt migration missing: ${migration}" >&2; exit 1; }
+          # Always ship the scoped search-cache revision migration, even outside the rolling diff window.
+          migration=20261216_search_cache_revisions.sql
+          test -s "php/migrations/${migration}" || { echo "ERROR: Required deployment migration missing: ${migration}" >&2; exit 1; }
+          mkdir -p deploy-payload/migrations
+          cp "php/migrations/${migration}" "deploy-payload/migrations/${migration}"
+
+          # Required production migrations must be present even when their SQL falls outside the rolling diff window.
+          for migration in 20261121_attendance_action_receipts.sql 20261130_checklist_action_receipts.sql 20261130_image_operation_receipts_v1.sql 20261216_search_cache_revisions.sql; do
+            test -s "deploy-payload/migrations/${migration}" || { echo "ERROR: Required deployment migration missing: ${migration}" >&2; exit 1; }
           done
 
           sort -u deploy-deletions.txt -o deploy-deletions.txt
@@ -420,7 +429,7 @@ jobs:
                 continue
               fi
 
-              if [ "${rel}" = "lib/SchoolInspectionDocx.php" ] || [ "${rel}" = "lib/school_complaints_routes.php" ] || [ "${rel}" = "lib/school_complaint_accounts.php" ] || [ "${rel}" = "lib/SchoolComplaintNotifications.php" ] || [ "${rel}" = "lib/LeaveSubstituteCoverage.php" ] || [ "${rel}" = "lib/PresenceChallengeGuard.php" ] || [ "${rel}" = "lib/school_service_sepand.php" ] || [ "${rel}" = "lib/DashboardDiscipline.php" ] || [ "${rel}" = "lib/RegionalTeam.php" ] || [ "${rel}" = "lib/Db.php" ] || [ "${rel}" = "lib/Jwt.php" ] || [ "${rel}" = "lib/Http.php" ] || [ "${rel}" = "lib/WorkReportReadScope.php" ] || [ "${rel}" = "lib/OrganizationWorkPlacement.php" ] || [ "${rel}" = "lib/WorkReportDefaultPlacement.php" ] || [ "${rel}" = "lib/WorkReportSnapshot.php" ] || [ "${rel}" = "lib/WorkReportTemplateArchive.php" ] || [ "${rel}" = "lib/WorkReportTemplateParser.php" ] || [ "${rel}" = "lib/WorkReportTemplateExporter.php" ] || [ "${rel}" = "lib/WorkReportTemplateRepository.php" ] || [ "${rel}" = "lib/work_report_template_routes.php" ] || [ "${rel}" = "lib/routes.php" ] || [ "${rel}" = "lib/IranCalendar.php" ] || [ "${rel}" = "lib/ShiftCalc.php" ] || [ "${rel}" = "lib/GpsWorkIntervals.php" ] || [ "${rel}" = "lib/InternetWorkIntervals.php" ] || [ "${rel}" = "lib/presence_reverse_geocode.php" ] || [ "${rel}" = "lib/subscription_invoice_routes.php" ] || [ "${rel}" = "lib/RadioShiftGate.php" ] || [ "${rel}" = "lib/school_service_routes_extra.php" ] || [ "${rel}" = "lib/DeliveryQueue.php" ] || [ "${rel}" = "lib/Bale.php" ] || [ "${rel}" = "lib/BalePresentation.php" ] || [ "${rel}" = "lib/BaleManagement.php" ] || [ "${rel}" = "lib/Xlsx.php" ] || [ "${rel}" = "lib/XlsxWriter.php" ] || [ "${rel}" = "lib/OrgChart.php" ] || [ "${rel}" = "lib/ZoneChartSync.php" ] || [ "${rel}" = "lib/Push.php" ] || [ "${rel}" = "lib/ZoneWorkflow.php" ] || [ "${rel}" = "lib/SeniorityPeriods.php" ] || [ "${rel}" = "lib/Seniority.php" ] || [ "${rel}" = "lib/Payroll.php" ] || [ "${rel}" = "lib/EmploymentAttendance.php" ] || [ "${rel}" = "lib/KhatyarFormsSchema.php" ] || [ "${rel}" = "lib/UserProfileRules.php" ] || [ "${rel}" = "lib/UserProfileForms.php" ] || [ "${rel}" = "lib/UserProfileFormValues.php" ] || [ "${rel}" = "lib/UserProfileAttachments.php" ] || [ "${rel}" = "lib/UserFullReport.php" ] || [ "${rel}" = "lib/UserFullReportPresets.php" ] || [ "${rel}" = "lib/WorkContracts.php" ] || [ "${rel}" = "lib/CompanyWork.php" ] || [ "${rel}" = "lib/IdentityBankingValidation.php" ] || [ "${rel}" = "lib/company_work_routes.php" ] || [ "${rel}" = "lib/company-work-template.xlsx" ] || [ "${rel}" = "lib/organization-template.xlsx" ]; then
+              if [ "${rel}" = "lib/SchoolInspectionDocx.php" ] || [ "${rel}" = "lib/school_complaints_routes.php" ] || [ "${rel}" = "lib/school_complaint_accounts.php" ] || [ "${rel}" = "lib/SchoolComplaintNotifications.php" ] || [ "${rel}" = "lib/LeaveSubstituteCoverage.php" ] || [ "${rel}" = "lib/PresenceChallengeGuard.php" ] || [ "${rel}" = "lib/school_service_sepand.php" ] || [ "${rel}" = "lib/DashboardDiscipline.php" ] || [ "${rel}" = "lib/OperationalQueryIndexes.php" ] || [ "${rel}" = "lib/RegionalTeam.php" ] || [ "${rel}" = "lib/Db.php" ] || [ "${rel}" = "lib/Jwt.php" ] || [ "${rel}" = "lib/Http.php" ] || [ "${rel}" = "lib/WorkReportReadScope.php" ] || [ "${rel}" = "lib/OrganizationWorkPlacement.php" ] || [ "${rel}" = "lib/WorkReportDefaultPlacement.php" ] || [ "${rel}" = "lib/WorkReportSnapshot.php" ] || [ "${rel}" = "lib/WorkReportTemplateArchive.php" ] || [ "${rel}" = "lib/WorkReportTemplateParser.php" ] || [ "${rel}" = "lib/WorkReportTemplateExporter.php" ] || [ "${rel}" = "lib/WorkReportTemplateRepository.php" ] || [ "${rel}" = "lib/work_report_template_routes.php" ] || [ "${rel}" = "lib/routes.php" ] || [ "${rel}" = "lib/IranCalendar.php" ] || [ "${rel}" = "lib/ShiftCalc.php" ] || [ "${rel}" = "lib/GpsWorkIntervals.php" ] || [ "${rel}" = "lib/InternetWorkIntervals.php" ] || [ "${rel}" = "lib/presence_reverse_geocode.php" ] || [ "${rel}" = "lib/subscription_invoice_routes.php" ] || [ "${rel}" = "lib/RadioShiftGate.php" ] || [ "${rel}" = "lib/school_service_routes_extra.php" ] || [ "${rel}" = "lib/DeliveryQueue.php" ] || [ "${rel}" = "lib/Bale.php" ] || [ "${rel}" = "lib/BalePresentation.php" ] || [ "${rel}" = "lib/BaleManagement.php" ] || [ "${rel}" = "lib/Xlsx.php" ] || [ "${rel}" = "lib/XlsxWriter.php" ] || [ "${rel}" = "lib/OrgChart.php" ] || [ "${rel}" = "lib/ZoneChartSync.php" ] || [ "${rel}" = "lib/Push.php" ] || [ "${rel}" = "lib/ZoneWorkflow.php" ] || [ "${rel}" = "lib/SeniorityPeriods.php" ] || [ "${rel}" = "lib/Seniority.php" ] || [ "${rel}" = "lib/Payroll.php" ] || [ "${rel}" = "lib/EmploymentAttendance.php" ] || [ "${rel}" = "lib/KhatyarFormsSchema.php" ] || [ "${rel}" = "lib/UserProfileRules.php" ] || [ "${rel}" = "lib/UserProfileForms.php" ] || [ "${rel}" = "lib/UserProfileFormValues.php" ] || [ "${rel}" = "lib/UserProfileAttachments.php" ] || [ "${rel}" = "lib/UserFullReport.php" ] || [ "${rel}" = "lib/UserFullReportPresets.php" ] || [ "${rel}" = "lib/WorkContracts.php" ] || [ "${rel}" = "lib/CompanyWork.php" ] || [ "${rel}" = "lib/IdentityBankingValidation.php" ] || [ "${rel}" = "lib/company_work_routes.php" ] || [ "${rel}" = "lib/company-work-template.xlsx" ] || [ "${rel}" = "lib/organization-template.xlsx" ]; then
                 continue
               fi
 
@@ -445,7 +454,15 @@ jobs:
                 printf 'mkdir -p %s\n' "${remote_dir}"
               fi
               printf 'echo Uploading %s\n' "${rel}"
+              # Never stream PHP bytes over a live executable entry point.
+              # RNTO must replace the old file atomically; do not delete the old file on failure.
+              if [[ "$rel" == *.php ]]; then
+                remote_tmp="${remote_dir}/.khatyar-deploy-${GITHUB_SHA}-$(basename "${rel}")"
+                printf 'put %s -o %s\n' "${local_file}" "${remote_tmp}"
+                printf 'mv %s %s\n' "${remote_tmp}" "${remote_file}"
+              else
               printf 'put %s -o %s\n' "${local_file}" "${remote_file}"
+              fi
             done < <(find deploy-payload -type f -print | sort)
 
             echo 'bye'
@@ -457,7 +474,7 @@ jobs:
           # Install all protected PHP dependencies and the route registry first.
           # Publishing app/index.php or client assets before this phase creates
           # a broken mixed-version live API if the upload is interrupted.
-          if [ -f deploy-payload/lib/LineImageCompressor.php ] || [ -f deploy-payload/lib/DatabaseLogRetention.php ] || [ -f deploy-payload/lib/FormAnswerMedia.php ] || [ -f deploy-payload/lib/Media.php ] || [ -f deploy-payload/lib/school_complaint_accounts.php ] || [ -f deploy-payload/lib/SchoolComplaintNotifications.php ] || [ -f deploy-payload/lib/LeaveSubstituteCoverage.php ] || [ -f deploy-payload/lib/PresenceChallengeGuard.php ] || [ -f deploy-payload/lib/school_service_sepand.php ] || [ -f deploy-payload/lib/complaints_routes_extra.php ] || [ -f deploy-payload/lib/DashboardDiscipline.php ] || [ -f deploy-payload/lib/RegionalTeam.php ] || [ -f deploy-payload/lib/Db.php ] || [ -f deploy-payload/lib/Jwt.php ] || [ -f deploy-payload/lib/Http.php ] || [ -f deploy-payload/lib/WorkReportDefaultPlacement.php ] || [ -f deploy-payload/lib/WorkReportReadScope.php ] || [ -f deploy-payload/lib/routes.php ] || [ -f deploy-payload/lib/IranCalendar.php ] || [ -f deploy-payload/lib/ShiftCalc.php ] || [ -f deploy-payload/lib/GpsWorkIntervals.php ] || [ -f deploy-payload/lib/InternetWorkIntervals.php ] || [ -f deploy-payload/lib/presence_reverse_geocode.php ] || [ -f deploy-payload/lib/subscription_invoice_routes.php ] || [ -f deploy-payload/lib/RadioShiftGate.php ] || [ -f deploy-payload/lib/school_service_routes_extra.php ] || [ -f deploy-payload/lib/DeliveryQueue.php ] || [ -f deploy-payload/lib/Xlsx.php ] || [ -f deploy-payload/lib/XlsxWriter.php ] || [ -f deploy-payload/lib/OrgChart.php ] || [ -f deploy-payload/lib/ZoneChartSync.php ] || [ -f deploy-payload/lib/Push.php ] || [ -f deploy-payload/lib/ZoneWorkflow.php ] || [ -f deploy-payload/lib/SeniorityPeriods.php ] || [ -f deploy-payload/lib/Seniority.php ] || [ -f deploy-payload/lib/Payroll.php ] || [ -f deploy-payload/lib/EmploymentAttendance.php ] || [ -f deploy-payload/lib/CompanyWork.php ] || [ -f deploy-payload/lib/UserProfileRules.php ] || [ -f deploy-payload/lib/UserProfileForms.php ] || [ -f deploy-payload/lib/UserProfileFormValues.php ] || [ -f deploy-payload/lib/UserProfileAttachments.php ] || [ -f deploy-payload/lib/UserFullReport.php ] || [ -f deploy-payload/lib/UserFullReportPresets.php ] || [ -f deploy-payload/lib/IdentityBankingValidation.php ] || [ -f deploy-payload/lib/company_work_routes.php ] || [ -f deploy-payload/lib/company-work-template.xlsx ] || [ -f deploy-payload/lib/organization-template.xlsx ]; then
+          if [ -f deploy-payload/lib/LineImageCompressor.php ] || [ -f deploy-payload/lib/DatabaseLogRetention.php ] || [ -f deploy-payload/lib/FormAnswerMedia.php ] || [ -f deploy-payload/lib/Media.php ] || [ -f deploy-payload/lib/school_complaint_accounts.php ] || [ -f deploy-payload/lib/SchoolComplaintNotifications.php ] || [ -f deploy-payload/lib/LeaveSubstituteCoverage.php ] || [ -f deploy-payload/lib/PresenceChallengeGuard.php ] || [ -f deploy-payload/lib/school_service_sepand.php ] || [ -f deploy-payload/lib/complaints_routes_extra.php ] || [ -f deploy-payload/lib/DashboardDiscipline.php ] || [ -f deploy-payload/lib/OperationalQueryIndexes.php ] || [ -f deploy-payload/lib/RegionalTeam.php ] || [ -f deploy-payload/lib/Db.php ] || [ -f deploy-payload/lib/Jwt.php ] || [ -f deploy-payload/lib/Http.php ] || [ -f deploy-payload/lib/WorkReportDefaultPlacement.php ] || [ -f deploy-payload/lib/WorkReportReadScope.php ] || [ -f deploy-payload/lib/routes.php ] || [ -f deploy-payload/lib/IranCalendar.php ] || [ -f deploy-payload/lib/ShiftCalc.php ] || [ -f deploy-payload/lib/GpsWorkIntervals.php ] || [ -f deploy-payload/lib/InternetWorkIntervals.php ] || [ -f deploy-payload/lib/presence_reverse_geocode.php ] || [ -f deploy-payload/lib/subscription_invoice_routes.php ] || [ -f deploy-payload/lib/RadioShiftGate.php ] || [ -f deploy-payload/lib/school_service_routes_extra.php ] || [ -f deploy-payload/lib/DeliveryQueue.php ] || [ -f deploy-payload/lib/Xlsx.php ] || [ -f deploy-payload/lib/XlsxWriter.php ] || [ -f deploy-payload/lib/OrgChart.php ] || [ -f deploy-payload/lib/ZoneChartSync.php ] || [ -f deploy-payload/lib/Push.php ] || [ -f deploy-payload/lib/ZoneWorkflow.php ] || [ -f deploy-payload/lib/SeniorityPeriods.php ] || [ -f deploy-payload/lib/Seniority.php ] || [ -f deploy-payload/lib/Payroll.php ] || [ -f deploy-payload/lib/EmploymentAttendance.php ] || [ -f deploy-payload/lib/CompanyWork.php ] || [ -f deploy-payload/lib/UserProfileRules.php ] || [ -f deploy-payload/lib/UserProfileForms.php ] || [ -f deploy-payload/lib/UserProfileFormValues.php ] || [ -f deploy-payload/lib/UserProfileAttachments.php ] || [ -f deploy-payload/lib/UserFullReport.php ] || [ -f deploy-payload/lib/UserFullReportPresets.php ] || [ -f deploy-payload/lib/IdentityBankingValidation.php ] || [ -f deploy-payload/lib/company_work_routes.php ] || [ -f deploy-payload/lib/company-work-template.xlsx ] || [ -f deploy-payload/lib/organization-template.xlsx ]; then
             ROUTES_TOKEN="$(openssl rand -hex 32)"
             INSTALLER_NAME=".attendance-lib-install-${GITHUB_SHA}.php"
 
@@ -506,6 +523,7 @@ jobs:
               'UserFullReportPresets.php' => 'UserFullReportPresets.php',
               'WorkContracts.php' => 'WorkContracts.php',
               'DashboardDiscipline.php' => 'DashboardDiscipline.php',
+              'OperationalQueryIndexes.php' => 'OperationalQueryIndexes.php',
               'WorkReportReadScope.php' => 'WorkReportReadScope.php',
               'OrganizationWorkPlacement.php' => 'OrganizationWorkPlacement.php',
               'WorkReportDefaultPlacement.php' => 'WorkReportDefaultPlacement.php',
@@ -534,32 +552,93 @@ jobs:
               'complaints_routes_extra.php' => 'complaints_routes_extra.php',
           ];
           \$result = [];
-          foreach (\$files as \$name => \$canonical) {
-              \$src = __DIR__ . '/.attendance-deploy-' . \$name;
-              \$dst = dirname(__DIR__, 2) . '/lib/' . \$canonical;
-              if (!is_file(\$src)) continue;
-              \$targetWritable = is_file(\$dst) ? is_writable(\$dst) : is_writable(dirname(\$dst));
-              if (!\$targetWritable) {
-                  http_response_code(500);
-                  exit('target ' . \$canonical . ' is not writable by PHP');
+          \$prepared = [];
+          \$published = [];
+          \$manifest = json_decode((string)(\$_POST['manifest'] ?? ''), true);
+          try {
+              if (!is_array(\$manifest) || !\$manifest) throw new RuntimeException('invalid manifest');
+              foreach (\$manifest as \$name => \$expected) {
+                  if (!isset(\$files[\$name]) || !is_string(\$expected) || !preg_match('/^[a-f0-9]{64}\$/D', \$expected)) throw new RuntimeException('invalid manifest entry');
               }
-              if (!copy(\$src, \$dst)) {
-                  http_response_code(500);
-                  exit('copy to canonical ' . \$canonical . ' failed');
+              foreach (\$files as \$name=>\$canonical) {
+                  if (!isset(\$manifest[\$name])) continue;
+                  \$expected=\$manifest[\$name];
+                  \$src = __DIR__ . '/.attendance-deploy-' . \$name;
+                  \$dst = dirname(__DIR__, 2) . '/lib/' . \$canonical;
+                  \$dir = dirname(\$dst);
+                  if (!is_file(\$src) || is_link(\$src) || is_link(\$dst) || !is_writable(\$dir)) throw new RuntimeException('unsafe staging or target: '.\$canonical);
+                  \$srcSha = hash_file('sha256', \$src);
+                  if (!\$srcSha || !hash_equals(\$expected,\$srcSha)) throw new RuntimeException('staged checksum mismatch: '.\$canonical);
+                  \$tmp = tempnam(\$dir, '.khatyar-deploy-');
+                  if (!\$tmp || dirname(\$tmp)!==\$dir) {
+                      if (\$tmp) @unlink(\$tmp);
+                      throw new RuntimeException('temporary file unavailable: '.\$canonical);
+                  }
+                  \$prepared[\$canonical] = ['tmp'=>\$tmp,'src'=>\$src,'dst'=>\$dst,'sha'=>\$expected];
+                  \$mode = is_file(\$dst) ? fileperms(\$dst) : 0644;
+                  if (\$mode===false || !copy(\$src,\$tmp) || !chmod(\$tmp,\$mode & 0777)) throw new RuntimeException('temporary copy failed: '.\$canonical);
+                  \$tmpSha=hash_file('sha256',\$tmp);
+                  if (!\$tmpSha || !hash_equals(\$expected,\$tmpSha)) throw new RuntimeException('temporary checksum mismatch: '.\$canonical);
+                  // Preserve every existing version before any live rename.
+                  \$prepared[\$canonical]['backup']=null;
+                  \$prepared[\$canonical]['old_sha']=null;
+                  if (is_file(\$dst)) {
+                      \$backup=tempnam(\$dir,'.khatyar-rollback-');
+                      if (!\$backup || dirname(\$backup)!==\$dir) {
+                          if (\$backup) @unlink(\$backup);
+                          throw new RuntimeException('rollback staging unavailable: '.\$canonical);
+                      }
+                      \$prepared[\$canonical]['backup']=\$backup;
+                      \$oldSha=hash_file('sha256',\$dst);
+                      if (!\$oldSha || !copy(\$dst,\$backup) || !chmod(\$backup,\$mode & 0777) || !hash_equals(\$oldSha,(string)hash_file('sha256',\$backup))) throw new RuntimeException('rollback copy failed: '.\$canonical);
+                      \$prepared[\$canonical]['old_sha']=\$oldSha;
+                  }
               }
-              \$srcSha = hash_file('sha256', \$src);
-              \$dstSha = hash_file('sha256', \$dst);
-              if (!\$srcSha || !\$dstSha || !hash_equals(\$srcSha, \$dstSha)) {
-                  http_response_code(500);
-                  exit(\$canonical . ' checksum mismatch after host-side copy');
+              // Publish only after ALL staged files pass preflight. Each rename is atomic.
+              foreach (\$prepared as \$canonical=>\$item) {
+                  if (!rename(\$item['tmp'],\$item['dst'])) throw new RuntimeException('atomic rename failed: '.\$canonical);
+                  \$published[]=\$canonical;
+                  \$src = \$item['src'];
+                  \$dst = \$item['dst'];
+                  if (function_exists('opcache_invalidate')) @opcache_invalidate(\$dst, true);
+                  \$srcSha = hash_file('sha256', \$src);
+                  \$dstSha = hash_file('sha256', \$dst);
+                  if (!\$srcSha || !\$dstSha || !hash_equals(\$srcSha, \$dstSha) || !hash_equals(\$item['sha'], \$dstSha)) throw new RuntimeException('published checksum mismatch: '.\$canonical);
+                  \$result[\$canonical]=\$dstSha;
               }
-              // The installer runs in the same web PHP SAPI as the API. Reload
-              // protected modules even when OPcache does not check timestamps.
-              if (function_exists('opcache_invalidate')) {
-                  @opcache_invalidate(\$dst, true);
+              foreach (\$prepared as \$item) {
+                  @unlink(\$item['src']);
+                  if (!empty(\$item['backup'])) @unlink(\$item['backup']);
               }
-              \$result[\$canonical] = \$dstSha;
-              @unlink(\$src);
+          } catch (Throwable \$e) {
+              \$rollbackFailed=[];
+              foreach (array_reverse(\$published) as \$canonical) {
+                  \$item=\$prepared[\$canonical];
+                  \$dst=\$item['dst'];
+                  try {
+                      if (!empty(\$item['backup'])) {
+                          if (!rename(\$item['backup'],\$dst) || !hash_equals(\$item['old_sha'],(string)hash_file('sha256',\$dst))) throw new RuntimeException('rollback checksum failed');
+                      } elseif (is_file(\$dst)) {
+                          if (!hash_equals(\$item['sha'],(string)hash_file('sha256',\$dst)) || !unlink(\$dst)) throw new RuntimeException('new file rollback failed');
+                      }
+                      if (function_exists('opcache_invalidate')) @opcache_invalidate(\$dst,true);
+                  } catch (Throwable \$rollbackError) {
+                      \$rollbackFailed[]=\$canonical;
+                      error_log('Protected rollback failed: '.\$canonical);
+                  }
+              }
+              foreach (\$prepared as \$canonical=>\$item) {
+                  if (is_file(\$item['tmp'])) @unlink(\$item['tmp']);
+                  if (!empty(\$item['backup']) && !in_array(\$canonical,\$rollbackFailed,true)) @unlink(\$item['backup']);
+              }
+              http_response_code(500);
+              error_log('Protected deployment: '.\$e->getMessage());
+              header('Content-Type: application/json; charset=utf-8');
+              echo json_encode(['ok'=>false,'error'=>'protected atomic publish failed','files'=>\$result,'rollback_failed'=>\$rollbackFailed]);
+              @unlink(__FILE__);
+              exit;
+          } finally {
+              foreach (\$prepared as \$item) if (is_file(\$item['tmp'])) @unlink(\$item['tmp']);
           }
           @unlink(__FILE__);
           header('Content-Type: application/json; charset=utf-8');
@@ -577,7 +656,7 @@ jobs:
               echo 'set ssl:verify-certificate yes'
             echo "set ssl:ca-file ${RUNNER_TEMP}/khatyar-deploy-ftp-cert.pem"
             echo 'set ssl:check-hostname no'
-              for name in Media.php FormAnswerMedia.php LineImageCompressor.php DatabaseLogRetention.php school_complaints_routes.php school_complaint_accounts.php SchoolComplaintNotifications.php LeaveSubstituteCoverage.php PresenceChallengeGuard.php school_service_sepand.php Db.php Jwt.php Http.php DeliveryQueue.php Bale.php BalePresentation.php BaleManagement.php Xlsx.php XlsxWriter.php OrgChart.php ZoneChartSync.php Push.php ZoneWorkflow.php RegionalTeam.php SeniorityPeriods.php Seniority.php Payroll.php EmploymentAttendance.php KhatyarFormsSchema.php UserProfileRules.php UserProfileForms.php UserProfileFormValues.php UserProfileAttachments.php UserFullReport.php UserFullReportPresets.php WorkContracts.php IdentityBankingValidation.php CompanyWork.php company_work_routes.php company-work-template.xlsx organization-template.xlsx DashboardDiscipline.php WorkReportReadScope.php OrganizationWorkPlacement.php WorkReportDefaultPlacement.php WorkReportSnapshot.php WorkReportTemplateArchive.php WorkReportTemplateParser.php WorkReportTemplateExporter.php SchoolInspectionDocx.php WorkReportTemplateRepository.php work_report_template_routes.php routes.php IranCalendar.php ShiftCalc.php GpsWorkIntervals.php InternetWorkIntervals.php presence_reverse_geocode.php subscription_invoice_routes.php RadioShiftGate.php school_service_routes_extra.php complaints_routes_extra.php; do
+              for name in Media.php FormAnswerMedia.php LineImageCompressor.php DatabaseLogRetention.php school_complaints_routes.php school_complaint_accounts.php SchoolComplaintNotifications.php LeaveSubstituteCoverage.php PresenceChallengeGuard.php school_service_sepand.php Db.php Jwt.php Http.php DeliveryQueue.php Bale.php BalePresentation.php BaleManagement.php Xlsx.php XlsxWriter.php OrgChart.php ZoneChartSync.php Push.php ZoneWorkflow.php RegionalTeam.php SeniorityPeriods.php Seniority.php Payroll.php EmploymentAttendance.php KhatyarFormsSchema.php UserProfileRules.php UserProfileForms.php UserProfileFormValues.php UserProfileAttachments.php UserFullReport.php UserFullReportPresets.php WorkContracts.php IdentityBankingValidation.php CompanyWork.php company_work_routes.php company-work-template.xlsx organization-template.xlsx DashboardDiscipline.php OperationalQueryIndexes.php WorkReportReadScope.php OrganizationWorkPlacement.php WorkReportDefaultPlacement.php WorkReportSnapshot.php WorkReportTemplateArchive.php WorkReportTemplateParser.php WorkReportTemplateExporter.php SchoolInspectionDocx.php WorkReportTemplateRepository.php work_report_template_routes.php routes.php IranCalendar.php ShiftCalc.php GpsWorkIntervals.php InternetWorkIntervals.php presence_reverse_geocode.php subscription_invoice_routes.php RadioShiftGate.php school_service_routes_extra.php complaints_routes_extra.php; do
                 if [ -f "deploy-payload/lib/$name" ]; then
                   printf 'put %s -o %s\n' "${GITHUB_WORKSPACE}/deploy-payload/lib/$name" "/khat-yar.ir/assets/.attendance-deploy-$name"
                 fi
@@ -601,15 +680,17 @@ jobs:
 
             echo "Installing protected attendance PHP libraries through the host PHP process..."
             install_url="https://khat-yar.ir/assets/${INSTALLER_NAME}"
+            manifest="$(php -r '$m=[]; foreach(glob("deploy-payload/lib/*") as $p) if(is_file($p)) $m[basename($p)]=hash_file("sha256",$p); echo json_encode($m,JSON_THROW_ON_ERROR);')"
             response="$(curl --fail --silent --show-error --max-time 30 \
               -X POST \
               --data-urlencode "token=${ROUTES_TOKEN}" \
+              --data-urlencode "manifest=${manifest}" \
               "${install_url}")"
             echo "${response}"
             echo "${response}" | grep -q '"ok":true'
             # Assert that the host-side installer actually copied each module
             # to the canonical /lib directory. Staging alone is insufficient.
-            for name in Db.php Jwt.php Http.php KhatyarFormsSchema.php WorkContracts.php RegionalTeam.php OrgChart.php ZoneChartSync.php FormAnswerMedia.php UserProfileRules.php UserProfileForms.php UserProfileFormValues.php UserProfileAttachments.php UserFullReport.php DashboardDiscipline.php WorkReportReadScope.php OrganizationWorkPlacement.php WorkReportDefaultPlacement.php WorkReportSnapshot.php WorkReportTemplateArchive.php WorkReportTemplateParser.php WorkReportTemplateExporter.php SchoolInspectionDocx.php WorkReportTemplateRepository.php organization-template.xlsx work_report_template_routes.php routes.php Push.php ZoneWorkflow.php complaints_routes_extra.php school_complaints_routes.php school_complaint_accounts.php school_service_sepand.php ShiftCalc.php SeniorityPeriods.php Seniority.php Media.php DatabaseLogRetention.php BaleManagement.php BalePresentation.php IdentityBankingValidation.php; do
+            for name in Db.php Jwt.php Http.php KhatyarFormsSchema.php WorkContracts.php RegionalTeam.php OrgChart.php ZoneChartSync.php FormAnswerMedia.php UserProfileRules.php UserProfileForms.php UserProfileFormValues.php UserProfileAttachments.php UserFullReport.php DashboardDiscipline.php OperationalQueryIndexes.php WorkReportReadScope.php OrganizationWorkPlacement.php WorkReportDefaultPlacement.php WorkReportSnapshot.php WorkReportTemplateArchive.php WorkReportTemplateParser.php WorkReportTemplateExporter.php SchoolInspectionDocx.php WorkReportTemplateRepository.php organization-template.xlsx work_report_template_routes.php routes.php Push.php ZoneWorkflow.php complaints_routes_extra.php school_complaints_routes.php school_complaint_accounts.php school_service_sepand.php ShiftCalc.php SeniorityPeriods.php Seniority.php Media.php DatabaseLogRetention.php BaleManagement.php BalePresentation.php IdentityBankingValidation.php; do
               local_path="deploy-payload/lib/${name}"
               # Diff-only payloads may omit modules; never read a nonexistent
               # checksum or turn a successful host copy into a false failure.
@@ -702,7 +783,7 @@ jobs:
               echo "FTP verify skipped for ${rel} (host-side installer verified canonical checksum)."
               continue
             fi
-            if [ "${rel}" = "lib/SchoolInspectionDocx.php" ] || [ "${rel}" = "lib/school_complaints_routes.php" ] || [ "${rel}" = "lib/school_complaint_accounts.php" ] || [ "${rel}" = "lib/SchoolComplaintNotifications.php" ] || [ "${rel}" = "lib/LeaveSubstituteCoverage.php" ] || [ "${rel}" = "lib/PresenceChallengeGuard.php" ] || [ "${rel}" = "lib/school_service_sepand.php" ] || [ "${rel}" = "lib/DashboardDiscipline.php" ] || [ "${rel}" = "lib/RegionalTeam.php" ] || [ "${rel}" = "lib/Db.php" ] || [ "${rel}" = "lib/Jwt.php" ] || [ "${rel}" = "lib/Http.php" ] || [ "${rel}" = "lib/WorkReportReadScope.php" ] || [ "${rel}" = "lib/OrganizationWorkPlacement.php" ] || [ "${rel}" = "lib/WorkReportDefaultPlacement.php" ] || [ "${rel}" = "lib/WorkReportSnapshot.php" ] || [ "${rel}" = "lib/WorkReportTemplateArchive.php" ] || [ "${rel}" = "lib/WorkReportTemplateParser.php" ] || [ "${rel}" = "lib/WorkReportTemplateExporter.php" ] || [ "${rel}" = "lib/WorkReportTemplateRepository.php" ] || [ "${rel}" = "lib/work_report_template_routes.php" ] || [ "${rel}" = "lib/routes.php" ] || [ "${rel}" = "lib/IranCalendar.php" ] || [ "${rel}" = "lib/ShiftCalc.php" ] || [ "${rel}" = "lib/GpsWorkIntervals.php" ] || [ "${rel}" = "lib/InternetWorkIntervals.php" ] || [ "${rel}" = "lib/presence_reverse_geocode.php" ] || [ "${rel}" = "lib/subscription_invoice_routes.php" ] || [ "${rel}" = "lib/RadioShiftGate.php" ] || [ "${rel}" = "lib/school_service_routes_extra.php" ] || [ "${rel}" = "lib/DeliveryQueue.php" ] || [ "${rel}" = "lib/Bale.php" ] || [ "${rel}" = "lib/BalePresentation.php" ] || [ "${rel}" = "lib/BaleManagement.php" ] || [ "${rel}" = "lib/Xlsx.php" ] || [ "${rel}" = "lib/XlsxWriter.php" ] || [ "${rel}" = "lib/OrgChart.php" ] || [ "${rel}" = "lib/ZoneChartSync.php" ] || [ "${rel}" = "lib/SeniorityPeriods.php" ] || [ "${rel}" = "lib/Seniority.php" ] || [ "${rel}" = "lib/Payroll.php" ] || [ "${rel}" = "lib/EmploymentAttendance.php" ] || [ "${rel}" = "lib/KhatyarFormsSchema.php" ] || [ "${rel}" = "lib/UserProfileRules.php" ] || [ "${rel}" = "lib/UserProfileForms.php" ] || [ "${rel}" = "lib/UserProfileFormValues.php" ] || [ "${rel}" = "lib/UserProfileAttachments.php" ] || [ "${rel}" = "lib/UserFullReport.php" ] || [ "${rel}" = "lib/UserFullReportPresets.php" ] || [ "${rel}" = "lib/WorkContracts.php" ] || [ "${rel}" = "lib/CompanyWork.php" ] || [ "${rel}" = "lib/IdentityBankingValidation.php" ] || [ "${rel}" = "lib/company_work_routes.php" ] || [ "${rel}" = "lib/company-work-template.xlsx" ] || [ "${rel}" = "lib/organization-template.xlsx" ]; then
+            if [ "${rel}" = "lib/SchoolInspectionDocx.php" ] || [ "${rel}" = "lib/school_complaints_routes.php" ] || [ "${rel}" = "lib/school_complaint_accounts.php" ] || [ "${rel}" = "lib/SchoolComplaintNotifications.php" ] || [ "${rel}" = "lib/LeaveSubstituteCoverage.php" ] || [ "${rel}" = "lib/PresenceChallengeGuard.php" ] || [ "${rel}" = "lib/school_service_sepand.php" ] || [ "${rel}" = "lib/DashboardDiscipline.php" ] || [ "${rel}" = "lib/OperationalQueryIndexes.php" ] || [ "${rel}" = "lib/RegionalTeam.php" ] || [ "${rel}" = "lib/Db.php" ] || [ "${rel}" = "lib/Jwt.php" ] || [ "${rel}" = "lib/Http.php" ] || [ "${rel}" = "lib/WorkReportReadScope.php" ] || [ "${rel}" = "lib/OrganizationWorkPlacement.php" ] || [ "${rel}" = "lib/WorkReportDefaultPlacement.php" ] || [ "${rel}" = "lib/WorkReportSnapshot.php" ] || [ "${rel}" = "lib/WorkReportTemplateArchive.php" ] || [ "${rel}" = "lib/WorkReportTemplateParser.php" ] || [ "${rel}" = "lib/WorkReportTemplateExporter.php" ] || [ "${rel}" = "lib/WorkReportTemplateRepository.php" ] || [ "${rel}" = "lib/work_report_template_routes.php" ] || [ "${rel}" = "lib/routes.php" ] || [ "${rel}" = "lib/IranCalendar.php" ] || [ "${rel}" = "lib/ShiftCalc.php" ] || [ "${rel}" = "lib/GpsWorkIntervals.php" ] || [ "${rel}" = "lib/InternetWorkIntervals.php" ] || [ "${rel}" = "lib/presence_reverse_geocode.php" ] || [ "${rel}" = "lib/subscription_invoice_routes.php" ] || [ "${rel}" = "lib/RadioShiftGate.php" ] || [ "${rel}" = "lib/school_service_routes_extra.php" ] || [ "${rel}" = "lib/DeliveryQueue.php" ] || [ "${rel}" = "lib/Bale.php" ] || [ "${rel}" = "lib/BalePresentation.php" ] || [ "${rel}" = "lib/BaleManagement.php" ] || [ "${rel}" = "lib/Xlsx.php" ] || [ "${rel}" = "lib/XlsxWriter.php" ] || [ "${rel}" = "lib/OrgChart.php" ] || [ "${rel}" = "lib/ZoneChartSync.php" ] || [ "${rel}" = "lib/SeniorityPeriods.php" ] || [ "${rel}" = "lib/Seniority.php" ] || [ "${rel}" = "lib/Payroll.php" ] || [ "${rel}" = "lib/EmploymentAttendance.php" ] || [ "${rel}" = "lib/KhatyarFormsSchema.php" ] || [ "${rel}" = "lib/UserProfileRules.php" ] || [ "${rel}" = "lib/UserProfileForms.php" ] || [ "${rel}" = "lib/UserProfileFormValues.php" ] || [ "${rel}" = "lib/UserProfileAttachments.php" ] || [ "${rel}" = "lib/UserFullReport.php" ] || [ "${rel}" = "lib/UserFullReportPresets.php" ] || [ "${rel}" = "lib/WorkContracts.php" ] || [ "${rel}" = "lib/CompanyWork.php" ] || [ "${rel}" = "lib/IdentityBankingValidation.php" ] || [ "${rel}" = "lib/company_work_routes.php" ] || [ "${rel}" = "lib/company-work-template.xlsx" ] || [ "${rel}" = "lib/organization-template.xlsx" ]; then
               echo "FTP verify skipped for ${rel} (host FTP denies direct write; host-side PHP installer verifies checksum)."
               continue
             fi
@@ -920,6 +1001,48 @@ jobs:
               if(!class_exists('PresenceChallengeGuard',false)||!is_callable(['PresenceChallengeGuard','validate']))throw new RuntimeException('Presence challenge guard unavailable in canonical PHP lib');
               $stage = 'discipline_cache_smoke';
               require_once $libRoot.'/routes.php';
+              $stage = 'operational_schema_migration';
+              // Run additive DDL and one-time seeds in the authenticated
+              // installer, never in live API requests. Mark only verified schemas.
+              define('KHATYAR_OPERATIONAL_SCHEMA_DEPLOY',true);
+              _kh_migrate_operational_schemas();
+
+              $stage = 'search_cache_revision_schema';
+              // Install line-scoped revision triggers only in this authenticated deployment task.
+              $revisionTriggers=['trg_search_cache_lines_ai','trg_search_cache_lines_au','trg_search_cache_lines_bd','trg_search_cache_vehicles_ai','trg_search_cache_vehicles_au','trg_search_cache_vehicles_bd','trg_search_cache_vehicle_drivers_ai','trg_search_cache_vehicle_drivers_au','trg_search_cache_vehicle_drivers_bd','trg_search_cache_drivers_ai','trg_search_cache_drivers_au','trg_search_cache_drivers_bd','trg_search_cache_temp_drivers_ai','trg_search_cache_temp_drivers_au','trg_search_cache_temp_drivers_bd'];
+              $revisionTriggerCount=static function()use($pdo,$revisionTriggers):int{
+                  $marks=implode(',',array_fill(0,count($revisionTriggers),'?'));
+                  $check=$pdo->prepare("SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA=DATABASE() AND TRIGGER_NAME IN ($marks)");
+                  $check->execute($revisionTriggers);
+                  return (int)$check->fetchColumn();
+              };
+              $revisionReady=false;
+              try{
+                  $revisionVersion=(int)$pdo->query('SELECT schema_version FROM search_cache_revision_meta WHERE id=1')->fetchColumn();
+                  $revisionReady=$revisionVersion===1&&$revisionTriggerCount()===count($revisionTriggers);
+              }catch(PDOException $revisionCheckError){
+                  $mysqlError=(int)($revisionCheckError->errorInfo[1]??0);
+                  if($mysqlError!==1146&&(string)$revisionCheckError->getCode()!=='42S02')throw $revisionCheckError;
+              }
+              if(!$revisionReady){
+                  $revisionMigration=dirname(__DIR__,2).'/migrations/20261216_search_cache_revisions.sql';
+                  if(!is_file($revisionMigration))throw new RuntimeException('Search-cache revision migration missing');
+                  $revisionSql=file_get_contents($revisionMigration);
+                  if($revisionSql===false)throw new RuntimeException('Search-cache revision migration unreadable');
+                  $revisionSql=preg_replace('/^\s*--[^\r\n]*$/m','',$revisionSql);
+                  foreach(explode(';',$revisionSql) as $statement){
+                      $statement=trim($statement);
+                      if($statement==='')continue;
+                      if(preg_match('/\b(?:DROP\s+TABLE|TRUNCATE|ALTER)\b/i',$statement))throw new RuntimeException('Search-cache revision migration contains forbidden schema mutation');
+                      if(preg_match('/\bDROP\s+TRIGGER\b/i',$statement)&&!preg_match('/^DROP\s+TRIGGER\s+IF\s+EXISTS\s+trg_search_cache_[a-z_]+$/i',$statement))throw new RuntimeException('Search-cache migration contains an unexpected trigger removal');
+                      if(preg_match('/\bDELETE\s+FROM\b/i',$statement)&&!preg_match('/^DELETE\s+FROM\s+search_cache_revision_meta\s+WHERE\s+id=1$/i',$statement))throw new RuntimeException('Search-cache migration contains an unexpected data deletion');
+                      $pdo->exec($statement);
+                  }
+                  $revisionVersion=(int)$pdo->query('SELECT schema_version FROM search_cache_revision_meta WHERE id=1')->fetchColumn();
+                  if($revisionVersion!==1||$revisionTriggerCount()!==count($revisionTriggers))throw new RuntimeException('Search-cache revision schema verification failed');
+                  $pdo->query('SELECT line_id,revision FROM search_cache_line_revisions LIMIT 0');
+              }
+
               $stage = 'smart_substitute_shift_seed';
               // Avoid taking an eight-second advisory lock for every normal
               // publish when the smart shift is already installed. Creation
@@ -1056,6 +1179,17 @@ jobs:
               }
 
 
+              // Optional query indexes: do not fail an otherwise healthy release
+              // because the shared host is saturated or a large index needs maintenance.
+              $stage = 'operational_query_indexes';
+              require_once $libRoot.'/OperationalQueryIndexes.php';
+              try{$queryIndexStatus=OperationalQueryIndexes::install($pdo);}
+              catch(Throwable $e){$queryIndexStatus=['installer'=>'deferred_metadata'];}
+              error_log('kh_operational_indexes '.json_encode($queryIndexStatus));
+              try{$queryPlanStatus=OperationalQueryIndexes::explain($pdo);}
+              catch(Throwable $e){$queryPlanStatus=['status'=>'deferred_metadata'];}
+              error_log('kh_operational_query_plans '.json_encode($queryPlanStatus));
+              
               // Avoid runtime SHOW/CREATE TABLE on every inbox read once
               // the complete legacy report schema is verified. Older installs
               // continue their existing schema fallback until verified.
@@ -1170,7 +1304,7 @@ jobs:
                   (user_id, check_out, check_in)");
               }
               @unlink(__FILE__);
-              echo json_encode(['ok'=>true, 'employment_columns'=>2, 'attendance_schema'=>true, 'school_complaints_schema'=>true,'discipline_cache_schema'=>true,'discipline_cache_reader'=>true,'work_report_template_schema'=>true]);
+              echo json_encode(['ok'=>true, 'employment_columns'=>2, 'attendance_schema'=>true, 'school_complaints_schema'=>true,'discipline_cache_schema'=>true,'discipline_cache_reader'=>true,'work_report_template_schema'=>true,'operational_query_indexes'=>$queryIndexStatus,'operational_query_plans'=>$queryPlanStatus]);
           } catch (Throwable $error) {
               http_response_code(500);
               error_log('Employment schema deployment ['.$stage.']: '.$error->getMessage());
@@ -1192,7 +1326,9 @@ jobs:
             put /tmp/${installer} -o /khat-yar.ir/assets/${installer};
             bye
           "
-          response="$(curl --silent --show-error --max-time 45 --retry 2 \
+          # Never retry this one-use mutating installer: it deletes itself on exit.
+          # The PHP connection loop already retries capacity errors before any DDL.
+          response="$(curl --silent --show-error --max-time 120 \
             -w '\n%{http_code}' -X POST --data-urlencode "token=${token}" \
             "https://khat-yar.ir/assets/${installer}")"
           http_status="${response##*$'\n'}"

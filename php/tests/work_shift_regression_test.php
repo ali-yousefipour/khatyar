@@ -192,6 +192,52 @@ foreach([['08:00','16:00',30],['07:00','15:00',30],['08:00','15:00',60],['07:30'
 same('internal gap',30,ShiftCalc::dayWork($fixed,$date,$slot,[$session('07:30','11:00'),$session('11:30','15:30')],false)['shortage']);
 same('overlapping punches cannot hide gap',30,ShiftCalc::dayWork($fixed,$date,$slot,[$session('08:00','12:00'),$session('10:00','15:30')],false)['shortage']);
 same('configured late grace',20,ShiftCalc::dayWork($fixed,$date,$slot+['day_config'=>['late_ok'=>10]],[$session('08:00','16:00')],false)['shortage']);
+$splitDay=ShiftCalc::dayWork($fixed,$date,
+  ['segments'=>[['s'=>'10:00','e'=>'14:00'],['s'=>'17:00','e'=>'20:33']],
+   'day_config'=>['duty_min'=>453,'early_ok'=>1]],
+  [$session('09:57','14:01')],false);
+same('split-shift morning attendance is credited only inside its segment',240,$splitDay['in_shift']);
+same('split-shift intermission is not early departure',0,$splitDay['early_out']);
+same('split-shift shortage excludes the break between segments',213,$splitDay['shortage']);
+$splitLeaveRow=['segments'=>[['s'=>'10:00','e'=>'14:00'],['s'=>'17:00','e'=>'20:33']],
+  'day_config'=>['duty_min'=>453,'early_ok'=>1]];
+$afternoonLeave=[['unit'=>'hourly','minutes'=>240,'from_time'=>'17:00','to_time'=>'21:00']];
+$afternoonCredit=ShiftCalc::approvedLeaveCoverageMinutes($fixed,$date,$splitLeaveRow,$afternoonLeave);
+same('four-hour leave covers only the scheduled afternoon segment',213,$afternoonCredit);
+same('approved four-hour afternoon leave clears split-shift shortage',0,max(0,$splitDay['shortage']-$afternoonCredit));
+same('hourly leave during a split-shift break covers only duty overlap',30,
+  ShiftCalc::approvedLeaveCoverageMinutes($fixed,$date,$splitLeaveRow,[['unit'=>'hourly','minutes'=>180,'from_time'=>'14:30','to_time'=>'17:30']]));
+same('hourly leave outside scheduled duty provides no credit',0,
+  ShiftCalc::approvedLeaveCoverageMinutes($fixed,$date,$splitLeaveRow,[['unit'=>'hourly','minutes'=>120,'from_time'=>'08:00','to_time'=>'10:00']]));
+same('leave spanning scheduled segments counts both duty intersections',120,
+  ShiftCalc::approvedLeaveCoverageMinutes($fixed,$date,$splitLeaveRow,[['unit'=>'hourly','minutes'=>300,'from_time'=>'13:00','to_time'=>'18:00']]));
+same('overlapping approved leave requests cannot double-cover duty',120,
+  ShiftCalc::approvedLeaveCoverageMinutes($fixed,$date,$splitLeaveRow,[
+    ['unit'=>'hourly','minutes'=>120,'from_time'=>'10:00','to_time'=>'12:00'],
+    ['unit'=>'hourly','minutes'=>120,'from_time'=>'10:00','to_time'=>'12:00']
+  ]));
+same('daily leave covers all expected duty',453,
+  ShiftCalc::approvedLeaveCoverageMinutes($fixed,$date,$splitLeaveRow,[['unit'=>'daily','minutes'=>480]]));
+same('automatic shift hourly leave uses duration without fixed schedule',240,
+  ShiftCalc::approvedLeaveCoverageMinutes(['type'=>'auto','auto_expected_min'=>453],$date,null,
+    [['unit'=>'hourly','minutes'=>240,'from_time'=>'00:00','to_time'=>'04:00']]));
+$overnightDate=ShiftCalc::jdateAddDays($date,1);
+$overnightShift=['type'=>'advanced'];
+$overnightRow=['segments'=>[['s'=>'22:00','e'=>'06:00']],'day_config'=>['duty_min'=>480]];
+same('overnight leave is attributed to the shift-owned date',120,
+  ShiftCalc::approvedLeaveCoverageMinutes($overnightShift,$date,$overnightRow,
+    [['jdate'=>$overnightDate,'unit'=>'hourly','minutes'=>120,'from_time'=>'02:00','to_time'=>'04:00']]));
+same('early-hours leave outside an overnight shift does not credit the next shift date',0,
+  ShiftCalc::approvedLeaveCoverageMinutes($overnightShift,$date,$overnightRow,
+    [['jdate'=>$date,'unit'=>'hourly','minutes'=>120,'from_time'=>'02:00','to_time'=>'04:00']]));
+same('Friday leave does not credit a zero-duty date',0,
+  ShiftCalc::approvedLeaveCoverageMinutes($fixed,'1405-07-17',$splitLeaveRow,$afternoonLeave));
+same('daily and monthly attendance reports use schedule-aware leave credit',true,
+  str_contains($source,'ShiftCalc::approvedLeaveCoverageMinutes($shift,$jdateDash,$dr,$leaveCoverageRequests)')&&
+  str_contains($source,'ShiftCalc::approvedLeaveCoverageMinutes($shift,$jdate,$dr,$leaveCoverageForDate($jdate))'));
+$ownedSource=file_get_contents(__DIR__.'/../app/api/admin-attendance-report-owned.php');
+same('owned attendance report reuses internal exact leave credit',true,
+  str_contains($ownedSource,'_approved_leave_credit_minutes'));
 same('night late despite later checkout',30,ShiftCalc::dayWork($fixed,$date,['segments'=>[['s'=>'23:00','e'=>'07:00']]], [['in'=>strtotime($base.'23:30'),'out'=>strtotime($nextBase.'07:30')]],false)['shortage']);
 same('automatic duration only',0,ShiftCalc::dayWork(['type'=>'auto','auto_expected_min'=>480],$date,null,[$session('08:00','16:00')],false)['shortage']);
 same('floating duration only',0,ShiftCalc::dayWork(['type'=>'floating','float_minutes'=>480],$date,null,[$session('08:00','16:00')],false)['shortage']);

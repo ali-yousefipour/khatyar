@@ -24,6 +24,81 @@ class ShiftCalc
     static function overlapMinutes($a1,$a2,$b1,$b2){if(!$a1||!$a2||!$b1||!$b2||$a2<=$a1||$b2<=$b1)return 0;return max(0,(int)floor((min($a2,$b2)-max($a1,$b1))/60));}
     static function nightMinutes($inTs,$outTs,$nightStart='22:00',$nightEnd='06:00'){if(!$inTs||!$outTs||$outTs<=$inTs)return 0;$ns=self::hm($nightStart?:'22:00');$ne=self::hm($nightEnd?:'06:00');if($ns===null)$ns=1320;if($ne===null)$ne=360;if($ne<=$ns)$ne+=1440;$total=0;$cursor=strtotime(date('Y-m-d 00:00:00',$inTs))-86400;$endDay=strtotime(date('Y-m-d 00:00:00',$outTs))+86400;for($d=$cursor;$d<=$endDay;$d+=86400)$total+=self::overlapMinutes($inTs,$outTs,$d+$ns*60,$d+$ne*60);return $total;}
     static function expectedMinutes($shift,$jdate,$dayRow=null){if(!empty($dayRow['composite_parts'])){ $sum=0;foreach($dayRow['composite_parts'] as $part)$sum+=self::expectedMinutes($part['shift'],$jdate,$part['day_row']);return $sum; }$cal=self::calendarDay($jdate);if(self::isFriday($jdate)||!empty($cal['is_official_holiday'])||!empty($cal['is_manual_holiday']))return 0;$cfg=self::parseJson($dayRow['day_config']??null);if(isset($cfg['duty_min'])&&$cfg['duty_min']!=='')return max(0,(int)$cfg['duty_min']);if(($shift['type']??'')==='floating')return(int)($shift['float_minutes']??0);$expected=0;foreach(self::daySegments($shift,$jdate,$dayRow) as $seg)$expected+=self::segmentLength($seg);return $expected;}
+    static function leaveExpectedMinutes($shift,$jdate,$dayRow=null): int {
+        if(!empty($dayRow['composite_parts'])){
+            $sum=0;foreach($dayRow['composite_parts'] as $part)$sum+=self::leaveExpectedMinutes($part['shift']??null,$jdate,$part['day_row']??null);
+            return max(0,$sum);
+        }
+        $calendar=self::calendarDay($jdate);
+        $offLike=self::isFriday($jdate)||!empty($calendar['is_official_holiday'])||!empty($calendar['is_manual_holiday']);
+        if(($shift['type']??'')==='auto')return $offLike?0:max(0,(int)($shift['auto_expected_min']??453));
+        return max(0,(int)self::expectedMinutes($shift,$jdate,$dayRow));
+    }
+    static function leaveDutyWindows($shift,$jdate,$dayRow=null,$baseTs=null){
+        if(!is_array($shift))return[];
+        $baseTs=$baseTs??self::jdateToTs($jdate);if($baseTs===null)return[];
+        if(!empty($dayRow['composite_parts'])){
+            $windows=[];
+            foreach($dayRow['composite_parts'] as $part)
+                $windows=array_merge($windows,self::leaveDutyWindows($part['shift']??null,$jdate,$part['day_row']??null,$baseTs));
+            return self::mergeTimeWindows($windows);
+        }
+        $type=$shift['type']??'simple';$cfg=self::parseJson($dayRow['day_config']??null);
+        if(in_array($type,['auto','floating'],true)||($type==='advanced'&&($cfg['type']??'')==='floating'))return[];
+        $windows=[];
+        foreach(self::daySegments($shift,$jdate,$dayRow) as $segment){
+            $window=self::segmentWindow($segment,$baseTs);
+            if($window)$windows[]=$window;
+        }
+        return self::mergeTimeWindows($windows);
+    }
+    static function mergeTimeWindows(array $windows): array {
+        $windows=array_values(array_filter($windows,static fn($window)=>is_array($window)&&isset($window[0],$window[1])&&(int)$window[1]>(int)$window[0]));
+        usort($windows,static fn($a,$b)=>(int)$a[0]<=>(int)$b[0]);$merged=[];
+        foreach($windows as $window){$start=(int)$window[0];$end=(int)$window[1];$last=count($merged)-1;
+            if($last>=0&&$start<=$merged[$last][1])$merged[$last][1]=max($merged[$last][1],$end);
+            else $merged[]=[$start,$end];
+        }
+        return $merged;
+    }
+    /** Credit approved leave only against scheduled duty; raw leave duration remains a separate report metric. */
+    static function approvedLeaveCoverageMinutes($shift,$jdate,$dayRow,array $requests): int {
+        $expected=self::leaveExpectedMinutes($shift,$jdate,$dayRow);
+        if($expected<=0||!$requests)return 0;
+        $workDate=self::normJdate($jdate);if(!$workDate)return 0;
+        $base=self::jdateToTs($workDate);if($base===null)return 0;
+        $dutyWindows=self::leaveDutyWindows($shift,$workDate,$dayRow,$base);
+        $leaveWindows=[];$unplacedMinutes=0;$fullDay=false;
+        foreach($requests as $request){
+            if(!is_array($request))continue;
+            $requestDate=self::normJdate($request['jdate']??$workDate);
+            if(!$requestDate)continue;
+            $unit=($request['unit']??'daily')==='hourly'?'hourly':'daily';
+            if($unit!=='hourly'){
+                if($requestDate===$workDate){$fullDay=true;break;}
+                continue;
+            }
+            // Without fixed duty windows, only same-calendar-day duration can be placed.
+            if(!$dutyWindows&&$requestDate!==$workDate)continue;
+            $from=self::hm($request['from_time']??null);$to=self::hm($request['to_time']??null);
+            if($from!==null&&$to!==null&&$to>$from){
+                $requestBase=self::jdateToTs($requestDate);if($requestBase===null)continue;
+                $requestDay0=strtotime(date('Y-m-d 00:00:00',$requestBase));
+                $leaveWindows[]=[$requestDay0+$from*60,$requestDay0+$to*60];
+            }elseif($requestDate===$workDate)$unplacedMinutes+=max(0,(int)($request['minutes']??0));
+        }
+        if($fullDay)return $expected;
+        $leaveWindows=self::mergeTimeWindows($leaveWindows);
+        if(!$leaveWindows)return min($expected,$unplacedMinutes);
+        if(!$dutyWindows){
+            $covered=0;foreach($leaveWindows as [$start,$end])$covered+=(int)floor(($end-$start)/60);
+            return min($expected,$covered+$unplacedMinutes);
+        }
+        $coveredSeconds=0;
+        foreach($leaveWindows as [$leaveStart,$leaveEnd])foreach($dutyWindows as [$dutyStart,$dutyEnd])
+            $coveredSeconds+=max(0,min($leaveEnd,$dutyEnd)-max($leaveStart,$dutyStart));
+        return min($expected,(int)floor($coveredSeconds/60)+$unplacedMinutes);
+    }
     // موظفی سپری‌شدهٔ روز جاری؛ برای شیفت‌های بدون ساعت شروع/پایان قابل استنتاج نیست.
     static function elapsedExpectedMinutes($shift,$jdate,$dayRow=null,$asOfTs=null){if(!empty($dayRow['composite_parts'])){$sum=0;foreach($dayRow['composite_parts'] as $part){$n=self::elapsedExpectedMinutes($part['shift'],$jdate,$part['day_row'],$asOfTs);if($n===null)return null;$sum+=$n;}return $sum;}$type=$shift['type']??'simple';if(in_array($type,['auto','floating'],true))return null;$expected=max(0,(int)self::expectedMinutes($shift,$jdate,$dayRow));if($expected===0)return 0;$base=self::jdateToTs($jdate);if($base===null)return null;$segments=self::daySegments($shift,$jdate,$dayRow);if(!$segments)return null;$asOfTs=$asOfTs===null?time():(int)$asOfTs;$elapsed=0;foreach($segments as $seg){$win=self::segmentWindow($seg,$base);if(!$win)continue;[$start,$end]=$win;$elapsed+=self::overlapMinutes($start,min($end,$asOfTs),$start,$end);}return min($expected,$elapsed);}
     static function roleOtCap($shift){$cap=$shift['auto_ot_cap_min']??null;if($cap!==null&&$cap!=='')return max(0,(int)$cap);$txt=trim((string)($shift['role_key']??'').' '.trim((string)($shift['role_title']??$shift['role']??'')));if(preg_match('/اداری|niroo|office/i',$txt))return 240;if(preg_match('/بازرس|سربازرس|inspector/i',$txt))return 147;return 27;}
@@ -196,19 +271,19 @@ class ShiftCalc
         $segs=$durationOnly?[]:self::daySegments($shift,$jdate,$dayRow);
         $inShift=0;$late=0;$early=0;$graceCredit=0;
         $jTs=self::jdateToTs($jdate);
-        $windows=[];$covered=[];
+        $windows=[];$covered=[];$coveredByWindow=[];
         if(!$durationOnly&&$jTs!==null&&$segs){
             foreach($segs as $seg){
                 $win=self::segmentWindow($seg,$jTs);
                 if(!$win)continue;
-                [$ss,$ee]=$win;$windows[]=$win;
+                [$ss,$ee]=$win;$windowIndex=count($windows);$windows[]=$win;$coveredByWindow[$windowIndex]=[];
                 foreach($sessions as $sx){
                     if(empty($sx['in']))continue;
                     $rawSo=!empty($sx['out'])?(int)$sx['out']:(self::normJdate($jdate)===$todayJ?$now:null);
                     if(!$rawSo)continue;
                     foreach(self::validSessionParts($sx,$rawSo) as [$si,$so]){
                         $left=max($si,$ss);$right=min($so,$ee);
-                        if($right>$left)$covered[]=[$left,$right];
+                        if($right>$left){$covered[]=[$left,$right];$coveredByWindow[$windowIndex][]=[$left,$right];}
                     }
                 }
             }
@@ -223,10 +298,18 @@ class ShiftCalc
             if($left!==null)$seconds+=$right-$left;
             $inShift=(int)floor($seconds/60);
             if($windows&&$inMin!==null&&$outMax!==null){
-                $first=min(array_column($windows,0));$last=max(array_column($windows,1));
-                // Bound edge gaps to scheduled duration; no grace for a full absence.
-                $rawLate=max(0,(int)floor((min($inMin,$last)-$first)/60));
-                $rawEarly=max(0,(int)floor(($last-max($outMax,$first))/60));
+                // Measure edge gaps inside each scheduled segment. Using the
+                // first start and last end as one continuous window wrongly
+                // counts breaks between split shifts as early departure.
+                $rawLate=0;$rawEarly=0;
+                foreach($windows as $index=>[$ss,$ee]){
+                    $parts=$coveredByWindow[$index]??[];
+                    if(!$parts)continue; // A fully missed segment is already in expected - inShift.
+                    $firstCovered=min(array_column($parts,0));
+                    $lastCovered=max(array_column($parts,1));
+                    $rawLate+=max(0,(int)floor(($firstCovered-$ss)/60));
+                    $rawEarly+=max(0,(int)floor(($ee-$lastCovered)/60));
+                }
                 $lateGrace=min($rawLate,max(0,(int)($cfg['late_ok']??$shift['late_ok']??0)));
                 $earlyGrace=min($rawEarly,max(0,(int)($cfg['early_ok']??$shift['early_ok']??0)));
                 $late=$rawLate-$lateGrace;$early=$rawEarly-$earlyGrace;
