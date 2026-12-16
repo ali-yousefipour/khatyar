@@ -4891,8 +4891,7 @@ function _absence_report_response(array $rows,array $allowed,string $from,string
   $page=min($filters['page'],max(1,(int)ceil($report['stats']['people']/$filters['page_size'])));
   return ['from'=>$from,'to'=>$to,'rows'=>array_slice($report['groups'],($page-1)*$filters['page_size'],$filters['page_size']),'stats'=>$report['stats'],'page'=>$page,'page_size'=>$filters['page_size'],'total'=>$report['stats']['people']];
 }
-function _absence_report_export(array $report,string $from,string $to,array $filters): void {
-  require_once __DIR__.'/XlsxWriter.php';
+function _absence_report_workbook(array $report,string $from,string $to,array $filters): array {
   $summary=new XlsxWriter(['ردیف','نام و نام خانوادگی','کد پرسنلی','سمت','منطقه','خط','محل خدمت','تعداد روزهای غیبت','اولین غیبت','آخرین غیبت']);
   $detail=new XlsxWriter(['ردیف','نام و نام خانوادگی','کد پرسنلی','سمت','منطقه','خط','محل خدمت','تاریخ غیبت','شیفت مؤثر','بازه شیفت','موظفی','ورود / خروج','مورد گزارش‌شده','کسری']);
   $filterLabels=['name'=>'نام','personnel_code'=>'کد پرسنلی','line'=>'خط','location'=>'محل خدمت','shift'=>'شیفت','min_days'=>'حداقل روز','max_days'=>'حداکثر روز'];
@@ -4917,6 +4916,11 @@ function _absence_report_export(array $report,string $from,string $to,array $fil
     }
   }
   $summary->addRow(['','جمع افراد: '.$n,'','','','','',$report['stats']['days'],'','']);
+  return [$summary,$detail];
+}
+function _absence_report_export(array $report,string $from,string $to,array $filters): void {
+  require_once __DIR__.'/XlsxWriter.php';
+  [$summary,$detail]=_absence_report_workbook($report,$from,$to,$filters);
   XlsxWriter::outputTwoSheets($summary,$detail,'absence_'.$from.'_'.$to.'.xlsx','خلاصه غیبت پرسنل','جزئیات روزهای غیبت');
 }
 
@@ -4934,6 +4938,7 @@ route('GET', '/api/admin/shift-report/range', function($p,$b,$u){
   $absenceGrouped=($_GET['finding_view']??'')==='absence_grouped';
   $includeAttendanceDetails=$absenceGrouped||($_GET['include_attendance_details']??'')==='1';
   if($absenceGrouped){
+    foreach([$from,$to] as $date){[$y,$m,$d]=array_map('intval',explode('-',$date));if($m<1||$m>12||$d<1||$d>ShiftCalc::jMonthDays($y,$m))Http::error('تاریخ شمسی نامعتبر است',422);}
     $yesterday=ShiftCalc::normJdate(_app_jdate_from_time(date('Y-m-d H:i:s',strtotime('yesterday noon'))));
     if($to>$yesterday)Http::error('تاریخ پایان گزارش غیبت باید حداکثر دیروز باشد',422);
   }
