@@ -94,6 +94,9 @@ $db->exec("INSERT INTO temp_line_drivers(id,driver_id,line_id,is_active,line_cod
 $source=file_get_contents(__DIR__.'/../lib/routes.php');
 $start=strpos($source,"route('GET', '/api/my/search-cache'");$end=strpos($source,"route('GET', '/api/my/checkin-config'",$start);
 if($start===false||$end===false)throw new RuntimeException('Search-cache route anchors missing');
+$helperStart=strpos($source,'function jalali_to_gregorian(');$helperEnd=strpos($source,'// همهٔ مقام‌های بالاسری',$helperStart);
+if($helperStart===false||$helperEnd===false)throw new RuntimeException('Search-cache date helper anchors missing');
+eval(substr($source,$helperStart,$helperEnd-$helperStart));
 eval(substr($source,$start,$end-$start));$search=$GLOBALS['searchCacheRoute'];
 $GLOBALS['searchCacheLines']=[];$_SERVER['HTTP_IF_NONE_MATCH']='';
 $emptyScope=$search([],[],['id'=>71,'role_id'=>4,'level'=>2,'is_admin'=>0,'role_title'=>'line user','zone_id'=>9]);
