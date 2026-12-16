@@ -1,6 +1,11 @@
 name: Android Native Debug APK Build
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/android-presence-debug-smoke.yml'
+      - 'mobile/**'
   push:
     branches: [main]
     paths:
