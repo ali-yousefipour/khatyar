@@ -8,14 +8,14 @@ assert.doesNotMatch(live,/setInterval|refreshCountdown|countdownRef/);
 assert.match(live,/const refreshNow=\(\)=>load\(\)/);
 assert.match(live,/useEffect\(\(\)=>\{load\(\);\},\[\]\)/);
 assert.match(live,/requestRef\.current/);
-const now=1700000000000;let clock=now,seq=0;const timers=new Map(),listeners={},docListeners={},calls=[],redirects=[];
+const now=1700000000000;let clock=now,seq=0;const timers=new Map(),listeners={},docListeners={},calls=[],redirects=[],warnings=[];
 const data=new Map(),session=new Map();
 const wrap=m=>({get length(){return m.size;},key:i=>Array.from(m.keys())[i]??null,getItem:k=>m.get(k)??null,setItem:(k,v)=>m.set(k,String(v)),removeItem:k=>m.delete(k)});
 const makeToken=id=>'x.'+Buffer.from(JSON.stringify({dt:'web',web_idle:id,iat:now/1000})).toString('base64url')+'.x';
 const id='a'.repeat(32);data.set('token',makeToken(id));
 const win={localStorage:wrap(data),sessionStorage:wrap(session),atob:s=>Buffer.from(s,'base64').toString('binary'),
  document:{hidden:false,addEventListener:(n,f)=>docListeners[n]=f},addEventListener:(n,f)=>listeners[n]=f,
- location:{pathname:'/panel.html',replace:u=>redirects.push(u)},
+ location:{pathname:'/panel.html',replace:u=>redirects.push(u)},console:{warn:(...args)=>warnings.push(args)},
  setTimeout:(f,ms)=>{timers.set(++seq,{f,at:clock+ms});return seq;},clearTimeout:n=>timers.delete(n),
  setInterval:()=>1,fetch:async(url,opt)=>{calls.push([url,opt]);const body=JSON.parse(opt?.body||'{}');return{ok:true,status:200,json:async()=>({ok:true,operation_id:body.operation_id})};}};
 const DateMock={now:()=>clock};
@@ -25,8 +25,8 @@ function advance(ms){clock+=ms;for(const [id,v] of [...timers])if(v.at<=clock){t
  advance(60000);assert.equal(calls.length,0,'passive timer no traffic');
  docListeners.pointerdown({isTrusted:false});assert.equal(calls.length,0,'synthetic input ignored');
  win.document.hidden=true;docListeners.keydown({isTrusted:true});assert.equal(calls.length,0,'hidden input ignored');
- win.document.hidden=false;docListeners.keydown({isTrusted:true});assert.equal(calls.length,1,'human activity sends update');
- await new Promise(r=>setImmediate(r));advance(1000);docListeners.pointermove({isTrusted:true});assert.equal(calls.length,1,'input throttled');
+ win.document.hidden=false;docListeners.keydown({isTrusted:true});await new Promise(r=>setImmediate(r));assert.equal(calls.length,1,'human activity sends update');
+ advance(1000);docListeners.pointermove({isTrusted:true});assert.equal(calls.length,1,'input throttled');
  advance(14000);await new Promise(r=>setImmediate(r));assert.equal(calls.length,2,'trailing activity delivered');
  advance(286000);assert.equal(redirects.length,1,'five minutes of actual inactivity expires UI');
  assert.equal(calls.at(-1)[0],'/api/session/web-signout');assert.equal(data.has('token'),false);
@@ -54,10 +54,10 @@ function advance(ms){clock+=ms;for(const [id,v] of [...timers])if(v.at<=clock){t
  const id5='e'.repeat(32);login(id5);abandoned(true);
  assert.equal(data.get('kh_idle_at_'+id5),String(clock),'old import cannot renew replacement lease');
  const id6='6'.repeat(32);login(id6);
- const operationPromise=win.KhatyarWebIdle.beginOperation();await new Promise(r=>setImmediate(r));
+ const operationStart=calls.length,operationPromise=win.KhatyarWebIdle.beginOperation();
  const finishOperation=await operationPromise;
  assert.equal(typeof finishOperation,'function','report operation receives an explicit completion handle');
- assert.ok(calls.some(([url])=>url==='/api/session/web-operation-begin'),'long task starts server-side lease');
+ assert.deepEqual(calls.slice(operationStart).map(([url])=>url),['/api/session/web-activity','/api/session/web-operation-begin'],'server confirms fresh activity before starting the long-operation lease');
  assert.ok(Array.from(data.keys()).some(key=>key.startsWith('kh_idle_operation_'+id6+'_')),'operation marker is visible to sibling tabs');
  const operationCalls=calls.length;advance(3599999);win.KhatyarWebIdle.sync();
  assert.equal(redirects.length,redirectCount+3,'active operation holds local session until one hour');
@@ -83,8 +83,15 @@ function advance(ms){clock+=ms;for(const [id,v] of [...timers])if(v.at<=clock){t
  const id10='a'.repeat(32);login(id10);await win.KhatyarWebIdle.beginOperation();
  const beforeAbandoned=redirects.length;advance(3599999);assert.equal(redirects.length,beforeAbandoned,'abandoned operation remains bounded');
  advance(1);assert.equal(redirects.length,beforeAbandoned+1,'abandoned operation expires at the one-hour cap');
+ const id11='b'.repeat(32);login(id11);const normalFetch=win.fetch,failedStart=calls.length;
+ win.fetch=async(url,opt)=>{if(url==='/api/session/web-activity'){calls.push([url,opt]);return{ok:false,status:503};}return normalFetch(url,opt);};
+ await assert.rejects(win.KhatyarWebIdle.beginOperation(),/منقضی شده/);
+ assert.deepEqual(calls.slice(failedStart).map(([url])=>url),['/api/session/web-activity'],'failed activity confirmation prevents starting a long operation');
+ assert.equal(Array.from(data.keys()).some(key=>key.startsWith('kh_idle_operation_'+id11+'_')),false,'failed activity confirmation clears its local operation marker');
+ assert.equal(warnings.at(-1)?.[1]?.status,503,'safe diagnostic records the HTTP status only');
+ win.fetch=normalFetch;
  assert.match(panel,/withExcelImportRequest\(3600000,\(\)=>SEND\("POST","\/admin\/import-chunk\//);
  assert.match(panel,/withExcelImportRequest\(3600000,async/);
  assert.match(panel,/result\?\.web_import_activity===true/);
- console.log('PASS bounded import lifecycle, manual staff refresh, trusted-only activity, zero passive network traffic, throttle and browser expiry');
+ console.log('PASS bounded import lifecycle, manual staff refresh, trusted-only activity, ordered operation lease, safe failure diagnostics, zero passive network traffic, throttle and browser expiry');
 })().catch(e=>{console.error(e);process.exitCode=1});
