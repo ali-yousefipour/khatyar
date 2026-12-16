@@ -15658,7 +15658,7 @@ function Holidays() {
 }
 // گزارش کارکرد ماهانه
 // گزارش تردد پرسنل (مدل فینتو) — سطر روزانه + پاپ‌آپ لیست ورود/خروج + ویرایش ساعت توسط ادمین
-function AttendanceDailyReport({ initialUserId = null, initialName = '', initialFrom = '', initialTo = '', initialFocusColumn = '', initialDetailDate = '', onChanged = null } = {}) {
+function AttendanceDailyReport({ initialUserId = null, initialName = '', initialFrom = '', initialTo = '', initialFocusColumn = '', initialDetailDate = '', detailOnly = false, onDetailClose = null, onChanged = null } = {}) {
     var _a, _b;
     const [users, setUsers] = useState([]);
     const [usersLoading, setUsersLoading] = useState(true);
@@ -15679,6 +15679,8 @@ function AttendanceDailyReport({ initialUserId = null, initialName = '', initial
     const attendanceRequest = useRef(0);
     const [reportError, setReportError] = useState("");
     const [openDay, setOpenDay] = useState(null);
+    const closeOpenDay = () => { setOpenDay(null); if (detailOnly)
+        onDetailClose === null || onDetailClose === void 0 ? void 0 : onDetailClose(); };
     const [dayAudit, setDayAudit] = useState([]);
     const [canViewDayAudit, setCanViewDayAudit] = useState(false);
     useEffect(() => { let alive = true; GET("/auth/me").then(r => { const u = (r === null || r === void 0 ? void 0 : r.user) || r; if (alive)
@@ -15717,9 +15719,18 @@ function AttendanceDailyReport({ initialUserId = null, initialName = '', initial
         return Array.from({ length: 40 }, (_, i) => i);
     });
     const [draftColumnIndexes, setDraftColumnIndexes] = useState(visibleColumnIndexes);
-    useEffect(() => { let active = true; db.usersLite(true).then(us => { if (active)
-        setUsers(Array.isArray(us) ? us : []); }).catch(() => { }).finally(() => { if (active)
-        setUsersLoading(false); }); return () => { active = false; }; }, []);
+    useEffect(() => {
+        if (detailOnly) {
+            setUsers([]);
+            setUsersLoading(false);
+            return;
+        }
+        let active = true;
+        db.usersLite(true).then(us => { if (active)
+            setUsers(Array.isArray(us) ? us : []); }).catch(() => { }).finally(() => { if (active)
+            setUsersLoading(false); });
+        return () => { active = false; };
+    }, [detailOnly]);
     useEffect(() => {
         if (!mapPunch || !mapContainerRef.current || !window.L)
             return;
@@ -15770,12 +15781,12 @@ function AttendanceDailyReport({ initialUserId = null, initialName = '', initial
             e.preventDefault();
             return;
         } if (openDay) {
-            setOpenDay(null);
+            closeOpenDay();
             e.preventDefault();
         } };
         window.addEventListener("keydown", onKeyDown);
         return () => window.removeEventListener("keydown", onKeyDown);
-    }, [gpsDeficitModal, mapPunch, openDay]);
+    }, [gpsDeficitModal, mapPunch, openDay, detailOnly, onDetailClose]);
     const visibleUsers = useMemo(() => {
         const normalizeSearch = value => String(value || "").normalize("NFKC").replace(/[يى]/g, "ی").replace(/ك/g, "ک").replace(/[\u200c\u200e\u200f]/g, " ").replace(/[۰-۹]/g, d => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g, d => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/\s+/g, " ").trim().toLowerCase();
         const nameQuery = normalizeSearch(personNameQuery);
@@ -15858,7 +15869,7 @@ function AttendanceDailyReport({ initialUserId = null, initialName = '', initial
             setTo(rangeTo);
         const generation = ++attendanceRequest.current;
         const operation = typeof window !== 'undefined' && window.KhatyarLongOperation
-            ? window.KhatyarLongOperation.begin('در حال تهیه گزارش تردد', { stage: 'دریافت و تحلیل اطلاعات تردد بازه انتخاب‌شده…', delay: 0 })
+            ? window.KhatyarLongOperation.begin(detailOnly ? 'در حال دریافت جزئیات تردد' : 'در حال تهیه گزارش تردد', { stage: 'دریافت و تحلیل اطلاعات تردد بازه انتخاب‌شده…', delay: 0 })
             : null;
         setBusy(true);
         setReportError("");
@@ -16078,6 +16089,8 @@ function AttendanceDailyReport({ initialUserId = null, initialName = '', initial
     const focusTitles = { shortage: 'کسری کار', absent_min: 'غیبت', absence_shortage: 'جمع غیبت و کسری کار', gps_inactive_minutes: 'کسر کار غیر فعال کردن برنامه', internet_inactive_minutes: 'کسر کار خاموشی اینترنت' };
     const focusTitle = focusTitles[initialFocusColumn] || '';
     const selectedColumns = focusTitle ? [...columns.slice(0, 2), ...columns.filter(c => c[0] === focusTitle), ...columns.filter((c, i) => i >= 2 && c[0] !== focusTitle && visibleColumnIndexes.includes(i))] : columns.filter((_, i) => visibleColumnIndexes.includes(i));
+    const requestedDetailDate = String(initialDetailDate).replaceAll('-', '/');
+    const detailDateMissing = detailOnly && !busy && !reportError && Array.isArray(data === null || data === void 0 ? void 0 : data.days) && !data.days.some(day => String((day === null || day === void 0 ? void 0 : day.jdate) || (day === null || day === void 0 ? void 0 : day.date) || '').replaceAll('-', '/') === requestedDetailDate);
     const saveColumnSettings = () => { const next = Array.from(new Set(draftColumnIndexes)).filter(i => Number.isInteger(i) && i >= 0 && i < columns.length); if (!next.includes(0))
         next.unshift(0); setVisibleColumnIndexes(next); try {
         localStorage.setItem(attendanceColumnStorageKey, JSON.stringify(next));
@@ -16108,221 +16121,233 @@ function AttendanceDailyReport({ initialUserId = null, initialName = '', initial
     catch (e) {
         alert(e.message || "خطا در دریافت خروجی گزارش");
     } };
-    return (React.createElement("div", { className: "panel attendance-report-page admin-workspace-page", translate: "no", "data-no-translate": "true" },
+    return (React.createElement("div", { className: "panel attendance-report-page admin-workspace-page", translate: "no", "data-no-translate": "true", style: detailOnly ? { minWidth: 0, width: "100%", boxSizing: "border-box" } : undefined },
         React.createElement("style", null, `.attendance-report-page .attendance-report-heading{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:16px}.attendance-report-page .attendance-report-heading h3{margin:0}.attendance-report-page .attendance-report-hint{margin:5px 0 0;color:var(--muted);font-size:13px;line-height:1.8}.attendance-report-page .attendance-report-state{border:1px dashed var(--line);border-radius:14px;padding:28px 18px;text-align:center;background:var(--card,#fff);line-height:1.9}.attendance-report-page .attendance-report-state[role=alert]{border-style:solid;border-color:#e9b8b3;background:#fff5f3;color:#9f2820}.attendance-report-page .attendance-report-stats{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 12px}.attendance-report-page .attendance-report-stat{padding:9px 14px;border:1px solid var(--line);background:var(--card,#fff);border-radius:12px;min-width:125px}.attendance-report-page .attendance-report-stat span{display:block;font-size:11px;color:var(--muted)}.attendance-report-page .attendance-report-stat strong{display:block;margin-top:4px;font-size:15px;font-variant-numeric:tabular-nums}.attendance-report-page .attendance-report-table-scroll:focus-visible{outline:3px solid #0d7a5f;outline-offset:3px}@media(max-width:640px){.attendance-report-page .attendance-report-state{padding:22px 12px}.attendance-report-page .attendance-report-stat{flex:1 1 135px}}`),
-        React.createElement("div", { className: "attendance-report-heading" },
-            React.createElement("div", null,
-                React.createElement("h3", null, "\u06AF\u0632\u0627\u0631\u0634 \u062A\u0631\u062F\u062F \u067E\u0631\u0633\u0646\u0644"),
-                React.createElement("p", { className: "attendance-report-hint" }, "\u0628\u0631\u0631\u0633\u06CC \u062A\u0631\u062F\u062F \u0631\u0648\u0632\u0627\u0646\u0647\u060C \u062C\u0632\u0626\u06CC\u0627\u062A \u0634\u06CC\u0641\u062A \u0648 \u062E\u0631\u0648\u062C\u06CC \u0627\u06A9\u0633\u0644 \u062F\u0631 \u0628\u0627\u0632\u0647\u0654 \u0627\u0646\u062A\u062E\u0627\u0628\u06CC"))),
-        React.createElement("div", { className: "card-p", style: { marginBottom: 14 } },
-            React.createElement("div", { className: "row", style: { gap: 10, flexWrap: "wrap", alignItems: "flex-end" } },
-                React.createElement("div", { style: { minWidth: 280, flex: "1 1 280px" } },
-                    React.createElement("label", { className: "label", htmlFor: "attendance-person-name-search" }, "\u062C\u0633\u062A\u062C\u0648\u06CC \u0646\u0627\u0645 \u067E\u0631\u0633\u0646\u0644"),
-                    React.createElement("div", { style: { position: "relative", marginBottom: 8 } },
-                        React.createElement("input", { id: "attendance-person-name-search", className: "input", role: "combobox", "aria-autocomplete": "list", "aria-expanded": personPickerOpen, "aria-controls": personPickerOpen ? "attendance-person-suggestions" : undefined, "aria-activedescendant": personPickerOpen && visibleUsers[personActiveIndex] ? `attendance-person-option-${visibleUsers[personActiveIndex].id}` : undefined, autoComplete: "off", value: personNameQuery, onFocus: () => { setPersonActiveIndex(-1); setPersonPickerOpen(true); }, onBlur: e => { if (!e.currentTarget.parentElement.contains(e.relatedTarget))
-                                setPersonPickerOpen(false); }, onKeyDown: handlePersonnelSearchKeyDown, onChange: e => { setPersonNameQuery(e.target.value); setUid(""); setData(null); setPersonActiveIndex(-1); setPersonPickerOpen(true); }, placeholder: "\u0646\u0627\u0645 \u06CC\u0627 \u0646\u0627\u0645 \u062E\u0627\u0646\u0648\u0627\u062F\u06AF\u06CC \u0631\u0627 \u062A\u0627\u06CC\u067E \u06A9\u0646\u06CC\u062F" }),
-                        personPickerOpen && React.createElement("div", { id: "attendance-person-suggestions", role: "listbox", "aria-label": "\u0646\u062A\u0627\u06CC\u062C \u062C\u0633\u062A\u062C\u0648\u06CC \u067E\u0631\u0633\u0646\u0644", style: { position: "absolute", top: "calc(100% + 4px)", insetInline: 0, zIndex: 100510, maxHeight: 280, overflowY: "auto", background: "var(--card,#fff)", border: "1px solid var(--line)", borderRadius: 10, boxShadow: "0 10px 28px rgba(0,0,0,.16)", padding: 4 } }, usersLoading ? React.createElement("div", { className: "muted", style: { padding: 10 } }, "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0641\u0647\u0631\u0633\u062A \u0646\u06CC\u0631\u0648\u0647\u0627\u2026") : visibleUsers.length ? visibleUsers.map((person, index) => React.createElement("button", { id: `attendance-person-option-${person.id}`, key: person.id, type: "button", role: "option", "aria-selected": index === personActiveIndex, onMouseEnter: () => setPersonActiveIndex(index), onPointerDown: e => e.preventDefault(), onClick: () => selectAttendancePerson(person), style: { display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%", gap: 10, textAlign: "right", padding: "9px 10px", border: 0, borderRadius: 7, background: index === personActiveIndex ? "var(--soft,#eef6f3)" : "transparent", color: "inherit", cursor: "pointer" } },
-                            React.createElement("span", null,
-                                person.first_name,
-                                " ",
-                                person.last_name),
-                            React.createElement("small", { style: { color: "var(--muted)", whiteSpace: "nowrap" } }, person.pcode ? `کد ${person.pcode}` : `شناسه ${person.id}`))) : React.createElement("div", { className: "muted", style: { padding: 10 } }, "\u067E\u0631\u0633\u0646\u0644\u06CC \u0628\u0627 \u0627\u06CC\u0646 \u0645\u0634\u062E\u0635\u0627\u062A \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F."))),
-                    React.createElement("div", { style: { fontSize: 11, color: "var(--muted)", marginTop: 4 } }, usersLoading ? "فهرست در حال بارگذاری است…" : personNameQuery.trim() ? "نتایج جست‌وجو: " + visibleUsers.length + " (حداکثر ۸۰ نتیجه)" : users.length.toLocaleString("fa-IR") + " نیرو؛ فهرست بر اساس نام خانوادگی مرتب شده است.")),
+        !detailOnly && React.createElement(React.Fragment, null,
+            React.createElement("div", { className: "attendance-report-heading" },
                 React.createElement("div", null,
-                    React.createElement("label", { className: "label" }, "\u0627\u0632 \u062A\u0627\u0631\u06CC\u062E"),
-                    React.createElement(JDate, { value: from, onChange: setFrom, jalali: true })),
-                React.createElement("div", null,
-                    React.createElement("label", { className: "label" }, "\u062A\u0627 \u062A\u0627\u0631\u06CC\u062E"),
-                    React.createElement(JDate, { value: to, onChange: setTo, jalali: true })),
-                React.createElement("button", { className: "btn p", type: "button", onClick: () => run(), disabled: busy || !uid }, busy ? "…" : "🔍 مشاهده گزارش"),
-                React.createElement("button", { className: "btn g", onClick: exportExcel, disabled: !data }, "\u2913 \u062F\u0627\u0646\u0644\u0648\u062F \u06AF\u0632\u0627\u0631\u0634"),
-                data && React.createElement("button", { className: "btn g", type: "button", onClick: () => { setDraftColumnIndexes(visibleColumnIndexes.slice()); setColumnSettingsOpen(true); } }, "\u2699 \u062A\u0646\u0638\u06CC\u0645 \u0633\u062A\u0648\u0646\u200C\u0647\u0627"))),
-        busy && React.createElement("div", { className: "attendance-report-state", role: "status", "aria-live": "polite" }, "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0648 \u0622\u0645\u0627\u062F\u0647\u200C\u0633\u0627\u0632\u06CC \u06AF\u0632\u0627\u0631\u0634 \u062A\u0631\u062F\u062F\u2026"),
-        !busy && reportError && React.createElement("div", { className: "attendance-report-state", role: "alert" },
-            React.createElement("strong", null, "\u062F\u0631\u06CC\u0627\u0641\u062A \u06AF\u0632\u0627\u0631\u0634 \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F."),
-            React.createElement("div", null, reportError),
-            React.createElement("button", { type: "button", className: "btn p", onClick: () => run(), style: { marginTop: 10 } }, "\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647")),
-        !busy && !data && !reportError && React.createElement("div", { className: "attendance-report-state", role: "status" }, "\u0628\u0631\u0627\u06CC \u0645\u0634\u0627\u0647\u062F\u0647\u0654 \u06AF\u0632\u0627\u0631\u0634\u060C \u0646\u0627\u0645 \u06CC\u06A9\u06CC \u0627\u0632 \u0646\u06CC\u0631\u0648\u0647\u0627 \u0631\u0627 \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646\u06CC\u062F \u0648 \u0628\u0627\u0632\u0647\u0654 \u062A\u0627\u0631\u06CC\u062E \u0631\u0627 \u0645\u0634\u062E\u0635 \u06A9\u0646\u06CC\u062F."),
-        (data === null || data === void 0 ? void 0 : data.contains_finalized_month) && React.createElement("p", { className: "muted", role: "status" }, "\u0631\u0648\u0632\u0647\u0627\u06CC \u0645\u0631\u0628\u0648\u0637 \u0628\u0647 \u0645\u0627\u0647 \u0646\u0647\u0627\u06CC\u06CC\u200C\u0634\u062F\u0647 \u0627\u0632 \u0646\u0633\u062E\u0647\u0654 \u0630\u062E\u06CC\u0631\u0647\u200C\u0634\u062F\u0647 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F."),
-        (data === null || data === void 0 ? void 0 : data.missing_frozen_person) && React.createElement("p", { role: "alert", style: { color: "var(--danger)" } }, "\u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u0641\u0631\u062F \u062F\u0631 \u06CC\u06A9\u06CC \u0627\u0632 \u0645\u0627\u0647\u200C\u0647\u0627\u06CC \u0646\u0647\u0627\u06CC\u06CC\u200C\u0634\u062F\u0647\u0654 \u0642\u062F\u06CC\u0645\u06CC \u062C\u0632\u0626\u06CC\u0627\u062A \u0630\u062E\u06CC\u0631\u0647 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A\u061B \u062F\u0627\u062F\u0647\u0654 \u0641\u0639\u0644\u06CC \u062C\u0627\u06CC\u06AF\u0632\u06CC\u0646 \u062A\u0627\u0631\u06CC\u062E\u0686\u0647 \u0646\u0645\u06CC\u200C\u0634\u0648\u062F."),
-        data && React.createElement("div", { className: "card-p", style: { marginBottom: 10, display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8 } },
-            React.createElement("b", null, ((_a = data.user) === null || _a === void 0 ? void 0 : _a.name) || "—"),
-            React.createElement("span", { style: { color: "var(--muted)", fontSize: 12 } },
-                "\u06A9\u062F \u067E\u0631\u0633\u0646\u0644\u06CC: ",
-                fa(((_b = data.user) === null || _b === void 0 ? void 0 : _b.pcode) || "—"),
-                " | \u0627\u0632 ",
-                fa(data.from || from || "—"),
-                " \u062A\u0627 ",
-                fa(data.to || to || "—"))),
-        data && React.createElement("div", { className: "attendance-report-stats", "aria-label": "\u062E\u0644\u0627\u0635\u0647\u0654 \u06AF\u0632\u0627\u0631\u0634" },
-            React.createElement("div", { className: "attendance-report-stat" },
-                React.createElement("span", null, "\u0631\u0648\u0632\u0647\u0627\u06CC \u06AF\u0632\u0627\u0631\u0634"),
-                React.createElement("strong", null, fa((data.days || []).length))),
-            React.createElement("div", { className: "attendance-report-stat" },
-                React.createElement("span", null, "\u0633\u062A\u0648\u0646\u200C\u0647\u0627\u06CC \u0646\u0645\u0627\u06CC\u0634\u06CC"),
-                React.createElement("strong", null,
-                    fa(selectedColumns.length),
-                    " \u0627\u0632 ",
-                    fa(columns.length))),
-            React.createElement("div", { className: "attendance-report-stat" },
-                React.createElement("span", null, "\u0628\u0627\u0632\u0647\u0654 \u06AF\u0632\u0627\u0631\u0634"),
-                React.createElement("strong", null,
-                    faPlain(String(data.from || from)),
+                    React.createElement("h3", null, "\u06AF\u0632\u0627\u0631\u0634 \u062A\u0631\u062F\u062F \u067E\u0631\u0633\u0646\u0644"),
+                    React.createElement("p", { className: "attendance-report-hint" }, "\u0628\u0631\u0631\u0633\u06CC \u062A\u0631\u062F\u062F \u0631\u0648\u0632\u0627\u0646\u0647\u060C \u062C\u0632\u0626\u06CC\u0627\u062A \u0634\u06CC\u0641\u062A \u0648 \u062E\u0631\u0648\u062C\u06CC \u0627\u06A9\u0633\u0644 \u062F\u0631 \u0628\u0627\u0632\u0647\u0654 \u0627\u0646\u062A\u062E\u0627\u0628\u06CC"))),
+            React.createElement("div", { className: "card-p", style: { marginBottom: 14 } },
+                React.createElement("div", { className: "row", style: { gap: 10, flexWrap: "wrap", alignItems: "flex-end" } },
+                    React.createElement("div", { style: { minWidth: 280, flex: "1 1 280px" } },
+                        React.createElement("label", { className: "label", htmlFor: "attendance-person-name-search" }, "\u062C\u0633\u062A\u062C\u0648\u06CC \u0646\u0627\u0645 \u067E\u0631\u0633\u0646\u0644"),
+                        React.createElement("div", { style: { position: "relative", marginBottom: 8 } },
+                            React.createElement("input", { id: "attendance-person-name-search", className: "input", role: "combobox", "aria-autocomplete": "list", "aria-expanded": personPickerOpen, "aria-controls": personPickerOpen ? "attendance-person-suggestions" : undefined, "aria-activedescendant": personPickerOpen && visibleUsers[personActiveIndex] ? `attendance-person-option-${visibleUsers[personActiveIndex].id}` : undefined, autoComplete: "off", value: personNameQuery, onFocus: () => { setPersonActiveIndex(-1); setPersonPickerOpen(true); }, onBlur: e => { if (!e.currentTarget.parentElement.contains(e.relatedTarget))
+                                    setPersonPickerOpen(false); }, onKeyDown: handlePersonnelSearchKeyDown, onChange: e => { setPersonNameQuery(e.target.value); setUid(""); setData(null); setPersonActiveIndex(-1); setPersonPickerOpen(true); }, placeholder: "\u0646\u0627\u0645 \u06CC\u0627 \u0646\u0627\u0645 \u062E\u0627\u0646\u0648\u0627\u062F\u06AF\u06CC \u0631\u0627 \u062A\u0627\u06CC\u067E \u06A9\u0646\u06CC\u062F" }),
+                            personPickerOpen && React.createElement("div", { id: "attendance-person-suggestions", role: "listbox", "aria-label": "\u0646\u062A\u0627\u06CC\u062C \u062C\u0633\u062A\u062C\u0648\u06CC \u067E\u0631\u0633\u0646\u0644", style: { position: "absolute", top: "calc(100% + 4px)", insetInline: 0, zIndex: 100510, maxHeight: 280, overflowY: "auto", background: "var(--card,#fff)", border: "1px solid var(--line)", borderRadius: 10, boxShadow: "0 10px 28px rgba(0,0,0,.16)", padding: 4 } }, usersLoading ? React.createElement("div", { className: "muted", style: { padding: 10 } }, "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0641\u0647\u0631\u0633\u062A \u0646\u06CC\u0631\u0648\u0647\u0627\u2026") : visibleUsers.length ? visibleUsers.map((person, index) => React.createElement("button", { id: `attendance-person-option-${person.id}`, key: person.id, type: "button", role: "option", "aria-selected": index === personActiveIndex, onMouseEnter: () => setPersonActiveIndex(index), onPointerDown: e => e.preventDefault(), onClick: () => selectAttendancePerson(person), style: { display: "flex", justifyContent: "space-between", alignItems: "center", width: "100%", gap: 10, textAlign: "right", padding: "9px 10px", border: 0, borderRadius: 7, background: index === personActiveIndex ? "var(--soft,#eef6f3)" : "transparent", color: "inherit", cursor: "pointer" } },
+                                React.createElement("span", null,
+                                    person.first_name,
+                                    " ",
+                                    person.last_name),
+                                React.createElement("small", { style: { color: "var(--muted)", whiteSpace: "nowrap" } }, person.pcode ? `کد ${person.pcode}` : `شناسه ${person.id}`))) : React.createElement("div", { className: "muted", style: { padding: 10 } }, "\u067E\u0631\u0633\u0646\u0644\u06CC \u0628\u0627 \u0627\u06CC\u0646 \u0645\u0634\u062E\u0635\u0627\u062A \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F."))),
+                        React.createElement("div", { style: { fontSize: 11, color: "var(--muted)", marginTop: 4 } }, usersLoading ? "فهرست در حال بارگذاری است…" : personNameQuery.trim() ? "نتایج جست‌وجو: " + visibleUsers.length + " (حداکثر ۸۰ نتیجه)" : users.length.toLocaleString("fa-IR") + " نیرو؛ فهرست بر اساس نام خانوادگی مرتب شده است.")),
+                    React.createElement("div", null,
+                        React.createElement("label", { className: "label" }, "\u0627\u0632 \u062A\u0627\u0631\u06CC\u062E"),
+                        React.createElement(JDate, { value: from, onChange: setFrom, jalali: true })),
+                    React.createElement("div", null,
+                        React.createElement("label", { className: "label" }, "\u062A\u0627 \u062A\u0627\u0631\u06CC\u062E"),
+                        React.createElement(JDate, { value: to, onChange: setTo, jalali: true })),
+                    React.createElement("button", { className: "btn p", type: "button", onClick: () => run(), disabled: busy || !uid }, busy ? "…" : "🔍 مشاهده گزارش"),
+                    React.createElement("button", { className: "btn g", onClick: exportExcel, disabled: !data }, "\u2913 \u062F\u0627\u0646\u0644\u0648\u062F \u06AF\u0632\u0627\u0631\u0634"),
+                    data && React.createElement("button", { className: "btn g", type: "button", onClick: () => { setDraftColumnIndexes(visibleColumnIndexes.slice()); setColumnSettingsOpen(true); } }, "\u2699 \u062A\u0646\u0638\u06CC\u0645 \u0633\u062A\u0648\u0646\u200C\u0647\u0627"))),
+            busy && React.createElement("div", { className: "attendance-report-state", role: "status", "aria-live": "polite" }, "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0648 \u0622\u0645\u0627\u062F\u0647\u200C\u0633\u0627\u0632\u06CC \u06AF\u0632\u0627\u0631\u0634 \u062A\u0631\u062F\u062F\u2026"),
+            !busy && reportError && React.createElement("div", { className: "attendance-report-state", role: "alert" },
+                React.createElement("strong", null, "\u062F\u0631\u06CC\u0627\u0641\u062A \u06AF\u0632\u0627\u0631\u0634 \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F."),
+                React.createElement("div", null, reportError),
+                React.createElement("button", { type: "button", className: "btn p", onClick: () => run(), style: { marginTop: 10 } }, "\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647")),
+            !busy && !data && !reportError && React.createElement("div", { className: "attendance-report-state", role: "status" }, "\u0628\u0631\u0627\u06CC \u0645\u0634\u0627\u0647\u062F\u0647\u0654 \u06AF\u0632\u0627\u0631\u0634\u060C \u0646\u0627\u0645 \u06CC\u06A9\u06CC \u0627\u0632 \u0646\u06CC\u0631\u0648\u0647\u0627 \u0631\u0627 \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646\u06CC\u062F \u0648 \u0628\u0627\u0632\u0647\u0654 \u062A\u0627\u0631\u06CC\u062E \u0631\u0627 \u0645\u0634\u062E\u0635 \u06A9\u0646\u06CC\u062F."),
+            (data === null || data === void 0 ? void 0 : data.contains_finalized_month) && React.createElement("p", { className: "muted", role: "status" }, "\u0631\u0648\u0632\u0647\u0627\u06CC \u0645\u0631\u0628\u0648\u0637 \u0628\u0647 \u0645\u0627\u0647 \u0646\u0647\u0627\u06CC\u06CC\u200C\u0634\u062F\u0647 \u0627\u0632 \u0646\u0633\u062E\u0647\u0654 \u0630\u062E\u06CC\u0631\u0647\u200C\u0634\u062F\u0647 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F."),
+            (data === null || data === void 0 ? void 0 : data.missing_frozen_person) && React.createElement("p", { role: "alert", style: { color: "var(--danger)" } }, "\u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u0641\u0631\u062F \u062F\u0631 \u06CC\u06A9\u06CC \u0627\u0632 \u0645\u0627\u0647\u200C\u0647\u0627\u06CC \u0646\u0647\u0627\u06CC\u06CC\u200C\u0634\u062F\u0647\u0654 \u0642\u062F\u06CC\u0645\u06CC \u062C\u0632\u0626\u06CC\u0627\u062A \u0630\u062E\u06CC\u0631\u0647 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A\u061B \u062F\u0627\u062F\u0647\u0654 \u0641\u0639\u0644\u06CC \u062C\u0627\u06CC\u06AF\u0632\u06CC\u0646 \u062A\u0627\u0631\u06CC\u062E\u0686\u0647 \u0646\u0645\u06CC\u200C\u0634\u0648\u062F."),
+            data && React.createElement("div", { className: "card-p", style: { marginBottom: 10, display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 8 } },
+                React.createElement("b", null, ((_a = data.user) === null || _a === void 0 ? void 0 : _a.name) || "—"),
+                React.createElement("span", { style: { color: "var(--muted)", fontSize: 12 } },
+                    "\u06A9\u062F \u067E\u0631\u0633\u0646\u0644\u06CC: ",
+                    fa(((_b = data.user) === null || _b === void 0 ? void 0 : _b.pcode) || "—"),
+                    " | \u0627\u0632 ",
+                    fa(data.from || from || "—"),
                     " \u062A\u0627 ",
-                    faPlain(String(data.to || to))))),
-        data && !(data.days || []).length && React.createElement("div", { className: "attendance-report-state", role: "status" }, "\u062F\u0631 \u0628\u0627\u0632\u0647\u0654 \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647\u060C \u0631\u0648\u0632\u06CC \u0628\u0631\u0627\u06CC \u0646\u0645\u0627\u06CC\u0634 \u062F\u0631 \u06AF\u0632\u0627\u0631\u0634 \u0648\u062C\u0648\u062F \u0646\u062F\u0627\u0631\u062F. \u0628\u0627\u0632\u0647\u0654 \u062A\u0627\u0631\u06CC\u062E \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F."),
-        columnSettingsOpen && React.createElement("div", { role: "presentation", onClick: e => { if (e.target === e.currentTarget)
-                setColumnSettingsOpen(false); }, style: { position: "fixed", inset: 0, zIndex: 100500, background: "rgba(0,0,0,.48)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 } },
-            React.createElement("div", { className: "card-p", role: "dialog", "aria-modal": "true", "aria-labelledby": "attendance-columns-title", style: { width: "min(1100px,96vw)", maxHeight: "88vh", overflow: "auto", padding: 20, boxShadow: "0 18px 55px rgba(0,0,0,.22)" } },
-                React.createElement("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 } },
-                    React.createElement("h3", { id: "attendance-columns-title", style: { margin: 0 } }, "\u062A\u0646\u0638\u06CC\u0645 \u0633\u062A\u0648\u0646\u200C\u0647\u0627\u06CC \u06AF\u0632\u0627\u0631\u0634"),
-                    React.createElement("button", { type: "button", className: "btn g", onClick: () => setColumnSettingsOpen(false), "aria-label": "\u0628\u0633\u062A\u0646" }, "\u00D7")),
-                React.createElement("p", { style: { color: "var(--muted)", fontSize: 12, margin: "8px 0 12px" } }, "\u0633\u062A\u0648\u0646\u200C\u0647\u0627\u06CC \u0645\u0648\u0631\u062F\u0646\u06CC\u0627\u0632 \u0631\u0627 \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646\u06CC\u062F\u061B \u062A\u0627\u0631\u06CC\u062E \u0628\u0631\u0627\u06CC \u062A\u0634\u062E\u06CC\u0635 \u0631\u0648\u0632 \u062B\u0627\u0628\u062A \u0645\u06CC\u200C\u0645\u0627\u0646\u062F."),
-                React.createElement("style", null, `.attendance-report-columns-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}@media(max-width:760px){.attendance-report-columns-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:520px){.attendance-report-columns-grid{grid-template-columns:minmax(0,1fr)}}`),
-                React.createElement("div", { className: "attendance-report-columns-grid" }, columns.map(([title], i) => React.createElement("label", { key: title, style: { display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", border: "1px solid var(--line)", borderRadius: 9, cursor: "pointer", minWidth: 0 } },
-                    React.createElement("input", { type: "checkbox", checked: draftColumnIndexes.includes(i), disabled: i === 0, onChange: e => setDraftColumnIndexes(prev => e.target.checked ? Array.from(new Set([...prev, i])) : prev.filter(x => x !== i)) }),
-                    React.createElement("span", null, title)))),
-                React.createElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, marginTop: 14 } },
-                    React.createElement("button", { className: "btn g", type: "button", onClick: () => setDraftColumnIndexes(columns.map((_, i) => i)) }, "\u0646\u0645\u0627\u06CC\u0634 \u0647\u0645\u0647"),
-                    React.createElement("button", { className: "btn g", type: "button", onClick: () => setDraftColumnIndexes([0]) }, "\u0641\u0642\u0637 \u062A\u0627\u0631\u06CC\u062E"),
-                    React.createElement("button", { className: "btn p", type: "button", onClick: saveColumnSettings }, "\u0630\u062E\u06CC\u0631\u0647 \u062A\u0646\u0638\u06CC\u0645"),
-                    React.createElement("button", { className: "btn g", type: "button", onClick: () => setColumnSettingsOpen(false) }, "\u0627\u0646\u0635\u0631\u0627\u0641")))),
-        data && (data.days || []).length > 0 && React.createElement("div", { className: "attendance-report-table-scroll", tabIndex: 0, role: "region", "aria-label": "\u062C\u062F\u0648\u0644 \u062A\u0631\u062F\u062F \u0631\u0648\u0632\u0627\u0646\u0647\u061B \u0628\u0631\u0627\u06CC \u0645\u0634\u0627\u0647\u062F\u0647\u0654 \u0633\u062A\u0648\u0646\u200C\u0647\u0627\u06CC \u0628\u06CC\u0634\u062A\u0631 \u0628\u0647 \u0635\u0648\u0631\u062A \u0627\u0641\u0642\u06CC \u067E\u06CC\u0645\u0627\u06CC\u0634 \u06A9\u0646\u06CC\u062F", style: { height: "calc(100vh - 360px)", maxHeight: "calc(100dvh - 260px)", minHeight: 220, overflow: "auto", border: "1px solid var(--line)", borderRadius: 10, position: "relative", overscrollBehavior: "contain" } },
-            React.createElement("table", { className: "khar-attendance-native", style: { fontSize: 12, width: "max-content", tableLayout: "auto", borderCollapse: "separate", borderSpacing: 0 } },
-                React.createElement("thead", null,
-                    React.createElement("tr", null, selectedColumns.map(([title], i) => React.createElement("th", { key: title, style: { whiteSpace: "normal", overflowWrap: "anywhere", maxWidth: 180, minWidth: 64, position: "sticky", top: 0, zIndex: 3, background: title === focusTitle ? '#d7ebff' : '#eaf5f0', borderBottom: "2px solid #0d7a5f", borderInlineStart: "1px solid #d7e5dd", padding: "10px 8px", verticalAlign: "middle" } }, title)))),
-                React.createElement("tbody", null, (data.days || []).map((d, rowIndex) => {
-                    const friday = !!d.is_friday || d.weekday === "جمعه";
-                    const holiday = !!d.is_holiday;
-                    const red = friday || holiday;
-                    return React.createElement("tr", { key: d.jdate, style: { background: rowIndex % 2 === 0 ? "#fff" : "#f0f8f3" } }, selectedColumns.map((col, i) => {
-                        const title = col[0];
-                        const getter = col[1];
-                        const isDeficit = ["کسری کار", "غیبت", "جمع غیبت و کسری کار", "تهاتر کسری کار"].includes(title);
-                        const isGpsDeficit = title === "کسر کار غیر فعال کردن برنامه" || title === "کسر کار خاموشی اینترنت";
-                        const isShiftDeficit = ["کسری کار", "غیبت", "جمع غیبت و کسری کار"].includes(title);
-                        const deficitActive = title === "غیبت" ? Number(d.absent || 0) > 0 : mins(getter(d)) > 0;
-                        const cellColor = isGpsDeficit && deficitActive ? "#1764cf" : isDeficit && deficitActive ? "#c62828" : (friday || holiday) ? "#16803c" : "inherit";
-                        const fontWeight = (i < 2 && red) ? 700 : 400;
-                        const textAlign = ["ورود", "خروج", "اولین ورود", "آخرین خروج"].includes(title) ? "center" : "right";
-                        return React.createElement("td", { key: title, style: { whiteSpace: "nowrap", color: cellColor, fontWeight: fontWeight, textAlign: textAlign, padding: "8px", background: rowIndex % 2 === 0 ? "#fff" : "#f0f8f3", borderBottom: "1px solid #e2e9e4", borderInlineStart: "1px solid #e2e9e4", verticalAlign: "middle" } },
-                            isGpsDeficit && mins(getter(d)) > 0
-                                ? React.createElement("button", { type: "button", className: "btn g", style: { padding: "2px 6px", fontSize: 11, cursor: "pointer", fontWeight: 800, color: "#1764cf" }, title: "\u0646\u0645\u0627\u06CC\u0634 \u062F\u0644\u0627\u06CC\u0644 \u0648 \u0631\u0641\u0639 \u06A9\u0633\u0631 \u06A9\u0627\u0631", onClick: () => setGpsDeficitModal({ kind: title === "کسر کار خاموشی اینترنت" ? 'internet' : 'gps', jdate: d.jdate, minutes: mins(getter(d)), details: title === "کسر کار خاموشی اینترنت" ? (d.internet_inactive_details || []) : (d.gps_inactive_details || []) }) }, attendanceCell(getter(d)))
-                                : (title === "مازاد حضور" && mins(d.surplus) > 0)
-                                    ? React.createElement("button", { type: "button", className: "btn g", style: { padding: "2px 6px", fontSize: 11, cursor: "pointer", fontWeight: 800 }, title: title === "مازاد حضور" ? "تبدیل مازاد حضور به اضافه‌کار" : "تبدیل کسری کار به مرخصی استحقاقی ساعتی", onClick: () => setConversionModal({ mode: title === "مازاد حضور" ? "surplus" : "shortage", jdate: d.jdate, minutes: mins(title === "مازاد حضور" ? d.surplus : d.shortage), day: d }) }, attendanceCell(getter(d)))
-                                    : isShiftDeficit && deficitActive
-                                        ? React.createElement("button", { type: "button", className: "btn g", style: { padding: "2px 6px", fontSize: 11, color: "#c62828" }, title: "\u0645\u0634\u0627\u0647\u062F\u0647 \u0633\u0627\u0639\u062A \u0645\u0648\u0638\u0641\u06CC \u0634\u06CC\u0641\u062A \u0648 \u062A\u0631\u062F\u062F \u0648\u0627\u0642\u0639\u06CC", onClick: () => { var _a, _b, _c, _e; return setShiftDeficitModal({ jdate: d.jdate, shift_start: d.shift_start || d.shift_in || ((_a = d.shift) === null || _a === void 0 ? void 0 : _a.start_time) || ((_b = d.data) === null || _b === void 0 ? void 0 : _b.shift_start), shift_end: d.shift_end || d.shift_out || ((_c = d.shift) === null || _c === void 0 ? void 0 : _c.end_time) || ((_e = d.data) === null || _e === void 0 ? void 0 : _e.shift_end), actual_in: dayVal(d, "in"), actual_out: dayVal(d, "out"), expected: mins(d.expected), shortage: mins(d.shortage) || mins(d.absence_shortage), day: d }); } }, attendanceCell(getter(d)))
-                                        : attendanceCell(getter(d)),
-                            title === "تاریخ" && red && React.createElement("span", { style: { display: "block", fontSize: 10 } }, "\u062A\u0639\u0637\u06CC\u0644"),
-                            title === "تاریخ" && React.createElement("button", { type: "button", className: "btn g", style: { padding: "3px 6px", fontSize: 10, marginInlineStart: 5 }, onClick: () => setOpenDay(openDay === d.jdate ? null : d.jdate) }, "\u062C\u0632\u0626\u06CC\u0627\u062A"));
-                    }));
-                }))),
-            React.createElement("div", { style: { padding: "7px 10px", fontSize: 11, color: "var(--muted)", borderTop: "1px solid var(--line)", background: "#fff" } },
-                "\u0646\u0645\u0627\u06CC\u0634 \u0635\u0641\u062D\u0647: ",
-                fa(selectedColumns.length),
-                " \u0633\u062A\u0648\u0646 \u00B7 \u0641\u0627\u06CC\u0644 Excel: \u0647\u0645\u0647\u0654 ",
-                fa(columns.length),
-                " \u0633\u062A\u0648\u0646")),
-        shiftDeficitModal && React.createElement("div", { role: "presentation", onClick: e => { if (e.target === e.currentTarget)
-                setShiftDeficitModal(null); }, style: { position: "fixed", inset: 0, zIndex: 100600, background: "rgba(0,0,0,.55)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 } },
-            React.createElement("div", { className: "attendance-shift-dialog", role: "dialog", "aria-modal": "true", "aria-labelledby": "attendance-shift-title" },
-                React.createElement("div", { className: "attendance-shift-head" },
-                    React.createElement("div", null,
-                        React.createElement("h3", { id: "attendance-shift-title" }, "\u062C\u0632\u0626\u06CC\u0627\u062A \u0634\u06CC\u0641\u062A \u0648 \u06A9\u0633\u0631\u06CC \u06A9\u0627\u0631"),
-                        React.createElement("p", null,
-                            "\u062A\u0627\u0631\u06CC\u062E ",
-                            faPlain(String(shiftDeficitModal.jdate || "")))),
-                    React.createElement("button", { type: "button", className: "btn g", onClick: () => setShiftDeficitModal(null), "aria-label": "\u0628\u0633\u062A\u0646 \u062C\u0632\u0626\u06CC\u0627\u062A \u0634\u06CC\u0641\u062A" }, "\u0628\u0633\u062A\u0646")),
-                React.createElement("div", { className: "attendance-shift-grid" }, [["ساعت موظفی ورود", attendanceCell(shiftDeficitModal.shift_start || "ثبت نشده")], ["ساعت موظفی خروج", attendanceCell(shiftDeficitModal.shift_end || "ثبت نشده")], ["ورود ثبت‌شده", attendanceCell(shiftDeficitModal.actual_in || "—")], ["خروج ثبت‌شده", attendanceCell(shiftDeficitModal.actual_out || "—")], ["موظفی روز", hm(shiftDeficitModal.expected || 0)], ["کسری کار", hm(shiftDeficitModal.shortage || 0)]].map(([label, value], i) => React.createElement("div", { className: 'attendance-shift-stat' + (i === 5 ? ' is-shortage' : ''), key: label },
-                    React.createElement("span", null, label),
-                    React.createElement("strong", null, value)))),
-                React.createElement("p", { className: "attendance-shift-note" }, "\u0633\u0627\u0639\u062A\u200C\u0647\u0627\u06CC \u0645\u0648\u0638\u0641\u06CC \u0641\u0642\u0637 \u062F\u0631 \u0635\u0648\u0631\u062A \u0648\u062C\u0648\u062F \u062F\u0631 \u062A\u0639\u0631\u06CC\u0641 \u0634\u06CC\u0641\u062A \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u0628\u0631\u0627\u06CC \u0634\u06CC\u0641\u062A \u0634\u0646\u0627\u0648\u0631\u060C \u0632\u0645\u0627\u0646 \u0641\u0631\u0636\u06CC \u062F\u0631\u062C \u0646\u0645\u06CC\u200C\u0634\u0648\u062F."),
-                React.createElement("div", { className: "attendance-shift-actions" },
-                    Number(shiftDeficitModal.shortage || 0) > 0 && React.createElement("button", { type: "button", className: "btn p", onClick: () => { setConversionModal({ mode: "shortage", jdate: shiftDeficitModal.jdate, minutes: shiftDeficitModal.shortage, day: shiftDeficitModal.day }); setShiftDeficitModal(null); } }, "\u062A\u0628\u062F\u06CC\u0644 \u06A9\u0633\u0631\u06CC \u06A9\u0627\u0631 \u0628\u0647 \u0645\u0631\u062E\u0635\u06CC \u0627\u0633\u062A\u062D\u0642\u0627\u0642\u06CC \u0633\u0627\u0639\u062A\u06CC"),
-                    React.createElement("button", { type: "button", className: "btn g", onClick: () => setShiftDeficitModal(null) }, "\u0627\u0646\u0635\u0631\u0627\u0641")))),
-        gpsDeficitModal && React.createElement("div", { role: "presentation", onClick: e => { if (e.target === e.currentTarget)
-                setGpsDeficitModal(null); }, style: { position: "fixed", inset: 0, zIndex: 100500, background: "rgba(0,0,0,.58)", display: "flex", alignItems: "center", justifyContent: "center", padding: "clamp(10px,2vw,24px)" } },
-            React.createElement("div", { className: "card-p", role: "dialog", "aria-modal": "true", "aria-label": "\u062F\u0644\u0627\u06CC\u0644 \u06A9\u0633\u0631 \u06A9\u0627\u0631 GPS \u0648 \u0628\u0631\u0646\u0627\u0645\u0647", onClick: e => e.stopPropagation(), style: { width: "min(900px,96vw)", maxHeight: "90vh", overflow: "hidden", display: "flex", flexDirection: "column", padding: 0 } },
-                React.createElement("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "14px 18px", borderBottom: "1px solid var(--line)", flexShrink: 0 } },
-                    React.createElement("div", null,
-                        React.createElement("h3", { style: { margin: 0 } },
-                            "\u062F\u0644\u0627\u06CC\u0644 \u06A9\u0633\u0631 \u06A9\u0627\u0631 ",
-                            gpsDeficitModal.kind === 'internet' ? 'خاموشی اینترنت' : 'GPS / برنامه'),
-                        React.createElement("div", { style: { fontSize: 12, color: "var(--muted)", marginTop: 4 } },
-                            "\u062A\u0627\u0631\u06CC\u062E \u0648\u0631\u0648\u062F: ",
-                            faPlain(String(gpsDeficitModal.jdate || "—")),
-                            " \u00B7 \u0645\u062F\u062A \u062B\u0628\u062A\u200C\u0634\u062F\u0647: ",
-                            hm(gpsDeficitModal.minutes),
-                            " \u0633\u0627\u0639\u062A")),
-                    React.createElement("button", { className: "btn g", onClick: () => setGpsDeficitModal(null) }, "\u0628\u0633\u062A\u0646")),
-                React.createElement("div", { style: { overflowY: "auto", padding: "16px 18px" } },
-                    gpsDeficitModal.details.length === 0
-                        ? React.createElement("div", { className: "muted", style: { fontSize: 13, padding: 12 } }, "\u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u06A9\u0633\u0631\u06CC\u060C \u0628\u0627\u0632\u0647 \u0648 \u0639\u0644\u062A \u062C\u0632\u0626\u06CC \u062F\u0631 \u0633\u0648\u0627\u0628\u0642 \u0642\u0627\u0628\u0644 \u062F\u0633\u062A\u0631\u0633\u06CC \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F. \u0627\u06CC\u0646 \u0645\u0648\u0631\u062F \u0628\u0647\u200C\u062A\u0646\u0647\u0627\u06CC\u06CC \u0627\u062B\u0628\u0627\u062A \u0646\u0645\u06CC\u200C\u06A9\u0646\u062F \u06A9\u0647 \u0628\u0631\u0646\u0627\u0645\u0647 \u0628\u0633\u062A\u0647 \u06CC\u0627 GPS \u062E\u0627\u0645\u0648\u0634 \u0628\u0648\u062F\u0647 \u0627\u0633\u062A.")
-                        : React.createElement("div", null,
-                            React.createElement("p", { style: { fontSize: 12, margin: "0 0 10px", color: "var(--muted)" } }, "\u0628\u0631\u0627\u06CC \u062D\u0630\u0641 \u0627\u062B\u0631 \u0647\u0631 \u0628\u0627\u0632\u0647\u060C \u062F\u06A9\u0645\u0647 \u00AB\u062D\u0630\u0641 \u0648 \u0628\u06CC\u200C\u0627\u062B\u0631 \u06A9\u0631\u062F\u0646\u00BB \u0647\u0645\u0627\u0646 \u0631\u062F\u06CC\u0641 \u0631\u0627 \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646\u06CC\u062F. \u062F\u0644\u06CC\u0644 \u062D\u0630\u0641 \u062B\u0628\u062A \u0634\u062F\u0647 \u0648 \u0634\u0648\u0627\u0647\u062F GPS \u0646\u06AF\u0647\u062F\u0627\u0631\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F."),
-                            React.createElement("div", { className: "attendance-punch-table", style: { overflowX: "auto", border: "1px solid var(--line)", borderRadius: 10 } },
-                                React.createElement("table", { style: { width: "100%", minWidth: 650 } },
-                                    React.createElement("thead", null,
-                                        React.createElement("tr", null,
-                                            React.createElement("th", null, "\u0627\u0632 \u0633\u0627\u0639\u062A"),
-                                            React.createElement("th", null, "\u062A\u0627 \u0633\u0627\u0639\u062A"),
-                                            React.createElement("th", null, "\u0645\u062F\u062A"),
-                                            React.createElement("th", null, "\u0639\u0644\u062A / \u0634\u0648\u0627\u0647\u062F \u062B\u0628\u062A\u200C\u0634\u062F\u0647"),
-                                            React.createElement("th", null, "\u062D\u0630\u0641 \u0648 \u0628\u06CC\u200C\u0627\u062B\u0631 \u06A9\u0631\u062F\u0646"))),
-                                    React.createElement("tbody", null, gpsDeficitModal.details.map((r, i) => {
-                                        const start = String(r.start_at || "");
-                                        const end = String(r.end_at || "");
-                                        const startTime = start.slice(11, 16) || "—";
-                                        const endTime = end.slice(11, 16) || "—";
-                                        const nextDay = start.slice(0, 10) !== end.slice(0, 10);
-                                        return React.createElement("tr", { key: i },
-                                            React.createElement("td", { style: { whiteSpace: "nowrap" } }, faPlain(startTime)),
-                                            React.createElement("td", { style: { whiteSpace: "nowrap" } },
-                                                faPlain(endTime),
-                                                nextDay ? React.createElement("span", { style: { fontSize: 10, display: "block", color: "var(--muted)" } }, "\u0631\u0648\u0632 \u0628\u0639\u062F") : null),
-                                            React.createElement("td", { style: { whiteSpace: "nowrap" } }, hm(r.minutes || 0)),
-                                            React.createElement("td", { style: { whiteSpace: "normal", minWidth: 260 } },
-                                                React.createElement("div", null, r.reason || "علت مشخص نیست"),
-                                                React.createElement("div", { style: { fontSize: 10, color: "var(--muted)", marginTop: 3 } },
-                                                    "\u0634\u0627\u0647\u062F: ",
-                                                    r.evidence || "—")),
-                                            React.createElement("td", { style: { minWidth: 170, textAlign: "center" } },
-                                                React.createElement("button", { type: "button", className: "btn d", style: { display: "inline-flex", justifyContent: "center", alignItems: "center", background: "#b42318", color: "#fff", border: "1px solid #912018", fontWeight: 800, padding: "9px 12px", whiteSpace: "nowrap", cursor: "pointer" }, "aria-label": "\u062D\u0630\u0641 \u0648 \u0628\u06CC\u200C\u0627\u062B\u0631 \u06A9\u0631\u062F\u0646 \u0627\u06CC\u0646 \u0628\u0627\u0632\u0647 \u06A9\u0633\u0631 \u06A9\u0627\u0631 GPS", onClick: async () => {
-                                                        const reason = prompt("دلیل لغو این بازه کسر کار را وارد کنید (در سوابق مدیریتی ثبت می‌شود):", "");
-                                                        if (reason === null)
-                                                            return;
-                                                        if (reason.trim().length < 5) {
-                                                            alert("برای لغو کسر کار، توضیح حداقل پنج‌حرفی الزامی است.");
-                                                            return;
-                                                        }
-                                                        if (!confirm("اثر این بازه کسر کار حذف شود؟ رویداد GPS و سابقه لغو نگهداری می‌شوند."))
-                                                            return;
-                                                        try {
-                                                            await SEND("POST", gpsDeficitModal.kind === 'internet' ? "/admin/attendance-internet-waiver" : "/admin/attendance-gps-waiver", { user_id: Number(uid), jdate: String(gpsDeficitModal.jdate || "").replaceAll("/", "-"), start_at: r.start_at, end_at: r.end_at, reason: reason.trim() });
-                                                            setGpsDeficitModal(null);
-                                                            await refresh();
-                                                        }
-                                                        catch (error) {
-                                                            alert(error.message || "لغو کسر کار انجام نشد");
-                                                        }
-                                                    } }, "\u062D\u0630\u0641 \u0648 \u0628\u06CC\u200C\u0627\u062B\u0631 \u06A9\u0631\u062F\u0646")));
-                                    }))))),
-                    React.createElement("div", { style: { fontSize: 11, color: "var(--muted)", marginTop: 12 } }, "\u0646\u0628\u0648\u062F \u062A\u0623\u06CC\u06CC\u062F \u062F\u0648\u0631\u0647\u200C\u0627\u06CC\u060C \u0648\u0631\u0648\u062F \u0628\u0647 \u067E\u0633\u200C\u0632\u0645\u06CC\u0646\u0647 \u06CC\u0627 \u0642\u0637\u0639 \u0627\u0631\u062A\u0628\u0627\u0637 \u0628\u0647\u200C\u062A\u0646\u0647\u0627\u06CC\u06CC \u0639\u0644\u062A \u06A9\u0633\u0631 \u06A9\u0627\u0631 \u0646\u06CC\u0633\u062A\u061B \u0627\u06CC\u0646 \u06AF\u0632\u0627\u0631\u0634 \u0641\u0642\u0637 \u0628\u0627\u0632\u0647\u200C\u0647\u0627\u06CC \u062F\u0627\u0631\u0627\u06CC \u0631\u0648\u06CC\u062F\u0627\u062F \u0635\u0631\u06CC\u062D gps_off \u0631\u0627 \u0646\u0634\u0627\u0646 \u0645\u06CC\u200C\u062F\u0647\u062F.")))),
-        conversionModal && React.createElement(AttendanceConversionModal, { userId: uid, mode: conversionModal.mode, jdate: conversionModal.jdate, minutes: conversionModal.minutes, day: conversionModal.day, onSaved: async () => { setConversionModal(null); await refresh(); }, onClose: () => setConversionModal(null) }),
-        openDay && data && (() => {
-            const d = (data.days || []).find(x => x.jdate === openDay);
-            return d ? React.createElement("div", { className: "attendance-detail-overlay", style: { position: "fixed", inset: 0, zIndex: 900, background: "rgba(0,0,0,.48)", display: "flex", alignItems: "center", justifyContent: "center", padding: "clamp(10px,2vw,24px)" }, onClick: e => { if (e.target === e.currentTarget)
-                    setOpenDay(null); } },
-                React.createElement("div", { className: "card-p attendance-detail-dialog", role: "dialog", "aria-modal": "true", "aria-labelledby": "attendance-detail-title", onClick: e => e.stopPropagation(), style: { width: "min(1080px,96vw)", maxHeight: "92vh", overflow: "hidden", display: "flex", flexDirection: "column", padding: 0 } },
+                    fa(data.to || to || "—"))),
+            data && React.createElement("div", { className: "attendance-report-stats", "aria-label": "\u062E\u0644\u0627\u0635\u0647\u0654 \u06AF\u0632\u0627\u0631\u0634" },
+                React.createElement("div", { className: "attendance-report-stat" },
+                    React.createElement("span", null, "\u0631\u0648\u0632\u0647\u0627\u06CC \u06AF\u0632\u0627\u0631\u0634"),
+                    React.createElement("strong", null, fa((data.days || []).length))),
+                React.createElement("div", { className: "attendance-report-stat" },
+                    React.createElement("span", null, "\u0633\u062A\u0648\u0646\u200C\u0647\u0627\u06CC \u0646\u0645\u0627\u06CC\u0634\u06CC"),
+                    React.createElement("strong", null,
+                        fa(selectedColumns.length),
+                        " \u0627\u0632 ",
+                        fa(columns.length))),
+                React.createElement("div", { className: "attendance-report-stat" },
+                    React.createElement("span", null, "\u0628\u0627\u0632\u0647\u0654 \u06AF\u0632\u0627\u0631\u0634"),
+                    React.createElement("strong", null,
+                        faPlain(String(data.from || from)),
+                        " \u062A\u0627 ",
+                        faPlain(String(data.to || to))))),
+            data && !(data.days || []).length && React.createElement("div", { className: "attendance-report-state", role: "status" }, "\u062F\u0631 \u0628\u0627\u0632\u0647\u0654 \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647\u060C \u0631\u0648\u0632\u06CC \u0628\u0631\u0627\u06CC \u0646\u0645\u0627\u06CC\u0634 \u062F\u0631 \u06AF\u0632\u0627\u0631\u0634 \u0648\u062C\u0648\u062F \u0646\u062F\u0627\u0631\u062F. \u0628\u0627\u0632\u0647\u0654 \u062A\u0627\u0631\u06CC\u062E \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F."),
+            columnSettingsOpen && React.createElement("div", { role: "presentation", onClick: e => { if (e.target === e.currentTarget)
+                    setColumnSettingsOpen(false); }, style: { position: "fixed", inset: 0, zIndex: 100500, background: "rgba(0,0,0,.48)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 } },
+                React.createElement("div", { className: "card-p", role: "dialog", "aria-modal": "true", "aria-labelledby": "attendance-columns-title", style: { width: "min(1100px,96vw)", maxHeight: "88vh", overflow: "auto", padding: 20, boxShadow: "0 18px 55px rgba(0,0,0,.22)" } },
+                    React.createElement("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 } },
+                        React.createElement("h3", { id: "attendance-columns-title", style: { margin: 0 } }, "\u062A\u0646\u0638\u06CC\u0645 \u0633\u062A\u0648\u0646\u200C\u0647\u0627\u06CC \u06AF\u0632\u0627\u0631\u0634"),
+                        React.createElement("button", { type: "button", className: "btn g", onClick: () => setColumnSettingsOpen(false), "aria-label": "\u0628\u0633\u062A\u0646" }, "\u00D7")),
+                    React.createElement("p", { style: { color: "var(--muted)", fontSize: 12, margin: "8px 0 12px" } }, "\u0633\u062A\u0648\u0646\u200C\u0647\u0627\u06CC \u0645\u0648\u0631\u062F\u0646\u06CC\u0627\u0632 \u0631\u0627 \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646\u06CC\u062F\u061B \u062A\u0627\u0631\u06CC\u062E \u0628\u0631\u0627\u06CC \u062A\u0634\u062E\u06CC\u0635 \u0631\u0648\u0632 \u062B\u0627\u0628\u062A \u0645\u06CC\u200C\u0645\u0627\u0646\u062F."),
+                    React.createElement("style", null, `.attendance-report-columns-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}@media(max-width:760px){.attendance-report-columns-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:520px){.attendance-report-columns-grid{grid-template-columns:minmax(0,1fr)}}`),
+                    React.createElement("div", { className: "attendance-report-columns-grid" }, columns.map(([title], i) => React.createElement("label", { key: title, style: { display: "flex", alignItems: "center", gap: 8, padding: "8px 10px", border: "1px solid var(--line)", borderRadius: 9, cursor: "pointer", minWidth: 0 } },
+                        React.createElement("input", { type: "checkbox", checked: draftColumnIndexes.includes(i), disabled: i === 0, onChange: e => setDraftColumnIndexes(prev => e.target.checked ? Array.from(new Set([...prev, i])) : prev.filter(x => x !== i)) }),
+                        React.createElement("span", null, title)))),
+                    React.createElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, marginTop: 14 } },
+                        React.createElement("button", { className: "btn g", type: "button", onClick: () => setDraftColumnIndexes(columns.map((_, i) => i)) }, "\u0646\u0645\u0627\u06CC\u0634 \u0647\u0645\u0647"),
+                        React.createElement("button", { className: "btn g", type: "button", onClick: () => setDraftColumnIndexes([0]) }, "\u0641\u0642\u0637 \u062A\u0627\u0631\u06CC\u062E"),
+                        React.createElement("button", { className: "btn p", type: "button", onClick: saveColumnSettings }, "\u0630\u062E\u06CC\u0631\u0647 \u062A\u0646\u0638\u06CC\u0645"),
+                        React.createElement("button", { className: "btn g", type: "button", onClick: () => setColumnSettingsOpen(false) }, "\u0627\u0646\u0635\u0631\u0627\u0641")))),
+            data && (data.days || []).length > 0 && React.createElement("div", { className: "attendance-report-table-scroll", tabIndex: 0, role: "region", "aria-label": "\u062C\u062F\u0648\u0644 \u062A\u0631\u062F\u062F \u0631\u0648\u0632\u0627\u0646\u0647\u061B \u0628\u0631\u0627\u06CC \u0645\u0634\u0627\u0647\u062F\u0647\u0654 \u0633\u062A\u0648\u0646\u200C\u0647\u0627\u06CC \u0628\u06CC\u0634\u062A\u0631 \u0628\u0647 \u0635\u0648\u0631\u062A \u0627\u0641\u0642\u06CC \u067E\u06CC\u0645\u0627\u06CC\u0634 \u06A9\u0646\u06CC\u062F", style: { height: "calc(100vh - 360px)", maxHeight: "calc(100dvh - 260px)", minHeight: 220, overflow: "auto", border: "1px solid var(--line)", borderRadius: 10, position: "relative", overscrollBehavior: "contain" } },
+                React.createElement("table", { className: "khar-attendance-native", style: { fontSize: 12, width: "max-content", tableLayout: "auto", borderCollapse: "separate", borderSpacing: 0 } },
+                    React.createElement("thead", null,
+                        React.createElement("tr", null, selectedColumns.map(([title], i) => React.createElement("th", { key: title, style: { whiteSpace: "normal", overflowWrap: "anywhere", maxWidth: 180, minWidth: 64, position: "sticky", top: 0, zIndex: 3, background: title === focusTitle ? '#d7ebff' : '#eaf5f0', borderBottom: "2px solid #0d7a5f", borderInlineStart: "1px solid #d7e5dd", padding: "10px 8px", verticalAlign: "middle" } }, title)))),
+                    React.createElement("tbody", null, (data.days || []).map((d, rowIndex) => {
+                        const friday = !!d.is_friday || d.weekday === "جمعه";
+                        const holiday = !!d.is_holiday;
+                        const red = friday || holiday;
+                        return React.createElement("tr", { key: d.jdate, style: { background: rowIndex % 2 === 0 ? "#fff" : "#f0f8f3" } }, selectedColumns.map((col, i) => {
+                            const title = col[0];
+                            const getter = col[1];
+                            const isDeficit = ["کسری کار", "غیبت", "جمع غیبت و کسری کار", "تهاتر کسری کار"].includes(title);
+                            const isGpsDeficit = title === "کسر کار غیر فعال کردن برنامه" || title === "کسر کار خاموشی اینترنت";
+                            const isShiftDeficit = ["کسری کار", "غیبت", "جمع غیبت و کسری کار"].includes(title);
+                            const deficitActive = title === "غیبت" ? Number(d.absent || 0) > 0 : mins(getter(d)) > 0;
+                            const cellColor = isGpsDeficit && deficitActive ? "#1764cf" : isDeficit && deficitActive ? "#c62828" : (friday || holiday) ? "#16803c" : "inherit";
+                            const fontWeight = (i < 2 && red) ? 700 : 400;
+                            const textAlign = ["ورود", "خروج", "اولین ورود", "آخرین خروج"].includes(title) ? "center" : "right";
+                            return React.createElement("td", { key: title, style: { whiteSpace: "nowrap", color: cellColor, fontWeight: fontWeight, textAlign: textAlign, padding: "8px", background: rowIndex % 2 === 0 ? "#fff" : "#f0f8f3", borderBottom: "1px solid #e2e9e4", borderInlineStart: "1px solid #e2e9e4", verticalAlign: "middle" } },
+                                isGpsDeficit && mins(getter(d)) > 0
+                                    ? React.createElement("button", { type: "button", className: "btn g", style: { padding: "2px 6px", fontSize: 11, cursor: "pointer", fontWeight: 800, color: "#1764cf" }, title: "\u0646\u0645\u0627\u06CC\u0634 \u062F\u0644\u0627\u06CC\u0644 \u0648 \u0631\u0641\u0639 \u06A9\u0633\u0631 \u06A9\u0627\u0631", onClick: () => setGpsDeficitModal({ kind: title === "کسر کار خاموشی اینترنت" ? 'internet' : 'gps', jdate: d.jdate, minutes: mins(getter(d)), details: title === "کسر کار خاموشی اینترنت" ? (d.internet_inactive_details || []) : (d.gps_inactive_details || []) }) }, attendanceCell(getter(d)))
+                                    : (title === "مازاد حضور" && mins(d.surplus) > 0)
+                                        ? React.createElement("button", { type: "button", className: "btn g", style: { padding: "2px 6px", fontSize: 11, cursor: "pointer", fontWeight: 800 }, title: title === "مازاد حضور" ? "تبدیل مازاد حضور به اضافه‌کار" : "تبدیل کسری کار به مرخصی استحقاقی ساعتی", onClick: () => setConversionModal({ mode: title === "مازاد حضور" ? "surplus" : "shortage", jdate: d.jdate, minutes: mins(title === "مازاد حضور" ? d.surplus : d.shortage), day: d }) }, attendanceCell(getter(d)))
+                                        : isShiftDeficit && deficitActive
+                                            ? React.createElement("button", { type: "button", className: "btn g", style: { padding: "2px 6px", fontSize: 11, color: "#c62828" }, title: "\u0645\u0634\u0627\u0647\u062F\u0647 \u0633\u0627\u0639\u062A \u0645\u0648\u0638\u0641\u06CC \u0634\u06CC\u0641\u062A \u0648 \u062A\u0631\u062F\u062F \u0648\u0627\u0642\u0639\u06CC", onClick: () => { var _a, _b, _c, _e; return setShiftDeficitModal({ jdate: d.jdate, shift_start: d.shift_start || d.shift_in || ((_a = d.shift) === null || _a === void 0 ? void 0 : _a.start_time) || ((_b = d.data) === null || _b === void 0 ? void 0 : _b.shift_start), shift_end: d.shift_end || d.shift_out || ((_c = d.shift) === null || _c === void 0 ? void 0 : _c.end_time) || ((_e = d.data) === null || _e === void 0 ? void 0 : _e.shift_end), actual_in: dayVal(d, "in"), actual_out: dayVal(d, "out"), expected: mins(d.expected), shortage: mins(d.shortage) || mins(d.absence_shortage), day: d }); } }, attendanceCell(getter(d)))
+                                            : attendanceCell(getter(d)),
+                                title === "تاریخ" && red && React.createElement("span", { style: { display: "block", fontSize: 10 } }, "\u062A\u0639\u0637\u06CC\u0644"),
+                                title === "تاریخ" && React.createElement("button", { type: "button", className: "btn g", style: { padding: "3px 6px", fontSize: 10, marginInlineStart: 5 }, onClick: () => setOpenDay(openDay === d.jdate ? null : d.jdate) }, "\u062C\u0632\u0626\u06CC\u0627\u062A"));
+                        }));
+                    }))),
+                React.createElement("div", { style: { padding: "7px 10px", fontSize: 11, color: "var(--muted)", borderTop: "1px solid var(--line)", background: "#fff" } },
+                    "\u0646\u0645\u0627\u06CC\u0634 \u0635\u0641\u062D\u0647: ",
+                    fa(selectedColumns.length),
+                    " \u0633\u062A\u0648\u0646 \u00B7 \u0641\u0627\u06CC\u0644 Excel: \u0647\u0645\u0647\u0654 ",
+                    fa(columns.length),
+                    " \u0633\u062A\u0648\u0646")),
+            shiftDeficitModal && React.createElement("div", { role: "presentation", onClick: e => { if (e.target === e.currentTarget)
+                    setShiftDeficitModal(null); }, style: { position: "fixed", inset: 0, zIndex: 100600, background: "rgba(0,0,0,.55)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16 } },
+                React.createElement("div", { className: "attendance-shift-dialog", role: "dialog", "aria-modal": "true", "aria-labelledby": "attendance-shift-title" },
+                    React.createElement("div", { className: "attendance-shift-head" },
+                        React.createElement("div", null,
+                            React.createElement("h3", { id: "attendance-shift-title" }, "\u062C\u0632\u0626\u06CC\u0627\u062A \u0634\u06CC\u0641\u062A \u0648 \u06A9\u0633\u0631\u06CC \u06A9\u0627\u0631"),
+                            React.createElement("p", null,
+                                "\u062A\u0627\u0631\u06CC\u062E ",
+                                faPlain(String(shiftDeficitModal.jdate || "")))),
+                        React.createElement("button", { type: "button", className: "btn g", onClick: () => setShiftDeficitModal(null), "aria-label": "\u0628\u0633\u062A\u0646 \u062C\u0632\u0626\u06CC\u0627\u062A \u0634\u06CC\u0641\u062A" }, "\u0628\u0633\u062A\u0646")),
+                    React.createElement("div", { className: "attendance-shift-grid" }, [["ساعت موظفی ورود", attendanceCell(shiftDeficitModal.shift_start || "ثبت نشده")], ["ساعت موظفی خروج", attendanceCell(shiftDeficitModal.shift_end || "ثبت نشده")], ["ورود ثبت‌شده", attendanceCell(shiftDeficitModal.actual_in || "—")], ["خروج ثبت‌شده", attendanceCell(shiftDeficitModal.actual_out || "—")], ["موظفی روز", hm(shiftDeficitModal.expected || 0)], ["کسری کار", hm(shiftDeficitModal.shortage || 0)]].map(([label, value], i) => React.createElement("div", { className: 'attendance-shift-stat' + (i === 5 ? ' is-shortage' : ''), key: label },
+                        React.createElement("span", null, label),
+                        React.createElement("strong", null, value)))),
+                    React.createElement("p", { className: "attendance-shift-note" }, "\u0633\u0627\u0639\u062A\u200C\u0647\u0627\u06CC \u0645\u0648\u0638\u0641\u06CC \u0641\u0642\u0637 \u062F\u0631 \u0635\u0648\u0631\u062A \u0648\u062C\u0648\u062F \u062F\u0631 \u062A\u0639\u0631\u06CC\u0641 \u0634\u06CC\u0641\u062A \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u0628\u0631\u0627\u06CC \u0634\u06CC\u0641\u062A \u0634\u0646\u0627\u0648\u0631\u060C \u0632\u0645\u0627\u0646 \u0641\u0631\u0636\u06CC \u062F\u0631\u062C \u0646\u0645\u06CC\u200C\u0634\u0648\u062F."),
+                    React.createElement("div", { className: "attendance-shift-actions" },
+                        Number(shiftDeficitModal.shortage || 0) > 0 && React.createElement("button", { type: "button", className: "btn p", onClick: () => { setConversionModal({ mode: "shortage", jdate: shiftDeficitModal.jdate, minutes: shiftDeficitModal.shortage, day: shiftDeficitModal.day }); setShiftDeficitModal(null); } }, "\u062A\u0628\u062F\u06CC\u0644 \u06A9\u0633\u0631\u06CC \u06A9\u0627\u0631 \u0628\u0647 \u0645\u0631\u062E\u0635\u06CC \u0627\u0633\u062A\u062D\u0642\u0627\u0642\u06CC \u0633\u0627\u0639\u062A\u06CC"),
+                        React.createElement("button", { type: "button", className: "btn g", onClick: () => setShiftDeficitModal(null) }, "\u0627\u0646\u0635\u0631\u0627\u0641")))),
+            gpsDeficitModal && React.createElement("div", { role: "presentation", onClick: e => { if (e.target === e.currentTarget)
+                    setGpsDeficitModal(null); }, style: { position: "fixed", inset: 0, zIndex: 100500, background: "rgba(0,0,0,.58)", display: "flex", alignItems: "center", justifyContent: "center", padding: "clamp(10px,2vw,24px)" } },
+                React.createElement("div", { className: "card-p", role: "dialog", "aria-modal": "true", "aria-label": "\u062F\u0644\u0627\u06CC\u0644 \u06A9\u0633\u0631 \u06A9\u0627\u0631 GPS \u0648 \u0628\u0631\u0646\u0627\u0645\u0647", onClick: e => e.stopPropagation(), style: { width: "min(900px,96vw)", maxHeight: "90vh", overflow: "hidden", display: "flex", flexDirection: "column", padding: 0 } },
                     React.createElement("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "14px 18px", borderBottom: "1px solid var(--line)", flexShrink: 0 } },
+                        React.createElement("div", null,
+                            React.createElement("h3", { style: { margin: 0 } },
+                                "\u062F\u0644\u0627\u06CC\u0644 \u06A9\u0633\u0631 \u06A9\u0627\u0631 ",
+                                gpsDeficitModal.kind === 'internet' ? 'خاموشی اینترنت' : 'GPS / برنامه'),
+                            React.createElement("div", { style: { fontSize: 12, color: "var(--muted)", marginTop: 4 } },
+                                "\u062A\u0627\u0631\u06CC\u062E \u0648\u0631\u0648\u062F: ",
+                                faPlain(String(gpsDeficitModal.jdate || "—")),
+                                " \u00B7 \u0645\u062F\u062A \u062B\u0628\u062A\u200C\u0634\u062F\u0647: ",
+                                hm(gpsDeficitModal.minutes),
+                                " \u0633\u0627\u0639\u062A")),
+                        React.createElement("button", { className: "btn g", onClick: () => setGpsDeficitModal(null) }, "\u0628\u0633\u062A\u0646")),
+                    React.createElement("div", { style: { overflowY: "auto", padding: "16px 18px" } },
+                        gpsDeficitModal.details.length === 0
+                            ? React.createElement("div", { className: "muted", style: { fontSize: 13, padding: 12 } }, "\u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u06A9\u0633\u0631\u06CC\u060C \u0628\u0627\u0632\u0647 \u0648 \u0639\u0644\u062A \u062C\u0632\u0626\u06CC \u062F\u0631 \u0633\u0648\u0627\u0628\u0642 \u0642\u0627\u0628\u0644 \u062F\u0633\u062A\u0631\u0633\u06CC \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F. \u0627\u06CC\u0646 \u0645\u0648\u0631\u062F \u0628\u0647\u200C\u062A\u0646\u0647\u0627\u06CC\u06CC \u0627\u062B\u0628\u0627\u062A \u0646\u0645\u06CC\u200C\u06A9\u0646\u062F \u06A9\u0647 \u0628\u0631\u0646\u0627\u0645\u0647 \u0628\u0633\u062A\u0647 \u06CC\u0627 GPS \u062E\u0627\u0645\u0648\u0634 \u0628\u0648\u062F\u0647 \u0627\u0633\u062A.")
+                            : React.createElement("div", null,
+                                React.createElement("p", { style: { fontSize: 12, margin: "0 0 10px", color: "var(--muted)" } }, "\u0628\u0631\u0627\u06CC \u062D\u0630\u0641 \u0627\u062B\u0631 \u0647\u0631 \u0628\u0627\u0632\u0647\u060C \u062F\u06A9\u0645\u0647 \u00AB\u062D\u0630\u0641 \u0648 \u0628\u06CC\u200C\u0627\u062B\u0631 \u06A9\u0631\u062F\u0646\u00BB \u0647\u0645\u0627\u0646 \u0631\u062F\u06CC\u0641 \u0631\u0627 \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646\u06CC\u062F. \u062F\u0644\u06CC\u0644 \u062D\u0630\u0641 \u062B\u0628\u062A \u0634\u062F\u0647 \u0648 \u0634\u0648\u0627\u0647\u062F GPS \u0646\u06AF\u0647\u062F\u0627\u0631\u06CC \u0645\u06CC\u200C\u0634\u0648\u062F."),
+                                React.createElement("div", { className: "attendance-punch-table", style: { overflowX: "auto", border: "1px solid var(--line)", borderRadius: 10 } },
+                                    React.createElement("table", { style: { width: "100%", minWidth: 650 } },
+                                        React.createElement("thead", null,
+                                            React.createElement("tr", null,
+                                                React.createElement("th", null, "\u0627\u0632 \u0633\u0627\u0639\u062A"),
+                                                React.createElement("th", null, "\u062A\u0627 \u0633\u0627\u0639\u062A"),
+                                                React.createElement("th", null, "\u0645\u062F\u062A"),
+                                                React.createElement("th", null, "\u0639\u0644\u062A / \u0634\u0648\u0627\u0647\u062F \u062B\u0628\u062A\u200C\u0634\u062F\u0647"),
+                                                React.createElement("th", null, "\u062D\u0630\u0641 \u0648 \u0628\u06CC\u200C\u0627\u062B\u0631 \u06A9\u0631\u062F\u0646"))),
+                                        React.createElement("tbody", null, gpsDeficitModal.details.map((r, i) => {
+                                            const start = String(r.start_at || "");
+                                            const end = String(r.end_at || "");
+                                            const startTime = start.slice(11, 16) || "—";
+                                            const endTime = end.slice(11, 16) || "—";
+                                            const nextDay = start.slice(0, 10) !== end.slice(0, 10);
+                                            return React.createElement("tr", { key: i },
+                                                React.createElement("td", { style: { whiteSpace: "nowrap" } }, faPlain(startTime)),
+                                                React.createElement("td", { style: { whiteSpace: "nowrap" } },
+                                                    faPlain(endTime),
+                                                    nextDay ? React.createElement("span", { style: { fontSize: 10, display: "block", color: "var(--muted)" } }, "\u0631\u0648\u0632 \u0628\u0639\u062F") : null),
+                                                React.createElement("td", { style: { whiteSpace: "nowrap" } }, hm(r.minutes || 0)),
+                                                React.createElement("td", { style: { whiteSpace: "normal", minWidth: 260 } },
+                                                    React.createElement("div", null, r.reason || "علت مشخص نیست"),
+                                                    React.createElement("div", { style: { fontSize: 10, color: "var(--muted)", marginTop: 3 } },
+                                                        "\u0634\u0627\u0647\u062F: ",
+                                                        r.evidence || "—")),
+                                                React.createElement("td", { style: { minWidth: 170, textAlign: "center" } },
+                                                    React.createElement("button", { type: "button", className: "btn d", style: { display: "inline-flex", justifyContent: "center", alignItems: "center", background: "#b42318", color: "#fff", border: "1px solid #912018", fontWeight: 800, padding: "9px 12px", whiteSpace: "nowrap", cursor: "pointer" }, "aria-label": "\u062D\u0630\u0641 \u0648 \u0628\u06CC\u200C\u0627\u062B\u0631 \u06A9\u0631\u062F\u0646 \u0627\u06CC\u0646 \u0628\u0627\u0632\u0647 \u06A9\u0633\u0631 \u06A9\u0627\u0631 GPS", onClick: async () => {
+                                                            const reason = prompt("دلیل لغو این بازه کسر کار را وارد کنید (در سوابق مدیریتی ثبت می‌شود):", "");
+                                                            if (reason === null)
+                                                                return;
+                                                            if (reason.trim().length < 5) {
+                                                                alert("برای لغو کسر کار، توضیح حداقل پنج‌حرفی الزامی است.");
+                                                                return;
+                                                            }
+                                                            if (!confirm("اثر این بازه کسر کار حذف شود؟ رویداد GPS و سابقه لغو نگهداری می‌شوند."))
+                                                                return;
+                                                            try {
+                                                                await SEND("POST", gpsDeficitModal.kind === 'internet' ? "/admin/attendance-internet-waiver" : "/admin/attendance-gps-waiver", { user_id: Number(uid), jdate: String(gpsDeficitModal.jdate || "").replaceAll("/", "-"), start_at: r.start_at, end_at: r.end_at, reason: reason.trim() });
+                                                                setGpsDeficitModal(null);
+                                                                await refresh();
+                                                            }
+                                                            catch (error) {
+                                                                alert(error.message || "لغو کسر کار انجام نشد");
+                                                            }
+                                                        } }, "\u062D\u0630\u0641 \u0648 \u0628\u06CC\u200C\u0627\u062B\u0631 \u06A9\u0631\u062F\u0646")));
+                                        }))))),
+                        React.createElement("div", { style: { fontSize: 11, color: "var(--muted)", marginTop: 12 } }, "\u0646\u0628\u0648\u062F \u062A\u0623\u06CC\u06CC\u062F \u062F\u0648\u0631\u0647\u200C\u0627\u06CC\u060C \u0648\u0631\u0648\u062F \u0628\u0647 \u067E\u0633\u200C\u0632\u0645\u06CC\u0646\u0647 \u06CC\u0627 \u0642\u0637\u0639 \u0627\u0631\u062A\u0628\u0627\u0637 \u0628\u0647\u200C\u062A\u0646\u0647\u0627\u06CC\u06CC \u0639\u0644\u062A \u06A9\u0633\u0631 \u06A9\u0627\u0631 \u0646\u06CC\u0633\u062A\u061B \u0627\u06CC\u0646 \u06AF\u0632\u0627\u0631\u0634 \u0641\u0642\u0637 \u0628\u0627\u0632\u0647\u200C\u0647\u0627\u06CC \u062F\u0627\u0631\u0627\u06CC \u0631\u0648\u06CC\u062F\u0627\u062F \u0635\u0631\u06CC\u062D gps_off \u0631\u0627 \u0646\u0634\u0627\u0646 \u0645\u06CC\u200C\u062F\u0647\u062F.")))),
+            conversionModal && React.createElement(AttendanceConversionModal, { userId: uid, mode: conversionModal.mode, jdate: conversionModal.jdate, minutes: conversionModal.minutes, day: conversionModal.day, onSaved: async () => { setConversionModal(null); await refresh(); }, onClose: () => setConversionModal(null) })),
+        detailOnly && busy && React.createElement("div", { className: "attendance-report-state", role: "status", "aria-live": "polite" }, "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u062C\u0632\u0626\u06CC\u0627\u062A \u062A\u0631\u062F\u062F\u2026"),
+        detailOnly && !busy && reportError && React.createElement("div", { className: "attendance-report-state", role: "alert" },
+            React.createElement("strong", null, "\u062F\u0631\u06CC\u0627\u0641\u062A \u062C\u0632\u0626\u06CC\u0627\u062A \u062A\u0631\u062F\u062F \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F."),
+            React.createElement("div", null, reportError),
+            React.createElement("button", { type: "button", className: "btn p", onClick: () => run(uid, initialFrom, initialTo), style: { marginTop: 10 } }, "\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647")),
+        detailDateMissing && React.createElement("div", { className: "attendance-report-state", role: "status" }, "\u062C\u0632\u0626\u06CC\u0627\u062A \u0631\u0648\u0632 \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647 \u062F\u0631 \u06AF\u0632\u0627\u0631\u0634 \u062A\u0631\u062F\u062F \u0645\u0648\u062C\u0648\u062F \u0646\u06CC\u0633\u062A."),
+        openDay && data && (() => {
+            var _a, _b;
+            const d = (data.days || []).find(x => x.jdate === openDay);
+            const overlayStyle = detailOnly ? { position: "relative", inset: "auto", zIndex: "auto", background: "transparent", display: "block", padding: 0 } : { position: "fixed", inset: 0, zIndex: 900, background: "rgba(0,0,0,.48)", display: "flex", alignItems: "center", justifyContent: "center", padding: "clamp(10px,2vw,24px)" };
+            return d ? React.createElement("div", { className: "attendance-detail-overlay", style: overlayStyle, onClick: e => { if (!detailOnly && e.target === e.currentTarget)
+                    closeOpenDay(); } },
+                React.createElement("div", { className: "card-p attendance-detail-dialog", role: detailOnly ? undefined : "dialog", "aria-modal": detailOnly ? undefined : "true", "aria-labelledby": detailOnly ? undefined : "attendance-detail-title", onClick: e => e.stopPropagation(), style: { width: detailOnly ? "100%" : "min(1080px,96vw)", minWidth: 0, maxHeight: detailOnly ? "none" : "92vh", overflow: detailOnly ? "visible" : "hidden", display: "flex", flexDirection: "column", padding: 0 } },
+                    !detailOnly && React.createElement("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "14px 18px", borderBottom: "1px solid var(--line)", flexShrink: 0 } },
                         React.createElement("div", null,
                             React.createElement("h3", { id: "attendance-detail-title", style: { margin: 0 } }, "\u062C\u0632\u0626\u06CC\u0627\u062A \u062A\u0631\u062F\u062F"),
                             React.createElement("div", { style: { fontSize: 12, color: "var(--muted)", marginTop: 3 } },
                                 "\u062A\u0627\u0631\u06CC\u062E: ",
                                 faPlain(String(d.jdate || d.date || openDay || "—")))),
-                        React.createElement("button", { className: "btn g", onClick: () => setOpenDay(null) }, "\u0628\u0633\u062A\u0646")),
-                    React.createElement("div", { style: { overflowY: "auto", padding: "16px 18px" } },
-                        React.createElement("div", { style: { overflowX: "auto", border: "1px solid var(--line)", borderRadius: 10 } },
+                        React.createElement("button", { className: "btn g", onClick: closeOpenDay }, "\u0628\u0633\u062A\u0646")),
+                    React.createElement("div", { style: { overflowY: detailOnly ? "visible" : "auto", padding: detailOnly ? 0 : "16px 18px" } },
+                        React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(130px,1fr))", gap: 8, marginBottom: 14 } }, [["شیفت مؤثر", d.effective_shift_title || d.shift_title || (typeof d.shift === "string" ? d.shift : "") || ((_a = d.shift) === null || _a === void 0 ? void 0 : _a.title) || ((_b = d.shift) === null || _b === void 0 ? void 0 : _b.name) || "—"], ["موظفی", dayVal(d, "expected")], ["حضور در شیفت", dayVal(d, "in_shift")], ["کسری کار", dayVal(d, "shortage")], ["غیبت", dayVal(d, "absent")], ["جمع غیبت و کسری کار", dayVal(d, "absence_shortage")]].map(([label, value]) => React.createElement("div", { key: label, style: { padding: 10, border: "1px solid var(--line)", borderRadius: 9, minWidth: 0 } },
+                            React.createElement("small", { style: { display: "block", color: "var(--muted)" } }, label),
+                            React.createElement("strong", { style: { display: "block", overflowWrap: "anywhere" } }, value)))),
+                        (d.punches || []).length ? React.createElement("div", { style: { overflowX: "auto", border: "1px solid var(--line)", borderRadius: 10 } },
                             React.createElement("table", { style: { width: "100%", minWidth: 720, tableLayout: "fixed" } },
                                 React.createElement("thead", null,
                                     React.createElement("tr", null,
@@ -16357,7 +16382,7 @@ function AttendanceDailyReport({ initialUserId = null, initialName = '', initial
                                                         });
                                                     } }, "\u0627\u0635\u0644\u0627\u062D"),
                                                 React.createElement("button", { className: "btn g", style: { padding: "5px 8px", fontSize: 11 }, onClick: () => delPunch(p) }, "\u062D\u0630\u0641"))));
-                                })))),
+                                })))) : React.createElement("div", { className: "attendance-report-state", role: "status" }, "\u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u0631\u0648\u0632 \u062A\u0631\u062F\u062F\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A\u061B \u0627\u0637\u0644\u0627\u0639\u0627\u062A \u0634\u06CC\u0641\u062A \u0648 \u063A\u06CC\u0628\u062A \u062F\u0631 \u062E\u0644\u0627\u0635\u0647\u0654 \u0628\u0627\u0644\u0627 \u0622\u0645\u062F\u0647 \u0627\u0633\u062A."),
                         canViewDayAudit && React.createElement("div", { style: { marginTop: 16, paddingTop: 14, borderTop: "1px solid var(--line)" } },
                             React.createElement("div", { className: "attendance-audit-heading" },
                                 React.createElement("div", null,
@@ -18317,11 +18342,13 @@ function GroupedAbsenceReport({ kind = 'absent' } = {}) {
         edited.current = false;
         load(result ? result.page : 1);
     } };
-    const headers = ['ردیف', 'نام و نام خانوادگی', 'کد پرسنلی', 'سمت', 'منطقه', 'خط', 'محل خدمت', dayLabel, incomplete ? 'اولین مغایرت' : 'اولین غیبت', incomplete ? 'آخرین مغایرت' : 'آخرین غیبت'];
+    const headers = ['ردیف', 'نام و نام خانوادگی', 'کد پرسنلی', 'سمت', 'منطقه', 'خطوط مرتبط', 'ایستگاه‌های مرتبط', dayLabel, incomplete ? 'اولین مغایرت' : 'اولین غیبت', incomplete ? 'آخرین مغایرت' : 'آخرین غیبت'];
     const dailyHeaders = ['تاریخ', 'شیفت مؤثر', 'موظفی', 'ورود / خروج', 'موارد گزارش‌شده'];
     const dateText = value => faPlain(String(value || '—'));
     const fmtTime = value => value ? faPlain(String(value).slice(11, 16)) : 'ثبت نشده';
     const cells = values => values.map((value, i) => h('td', { key: i }, value));
+    const dailyCells = values => values.map((value, i) => h('td', { key: i, 'data-label': dailyHeaders[i] }, value));
+    const compactMeta = value => { const parts = String(value || '').split('،').map(item => item.trim()).filter(Boolean); return parts.length > 2 ? parts.slice(0, 2).join('، ') + ' و ' + fa(parts.length - 2) + ' مورد دیگر' : parts.join('، ') || '—'; };
     const head = labels => h('thead', null, h('tr', null, labels.map((label, i) => h('th', { key: i, scope: 'col' }, label))));
     const dailyTable = person => h('div', { className: 'ag-detail-wrap' }, h('table', { className: 'ag-daily', 'aria-label': dayLabel + ' ' + person.name }, head(dailyHeaders), h('tbody', null, (person.attendance_details || []).map((day, i) => {
         var _a;
@@ -18331,16 +18358,23 @@ function GroupedAbsenceReport({ kind = 'absent' } = {}) {
         return h('tr', { key: day.jdate + '-' + i, tabIndex: 0, onClick: open, onKeyDown: e => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
                 e.preventDefault();
                 open();
-            } }, 'aria-label': 'جزئیات تردد ' + person.name + ' در ' + dateText(day.jdate) }, ...cells([
+            } }, 'aria-label': 'جزئیات تردد ' + person.name + ' در ' + dateText(day.jdate) }, ...dailyCells([
             button(dateText(day.jdate), e => { e.stopPropagation(); open(); }), h('span', null, day.effective_shift_title || person.shift || 'شیفت نامشخص', h('small', null, segments)), dateText(day.expected || '00:00'), punches || (incomplete ? '—' : 'بدون تردد'), incomplete ? h('div', null, (day.finding_reasons || []).map(reason => h('span', { key: reason, className: 'ag-badge', style: { margin: 2 } }, reason)), day.duplicate_attendance ? h('small', null, 'تعداد تردد ثبت‌شده: ' + fa((_a = day.attendance_session_count) !== null && _a !== void 0 ? _a : (day.punches || []).length)) : null, (day.shift_mismatch_details || []).map((item, n) => h('small', { key: n }, item))) : h('span', null, 'غیبت روزانه', h('small', null, 'کسری ' + dateText(day.absence_shortage || day.shortage || '00:00')))
         ]));
     }))));
     const css = '.ag-report{display:block!important;direction:rtl;min-width:0;width:100%;box-sizing:border-box;cursor:auto}.ag-report>.muted[role=status]{margin:12px 0;padding:14px 16px;border:1px dashed #b7d8c6;border-radius:12px;background:#f4faf6;color:#446456;line-height:1.9}.ag-report>.ag-box:first-of-type>h3{margin:0 0 6px;color:#164b38;font-size:18px;line-height:1.6}.ag-report>.ag-box:first-of-type>p.muted{margin:0 0 12px;line-height:1.85}.ag-report .ag-box{min-width:0;box-sizing:border-box;padding:14px;border:1px solid var(--line,#dce8e2);border-radius:12px;margin:12px 0}.ag-report .ag-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;align-items:end;margin:12px 0;padding:12px;border:1px solid var(--line,#dce8e2);border-radius:12px;background:#f8fbf9;box-sizing:border-box}.ag-report .ag-field{display:flex;flex-direction:column;gap:5px;font-size:12px;min-width:0}.ag-report .ag-field .input{min-width:0;width:100%;box-sizing:border-box}.ag-report .ag-tools{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:10px 0}.ag-report .ag-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:8px}.ag-report .ag-stat{border:1px solid var(--line,#dce8e2);padding:10px;border-radius:10px}.ag-report .ag-stat strong{display:block;font-size:20px;color:#087f5b}.ag-report .ag-scroll{overflow:auto;max-height:70vh;border:1px solid var(--line,#dce8e2);border-radius:10px}.ag-report table{border-collapse:collapse;width:100%;text-align:right;min-width:1050px}.ag-report th,.ag-report td{padding:9px;border-bottom:1px solid var(--line,#dce8e2);white-space:normal}.ag-report .ag-main>thead th{position:sticky;top:0;background:var(--card,#fff);z-index:1}.ag-report .ag-toggle{width:32px;min-width:32px;height:32px;padding:0;border:1px solid var(--line,#dce8e2);border-radius:7px;background:var(--card,#fff);color:inherit;font-size:19px;cursor:pointer}.ag-report .ag-badge{display:inline-block;padding:3px 9px;border-radius:8px;background:#e3f4e9;color:#07583e;font-weight:700}.ag-report .ag-detail-wrap{padding:8px;background:rgba(8,127,91,.045);border:1px solid var(--line,#dce8e2);border-radius:8px;overflow:auto}.ag-report .ag-daily{min-width:700px}.ag-report .ag-daily tbody tr{cursor:pointer}.ag-report .ag-daily tbody tr:hover{background:rgba(8,127,91,.07)}.ag-report small{display:block;font-size:11px;color:var(--muted,#687b73);margin-top:4px}.ag-report button:focus-visible,.ag-report tr:focus-visible{outline:2px solid #087f5b;outline-offset:2px}.ag-report .ag-skeleton{height:30px;border-radius:6px;background:var(--line,#dce8e2);margin:8px 0;opacity:.7}@media(max-width:600px){.ag-report.card-p{padding:10px}.ag-report .ag-box{padding:12px}.ag-report .ag-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.ag-report .ag-scroll{max-height:65vh}.ag-report .ag-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}';
+    const mobileCss = '.ag-report .ag-compact-meta{display:block;max-width:190px;overflow-wrap:anywhere}.ag-report .ag-mobile-results{display:none}@media(max-width:900px){.ag-report .ag-desktop-results{display:none!important}.ag-report .ag-mobile-results{display:grid;gap:10px}.ag-report .ag-person-card{min-width:0;padding:12px;border:1px solid var(--line,#dce8e2);border-radius:12px;background:var(--card,#fff);box-shadow:0 2px 8px #173a2910}.ag-report .ag-person-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:10px}.ag-report .ag-person-title{min-width:0;overflow-wrap:anywhere}.ag-report .ag-person-title strong{display:block;line-height:1.7}.ag-report .ag-person-title small{font-size:11px}.ag-report .ag-person-count{flex:0 0 auto;font-size:15px}.ag-report .ag-person-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:0}.ag-report .ag-person-grid>div{min-width:0;padding:7px;border-radius:8px;background:#f7faf8}.ag-report .ag-person-grid>div.ag-wide{grid-column:1/-1}.ag-report .ag-person-grid dt{margin:0 0 3px;color:var(--muted,#687b73);font-size:10px}.ag-report .ag-person-grid dd{margin:0;font-size:12px;line-height:1.7;overflow-wrap:anywhere}.ag-report .ag-person-detail-toggle{width:100%;margin-top:10px;min-height:40px;border:1px solid var(--line,#dce8e2);border-radius:9px;background:#f5faf7;color:#07583e;font:inherit;font-weight:700;cursor:pointer}.ag-report .ag-person-card .ag-detail-wrap{margin-top:10px;overflow:visible}.ag-report .ag-person-card .ag-daily{width:100%;min-width:0!important;table-layout:fixed}.ag-report .ag-person-card .ag-daily thead{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.ag-report .ag-person-card .ag-daily tbody{display:grid;gap:8px}.ag-report .ag-person-card .ag-daily tbody tr{display:block;padding:5px;border:1px solid var(--line,#dce8e2);border-radius:9px;background:var(--card,#fff)}.ag-report .ag-person-card .ag-daily tbody td{display:grid;grid-template-columns:minmax(82px,34%) minmax(0,1fr);align-items:start;gap:8px;padding:7px;border:0;border-bottom:1px solid var(--line,#dce8e2);white-space:normal;overflow-wrap:anywhere}.ag-report .ag-person-card .ag-daily tbody td:last-child{border-bottom:0}.ag-report .ag-person-card .ag-daily tbody td:before{content:attr(data-label);font-size:11px;font-weight:700;color:var(--muted,#687b73)}.ag-report .ag-person-card .ag-daily tbody td button{justify-self:start}.ag-report .ag-person-card .ag-daily small{overflow-wrap:anywhere}}';
     const rows = matches ? result.rows : [];
     const pageCount = matches ? Math.max(1, Math.ceil(result.total / result.page_size)) : 1;
-    return h('section', { className: 'card-p ag-report' }, h('style', null, css), h('div', { className: 'ag-box' }, h('h3', null, title), h('p', { className: 'muted' }, incomplete ? 'جلسه باز، تردد تکراری یا مغایرت با شیفت؛ هر فرد یک ردیف و هر تاریخ قابل بررسی است.' : 'غیبت روزهای کاری کامل‌شده براساس شیفت مؤثر و قوانین فعلی سامانه. هر فرد یک ردیف و هر روز غیبت قابل بررسی است.'), h('div', { className: 'ag-tools' }, button(incomplete ? '۷ روز تا امروز' : '۷ روز کامل‌شده', () => shortcut('week'), locked), button(incomplete ? 'ماه جاری تا امروز' : 'ماه جاری تا دیروز', () => shortcut('month'), locked), button('ماه قبل', () => shortcut('previous'), locked)), h('div', { className: 'ag-filters' }, field('from', 'از تاریخ', h(JDate, { value: filters.from, onChange: v => { if (!locked)
+    const mobileRows = rows.map((person, i) => {
+        var _a;
+        const opened = !!expanded[person.user_id];
+        const items = [['کد پرسنلی', dateText(person.personnel_code)], ['سمت', person.role || '—'], ['منطقه', person.zone_name || '—'], ['خطوط مرتبط', compactMeta(person.line)], ['ایستگاه‌های مرتبط', compactMeta(person.location)], ['اولین ' + (incomplete ? 'مغایرت' : 'غیبت'), dateText(person.first_absence)], ['آخرین ' + (incomplete ? 'مغایرت' : 'غیبت'), dateText(person.last_absence)]];
+        return h('article', { key: person.user_id, className: 'ag-person-card' }, h('div', { className: 'ag-person-card-head' }, h('div', { className: 'ag-person-title' }, h('small', null, 'ردیف ' + fa((result.page - 1) * result.page_size + i + 1)), h('strong', null, person.name || '—')), h('span', { className: 'ag-badge ag-person-count' }, fa(person.absence_days) + ' ' + dayLabel)), h('dl', { className: 'ag-person-grid' }, items.map(([label, value], index) => h('div', { key: label, className: index >= 5 ? 'ag-wide' : '' }, h('dt', null, label), h('dd', { title: index === 3 ? String(person.line || '') : index === 4 ? String(person.location || '') : undefined }, value)))), h('button', { type: 'button', className: 'ag-person-detail-toggle', 'aria-expanded': opened, onClick: () => setExpanded(old => ({ ...old, [person.user_id]: !old[person.user_id] })) }, opened ? 'بستن جزئیات روزها' : 'مشاهده جزئیات ' + fa(((_a = person.attendance_details) === null || _a === void 0 ? void 0 : _a.length) || 0) + ' ' + dayLabel), opened ? dailyTable(person) : null);
+    });
+    return h('section', { className: 'card-p ag-report' }, h('style', null, css + mobileCss), h('div', { className: 'ag-box' }, h('h3', null, title), h('p', { className: 'muted' }, incomplete ? 'جلسه باز، تردد تکراری یا مغایرت با شیفت؛ هر فرد یک ردیف و هر تاریخ قابل بررسی است. خطوط و ایستگاه‌ها، ارتباط فعلی دسترسی را نشان می‌دهند.' : 'غیبت روزهای کاری کامل‌شده براساس شیفت مؤثر و قوانین فعلی سامانه. هر فرد یک ردیف و هر روز غیبت قابل بررسی است. خطوط و ایستگاه‌ها، ارتباط فعلی دسترسی را نشان می‌دهند.'), h('div', { className: 'ag-tools' }, button(incomplete ? '۷ روز تا امروز' : '۷ روز کامل‌شده', () => shortcut('week'), locked), button(incomplete ? 'ماه جاری تا امروز' : 'ماه جاری تا دیروز', () => shortcut('month'), locked), button('ماه قبل', () => shortcut('previous'), locked)), h('div', { className: 'ag-filters' }, field('from', 'از تاریخ', h(JDate, { value: filters.from, onChange: v => { if (!locked)
             update({ from: v }); }, jalali: true })), field('to', 'تا تاریخ', h(JDate, { value: filters.to, onChange: v => { if (!locked)
-            update({ to: v }); }, jalali: true })), selectField('zone_id', 'منطقه', zones), selectField('role_id', 'سمت', roles), textField('name', 'نام و نام خانوادگی'), textField('personnel_code', 'کد پرسنلی'), textField('line', 'خط'), textField('location', 'محل خدمت (ایستگاه)'), textField('shift', 'شیفت مؤثر'), textField('min_days', 'حداقل ' + dayLabel, 'number'), textField('max_days', 'حداکثر ' + dayLabel, 'number'), incomplete ? field('reason', 'نوع مغایرت', h('select', { className: 'input', value: filters.reason, disabled: locked, onChange: e => update({ reason: e.target.value }) }, ['', 'خروج ثبت نشده', 'تردد تکراری', 'عدم انطباق با شیفت'].map(v => h('option', { key: v, value: v }, v || 'همه')))) : null, field('sort', 'مرتب‌سازی', h('select', { className: 'input', value: filters.sort, disabled: locked, onChange: e => update({ sort: e.target.value }) }, h('option', { value: 'desc' }, incomplete ? 'بیشترین روز دارای ایراد' : 'بیشترین غیبت'), h('option', { value: 'asc' }, incomplete ? 'کمترین روز دارای ایراد' : 'کمترین غیبت')))), h('div', { className: 'ag-tools' }, button(busy ? 'در حال بررسی…' : 'تهیه گزارش', () => load(1), locked, { className: 'btn p' }), button(exporting ? 'در حال ساخت اکسل…' : '↓ خروجی اکسل', download, locked || !matches))), error ? h('div', { role: 'alert', className: 'ag-box' }, error, ' ', button('تلاش دوباره', () => load(1), locked)) : null, exportError ? h('div', { role: 'alert', className: 'ag-box' }, exportError) : null, busy ? h('div', { className: 'ag-box', role: 'status' }, 'در حال دریافت گزارش…', [1, 2, 3].map(i => h('div', { key: i, className: 'ag-skeleton', 'aria-hidden': true }))) : null, !busy && !error && !matches ? h('p', { role: 'status', className: 'muted' }, result ? 'فیلترها تغییر کرده‌اند؛ گزارش را دوباره تهیه کنید.' : 'بازه و فیلترها را انتخاب کنید و گزارش را تهیه کنید.') : null, matches ? h('div', { className: 'ag-box' }, h('div', { className: 'ag-stats', role: 'status', 'aria-live': 'polite' }, [['people', incomplete ? 'افراد دارای مغایرت' : 'افراد دارای غیبت'], ['days', incomplete ? 'مجموع روزهای دارای ایراد' : 'مجموع روزهای غیبت'], ['single', incomplete ? 'یک روز دارای ایراد' : 'یک روز غیبت'], ['multiple', 'بیش از یک روز'], ['max', 'بیشترین ' + dayLabel]].map(([key, label]) => h('div', { key, className: 'ag-stat' }, label, h('strong', null, fa(result.stats[key]))))), h('p', { className: 'muted' }, 'بازه: ' + dateText(filters.from) + ' تا ' + dateText(filters.to)), rows.length ? h(React.Fragment, null, h('div', { className: 'ag-tools' }, button('باز کردن همه ردیف‌های این صفحه', () => setExpanded(Object.fromEntries(rows.map(r => [r.user_id, true])))), button('بستن همه', () => setExpanded({}))), h('div', { className: 'ag-scroll', role: 'region', tabIndex: 0, 'aria-label': 'جدول ' + title + '؛ قابل پیمایش' }, h('table', { className: 'ag-main' }, head(['جزئیات', ...headers]), h('tbody', null, rows.map((person, i) => h(React.Fragment, { key: person.user_id }, h('tr', null, h('td', null, h('button', { type: 'button', className: 'ag-toggle', 'aria-expanded': !!expanded[person.user_id], 'aria-label': (expanded[person.user_id] ? 'بستن' : 'باز کردن') + ' جزئیات ' + person.name, onClick: () => setExpanded(old => ({ ...old, [person.user_id]: !old[person.user_id] })) }, expanded[person.user_id] ? '−' : '+')), ...cells([fa((result.page - 1) * result.page_size + i + 1), person.name, dateText(person.personnel_code), person.role || '—', person.zone_name || '—', dateText(person.line), person.location || '—', h('span', { className: 'ag-badge' }, fa(person.absence_days)), dateText(person.first_absence), dateText(person.last_absence)])), expanded[person.user_id] ? h('tr', { key: 'detail' }, h('td', { colSpan: 11 }, dailyTable(person))) : null))))), h('div', { className: 'ag-tools' }, button('صفحه قبل', () => load(result.page - 1), locked || result.page <= 1), h('span', null, 'صفحه ' + fa(result.page) + ' از ' + fa(pageCount)), button('صفحه بعد', () => load(result.page + 1), locked || result.page >= pageCount))) : h('p', { role: 'status' }, incomplete ? 'تردد ناقصی مطابق فیلترهای انتخاب‌شده یافت نشد.' : 'غیبتی مطابق فیلترهای انتخاب‌شده یافت نشد.')) : null, detail ? h(Modal, { title: 'جزئیات تردد ' + detail.name + ' · ' + dateText(detail.jdate), onClose: closeDetail, className: 'attendance-findings-dialog', style: { width: 'min(98vw,1500px)', maxHeight: '94vh', overflow: 'auto' } }, h(AttendanceDailyReport, { initialUserId: detail.id, initialName: detail.name, initialFrom: detail.jdate, initialTo: detail.jdate, initialDetailDate: detail.jdate, onChanged: () => { edited.current = true; } })) : null);
+            update({ to: v }); }, jalali: true })), selectField('zone_id', 'منطقه', zones), selectField('role_id', 'سمت', roles), textField('name', 'نام و نام خانوادگی'), textField('personnel_code', 'کد پرسنلی'), textField('line', 'خطوط مرتبط (دسترسی فعلی)'), textField('location', 'ایستگاه‌های مرتبط (دسترسی فعلی)'), textField('shift', 'شیفت مؤثر'), textField('min_days', 'حداقل ' + dayLabel, 'number'), textField('max_days', 'حداکثر ' + dayLabel, 'number'), incomplete ? field('reason', 'نوع مغایرت', h('select', { className: 'input', value: filters.reason, disabled: locked, onChange: e => update({ reason: e.target.value }) }, ['', 'خروج ثبت نشده', 'تردد تکراری', 'عدم انطباق با شیفت'].map(v => h('option', { key: v, value: v }, v || 'همه')))) : null, field('sort', 'مرتب‌سازی', h('select', { className: 'input', value: filters.sort, disabled: locked, onChange: e => update({ sort: e.target.value }) }, h('option', { value: 'desc' }, incomplete ? 'بیشترین روز دارای ایراد' : 'بیشترین غیبت'), h('option', { value: 'asc' }, incomplete ? 'کمترین روز دارای ایراد' : 'کمترین غیبت')))), h('div', { className: 'ag-tools' }, button(busy ? 'در حال بررسی…' : 'تهیه گزارش', () => load(1), locked, { className: 'btn p' }), button(exporting ? 'در حال ساخت اکسل…' : '↓ خروجی اکسل', download, locked || !matches))), error ? h('div', { role: 'alert', className: 'ag-box' }, error, ' ', button('تلاش دوباره', () => load(1), locked)) : null, exportError ? h('div', { role: 'alert', className: 'ag-box' }, exportError) : null, busy ? h('div', { className: 'ag-box', role: 'status' }, 'در حال دریافت گزارش…', [1, 2, 3].map(i => h('div', { key: i, className: 'ag-skeleton', 'aria-hidden': true }))) : null, !busy && !error && !matches ? h('p', { role: 'status', className: 'muted' }, result ? 'فیلترها تغییر کرده‌اند؛ گزارش را دوباره تهیه کنید.' : 'بازه و فیلترها را انتخاب کنید و گزارش را تهیه کنید.') : null, matches ? h('div', { className: 'ag-box' }, h('div', { className: 'ag-stats', role: 'status', 'aria-live': 'polite' }, [['people', incomplete ? 'افراد دارای مغایرت' : 'افراد دارای غیبت'], ['days', incomplete ? 'مجموع روزهای دارای ایراد' : 'مجموع روزهای غیبت'], ['single', incomplete ? 'یک روز دارای ایراد' : 'یک روز غیبت'], ['multiple', 'بیش از یک روز'], ['max', 'بیشترین ' + dayLabel]].map(([key, label]) => h('div', { key, className: 'ag-stat' }, label, h('strong', null, fa(result.stats[key]))))), h('p', { className: 'muted' }, 'بازه: ' + dateText(filters.from) + ' تا ' + dateText(filters.to)), rows.length ? h(React.Fragment, null, h('div', { className: 'ag-tools' }, button('باز کردن همه ردیف‌های این صفحه', () => setExpanded(Object.fromEntries(rows.map(r => [r.user_id, true])))), button('بستن همه', () => setExpanded({}))), h('div', { className: 'ag-desktop-results' }, h('div', { className: 'ag-scroll', role: 'region', tabIndex: 0, 'aria-label': 'جدول ' + title + '؛ قابل پیمایش' }, h('table', { className: 'ag-main' }, head(['جزئیات', ...headers]), h('tbody', null, rows.map((person, i) => h(React.Fragment, { key: person.user_id }, h('tr', null, h('td', null, h('button', { type: 'button', className: 'ag-toggle', 'aria-expanded': !!expanded[person.user_id], 'aria-label': (expanded[person.user_id] ? 'بستن' : 'باز کردن') + ' جزئیات ' + person.name, onClick: () => setExpanded(old => ({ ...old, [person.user_id]: !old[person.user_id] })) }, expanded[person.user_id] ? '−' : '+')), ...cells([fa((result.page - 1) * result.page_size + i + 1), person.name, dateText(person.personnel_code), person.role || '—', person.zone_name || '—', h('span', { className: 'ag-compact-meta', title: String(person.line || '') }, compactMeta(person.line)), h('span', { className: 'ag-compact-meta', title: String(person.location || '') }, compactMeta(person.location)), h('span', { className: 'ag-badge' }, fa(person.absence_days)), dateText(person.first_absence), dateText(person.last_absence)])), expanded[person.user_id] ? h('tr', { key: 'detail' }, h('td', { colSpan: 11 }, dailyTable(person))) : null)))))), h('div', { className: 'ag-mobile-results', 'aria-label': 'نتایج ' + title }, mobileRows), h('div', { className: 'ag-tools' }, button('صفحه قبل', () => load(result.page - 1), locked || result.page <= 1), h('span', null, 'صفحه ' + fa(result.page) + ' از ' + fa(pageCount)), button('صفحه بعد', () => load(result.page + 1), locked || result.page >= pageCount))) : h('p', { role: 'status' }, incomplete ? 'تردد ناقصی مطابق فیلترهای انتخاب‌شده یافت نشد.' : 'غیبتی مطابق فیلترهای انتخاب‌شده یافت نشد.')) : null, detail ? h(Modal, { title: 'جزئیات تردد ' + detail.name + ' · ' + dateText(detail.jdate), onClose: closeDetail, className: 'attendance-findings-dialog', style: { width: 'min(98vw,1080px)', minWidth: 0, maxHeight: '92dvh', overflow: 'auto', boxSizing: 'border-box' } }, h(AttendanceDailyReport, { initialUserId: detail.id, initialName: detail.name, initialFrom: detail.jdate, initialTo: detail.jdate, initialDetailDate: detail.jdate, detailOnly: true, onDetailClose: closeDetail, onChanged: () => { edited.current = true; } })) : null);
 }
 function AttendanceReport(props) {
     const [tab, setTab] = useState('daily');

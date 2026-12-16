@@ -8837,7 +8837,7 @@ function Holidays(){
 
 // گزارش کارکرد ماهانه
 // گزارش تردد پرسنل (مدل فینتو) — سطر روزانه + پاپ‌آپ لیست ورود/خروج + ویرایش ساعت توسط ادمین
-function AttendanceDailyReport({initialUserId=null,initialName='',initialFrom='',initialTo='',initialFocusColumn='',initialDetailDate='',onChanged=null}={}){
+function AttendanceDailyReport({initialUserId=null,initialName='',initialFrom='',initialTo='',initialFocusColumn='',initialDetailDate='',detailOnly=false,onDetailClose=null,onChanged=null}={}){
   const [users,setUsers]=useState([]);
   const [usersLoading,setUsersLoading]=useState(true);
   const [uid,setUid]=useState("");
@@ -8857,6 +8857,7 @@ function AttendanceDailyReport({initialUserId=null,initialName='',initialFrom=''
   const attendanceRequest=useRef(0);
   const [reportError,setReportError]=useState("");
   const [openDay,setOpenDay]=useState(null);
+  const closeOpenDay=()=>{setOpenDay(null);if(detailOnly)onDetailClose?.();};
   const [dayAudit,setDayAudit]=useState([]);
   const [canViewDayAudit,setCanViewDayAudit]=useState(false);
   useEffect(()=>{let alive=true;GET("/auth/me").then(r=>{const u=r?.user||r;if(alive)setCanViewDayAudit(Number(u?.level)===1&&Boolean(u?.is_admin));}).catch(()=>{if(alive)setCanViewDayAudit(false);});return()=>{alive=false};},[]);
@@ -8891,7 +8892,12 @@ function AttendanceDailyReport({initialUserId=null,initialName='',initialFrom=''
   });
   const [draftColumnIndexes,setDraftColumnIndexes]=useState(visibleColumnIndexes);
 
-  useEffect(()=>{ let active=true; db.usersLite(true).then(us=>{if(active)setUsers(Array.isArray(us)?us:[])}).catch(()=>{}).finally(()=>{if(active)setUsersLoading(false)}); return ()=>{active=false}; },[]);
+  useEffect(()=>{
+    if(detailOnly){setUsers([]);setUsersLoading(false);return;}
+    let active=true;
+    db.usersLite(true).then(us=>{if(active)setUsers(Array.isArray(us)?us:[])}).catch(()=>{}).finally(()=>{if(active)setUsersLoading(false)});
+    return ()=>{active=false};
+  },[detailOnly]);
   useEffect(()=>{
     if(!mapPunch||!mapContainerRef.current||!window.L)return;
     const L=window.L;
@@ -8916,10 +8922,10 @@ function AttendanceDailyReport({initialUserId=null,initialName='',initialFrom=''
     return ()=>{try{map.remove()}catch(_){}if(container._attendanceMap===map)delete container._attendanceMap;};
   },[mapPunch]);
   useEffect(()=>{
-    const onKeyDown=e=>{if(e.key!=="Escape"&&e.key!=="Esc")return;if(gpsDeficitModal){setGpsDeficitModal(null);e.preventDefault();return;}if(mapPunch){setMapPunch(null);e.preventDefault();return;}if(openDay){setOpenDay(null);e.preventDefault();}};
+    const onKeyDown=e=>{if(e.key!=="Escape"&&e.key!=="Esc")return;if(gpsDeficitModal){setGpsDeficitModal(null);e.preventDefault();return;}if(mapPunch){setMapPunch(null);e.preventDefault();return;}if(openDay){closeOpenDay();e.preventDefault();}};
     window.addEventListener("keydown",onKeyDown);
     return ()=>window.removeEventListener("keydown",onKeyDown);
-  },[gpsDeficitModal,mapPunch,openDay]);
+  },[gpsDeficitModal,mapPunch,openDay,detailOnly,onDetailClose]);
   const visibleUsers=useMemo(()=>{
     const normalizeSearch=value=>String(value||"").normalize("NFKC").replace(/[يى]/g,"ی").replace(/ك/g,"ک").replace(/[\u200c\u200e\u200f]/g," ").replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g,d=>String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/\s+/g," ").trim().toLowerCase();
     const nameQuery=normalizeSearch(personNameQuery);
@@ -8975,7 +8981,7 @@ function AttendanceDailyReport({initialUserId=null,initialName='',initialFrom=''
     if(to!==rangeTo)setTo(rangeTo);
     const generation=++attendanceRequest.current;
     const operation=typeof window!=='undefined'&&window.KhatyarLongOperation
-      ?window.KhatyarLongOperation.begin('در حال تهیه گزارش تردد',{stage:'دریافت و تحلیل اطلاعات تردد بازه انتخاب‌شده…',delay:0})
+      ?window.KhatyarLongOperation.begin(detailOnly?'در حال دریافت جزئیات تردد':'در حال تهیه گزارش تردد',{stage:'دریافت و تحلیل اطلاعات تردد بازه انتخاب‌شده…',delay:0})
       :null;
     setBusy(true); setReportError(""); setData(null); setOpenDay(null);
     try{
@@ -9091,11 +9097,14 @@ function AttendanceDailyReport({initialUserId=null,initialName='',initialFrom=''
   const focusTitles={shortage:'کسری کار',absent_min:'غیبت',absence_shortage:'جمع غیبت و کسری کار',gps_inactive_minutes:'کسر کار غیر فعال کردن برنامه',internet_inactive_minutes:'کسر کار خاموشی اینترنت'};
   const focusTitle=focusTitles[initialFocusColumn]||'';
   const selectedColumns=focusTitle?[...columns.slice(0,2),...columns.filter(c=>c[0]===focusTitle),...columns.filter((c,i)=>i>=2&&c[0]!==focusTitle&&visibleColumnIndexes.includes(i))]:columns.filter((_,i)=>visibleColumnIndexes.includes(i));
+  const requestedDetailDate=String(initialDetailDate).replaceAll('-','/');
+  const detailDateMissing=detailOnly&&!busy&&!reportError&&Array.isArray(data?.days)&&!data.days.some(day=>String(day?.jdate||day?.date||'').replaceAll('-','/')===requestedDetailDate);
   const saveColumnSettings=()=>{const next=Array.from(new Set(draftColumnIndexes)).filter(i=>Number.isInteger(i)&&i>=0&&i<columns.length);if(!next.includes(0))next.unshift(0);setVisibleColumnIndexes(next);try{localStorage.setItem(attendanceColumnStorageKey,JSON.stringify(next));}catch(_){}setColumnSettingsOpen(false);};
   const exportExcel=async()=>{if(!data)return;try{const rows=[columns.map(x=>x[0])];(data.days||[]).forEach(d=>rows.push(columns.map(x=>x[1](d))));const response=await _fetchWithAuth("/api/admin-attendance-xlsx.php",{method:"POST",headers:{"content-type":"application/json","accept":"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},body:JSON.stringify({rows,user_id:Number(uid)}),cache:"no-store"});if(!response.ok){let message="خطا در ساخت فایل Excel";try{const result=await response.json();message=result.error||result.message||message}catch(_){}throw new Error(message)}const blob=await response.blob(),url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=`گزارش_تردد_${String(uid)}_${String(from).replace(/\//g,"-")}_${String(to).replace(/\//g,"-")}.xlsx`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000)}catch(e){alert(e.message||"خطا در دریافت خروجی گزارش")}};
 
-  return(<div className="panel attendance-report-page admin-workspace-page" translate="no" data-no-translate="true">
+  return(<div className="panel attendance-report-page admin-workspace-page" translate="no" data-no-translate="true" style={detailOnly?{minWidth:0,width:"100%",boxSizing:"border-box"}:undefined}>
     <style>{`.attendance-report-page .attendance-report-heading{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:16px}.attendance-report-page .attendance-report-heading h3{margin:0}.attendance-report-page .attendance-report-hint{margin:5px 0 0;color:var(--muted);font-size:13px;line-height:1.8}.attendance-report-page .attendance-report-state{border:1px dashed var(--line);border-radius:14px;padding:28px 18px;text-align:center;background:var(--card,#fff);line-height:1.9}.attendance-report-page .attendance-report-state[role=alert]{border-style:solid;border-color:#e9b8b3;background:#fff5f3;color:#9f2820}.attendance-report-page .attendance-report-stats{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 12px}.attendance-report-page .attendance-report-stat{padding:9px 14px;border:1px solid var(--line);background:var(--card,#fff);border-radius:12px;min-width:125px}.attendance-report-page .attendance-report-stat span{display:block;font-size:11px;color:var(--muted)}.attendance-report-page .attendance-report-stat strong{display:block;margin-top:4px;font-size:15px;font-variant-numeric:tabular-nums}.attendance-report-page .attendance-report-table-scroll:focus-visible{outline:3px solid #0d7a5f;outline-offset:3px}@media(max-width:640px){.attendance-report-page .attendance-report-state{padding:22px 12px}.attendance-report-page .attendance-report-stat{flex:1 1 135px}}`}</style>
+    {!detailOnly&&<>
     <div className="attendance-report-heading"><div><h3>گزارش تردد پرسنل</h3><p className="attendance-report-hint">بررسی تردد روزانه، جزئیات شیفت و خروجی اکسل در بازهٔ انتخابی</p></div></div>
     <div className="card-p" style={{marginBottom:14}}>
       <div className="row" style={{gap:10,flexWrap:"wrap",alignItems:"flex-end"}}>
@@ -9209,14 +9218,21 @@ function AttendanceDailyReport({initialUserId=null,initialName='',initialFrom=''
       </div>
     </div>}
     {conversionModal&&<AttendanceConversionModal userId={uid} mode={conversionModal.mode} jdate={conversionModal.jdate} minutes={conversionModal.minutes} day={conversionModal.day} onSaved={async()=>{setConversionModal(null);await refresh();}} onClose={()=>setConversionModal(null)}/>}
-    {openDay&&data&&(()=>{const d=(data.days||[]).find(x=>x.jdate===openDay);return d?<div className="attendance-detail-overlay" style={{position:"fixed",inset:0,zIndex:900,background:"rgba(0,0,0,.48)",display:"flex",alignItems:"center",justifyContent:"center",padding:"clamp(10px,2vw,24px)"}} onClick={e=>{if(e.target===e.currentTarget)setOpenDay(null);}}>
-      <div className="card-p attendance-detail-dialog" role="dialog" aria-modal="true" aria-labelledby="attendance-detail-title" onClick={e=>e.stopPropagation()} style={{width:"min(1080px,96vw)",maxHeight:"92vh",overflow:"hidden",display:"flex",flexDirection:"column",padding:0}}>
-        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,padding:"14px 18px",borderBottom:"1px solid var(--line)",flexShrink:0}}>
+    </>}
+    {detailOnly&&busy&&<div className="attendance-report-state" role="status" aria-live="polite">در حال دریافت جزئیات تردد…</div>}
+    {detailOnly&&!busy&&reportError&&<div className="attendance-report-state" role="alert"><strong>دریافت جزئیات تردد انجام نشد.</strong><div>{reportError}</div><button type="button" className="btn p" onClick={()=>run(uid,initialFrom,initialTo)} style={{marginTop:10}}>تلاش دوباره</button></div>}
+    {detailDateMissing&&<div className="attendance-report-state" role="status">جزئیات روز انتخاب‌شده در گزارش تردد موجود نیست.</div>}
+    {openDay&&data&&(()=>{const d=(data.days||[]).find(x=>x.jdate===openDay);const overlayStyle=detailOnly?{position:"relative",inset:"auto",zIndex:"auto",background:"transparent",display:"block",padding:0}:{position:"fixed",inset:0,zIndex:900,background:"rgba(0,0,0,.48)",display:"flex",alignItems:"center",justifyContent:"center",padding:"clamp(10px,2vw,24px)"};return d?<div className="attendance-detail-overlay" style={overlayStyle} onClick={e=>{if(!detailOnly&&e.target===e.currentTarget)closeOpenDay();}}>
+      <div className="card-p attendance-detail-dialog" role={detailOnly?undefined:"dialog"} aria-modal={detailOnly?undefined:"true"} aria-labelledby={detailOnly?undefined:"attendance-detail-title"} onClick={e=>e.stopPropagation()} style={{width:detailOnly?"100%":"min(1080px,96vw)",minWidth:0,maxHeight:detailOnly?"none":"92vh",overflow:detailOnly?"visible":"hidden",display:"flex",flexDirection:"column",padding:0}}>
+        {!detailOnly&&<div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,padding:"14px 18px",borderBottom:"1px solid var(--line)",flexShrink:0}}>
           <div><h3 id="attendance-detail-title" style={{margin:0}}>جزئیات تردد</h3><div style={{fontSize:12,color:"var(--muted)",marginTop:3}}>تاریخ: {faPlain(String(d.jdate||d.date||openDay||"—"))}</div></div>
-          <button className="btn g" onClick={()=>setOpenDay(null)}>بستن</button>
-        </div>
-        <div style={{overflowY:"auto",padding:"16px 18px"}}>
-          <div style={{overflowX:"auto",border:"1px solid var(--line)",borderRadius:10}}>
+          <button className="btn g" onClick={closeOpenDay}>بستن</button>
+        </div>}
+        <div style={{overflowY:detailOnly?"visible":"auto",padding:detailOnly?0:"16px 18px"}}>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(130px,1fr))",gap:8,marginBottom:14}}>
+            {[["شیفت مؤثر",d.effective_shift_title||d.shift_title||(typeof d.shift==="string"?d.shift:"")||d.shift?.title||d.shift?.name||"—"],["موظفی",dayVal(d,"expected")],["حضور در شیفت",dayVal(d,"in_shift")],["کسری کار",dayVal(d,"shortage")],["غیبت",dayVal(d,"absent")],["جمع غیبت و کسری کار",dayVal(d,"absence_shortage")]].map(([label,value])=><div key={label} style={{padding:10,border:"1px solid var(--line)",borderRadius:9,minWidth:0}}><small style={{display:"block",color:"var(--muted)"}}>{label}</small><strong style={{display:"block",overflowWrap:"anywhere"}}>{value}</strong></div>)}
+          </div>
+          {(d.punches||[]).length?<div style={{overflowX:"auto",border:"1px solid var(--line)",borderRadius:10}}>
             <table style={{width:"100%",minWidth:720,tableLayout:"fixed"}}>
               <thead><tr><th style={{width:190}}>ورود و منشأ ثبت</th><th style={{width:190}}>خروج و منشأ ثبت</th><th style={{width:100}}>روش ثبت</th><th style={{minWidth:180}}>دستگاه</th><th style={{width:250}}>اقدام</th></tr></thead>
               <tbody>{(d.punches||[]).map(p=>{const hasGpsIn=p.in_lat!==null&&p.in_lat!==undefined&&p.in_lat!==""&&p.in_lng!==null&&p.in_lng!==undefined&&p.in_lng!==""&&Number.isFinite(Number(p.in_lat))&&Number.isFinite(Number(p.in_lng));const hasGpsOut=p.out_lat!==null&&p.out_lat!==undefined&&p.out_lat!==""&&p.out_lng!==null&&p.out_lng!==undefined&&p.out_lng!==""&&Number.isFinite(Number(p.out_lat))&&Number.isFinite(Number(p.out_lng));const hasGps=hasGpsIn||hasGpsOut;return <tr key={p.id}>
@@ -9235,7 +9251,7 @@ function AttendanceDailyReport({initialUserId=null,initialName='',initialFrom=''
                 </div></td>
               </tr>})}</tbody>
             </table>
-          </div>
+          </div>:<div className="attendance-report-state" role="status">برای این روز ترددی ثبت نشده است؛ اطلاعات شیفت و غیبت در خلاصهٔ بالا آمده است.</div>}
           {canViewDayAudit&&<div style={{marginTop:16,paddingTop:14,borderTop:"1px solid var(--line)"}}>
             <div className="attendance-audit-heading"><div><h4>تاریخچه اصلاحات و بی‌اثرکردن کسرکار</h4><p>نام ثبت‌کننده، زمان و مقدار قبل و بعد از هر تغییر</p></div><span className="badge b-w">{faPlain(String(dayAudit.length))} رویداد</span></div>
             {dayAuditBusy?<p className="muted" role="status">در حال دریافت سوابق تغییرات…</p>:dayAuditError?<div role="alert" className="attendance-audit-error">{dayAuditError}<button className="btn g" onClick={()=>setDayAuditReload(v=>v+1)}>تلاش دوباره</button></div>:dayAudit.length?<div className="attendance-audit-list">{dayAudit.map((a,i)=>{
@@ -10238,27 +10254,40 @@ function GroupedAbsenceReport({kind='absent'}={}) {
   const button=(label,onClick,disabled=false,extra={})=>h('button',{type:'button',className:'btn g',onClick,disabled,...extra},label);
   const openDetail=(person,day)=>{edited.current=false;setDetail({id:person.user_id,name:person.name,jdate:day.jdate});};
   const closeDetail=()=>{setDetail(null);if(edited.current){edited.current=false;load(result?result.page:1);}};
-  const headers=['ردیف','نام و نام خانوادگی','کد پرسنلی','سمت','منطقه','خط','محل خدمت',dayLabel,incomplete?'اولین مغایرت':'اولین غیبت',incomplete?'آخرین مغایرت':'آخرین غیبت'];
+  const headers=['ردیف','نام و نام خانوادگی','کد پرسنلی','سمت','منطقه','خطوط مرتبط','ایستگاه‌های مرتبط',dayLabel,incomplete?'اولین مغایرت':'اولین غیبت',incomplete?'آخرین مغایرت':'آخرین غیبت'];
   const dailyHeaders=['تاریخ','شیفت مؤثر','موظفی','ورود / خروج','موارد گزارش‌شده'];
   const dateText=value=>faPlain(String(value||'—'));
   const fmtTime=value=>value?faPlain(String(value).slice(11,16)):'ثبت نشده';
   const cells=values=>values.map((value,i)=>h('td',{key:i},value));
+  const dailyCells=values=>values.map((value,i)=>h('td',{key:i,'data-label':dailyHeaders[i]},value));
+  const compactMeta=value=>{const parts=String(value||'').split('،').map(item=>item.trim()).filter(Boolean);return parts.length>2?parts.slice(0,2).join('، ')+' و '+fa(parts.length-2)+' مورد دیگر':parts.join('، ')||'—';};
   const head=labels=>h('thead',null,h('tr',null,labels.map((label,i)=>h('th',{key:i,scope:'col'},label))));
   const dailyTable=person=>h('div',{className:'ag-detail-wrap'},h('table',{className:'ag-daily', 'aria-label':dayLabel+' '+person.name},head(dailyHeaders),h('tbody',null,(person.attendance_details||[]).map((day,i)=>{
     const open=()=>openDetail(person,day);
     const segments=(day.shift_segments||[]).map(s=>dateText(s.s)+' تا '+dateText(s.e)).join(' · ');
     const punches=(day.punches||[]).map(p=>fmtTime(p.in_full)+' — '+(p.out_full?fmtTime(p.out_full):'خروج ثبت نشده')).join(' | ');
-    return h('tr',{key:day.jdate+'-'+i,tabIndex:0,onClick:open,onKeyDown:e=>{if(e.target===e.currentTarget&&(e.key==='Enter'||e.key===' ')){e.preventDefault();open();}},'aria-label':'جزئیات تردد '+person.name+' در '+dateText(day.jdate)},...cells([
+    return h('tr',{key:day.jdate+'-'+i,tabIndex:0,onClick:open,onKeyDown:e=>{if(e.target===e.currentTarget&&(e.key==='Enter'||e.key===' ')){e.preventDefault();open();}},'aria-label':'جزئیات تردد '+person.name+' در '+dateText(day.jdate)},...dailyCells([
       button(dateText(day.jdate),e=>{e.stopPropagation();open();}),h('span',null,day.effective_shift_title||person.shift||'شیفت نامشخص',h('small',null,segments)),dateText(day.expected||'00:00'),punches||(incomplete?'—':'بدون تردد'),incomplete?h('div',null,(day.finding_reasons||[]).map(reason=>h('span',{key:reason,className:'ag-badge',style:{margin:2}},reason)),day.duplicate_attendance?h('small',null,'تعداد تردد ثبت‌شده: '+fa(day.attendance_session_count??(day.punches||[]).length)):null,(day.shift_mismatch_details||[]).map((item,n)=>h('small',{key:n},item))):h('span',null,'غیبت روزانه',h('small',null,'کسری '+dateText(day.absence_shortage||day.shortage||'00:00')))
     ]));
   }))));
   const css='.ag-report{display:block!important;direction:rtl;min-width:0;width:100%;box-sizing:border-box;cursor:auto}.ag-report>.muted[role=status]{margin:12px 0;padding:14px 16px;border:1px dashed #b7d8c6;border-radius:12px;background:#f4faf6;color:#446456;line-height:1.9}.ag-report>.ag-box:first-of-type>h3{margin:0 0 6px;color:#164b38;font-size:18px;line-height:1.6}.ag-report>.ag-box:first-of-type>p.muted{margin:0 0 12px;line-height:1.85}.ag-report .ag-box{min-width:0;box-sizing:border-box;padding:14px;border:1px solid var(--line,#dce8e2);border-radius:12px;margin:12px 0}.ag-report .ag-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;align-items:end;margin:12px 0;padding:12px;border:1px solid var(--line,#dce8e2);border-radius:12px;background:#f8fbf9;box-sizing:border-box}.ag-report .ag-field{display:flex;flex-direction:column;gap:5px;font-size:12px;min-width:0}.ag-report .ag-field .input{min-width:0;width:100%;box-sizing:border-box}.ag-report .ag-tools{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:10px 0}.ag-report .ag-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:8px}.ag-report .ag-stat{border:1px solid var(--line,#dce8e2);padding:10px;border-radius:10px}.ag-report .ag-stat strong{display:block;font-size:20px;color:#087f5b}.ag-report .ag-scroll{overflow:auto;max-height:70vh;border:1px solid var(--line,#dce8e2);border-radius:10px}.ag-report table{border-collapse:collapse;width:100%;text-align:right;min-width:1050px}.ag-report th,.ag-report td{padding:9px;border-bottom:1px solid var(--line,#dce8e2);white-space:normal}.ag-report .ag-main>thead th{position:sticky;top:0;background:var(--card,#fff);z-index:1}.ag-report .ag-toggle{width:32px;min-width:32px;height:32px;padding:0;border:1px solid var(--line,#dce8e2);border-radius:7px;background:var(--card,#fff);color:inherit;font-size:19px;cursor:pointer}.ag-report .ag-badge{display:inline-block;padding:3px 9px;border-radius:8px;background:#e3f4e9;color:#07583e;font-weight:700}.ag-report .ag-detail-wrap{padding:8px;background:rgba(8,127,91,.045);border:1px solid var(--line,#dce8e2);border-radius:8px;overflow:auto}.ag-report .ag-daily{min-width:700px}.ag-report .ag-daily tbody tr{cursor:pointer}.ag-report .ag-daily tbody tr:hover{background:rgba(8,127,91,.07)}.ag-report small{display:block;font-size:11px;color:var(--muted,#687b73);margin-top:4px}.ag-report button:focus-visible,.ag-report tr:focus-visible{outline:2px solid #087f5b;outline-offset:2px}.ag-report .ag-skeleton{height:30px;border-radius:6px;background:var(--line,#dce8e2);margin:8px 0;opacity:.7}@media(max-width:600px){.ag-report.card-p{padding:10px}.ag-report .ag-box{padding:12px}.ag-report .ag-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.ag-report .ag-scroll{max-height:65vh}.ag-report .ag-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}';
+  const mobileCss='.ag-report .ag-compact-meta{display:block;max-width:190px;overflow-wrap:anywhere}.ag-report .ag-mobile-results{display:none}@media(max-width:900px){.ag-report .ag-desktop-results{display:none!important}.ag-report .ag-mobile-results{display:grid;gap:10px}.ag-report .ag-person-card{min-width:0;padding:12px;border:1px solid var(--line,#dce8e2);border-radius:12px;background:var(--card,#fff);box-shadow:0 2px 8px #173a2910}.ag-report .ag-person-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:10px}.ag-report .ag-person-title{min-width:0;overflow-wrap:anywhere}.ag-report .ag-person-title strong{display:block;line-height:1.7}.ag-report .ag-person-title small{font-size:11px}.ag-report .ag-person-count{flex:0 0 auto;font-size:15px}.ag-report .ag-person-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:0}.ag-report .ag-person-grid>div{min-width:0;padding:7px;border-radius:8px;background:#f7faf8}.ag-report .ag-person-grid>div.ag-wide{grid-column:1/-1}.ag-report .ag-person-grid dt{margin:0 0 3px;color:var(--muted,#687b73);font-size:10px}.ag-report .ag-person-grid dd{margin:0;font-size:12px;line-height:1.7;overflow-wrap:anywhere}.ag-report .ag-person-detail-toggle{width:100%;margin-top:10px;min-height:40px;border:1px solid var(--line,#dce8e2);border-radius:9px;background:#f5faf7;color:#07583e;font:inherit;font-weight:700;cursor:pointer}.ag-report .ag-person-card .ag-detail-wrap{margin-top:10px;overflow:visible}.ag-report .ag-person-card .ag-daily{width:100%;min-width:0!important;table-layout:fixed}.ag-report .ag-person-card .ag-daily thead{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.ag-report .ag-person-card .ag-daily tbody{display:grid;gap:8px}.ag-report .ag-person-card .ag-daily tbody tr{display:block;padding:5px;border:1px solid var(--line,#dce8e2);border-radius:9px;background:var(--card,#fff)}.ag-report .ag-person-card .ag-daily tbody td{display:grid;grid-template-columns:minmax(82px,34%) minmax(0,1fr);align-items:start;gap:8px;padding:7px;border:0;border-bottom:1px solid var(--line,#dce8e2);white-space:normal;overflow-wrap:anywhere}.ag-report .ag-person-card .ag-daily tbody td:last-child{border-bottom:0}.ag-report .ag-person-card .ag-daily tbody td:before{content:attr(data-label);font-size:11px;font-weight:700;color:var(--muted,#687b73)}.ag-report .ag-person-card .ag-daily tbody td button{justify-self:start}.ag-report .ag-person-card .ag-daily small{overflow-wrap:anywhere}}';
   const rows=matches?result.rows:[];
   const pageCount=matches?Math.max(1,Math.ceil(result.total/result.page_size)):1;
-  return h('section',{className:'card-p ag-report'},h('style',null,css),
-    h('div',{className:'ag-box'},h('h3',null,title),h('p',{className:'muted'},incomplete?'جلسه باز، تردد تکراری یا مغایرت با شیفت؛ هر فرد یک ردیف و هر تاریخ قابل بررسی است.':'غیبت روزهای کاری کامل‌شده براساس شیفت مؤثر و قوانین فعلی سامانه. هر فرد یک ردیف و هر روز غیبت قابل بررسی است.'),
+  const mobileRows=rows.map((person,i)=>{
+    const opened=!!expanded[person.user_id];
+    const items=[['کد پرسنلی',dateText(person.personnel_code)],['سمت',person.role||'—'],['منطقه',person.zone_name||'—'],['خطوط مرتبط',compactMeta(person.line)],['ایستگاه‌های مرتبط',compactMeta(person.location)],['اولین '+(incomplete?'مغایرت':'غیبت'),dateText(person.first_absence)],['آخرین '+(incomplete?'مغایرت':'غیبت'),dateText(person.last_absence)]];
+    return h('article',{key:person.user_id,className:'ag-person-card'},
+      h('div',{className:'ag-person-card-head'},h('div',{className:'ag-person-title'},h('small',null,'ردیف '+fa((result.page-1)*result.page_size+i+1)),h('strong',null,person.name||'—')),h('span',{className:'ag-badge ag-person-count'},fa(person.absence_days)+' '+dayLabel)),
+      h('dl',{className:'ag-person-grid'},items.map(([label,value],index)=>h('div',{key:label,className:index>=5?'ag-wide':''},h('dt',null,label),h('dd',{title:index===3?String(person.line||''):index===4?String(person.location||''):undefined},value)))),
+      h('button',{type:'button',className:'ag-person-detail-toggle','aria-expanded':opened,onClick:()=>setExpanded(old=>({...old,[person.user_id]:!old[person.user_id]}))},opened?'بستن جزئیات روزها':'مشاهده جزئیات '+fa(person.attendance_details?.length||0)+' '+dayLabel),
+      opened?dailyTable(person):null
+    );
+  });
+  return h('section',{className:'card-p ag-report'},h('style',null,css+mobileCss),
+      h('div',{className:'ag-box'},h('h3',null,title),h('p',{className:'muted'},incomplete?'جلسه باز، تردد تکراری یا مغایرت با شیفت؛ هر فرد یک ردیف و هر تاریخ قابل بررسی است. خطوط و ایستگاه‌ها، ارتباط فعلی دسترسی را نشان می‌دهند.':'غیبت روزهای کاری کامل‌شده براساس شیفت مؤثر و قوانین فعلی سامانه. هر فرد یک ردیف و هر روز غیبت قابل بررسی است. خطوط و ایستگاه‌ها، ارتباط فعلی دسترسی را نشان می‌دهند.'),
       h('div',{className:'ag-tools'},button(incomplete?'۷ روز تا امروز':'۷ روز کامل‌شده',()=>shortcut('week'),locked),button(incomplete?'ماه جاری تا امروز':'ماه جاری تا دیروز',()=>shortcut('month'),locked),button('ماه قبل',()=>shortcut('previous'),locked)),
-      h('div',{className:'ag-filters'},field('from','از تاریخ',h(JDate,{value:filters.from,onChange:v=>{if(!locked)update({from:v});},jalali:true})),field('to','تا تاریخ',h(JDate,{value:filters.to,onChange:v=>{if(!locked)update({to:v});},jalali:true})),selectField('zone_id','منطقه',zones),selectField('role_id','سمت',roles),textField('name','نام و نام خانوادگی'),textField('personnel_code','کد پرسنلی'),textField('line','خط'),textField('location','محل خدمت (ایستگاه)'),textField('shift','شیفت مؤثر'),textField('min_days','حداقل '+dayLabel,'number'),textField('max_days','حداکثر '+dayLabel,'number'),incomplete?field('reason','نوع مغایرت',h('select',{className:'input',value:filters.reason,disabled:locked,onChange:e=>update({reason:e.target.value})},['','خروج ثبت نشده','تردد تکراری','عدم انطباق با شیفت'].map(v=>h('option',{key:v,value:v},v||'همه')))):null,field('sort','مرتب‌سازی',h('select',{className:'input',value:filters.sort,disabled:locked,onChange:e=>update({sort:e.target.value})},h('option',{value:'desc'},incomplete?'بیشترین روز دارای ایراد':'بیشترین غیبت'),h('option',{value:'asc'},incomplete?'کمترین روز دارای ایراد':'کمترین غیبت')))),
+      h('div',{className:'ag-filters'},field('from','از تاریخ',h(JDate,{value:filters.from,onChange:v=>{if(!locked)update({from:v});},jalali:true})),field('to','تا تاریخ',h(JDate,{value:filters.to,onChange:v=>{if(!locked)update({to:v});},jalali:true})),selectField('zone_id','منطقه',zones),selectField('role_id','سمت',roles),textField('name','نام و نام خانوادگی'),textField('personnel_code','کد پرسنلی'),textField('line','خطوط مرتبط (دسترسی فعلی)'),textField('location','ایستگاه‌های مرتبط (دسترسی فعلی)'),textField('shift','شیفت مؤثر'),textField('min_days','حداقل '+dayLabel,'number'),textField('max_days','حداکثر '+dayLabel,'number'),incomplete?field('reason','نوع مغایرت',h('select',{className:'input',value:filters.reason,disabled:locked,onChange:e=>update({reason:e.target.value})},['','خروج ثبت نشده','تردد تکراری','عدم انطباق با شیفت'].map(v=>h('option',{key:v,value:v},v||'همه')))):null,field('sort','مرتب‌سازی',h('select',{className:'input',value:filters.sort,disabled:locked,onChange:e=>update({sort:e.target.value})},h('option',{value:'desc'},incomplete?'بیشترین روز دارای ایراد':'بیشترین غیبت'),h('option',{value:'asc'},incomplete?'کمترین روز دارای ایراد':'کمترین غیبت')))),
       h('div',{className:'ag-tools'},button(busy?'در حال بررسی…':'تهیه گزارش',()=>load(1),locked,{className:'btn p'}),button(exporting?'در حال ساخت اکسل…':'↓ خروجی اکسل',download,locked||!matches))
     ),
     error?h('div',{role:'alert',className:'ag-box'},error,' ',button('تلاش دوباره',()=>load(1),locked)):null,
@@ -10269,15 +10298,16 @@ function GroupedAbsenceReport({kind='absent'}={}) {
       h('div',{className:'ag-stats',role:'status','aria-live':'polite'},[['people',incomplete?'افراد دارای مغایرت':'افراد دارای غیبت'],['days',incomplete?'مجموع روزهای دارای ایراد':'مجموع روزهای غیبت'],['single',incomplete?'یک روز دارای ایراد':'یک روز غیبت'],['multiple','بیش از یک روز'],['max','بیشترین '+dayLabel]].map(([key,label])=>h('div',{key,className:'ag-stat'},label,h('strong',null,fa(result.stats[key]))))),
       h('p',{className:'muted'},'بازه: '+dateText(filters.from)+' تا '+dateText(filters.to)),
       rows.length?h(React.Fragment,null,h('div',{className:'ag-tools'},button('باز کردن همه ردیف‌های این صفحه',()=>setExpanded(Object.fromEntries(rows.map(r=>[r.user_id,true])))),button('بستن همه',()=>setExpanded({}))),
-        h('div',{className:'ag-scroll',role:'region',tabIndex:0,'aria-label':'جدول '+title+'؛ قابل پیمایش'},h('table',{className:'ag-main'},head(['جزئیات',...headers]),h('tbody',null,rows.map((person,i)=>h(React.Fragment,{key:person.user_id},
+        h('div',{className:'ag-desktop-results'},h('div',{className:'ag-scroll',role:'region',tabIndex:0,'aria-label':'جدول '+title+'؛ قابل پیمایش'},h('table',{className:'ag-main'},head(['جزئیات',...headers]),h('tbody',null,rows.map((person,i)=>h(React.Fragment,{key:person.user_id},
           h('tr',null,h('td',null,h('button',{type:'button',className:'ag-toggle','aria-expanded':!!expanded[person.user_id],'aria-label':(expanded[person.user_id]?'بستن':'باز کردن')+' جزئیات '+person.name,onClick:()=>setExpanded(old=>({...old,[person.user_id]:!old[person.user_id]}))},expanded[person.user_id]?'−':'+')),
-            ...cells([fa((result.page-1)*result.page_size+i+1),person.name,dateText(person.personnel_code),person.role||'—',person.zone_name||'—',dateText(person.line),person.location||'—',h('span',{className:'ag-badge'},fa(person.absence_days)),dateText(person.first_absence),dateText(person.last_absence)])),
+            ...cells([fa((result.page-1)*result.page_size+i+1),person.name,dateText(person.personnel_code),person.role||'—',person.zone_name||'—',h('span',{className:'ag-compact-meta',title:String(person.line||'')},compactMeta(person.line)),h('span',{className:'ag-compact-meta',title:String(person.location||'')},compactMeta(person.location)),h('span',{className:'ag-badge'},fa(person.absence_days)),dateText(person.first_absence),dateText(person.last_absence)])),
           expanded[person.user_id]?h('tr',{key:'detail'},h('td',{colSpan:11},dailyTable(person))):null
-        ))))),
+        )))))),
+        h('div',{className:'ag-mobile-results','aria-label':'نتایج '+title},mobileRows),
         h('div',{className:'ag-tools'},button('صفحه قبل',()=>load(result.page-1),locked||result.page<=1),h('span',null,'صفحه '+fa(result.page)+' از '+fa(pageCount)),button('صفحه بعد',()=>load(result.page+1),locked||result.page>=pageCount))
       ):h('p',{role:'status'},incomplete?'تردد ناقصی مطابق فیلترهای انتخاب‌شده یافت نشد.':'غیبتی مطابق فیلترهای انتخاب‌شده یافت نشد.')
     ):null,
-    detail?h(Modal,{title:'جزئیات تردد '+detail.name+' · '+dateText(detail.jdate),onClose:closeDetail,className:'attendance-findings-dialog',style:{width:'min(98vw,1500px)',maxHeight:'94vh',overflow:'auto'}},h(AttendanceDailyReport,{initialUserId:detail.id,initialName:detail.name,initialFrom:detail.jdate,initialTo:detail.jdate,initialDetailDate:detail.jdate,onChanged:()=>{edited.current=true;}})):null
+    detail?h(Modal,{title:'جزئیات تردد '+detail.name+' · '+dateText(detail.jdate),onClose:closeDetail,className:'attendance-findings-dialog',style:{width:'min(98vw,1080px)',minWidth:0,maxHeight:'92dvh',overflow:'auto',boxSizing:'border-box'}},h(AttendanceDailyReport,{initialUserId:detail.id,initialName:detail.name,initialFrom:detail.jdate,initialTo:detail.jdate,initialDetailDate:detail.jdate,detailOnly:true,onDetailClose:closeDetail,onChanged:()=>{edited.current=true;}})):null
   );
 }
 
