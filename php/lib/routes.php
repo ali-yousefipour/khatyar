@@ -4828,6 +4828,7 @@ route('GET', '/api/admin/shift-report', function($p,$b,$u){
 // Group only canonical absence findings; keep all underlying daily rows for review.
 function _absence_report_groups(array $rows,array $people,array $filters): array {
   $groups=[];
+  $incomplete=($filters['kind']??'absent')==='incomplete';
   $normalize=static fn($v)=>mb_strtolower(trim(str_replace(['ي','ك'],['ی','ک'],_app_en_digits((string)$v))),'UTF-8');
   $contains=static fn($value,$query)=>$query===''||mb_strpos($normalize($value),$normalize($query))!==false;
   foreach($rows as $person){
@@ -4838,7 +4839,17 @@ function _absence_report_groups(array $rows,array $people,array $filters): array
     foreach(['name','personnel_code','line','location'] as $key)if(!$contains($group[$key],$filters[$key]??''))continue 2;
     $dates=[];
     foreach($person['attendance_details']??[] as $day){
-      if((int)($day['absent']??0)<=0)continue;
+      if($incomplete){
+        $punches=is_array($day['punches']??null)?$day['punches']:[];
+        $segments=is_array($day['shift_segments']??null)?$day['shift_segments']:[];
+        $reasons=[];
+        foreach($punches as $punch)if(empty($punch['out_full'])){$reasons[]='خروج ثبت نشده';break;}
+        if(!empty($day['duplicate_attendance'])||(count($punches)>1&&count($segments)>0&&count($punches)>count($segments)))$reasons[]='تردد تکراری';
+        if(!empty($day['shift_mismatch']))$reasons[]='عدم انطباق با شیفت';
+        if(!$reasons)continue;
+        if(!empty($filters['reason'])&&!in_array($filters['reason'],$reasons,true))continue;
+        $day['finding_reasons']=$reasons;
+      }elseif((int)($day['absent']??0)<=0)continue;
       $date=ShiftCalc::normJdate($day['jdate']??$day['date']??'');
       if(!$date||!$contains($day['effective_shift_title']??$group['shift'],$filters['shift']??''))continue;
       $day['jdate']=str_replace('-','/',$date);
@@ -4857,8 +4868,13 @@ function _absence_report_groups(array $rows,array $people,array $filters): array
   foreach($groups as $g){$n=$g['absence_days'];$stats['days']+=$n;$stats[$n===1?'single':'multiple']++;$stats['max']=max($stats['max'],$n);}
   return ['groups'=>$groups,'stats'=>$stats];
 }
-function _absence_report_response(array $rows,array $allowed,string $from,string $to): array {
-  $filters=[];
+function _absence_report_response(array $rows,array $allowed,string $from,string $to,string $kind='absent'): array {
+  $filters=['kind'=>$kind];
+  if($kind==='incomplete'){
+    $reason=$_GET['reason']??'';
+    if(!in_array($reason,['','خروج ثبت نشده','تردد تکراری','عدم انطباق با شیفت'],true))Http::error('نوع مغایرت نامعتبر است',422);
+    $filters['reason']=$reason;
+  }
   foreach(['name','personnel_code','line','location','shift'] as $key){
     $value=$_GET[$key]??'';
     if(!is_string($value)||mb_strlen($value)>150)Http::error('فیلتر نامعتبر است',422);
@@ -4869,7 +4885,7 @@ function _absence_report_response(array $rows,array $allowed,string $from,string
     if($value===false||$value<($key==='page'||$key==='page_size'?1:0)||$value>($key==='page'?1000000:($key==='page_size'?100:366)))Http::error('فیلتر عددی نامعتبر است',422);
     $filters[$key]=$value;
   }
-  if($filters['min_days']>$filters['max_days'])Http::error('حداقل غیبت از حداکثر بیشتر است',422);
+  if($filters['min_days']>$filters['max_days'])Http::error('حداقل روز از حداکثر بیشتر است',422);
   $filters['sort']=$_GET['sort']??'desc';
   if(!in_array($filters['sort'],['asc','desc'],true))Http::error('ترتیب نامعتبر است',422);
   $people=[];
@@ -4892,17 +4908,19 @@ function _absence_report_response(array $rows,array $allowed,string $from,string
   return ['from'=>$from,'to'=>$to,'rows'=>array_slice($report['groups'],($page-1)*$filters['page_size'],$filters['page_size']),'stats'=>$report['stats'],'page'=>$page,'page_size'=>$filters['page_size'],'total'=>$report['stats']['people']];
 }
 function _absence_report_workbook(array $report,string $from,string $to,array $filters): array {
-  $summary=new XlsxWriter(['ردیف','نام و نام خانوادگی','کد پرسنلی','سمت','منطقه','خط','محل خدمت','تعداد روزهای غیبت','اولین غیبت','آخرین غیبت']);
-  $detail=new XlsxWriter(['ردیف','نام و نام خانوادگی','کد پرسنلی','سمت','منطقه','خط','محل خدمت','تاریخ غیبت','شیفت مؤثر','بازه شیفت','موظفی','ورود / خروج','مورد گزارش‌شده','کسری']);
+  $incomplete=($filters['kind']??'absent')==='incomplete';
+  $summary=new XlsxWriter(['ردیف','نام و نام خانوادگی','کد پرسنلی','سمت','منطقه','خط','محل خدمت',$incomplete?'تعداد روزهای دارای ایراد':'تعداد روزهای غیبت',$incomplete?'اولین مغایرت':'اولین غیبت',$incomplete?'آخرین مغایرت':'آخرین غیبت']);
+  $detail=new XlsxWriter(['ردیف','نام و نام خانوادگی','کد پرسنلی','سمت','منطقه','خط','محل خدمت',$incomplete?'تاریخ مغایرت':'تاریخ غیبت','شیفت مؤثر','بازه شیفت','موظفی','ورود / خروج','مورد گزارش‌شده',$incomplete?'جزئیات مغایرت':'کسری']);
   $filterLabels=['name'=>'نام','personnel_code'=>'کد پرسنلی','line'=>'خط','location'=>'محل خدمت','shift'=>'شیفت','min_days'=>'حداقل روز','max_days'=>'حداکثر روز'];
+  if($incomplete)$filterLabels['reason']='نوع مغایرت';
   $descriptions=[];
-  foreach($filterLabels as $key=>$label)if((string)$filters[$key]!=='')$descriptions[]=$label.': '.$filters[$key];
+  foreach($filterLabels as $key=>$label)if((string)($filters[$key]??'')!=='')$descriptions[]=$label.': '.$filters[$key];
   foreach(['zone_id'=>'شناسه منطقه','role_id'=>'شناسه سمت'] as $key=>$label)if(!empty($_GET[$key]))$descriptions[]=$label.': '.(int)$_GET[$key];
   $subtitle='بازه: '.str_replace('-','/',$from).' تا '.str_replace('-','/',$to).' | تهیه: '._app_jdate_from_time('now').' '.date('H:i');
-  $totals='افراد غائب: '.$report['stats']['people'].' | روزهای غیبت: '.$report['stats']['days'];
+  $totals=($incomplete?'افراد دارای مغایرت: ':'افراد غائب: ').$report['stats']['people'].($incomplete?' | روزهای دارای ایراد: ':' | روزهای غیبت: ').$report['stats']['days'];
   foreach([$summary,$detail] as $writer){
     $writer->setProfessionalStyle();$writer->setFontName('Tahoma');$writer->setTextCol(2);
-    $writer->setReportHeading('خطیار | گزارش غائبین',$subtitle,$totals.' | '.implode('؛ ',$descriptions));
+    $writer->setReportHeading($incomplete?'خطیار | گزارش ترددهای ناقص':'خطیار | گزارش غائبین',$subtitle,$totals.' | '.implode('؛ ',$descriptions));
     foreach([8,30,16,24,24,22,30,18,24,24,16,32,24,16] as $i=>$width)$writer->setColWidth($i,$width);
   }
   $n=0;$d=0;
@@ -4912,7 +4930,7 @@ function _absence_report_workbook(array $report,string $from,string $to,array $f
     foreach($group['attendance_details'] as $day){
       $segments=[];foreach($day['shift_segments']??[] as $s)$segments[]=($s['s']??'').' تا '.($s['e']??'');
       $punches=[];foreach($day['punches']??[] as $p)$punches[]=substr((string)($p['in_full']??''),11,5).' — '.(!empty($p['out_full'])?substr($p['out_full'],11,5):'خروج ثبت نشده');
-      $detail->addRow(array_merge([++$d],$common,[$day['jdate'],$day['effective_shift_title']??$group['shift'],implode(' | ',$segments),$day['expected']??'00:00',$punches?implode(' | ',$punches):'بدون تردد','غیبت روزانه',$day['absence_shortage']??$day['shortage']??'00:00']));
+      $detail->addRow(array_merge([++$d],$common,[$day['jdate'],$day['effective_shift_title']??$group['shift'],implode(' | ',$segments),$day['expected']??'00:00',$punches?implode(' | ',$punches):'بدون تردد',$incomplete?implode(' | ',$day['finding_reasons']??[]):'غیبت روزانه',$incomplete?implode(' | ',array_merge(!empty($day['duplicate_attendance'])?['تعداد تردد: '.($day['attendance_session_count']??count($day['punches']??[]))]:[],array_map('strval',$day['shift_mismatch_details']??[]))):($day['absence_shortage']??$day['shortage']??'00:00')]));
     }
   }
   $summary->addRow(['','جمع افراد: '.$n,'','','','','',$report['stats']['days'],'','']);
@@ -4921,7 +4939,8 @@ function _absence_report_workbook(array $report,string $from,string $to,array $f
 function _absence_report_export(array $report,string $from,string $to,array $filters): void {
   require_once __DIR__.'/XlsxWriter.php';
   [$summary,$detail]=_absence_report_workbook($report,$from,$to,$filters);
-  XlsxWriter::outputTwoSheets($summary,$detail,'absence_'.$from.'_'.$to.'.xlsx','خلاصه غیبت پرسنل','جزئیات روزهای غیبت');
+  $incomplete=($filters['kind']??'absent')==='incomplete';
+  XlsxWriter::outputTwoSheets($summary,$detail,($incomplete?'incomplete_':'absence_').$from.'_'.$to.'.xlsx',$incomplete?'خلاصه ترددهای ناقص':'خلاصه غیبت پرسنل',$incomplete?'جزئیات مغایرت تردد':'جزئیات روزهای غیبت');
 }
 
 // بررسی کارکرد در گزارش تردد: از همان موتور ماهانه و snapshot ماه نهایی‌شده استفاده می‌کند.
@@ -4935,12 +4954,17 @@ route('GET', '/api/admin/shift-report/range', function($p,$b,$u){
   if($fy<1300||$ty>1500||($ty-$fy)*12+$tm-$fm>11)Http::error('حداکثر بازه گزارش ۱۲ ماه است',422);
   $zoneId=filter_var($_GET['zone_id']??0,FILTER_VALIDATE_INT);
   $roleId=filter_var($_GET['role_id']??0,FILTER_VALIDATE_INT);
-  $absenceGrouped=($_GET['finding_view']??'')==='absence_grouped';
-  $includeAttendanceDetails=$absenceGrouped||($_GET['include_attendance_details']??'')==='1';
-  if($absenceGrouped){
+  $view=$_GET['finding_view']??'';
+  $absenceGrouped=$view==='absence_grouped';
+  $incompleteGrouped=$view==='incomplete_grouped';
+  $grouped=$absenceGrouped||$incompleteGrouped;
+  $findingKind=$incompleteGrouped?'incomplete':'absent';
+  $includeAttendanceDetails=$grouped||($_GET['include_attendance_details']??'')==='1';
+  if($grouped){
     foreach([$from,$to] as $date){[$y,$m,$d]=array_map('intval',explode('-',$date));if($m<1||$m>12||$d<1||$d>ShiftCalc::jMonthDays($y,$m))Http::error('تاریخ شمسی نامعتبر است',422);}
     $yesterday=ShiftCalc::normJdate(_app_jdate_from_time(date('Y-m-d H:i:s',strtotime('yesterday noon'))));
-    if($to>$yesterday)Http::error('تاریخ پایان گزارش غیبت باید حداکثر دیروز باشد',422);
+    $limit=$absenceGrouped?$yesterday:ShiftCalc::normJdate(_app_jdate_from_time('now'));
+    if($to>$limit)Http::error($absenceGrouped?'تاریخ پایان گزارش غیبت باید حداکثر دیروز باشد':'تاریخ پایان گزارش تردد نباید در آینده باشد',422);
   }
   if($zoneId===false||$roleId===false||$zoneId<0||$roleId<0)Http::error('فیلتر منطقه یا سمت نامعتبر است',422);
   $people=Db::all('SELECT id,zone_id,role_id FROM users WHERE is_active=1');
@@ -4950,7 +4974,7 @@ route('GET', '/api/admin/shift-report/range', function($p,$b,$u){
     if($roleId&&((int)$person['role_id']!==$roleId))continue;
     $allowed[(int)$person['id']]=true;
   }
-  if (!$allowed) return $absenceGrouped?_absence_report_response([],[],$from,$to):['from'=>$from,'to'=>$to,'rows'=>[]];
+  if (!$allowed) return $grouped?_absence_report_response([],[],$from,$to,$findingKind):['from'=>$from,'to'=>$to,'rows'=>[]];
   $employmentWindows=$includeAttendanceDetails?_work_employment_windows():[];
   $rows=[];
   for($year=$fy,$month=$fm;$year<$ty||($year===$ty&&$month<=$tm);){
@@ -5006,7 +5030,7 @@ route('GET', '/api/admin/shift-report/range', function($p,$b,$u){
       return $rows;
     });
   }
-  if($absenceGrouped)return _absence_report_response($rows,$allowed,$from,$to);
+  if($grouped)return _absence_report_response($rows,$allowed,$from,$to,$findingKind);
   return ['from'=>$from,'to'=>$to,'rows'=>$rows];
 }, false, ADMIN);
 

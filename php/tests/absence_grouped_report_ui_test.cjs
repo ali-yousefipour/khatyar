@@ -4,12 +4,12 @@ const vm=require('node:vm');
 const source=fs.readFileSync('php/tools/panel_source.jsx','utf8');
 const bundle=fs.readFileSync('php/app/assets/panel.bundle.js','utf8');
 for(const code of [source,bundle]){
- const start=code.indexOf('function GroupedAbsenceReport()');
+ const start=code.indexOf('function GroupedAbsenceReport(');
  const end=code.indexOf('function AttendanceReport(props)',start);
  assert(start>=0&&end>start);
  const component=code.slice(start,end);
  new vm.Script(component);
- for(const token of ["finding_view: 'absence_grouped'","aria-expanded","AttendanceDailyReport","initialDetailDate","result.stats","page_size"]) {
+ for(const token of ["'absence_grouped'","'incomplete_grouped'","finding_reasons","aria-expanded","AttendanceDailyReport","initialDetailDate","result.stats","page_size"]) {
    assert(component.replace(/\s+/g,'').includes(token.replace(/\s+/g,'')),token);
  }
 }

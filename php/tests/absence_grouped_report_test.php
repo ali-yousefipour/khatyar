@@ -44,3 +44,29 @@ try{
  verifyAbsence(str_contains($one,'rightToLeft="1"')&&str_contains($two,'rightToLeft="1"')&&str_contains($one,'autoFilter')&&str_contains($two,'autoFilter')&&str_contains($one,'state="frozen"'),'RTL, filters and freeze');
  $zip->close();
 }finally{@unlink($path);}
+
+$findings=[
+ ['user_id'=>1,'name'=>'هم‌نام','attendance_details'=>[
+  $day('1405/09/01',1),
+  $day('1405/09/02',0)+['shift_mismatch'=>true,'shift_mismatch_details'=>['بیرون شیفت']],
+  array_replace($day('1405/09/03',0),['punches'=>[['in_full'=>'2026-11-24 08:00:00','out_full'=>null]],'duplicate_attendance'=>true]),
+  array_replace($day('1405/09/03',0),['punches'=>[['out_full'=>null]]]),
+  array_replace($day('1405/09/04',0),['punches'=>[['out_full'=>'2026-11-24 10:00:00'],['out_full'=>'2026-11-24 11:00:00']],'shift_segments'=>[['s'=>'08:00','e'=>'16:00']]])
+ ]],
+ ['user_id'=>2,'name'=>'هم‌نام','attendance_details'=>[array_replace($day('1405/09/02',0),['punches'=>[['out_full'=>null]]])]]
+];
+$incompleteFilters=array_replace($filters,['kind'=>'incomplete','reason'=>'']);
+$report=_absence_report_groups($findings,$people,$incompleteFilters);
+verifyAbsence($report['stats']===['people'=>2,'days'=>4,'single'=>1,'multiple'=>1,'max'=>3],'incomplete findings grouped by identity and unique date, absence alone excluded');
+verifyAbsence(count($report['groups'][0]['attendance_details'])===4,'all incomplete details preserved');
+verifyAbsence($report['groups'][0]['attendance_details'][1]['finding_reasons']===['خروج ثبت نشده','تردد تکراری'],'multiple reasons preserved on one day');
+verifyAbsence(_absence_report_groups($findings,$people,array_replace($incompleteFilters,['reason'=>'خروج ثبت نشده']))['stats']['days']===2,'reason filter and distinct days');
+verifyAbsence(_absence_report_groups($findings,$people,array_replace($incompleteFilters,['reason'=>'تردد تکراری']))['stats']['days']===2,'duplicate reason including segment overcount');
+[$a,$b]=_absence_report_workbook($report,'1405-09-01','1405-09-24',$incompleteFilters);
+$path=XlsxWriter::outputTwoSheets($a,$b,'incomplete.xlsx','خلاصه ترددهای ناقص','جزئیات مغایرت تردد',true);
+try{
+ $zip=new ZipArchive();verifyAbsence($zip->open($path)===true,'incomplete workbook opens');
+ $one=$zip->getFromName('xl/worksheets/sheet1.xml');$two=$zip->getFromName('xl/worksheets/sheet2.xml');
+ verifyAbsence(str_contains($one,'تعداد روزهای دارای ایراد')&&str_contains($two,'خروج ثبت نشده')&&str_contains($two,'تردد تکراری')&&str_contains($two,'عدم انطباق با شیفت')&&str_contains($two,'بیرون شیفت'),'incomplete workbook retains reasons and details');
+ $zip->close();
+}finally{@unlink($path);}
