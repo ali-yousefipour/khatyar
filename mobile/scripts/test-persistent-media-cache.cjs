@@ -1,6 +1,9 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),crypto=require('node:crypto');
 const read=p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8');
+const {spawnSync}=require('node:child_process');
+const syntax=spawnSync(process.execPath,['--input-type=module','--check'],{input:read('src/mapCache.js'),encoding:'utf8'});
+assert.equal(syntax.status,0,syntax.stderr);
 const strip=s=>s.replace(/^import .*;\s*$/gm,'').replace(/^export /gm,'');
 const digest=bytes=>crypto.createHash('md5').update(bytes).digest('hex');
 const png=tag=>Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),Buffer.from(tag)]);
