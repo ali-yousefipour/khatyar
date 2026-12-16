@@ -6,13 +6,14 @@ $db=new PDO($dsn,getenv('SEARCH_CACHE_TEST_USER'),getenv('SEARCH_CACHE_TEST_PASS
   PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false,
 ]);
 if($db->query('SELECT DATABASE()')->fetchColumn()!=='search_cache_test')throw new RuntimeException('Unsafe MySQL test database');
-foreach(['trg_search_cache_lines_ai','trg_search_cache_lines_au','trg_search_cache_lines_bd','trg_search_cache_vehicles_ai','trg_search_cache_vehicles_au','trg_search_cache_vehicles_bd','trg_search_cache_vehicle_drivers_ai','trg_search_cache_vehicle_drivers_au','trg_search_cache_vehicle_drivers_bd','trg_search_cache_drivers_ai','trg_search_cache_drivers_au','trg_search_cache_drivers_bd','trg_search_cache_temp_drivers_ai','trg_search_cache_temp_drivers_au','trg_search_cache_temp_drivers_bd'] as $trigger)$db->exec('DROP TRIGGER IF EXISTS `'.$trigger.'`');
-foreach(['search_cache_revision_meta','search_cache_line_revisions','temp_line_drivers','vehicle_drivers','vehicles','drivers','lines'] as $table)$db->exec('DROP TABLE IF EXISTS `'.$table.'`');
+foreach(['trg_search_cache_lines_ai','trg_search_cache_lines_au','trg_search_cache_lines_bd','trg_search_cache_vehicles_ai','trg_search_cache_vehicles_au','trg_search_cache_vehicles_bd','trg_search_cache_vehicle_drivers_ai','trg_search_cache_vehicle_drivers_au','trg_search_cache_vehicle_drivers_bd','trg_search_cache_drivers_ai','trg_search_cache_drivers_au','trg_search_cache_drivers_bd','trg_search_cache_temp_drivers_ai','trg_search_cache_temp_drivers_au','trg_search_cache_temp_drivers_bd','trg_search_cache_bills_ai','trg_search_cache_bills_au','trg_search_cache_bills_bd','trg_search_cache_driver_photos_ai','trg_search_cache_driver_photos_au','trg_search_cache_driver_photos_bd'] as $trigger)$db->exec('DROP TRIGGER IF EXISTS `'.$trigger.'`');
+foreach(['search_cache_revision_meta','search_cache_line_revisions','driver_profile_photos','bills','temp_line_drivers','vehicle_drivers','vehicles','drivers','lines'] as $table)$db->exec('DROP TABLE IF EXISTS `'.$table.'`');
 $db->exec("CREATE TABLE `lines`(id INT PRIMARY KEY,code VARCHAR(40),origin VARCHAR(200),destination VARCHAR(200),status VARCHAR(40)) ENGINE=InnoDB");
-$db->exec("CREATE TABLE drivers(id INT PRIMARY KEY,national_id VARCHAR(10),first_name VARCHAR(100),last_name VARCHAR(100),mobile VARCHAR(20),gender VARCHAR(20),updated_at DATETIME NULL) ENGINE=InnoDB");
-$db->exec("CREATE TABLE vehicles(id INT PRIMARY KEY,plate VARCHAR(40),model_name VARCHAR(120),model_year VARCHAR(20),color VARCHAR(40),line_id INT NULL,line_text VARCHAR(200) NULL) ENGINE=InnoDB");
-$db->exec("CREATE TABLE vehicle_drivers(id INT PRIMARY KEY,vehicle_id INT,driver_id INT,role VARCHAR(20),shift VARCHAR(20)) ENGINE=InnoDB");
-$db->exec("CREATE TABLE temp_line_drivers(id INT PRIMARY KEY,driver_id INT,line_id INT,is_active TINYINT NOT NULL DEFAULT 1,line_code_in_line VARCHAR(40),note VARCHAR(255)) ENGINE=InnoDB");
+$db->exec("CREATE TABLE drivers(id INT PRIMARY KEY,national_id VARCHAR(10),first_name VARCHAR(100),last_name VARCHAR(100),father_name VARCHAR(100),birth_date VARCHAR(20),gender VARCHAR(20),mobile VARCHAR(20),address VARCHAR(400),smart_no VARCHAR(40),taxi_lic_issue VARCHAR(20),taxi_lic_expire VARCHAR(20),taxi_lic_status VARCHAR(60),operating_code VARCHAR(40),op_lic_issue VARCHAR(20),op_lic_expire VARCHAR(20),op_lic_status VARCHAR(60),driver_type VARCHAR(60),updated_at DATETIME NULL) ENGINE=InnoDB");
+$db->exec("CREATE TABLE vehicles(id INT PRIMARY KEY,plate VARCHAR(40),vin VARCHAR(60),chassis VARCHAR(60),engine VARCHAR(60),model_name VARCHAR(120),model_year VARCHAR(20),color VARCHAR(40),fuel VARCHAR(40),capacity INT NULL,line_id INT NULL,owner_national_id VARCHAR(10),ownership_type VARCHAR(60),operating_code VARCHAR(40) NULL,tech_inspection_expire VARCHAR(20) NULL,insurance_expire VARCHAR(20) NULL,line_text VARCHAR(200) NULL,beneficiary_national_id VARCHAR(10) NULL) ENGINE=InnoDB");
+$db->exec("CREATE TABLE vehicle_drivers(id INT PRIMARY KEY,vehicle_id INT,driver_id INT,role VARCHAR(20),shift VARCHAR(20),line_code_in_line VARCHAR(40)) ENGINE=InnoDB");
+$db->exec("CREATE TABLE bills(id INT PRIMARY KEY,bill_id VARCHAR(40),pay_id VARCHAR(40),status VARCHAR(60),reason VARCHAR(200),person_title VARCHAR(200),national_id VARCHAR(10),phone VARCHAR(20),amount BIGINT,pay_date VARCHAR(20),paid_date VARCHAR(20),plate VARCHAR(40),operating_code VARCHAR(40),line_text VARCHAR(200),driver_id INT NULL,vehicle_id INT NULL) ENGINE=InnoDB");
+$db->exec("CREATE TABLE temp_line_drivers(id INT PRIMARY KEY,driver_id INT,line_id INT,is_active TINYINT NOT NULL DEFAULT 1,line_code_in_line VARCHAR(40),note VARCHAR(255),created_at DATETIME NULL) ENGINE=InnoDB");
 $db->exec("INSERT INTO `lines`(id,code,origin,destination,status) VALUES(1,'L1','A','B','active'),(2,'L2','C','D','active')");
 $migration=file_get_contents(__DIR__.'/../migrations/20261216_search_cache_revisions.sql');
 if($migration===false)throw new RuntimeException('Revision migration missing');
@@ -23,17 +24,17 @@ $expect=static function(int $lineId,int $expected,string $message)use($revision)
 $expect(1,2,'seed line revision includes migration invalidation');$expect(2,2,'second seed line revision includes migration invalidation');
 $db->exec("UPDATE `lines` SET origin='A2' WHERE id=1");$expect(1,3,'relevant line field bumps revision');
 $db->exec("UPDATE `lines` SET status='inactive' WHERE id=1");$expect(1,3,'irrelevant line field does not bump revision');
-$db->exec("INSERT INTO drivers VALUES(11,'0012345678','A','Driver','555','x',NULL),(12,'0098765432','B','Driver','777','x',NULL)");
+$db->exec("INSERT INTO drivers(id,national_id,first_name,last_name,mobile,gender,updated_at) VALUES(11,'0012345678','A','Driver','555','x',NULL),(12,'0098765432','B','Driver','777','x',NULL)");
 $expect(1,3,'unassigned driver does not bump line revision');
-$db->exec("INSERT INTO vehicles VALUES(21,'12T345-12','Taxi','2020','blue',1,NULL)");$expect(1,4,'vehicle insert bumps its line');
-$db->exec("INSERT INTO vehicle_drivers VALUES(31,21,11,'driver','day')");$expect(1,5,'vehicle-driver insert bumps its line');
+$db->exec("INSERT INTO vehicles(id,plate,model_name,model_year,color,line_id,line_text) VALUES(21,'12T345-12','Taxi','2020','blue',1,NULL)");$expect(1,4,'vehicle insert bumps its line');
+$db->exec("INSERT INTO vehicle_drivers(id,vehicle_id,driver_id,role,shift) VALUES(31,21,11,'driver','day')");$expect(1,5,'vehicle-driver insert bumps its line');
 $db->exec("UPDATE drivers SET first_name='A2' WHERE id=11");$expect(1,6,'driver profile change bumps assigned line');
 $db->exec("UPDATE drivers SET updated_at=NOW() WHERE id=11");$expect(1,6,'non-payload driver timestamp does not bump revision');
-$db->exec("INSERT INTO temp_line_drivers VALUES(41,12,2,1,'T2','note')");$expect(2,3,'temporary driver insert bumps its line');
+$db->exec("INSERT INTO temp_line_drivers(id,driver_id,line_id,is_active,line_code_in_line,note) VALUES(41,12,2,1,'T2','note')");$expect(2,3,'temporary driver insert bumps its line');
 $db->exec("UPDATE temp_line_drivers SET note='changed' WHERE id=41");$expect(2,3,'non-payload temporary assignment note does not bump revision');
 $db->exec("UPDATE temp_line_drivers SET line_id=1 WHERE id=41");$expect(1,7,'temporary driver line reassignment bumps new line');$expect(2,4,'temporary driver line reassignment bumps old line');
 $db->exec("UPDATE temp_line_drivers SET is_active=0 WHERE id=41");$expect(1,8,'temporary driver deactivation bumps line');
-$db->exec("INSERT INTO temp_line_drivers VALUES(42,12,2,1,'T2','note')");$expect(2,5,'active temporary driver insertion bumps line');
+$db->exec("INSERT INTO temp_line_drivers(id,driver_id,line_id,is_active,line_code_in_line,note) VALUES(42,12,2,1,'T2','note')");$expect(2,5,'active temporary driver insertion bumps line');
 $db->exec("UPDATE vehicles SET color='red' WHERE id=21");$expect(1,8,'non-payload vehicle field does not bump revision');
 $db->exec("UPDATE vehicles SET plate='12T346-12' WHERE id=21");$expect(1,9,'vehicle plate change bumps line');
 $db->exec("UPDATE vehicles SET line_id=2 WHERE id=21");$expect(1,10,'vehicle reassignment bumps old line');$expect(2,6,'vehicle reassignment bumps new line');
@@ -51,6 +52,26 @@ foreach(explode(';',$migration) as $statement){$statement=trim($statement);if($s
 if([$revision(1),$revision(2),$revision(3)]!==[$before[0]+1,$before[1]+1,$before[2]+1])throw new RuntimeException('Rerunning revision migration must invalidate existing cache snapshots exactly once');
 $meta=$db->query('SELECT schema_version FROM search_cache_revision_meta WHERE id=1')->fetchColumn();
 if((int)$meta!==1)throw new RuntimeException('Revision schema readiness marker missing');
+$extended=file_get_contents(__DIR__.'/../migrations/20261217_search_cache_imported_data_revisions.sql');
+if($extended===false)throw new RuntimeException('Imported-data revision migration missing');
+$extended=preg_replace('/^\s*--.*$/m','',$extended);
+$beforeExtended=[$revision(1),$revision(2),$revision(3)];
+foreach(explode(';',$extended) as $statement){$statement=trim($statement);if($statement!=='')$db->exec($statement);}
+if([$revision(1),$revision(2),$revision(3)]!==[$beforeExtended[0]+1,$beforeExtended[1]+1,$beforeExtended[2]+1])throw new RuntimeException('Imported-data migration must invalidate all line cache validators once');
+$meta=$db->query('SELECT schema_version FROM search_cache_revision_meta WHERE id=1')->fetchColumn();
+if((int)$meta!==2)throw new RuntimeException('Imported-data revision schema marker missing');
+$db->exec("INSERT INTO drivers(id,national_id,first_name,last_name,mobile) VALUES(99,'0011223344','C','Driver','999')");
+$db->exec("INSERT INTO vehicles(id,plate,model_name,model_year,color,line_id,line_text,insurance_expire,tech_inspection_expire,owner_national_id,beneficiary_national_id) VALUES(199,'12T999-12','Taxi','2022','white',1,NULL,NULL,NULL,'0011223344','0011223344')");
+$db->exec("INSERT INTO vehicle_drivers(id,vehicle_id,driver_id,role,shift,line_code_in_line) VALUES(299,199,99,'driver','day','99')");
+$current=$revision(1);$db->exec("UPDATE vehicles SET insurance_expire='1405/09/20' WHERE id=199");$expect(1,$current+1,'insurance import change bumps line revision');
+$current=$revision(1);$db->exec("UPDATE drivers SET taxi_lic_status='فعال',taxi_lic_issue='1405/01/01' WHERE id=99");$expect(1,$current+1,'taxi license import change bumps line revision');
+$current=$revision(1);$db->exec("UPDATE vehicle_drivers SET role='helper',shift='evening',line_code_in_line='99-2' WHERE id=299");$expect(1,$current+1,'vehicle role and shift import change bumps line revision');
+$current=$revision(1);$db->exec("INSERT INTO bills(id,bill_id,status,national_id,plate,amount,driver_id,vehicle_id) VALUES(999,'B999','پرداخت‌نشده','0011223344','12T999-12',300,99,199)");$expect(1,$current+1,'new imported subscription bill bumps line revision once');
+$current=$revision(1);$db->exec("UPDATE bills SET status='پرداخت شده' WHERE id=999");$expect(1,$current+1,'bill status change bumps line revision');
+$current=$revision(1);$db->exec("DELETE FROM bills WHERE id=999");$expect(1,$current+1,'bill removal bumps line revision');
+$current=$revision(1);$db->exec("INSERT INTO driver_profile_photos(driver_id,photo_path,captured_by,confirmed_at) VALUES(99,'uploads/driver-profiles/0011223344.jpg',1,NOW())");$expect(1,$current+1,'driver portrait insertion bumps line revision');
+$current=$revision(1);$db->exec("UPDATE driver_profile_photos SET photo_path='uploads/driver-profiles/0011223345.jpg',updated_at=NOW() WHERE driver_id=99");$expect(1,$current+1,'driver portrait change bumps line revision');
+$current=$revision(1);$db->exec("DELETE FROM driver_profile_photos WHERE driver_id=99");$expect(1,$current+1,'driver portrait removal bumps line revision');
 
 final class Db {
   public static PDO $connection;
@@ -64,11 +85,12 @@ function route(string $method,string $path,callable $handler):void{$GLOBALS['sea
 function user_line_ids(array $user):?array{return $GLOBALS['searchCacheLines'];}
 function _taxi12_plate_norm($value):string{return (string)$value;}
 function _digits_only($value):string{return preg_replace('/\D/','',(string)$value);}
+function _driver_photo_url_from_row(array $row):?string{return empty($row['driver_photo_path'])?null:'/api/media?path='.rawurlencode($row['driver_photo_path']);}
 Db::$connection=$db;
-$db->exec("INSERT INTO drivers VALUES(111,'0012345678','A','Primary','555','x',NULL),(112,'0098765432','B','Temp with outside vehicle','777','x',NULL),(113,'0033333333','C','Other line temp','888','x',NULL)");
-$db->exec("INSERT INTO vehicles VALUES(122,'12T345-12','Taxi','2020','blue',1,NULL),(123,'12T678-12','Taxi','2021','red',2,NULL)");
-$db->exec("INSERT INTO vehicle_drivers VALUES(132,122,111,'driver','day'),(133,123,112,'driver','day')");
-$db->exec("INSERT INTO temp_line_drivers VALUES(143,112,1,1,'T1','note'),(144,113,2,1,'T2','note')");
+$db->exec("INSERT INTO drivers(id,national_id,first_name,last_name,mobile,gender) VALUES(111,'0012345678','A','Primary','555','x'),(112,'0098765432','B','Temp with outside vehicle','777','x'),(113,'0033333333','C','Other line temp','888','x')");
+$db->exec("INSERT INTO vehicles(id,plate,model_name,model_year,color,line_id,line_text) VALUES(122,'12T345-12','Taxi','2020','blue',1,NULL),(123,'12T678-12','Taxi','2021','red',2,NULL)");
+$db->exec("INSERT INTO vehicle_drivers(id,vehicle_id,driver_id,role,shift) VALUES(132,122,111,'driver','day'),(133,123,112,'driver','day')");
+$db->exec("INSERT INTO temp_line_drivers(id,driver_id,line_id,is_active,line_code_in_line,note) VALUES(143,112,1,1,'T1','note'),(144,113,2,1,'T2','note')");
 $source=file_get_contents(__DIR__.'/../lib/routes.php');
 $start=strpos($source,"route('GET', '/api/my/search-cache'");$end=strpos($source,"route('GET', '/api/my/checkin-config'",$start);
 if($start===false||$end===false)throw new RuntimeException('Search-cache route anchors missing');
@@ -93,4 +115,4 @@ unset($_SERVER['HTTP_IF_NONE_MATCH']);$GLOBALS['searchCacheLines']=null;
 $admin=$search([],[],['id'=>1,'role_id'=>1,'level'=>99,'is_admin'=>1,'role_title'=>'admin','zone_id'=>0]);
 if(count($admin['lines'])!==3||count($admin['vehicles'])!==2)throw new RuntimeException('Admin without assigned lines must receive the authorized organization-wide cache');
 unset($GLOBALS['searchCacheRoute'],$GLOBALS['searchCacheLines']);
-echo "PASS: per-line transactional revisions track relevant inserts, updates, deletes, reassignments and rerun safely\n";
+echo "PASS: imported-data revisions invalidate cached payloads and track driver, vehicle, bill, portrait and assignment changes\n";

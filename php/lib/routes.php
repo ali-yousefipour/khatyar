@@ -2864,23 +2864,23 @@ route('GET', '/api/my/app-config', function($p,$b,$u){
     })(),
   ];
 });
-// دیتای سبک رانندگان خطوط کاربر برای کش روزانه و جستجوی آفلاین
+// اطلاعات خطوط مجاز کاربر برای جست‌وجوی محلی و بازبینی نسخهٔ واردات
 route('GET', '/api/my/search-cache', function($p,$b,$u){
   $ids = user_line_ids($u);
   if ($ids === null) $ids = array_map('intval', array_column(Db::all("SELECT id FROM `lines` ORDER BY id"), 'id'));
   $ids = array_values(array_unique(array_filter(array_map('intval',is_array($ids)?$ids:[]),static fn($id)=>$id>0)));
   $in = implode(',', array_fill(0, count($ids), '?'));
-  $etag=null;$scope=null;$revision=null;
+  $etag=null;$scope=null;$revision=null;$revisionSchema=0;
   try {
     $revisionRows=$ids
       ?Db::all("SELECT m.schema_version,r.line_id,r.revision FROM search_cache_revision_meta m LEFT JOIN search_cache_line_revisions r ON r.line_id IN ($in) WHERE m.id=1 ORDER BY r.line_id",$ids)
       :Db::all("SELECT schema_version,NULL AS line_id,NULL AS revision FROM search_cache_revision_meta WHERE id=1");
     $revisionPairs=[];$schemaReady=false;
-    foreach($revisionRows as $row){if((int)($row['schema_version']??0)!==1)continue;$schemaReady=true;if(isset($row['line_id']))$revisionPairs[]=[(int)$row['line_id'],(int)$row['revision']];}
+    foreach($revisionRows as $row){$rowSchema=(int)($row['schema_version']??0);if($rowSchema<1)continue;$schemaReady=true;$revisionSchema=max($revisionSchema,$rowSchema);if(isset($row['line_id']))$revisionPairs[]=[(int)$row['line_id'],(int)$row['revision']];}
     if($schemaReady&&count($revisionPairs)===count($ids)){
       $scopePayload=[(int)$u['id'],(int)($u['role_id']??0),(int)($u['level']??0),!empty($u['is_admin']),trim((string)($u['role_title']??'')),(int)($u['zone_id']??0),$ids];
       $scope=hash('sha256',json_encode($scopePayload,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR));
-      $revision=hash('sha256',json_encode($revisionPairs,JSON_THROW_ON_ERROR));
+      $revision=hash('sha256',json_encode([$revisionSchema,$revisionPairs],JSON_THROW_ON_ERROR));
       $etag='"'.hash('sha256',$scope.':'.$revision).'"';
       header('ETag: '.$etag);
       header('Cache-Control: private, no-cache, must-revalidate');
@@ -2893,25 +2893,76 @@ route('GET', '/api/my/search-cache', function($p,$b,$u){
     $missing=(int)($info[1]??0)===1146||(string)$e->getCode()==='42S02';
     if(!$missing||stripos($e->getMessage(),'search_cache_')===false)throw $e;
   }
-  if(!$ids){$reply=['drivers'=>[],'vehicles'=>[],'lines'=>[],'cached_at'=>date('c')];if($etag!==null)$reply+=['versioned'=>true,'revision'=>$revision,'scope'=>$scope,'etag'=>$etag];return $reply;}
+  if(!$ids){$reply=['drivers'=>[],'vehicles'=>[],'lines'=>[],'bills'=>[],'temp_lines'=>[],'cached_at'=>date('c')];if($etag!==null)$reply+=['versioned'=>true,'revision'=>$revision,'scope'=>$scope,'etag'=>$etag];return $reply;}
   $lines = Db::all("SELECT id,code,origin,destination FROM `lines` WHERE id IN ($in) ORDER BY code", $ids);
   $driverSql=
-    "SELECT DISTINCT d.id, d.first_name, d.last_name, d.national_id, d.mobile, v.plate plate, v.id vehicle_id, l.code line_code
+    "SELECT DISTINCT d.id, d.first_name, d.last_name, d.national_id, d.mobile, d.father_name, d.smart_no, d.gender,
+        d.driver_type, d.operating_code, d.op_lic_status, d.op_lic_expire, d.taxi_lic_status, d.taxi_lic_expire, d.taxi_lic_issue,
+        v.id vehicle_id, v.plate vehicle_plate, v.model_name vehicle_model_name, v.model_year vehicle_model_year,
+        v.line_id vehicle_line_id, COALESCE(l.code,v.line_text) vehicle_line_code, l.origin vehicle_line_origin, l.destination vehicle_line_destination,
+        vd.line_code_in_line, vd.role vehicle_role, vd.shift vehicle_shift,
+        v.tech_inspection_expire, v.insurance_expire, v.beneficiary_national_id, v.owner_national_id,
+        (SELECT TRIM(CONCAT(COALESCE(bd.first_name,''),' ',COALESCE(bd.last_name,''))) FROM vehicle_drivers bvd JOIN drivers bd ON bd.id=bvd.driver_id WHERE bvd.vehicle_id=v.id AND bvd.role='beneficiary' LIMIT 1) beneficiary_name
      FROM drivers d LEFT JOIN vehicle_drivers vd ON vd.driver_id=d.id
      LEFT JOIN vehicles v ON v.id=vd.vehicle_id LEFT JOIN `lines` l ON l.id=v.line_id
      WHERE v.line_id IN ($in)
      UNION
-     SELECT DISTINCT d.id, d.first_name, d.last_name, d.national_id, d.mobile, NULL plate, NULL vehicle_id, l.code line_code
+     SELECT DISTINCT d.id, d.first_name, d.last_name, d.national_id, d.mobile, d.father_name, d.smart_no, d.gender,
+        d.driver_type, d.operating_code, d.op_lic_status, d.op_lic_expire, d.taxi_lic_status, d.taxi_lic_expire, d.taxi_lic_issue,
+        NULL vehicle_id, NULL vehicle_plate, NULL vehicle_model_name, NULL vehicle_model_year, NULL vehicle_line_id,
+        l.code vehicle_line_code, l.origin vehicle_line_origin, l.destination vehicle_line_destination,
+        t.line_code_in_line, NULL vehicle_role, NULL vehicle_shift, NULL tech_inspection_expire, NULL insurance_expire,
+        NULL beneficiary_national_id, NULL owner_national_id, NULL beneficiary_name
      FROM temp_line_drivers t JOIN drivers d ON d.id=t.driver_id JOIN `lines` l ON l.id=t.line_id
      WHERE t.line_id IN ($in) AND t.is_active=1
        AND NOT EXISTS (SELECT 1 FROM vehicle_drivers vd2 JOIN vehicles v2 ON v2.id=vd2.vehicle_id WHERE vd2.driver_id=d.id AND v2.line_id IN ($in))
-     ORDER BY id,vehicle_id,line_code LIMIT 5000";
+     ORDER BY id,vehicle_id,vehicle_line_code LIMIT 5000";
   try{$drivers=Db::all($driverSql,array_merge($ids,$ids,$ids));}
-  catch(PDOException $e){$info=$e->errorInfo??[];$missing=(int)($info[1]??0)===1146||(string)$e->getCode()==='42S02';if(!$missing||stripos($e->getMessage(),'temp_line_drivers')===false)throw $e;$drivers=Db::all("SELECT DISTINCT d.id,d.first_name,d.last_name,d.national_id,d.mobile,v.plate plate,v.id vehicle_id,l.code line_code FROM drivers d JOIN vehicle_drivers vd ON vd.driver_id=d.id JOIN vehicles v ON v.id=vd.vehicle_id LEFT JOIN `lines` l ON l.id=v.line_id WHERE v.line_id IN ($in) ORDER BY d.id,v.id LIMIT 5000",$ids);}
-  $vehicles = Db::all("SELECT v.id, v.plate, v.model_name, v.model_year, v.line_id, COALESCE(l.code,v.line_text) line_code FROM vehicles v LEFT JOIN `lines` l ON l.id=v.line_id WHERE v.line_id IN ($in) LIMIT 5000", $ids);
-  foreach($drivers as &$dr){ $dr['plate_normalized']=_taxi12_plate_norm($dr['plate']??''); $dr['national_id_digits']=_digits_only($dr['national_id']??''); } unset($dr);
+  catch(PDOException $e){$info=$e->errorInfo??[];$missing=(int)($info[1]??0)===1146||(string)$e->getCode()==='42S02';if(!$missing||stripos($e->getMessage(),'temp_line_drivers')===false)throw $e;$drivers=Db::all("SELECT DISTINCT d.id,d.first_name,d.last_name,d.national_id,d.mobile,NULL father_name,NULL smart_no,NULL gender,NULL driver_type,NULL operating_code,NULL op_lic_status,NULL op_lic_expire,NULL taxi_lic_status,NULL taxi_lic_expire,NULL taxi_lic_issue,v.id vehicle_id,v.plate vehicle_plate,v.model_name vehicle_model_name,v.model_year vehicle_model_year,v.line_id vehicle_line_id,COALESCE(l.code,v.line_text) vehicle_line_code,l.origin vehicle_line_origin,l.destination vehicle_line_destination,vd.line_code_in_line,vd.role vehicle_role,vd.shift vehicle_shift,v.tech_inspection_expire,v.insurance_expire,v.beneficiary_national_id,v.owner_national_id,(SELECT TRIM(CONCAT(COALESCE(bd.first_name,''),' ',COALESCE(bd.last_name,''))) FROM vehicle_drivers bvd JOIN drivers bd ON bd.id=bvd.driver_id WHERE bvd.vehicle_id=v.id AND bvd.role='beneficiary' LIMIT 1) beneficiary_name FROM drivers d JOIN vehicle_drivers vd ON vd.driver_id=d.id JOIN vehicles v ON v.id=vd.vehicle_id LEFT JOIN `lines` l ON l.id=v.line_id WHERE v.line_id IN ($in) ORDER BY d.id,v.id LIMIT 5000",$ids);}
+  $vehicles = Db::all("SELECT v.id, v.plate, v.model_name, v.model_year, v.line_id, v.line_text,
+      v.tech_inspection_expire, v.insurance_expire, v.owner_national_id, v.beneficiary_national_id,
+      COALESCE(l.code,v.line_text) line_code, l.origin line_origin, l.destination line_destination
+    FROM vehicles v LEFT JOIN `lines` l ON l.id=v.line_id WHERE v.line_id IN ($in) LIMIT 5000", $ids);
+  try{$tempLines=Db::all("SELECT t.id,t.driver_id,t.line_id,t.line_code_in_line,t.note,t.created_at,l.code line_code,l.origin,l.destination
+    FROM temp_line_drivers t JOIN `lines` l ON l.id=t.line_id WHERE t.line_id IN ($in) AND t.is_active=1 ORDER BY t.id DESC",$ids);}
+  catch(PDOException $e){$info=$e->errorInfo??[];$missing=(int)($info[1]??0)===1146||(string)$e->getCode()==='42S02';if(!$missing||stripos($e->getMessage(),'temp_line_drivers')===false)throw $e;$tempLines=[];}
+  $tempByDriver=[];foreach($tempLines as $tempLine)$tempByDriver[(int)$tempLine['driver_id']][]=$tempLine;
+  $driverIds=array_values(array_unique(array_filter(array_map(static fn($row)=>(int)($row['id']??0),$drivers))));
+  $nids=array_values(array_unique(array_filter(array_map(static fn($row)=>trim((string)($row['national_id']??'')),$drivers))));
+  $vehicleIds=array_values(array_unique(array_filter(array_map(static fn($row)=>(int)($row['id']??0),$vehicles))));
+  $plates=array_values(array_unique(array_filter(array_map(static fn($row)=>trim((string)($row['plate']??'')),$vehicles))));
+  $photoByDriver=[];
+  if($driverIds){$marks=implode(',',array_fill(0,count($driverIds),'?'));try{foreach(Db::all("SELECT driver_id,photo_path AS driver_photo_path,COALESCE(updated_at,confirmed_at) AS driver_photo_updated_at FROM driver_profile_photos WHERE driver_id IN ($marks)",$driverIds) as $photoRow)$photoByDriver[(int)$photoRow['driver_id']]=$photoRow;}catch(PDOException $e){$info=$e->errorInfo??[];$missing=(int)($info[1]??0)===1146||(string)$e->getCode()==='42S02';if(!$missing)throw $e;}}
+  $bills=[];
+  try{
+    $billColumns=array_column(Db::all("SHOW COLUMNS FROM bills"),'Field');
+    $billSelect=['b.id'];foreach(['bill_id','pay_id','status','reason','person_title','national_id','phone','amount','pay_date','plate','driver_id','vehicle_id'] as $column)if(in_array($column,$billColumns,true))$billSelect[]='b.'.$column;
+    $billSelect[]=in_array('paid_date',$billColumns,true)?'b.paid_date':'NULL AS paid_date';
+    $billWhere=[];$billArgs=[];
+    foreach([['driver_id',$driverIds],['national_id',$nids],['vehicle_id',$vehicleIds],['plate',$plates]] as [$column,$values])if(in_array($column,$billColumns,true)&&$values){$marks=implode(',',array_fill(0,count($values),'?'));$billWhere[]="b.$column IN ($marks)";array_push($billArgs,...$values);}
+    if($billWhere)$bills=Db::all('SELECT DISTINCT '.implode(',',$billSelect).' FROM bills b WHERE ('.implode(' OR ',$billWhere).') ORDER BY b.id DESC LIMIT 20000',$billArgs);
+  }catch(PDOException $e){$info=$e->errorInfo??[];$missing=(int)($info[1]??0)===1146||(string)$e->getCode()==='42S02';if(!$missing)throw $e;}
+  foreach($bills as &$bill)$bill['pay_url']=($bill['status']??'')!=='پرداخت شده'&&!empty($bill['bill_id'])&&!empty($bill['pay_id'])
+    ?'https://epay.mashhad.ir/CityUsers/OnLineBillPay.aspx?BillId='.$bill['bill_id'].'&PayId='.$bill['pay_id'].'&Cell='.($bill['phone']??''):null;
+  unset($bill);
+  foreach($drivers as &$dr){
+    $dr['plate']=$dr['vehicle_plate']??null;$dr['line_code']=$dr['vehicle_line_code']??null;
+    $dr['plate_normalized']=_taxi12_plate_norm($dr['plate']??'');$dr['national_id_digits']=_digits_only($dr['national_id']??'');
+    $photoUrl=_driver_photo_url_from_row($photoByDriver[(int)$dr['id']]??[]);if($photoUrl)$dr['photo_url']=$photoUrl;
+    $dr['vehicle']=['id'=>$dr['vehicle_id']??null,'plate'=>$dr['vehicle_plate']??null,'model_name'=>$dr['vehicle_model_name']??null,'model_year'=>$dr['vehicle_model_year']??null,
+      'line_id'=>$dr['vehicle_line_id']??null,'line_code'=>$dr['vehicle_line_code']??null,'line_origin'=>$dr['vehicle_line_origin']??null,'line_destination'=>$dr['vehicle_line_destination']??null,
+      'line_code_in_line'=>$dr['line_code_in_line']??null,'vd_role'=>$dr['vehicle_role']??null,'vd_shift'=>$dr['vehicle_shift']??null,'tech_inspection_expire'=>$dr['tech_inspection_expire']??null,'insurance_expire'=>$dr['insurance_expire']??null,
+      'beneficiary_national_id'=>$dr['beneficiary_national_id']??null,'owner_national_id'=>$dr['owner_national_id']??null,'beneficiary_name'=>$dr['beneficiary_name']??null];
+    $roleMap=['beneficiary'=>'بهره‌بردار','helper'=>'کمکی','driver'=>'راننده'];$shiftMap=['morning'=>'صبح','evening'=>'عصر','night'=>'شب','صبح'=>'صبح','عصر'=>'عصر','شب'=>'شب'];
+    $dr['vehicle']['activity_type']=$roleMap[$dr['vehicle_role']??'']??($dr['driver_type']??null);$dr['vehicle']['shift_fa']=isset($dr['vehicle_shift'])?($shiftMap[$dr['vehicle_shift']]??$dr['vehicle_shift']):null;
+    $statusForExpiry=static function($value){if(!$value)return null;$timestamp=j_to_ts($value);return $timestamp===null?null:($timestamp<time()?'منقضی':(is_expiring($value,10)?'رو به انقضا':'معتبر'));};
+    $dr['vehicle']['insurance_status']=$statusForExpiry($dr['insurance_expire']??null);$dr['vehicle']['inspection_status']=$statusForExpiry($dr['tech_inspection_expire']??null);
+    $dr['temp_lines']=$tempByDriver[(int)$dr['id']]??[];
+    $dr['warnings']=[];if(!empty($dr['taxi_lic_status'])&&$dr['taxi_lic_status']!=='فعال')$dr['warnings'][]='پروانه تاکسیرانی نامعتبر است';if(!empty($dr['op_lic_status'])&&$dr['op_lic_status']!=='فعال')$dr['warnings'][]='پروانه بهره‌برداری نامعتبر است';
+    unset($dr['vehicle_plate'],$dr['vehicle_model_name'],$dr['vehicle_model_year'],$dr['vehicle_line_id'],$dr['vehicle_line_code'],$dr['vehicle_line_origin'],$dr['vehicle_line_destination'],$dr['line_code_in_line'],$dr['vehicle_role'],$dr['vehicle_shift']);
+  } unset($dr);
   foreach($vehicles as &$vv){ $vv['plate_normalized']=_taxi12_plate_norm($vv['plate']??''); } unset($vv);
-  $reply=['drivers'=>$drivers, 'vehicles'=>$vehicles, 'lines'=>$lines, 'cached_at'=>date('c')];
+  $reply=['drivers'=>$drivers, 'vehicles'=>$vehicles, 'lines'=>$lines, 'bills'=>$bills, 'temp_lines'=>$tempLines, 'cached_at'=>date('c')];
   if($etag!==null)$reply+=['versioned'=>true,'revision'=>$revision,'scope'=>$scope,'etag'=>$etag];
   return $reply;
 });

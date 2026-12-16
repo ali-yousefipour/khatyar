@@ -29,6 +29,13 @@ export default function DebtScreen({ route, navigation }) {
 
   function load() {
     setLoading(true);
+    if(driver?.offline_cache===true&&Number(driver.offline_cache_schema)>=3&&Array.isArray(driver.offline_bills)){
+      const bills=driver.offline_bills;
+      const unpaid=bills.filter(b=>b.status!=='پرداخت شده');
+      setData({bills,unpaid_count:unpaid.length,total_unpaid:unpaid.reduce((sum,b)=>sum+(Number(b.amount)||0),0),offline:true});
+      setLoading(false);
+      return;
+    }
     const nid = driver.national_id;
     const plate = driver.plate || route.params?.vehicle?.plate;
     if (nid) {
@@ -88,7 +95,7 @@ export default function DebtScreen({ route, navigation }) {
   return (
     <ScrollView persistentScrollbar={true} style={{ backgroundColor:'#edf8f5' }} contentContainerStyle={{ padding:16, paddingBottom:56 }}>
       <DetailPageHeader title="بدهی آبونمان" navigation={navigation}/>
-      <View style={s.header}><View style={s.headerIcon}><MaterialCommunityIcons name="receipt-text-outline" size={23} color={C.brand}/></View><View style={{ flex: 1 }}><Text style={s.headerTitle}>فیش‌های آبونمان تاکسیران</Text><Text style={s.headerSubtitle}>{faNum(sortedBills.length)} فیش · مرتب‌شده از جدیدترین به قدیمی‌ترین</Text></View></View>
+      <View style={s.header}><View style={s.headerIcon}><MaterialCommunityIcons name="receipt-text-outline" size={23} color={C.brand}/></View><View style={{ flex: 1 }}><Text style={s.headerTitle}>فیش‌های آبونمان تاکسیران</Text><Text style={s.headerSubtitle}>{faNum(sortedBills.length)} فیش · مرتب‌شده از جدیدترین به قدیمی‌ترین{data.offline ? ' · نسخهٔ ذخیره‌شده' : ''}</Text></View></View>
       {data.unpaid_count > 0 && (
         <View style={s.red}>
           <Text style={s.redTxt}>{faNum(data.unpaid_count)} فیش پرداخت‌نشده · مجموع {faNum(faNum(Number(data.total_unpaid).toLocaleString()))} ریال</Text>

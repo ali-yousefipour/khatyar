@@ -11,10 +11,11 @@ const KEY_PREFIX = 'search_cache_v2:';
 const CHECK_PREFIX = 'search_cache_check_v2:';
 const LEGACY_KEY = 'search_cache_v1';
 const CHECK_TTL_MS = 18 * 60 * 60 * 1000;
-const OFFLINE_SCOPE_TTL_MS = 24 * 60 * 60 * 1000;
+const CACHE_SCHEMA = 3;
 const flights = new Map();
 const scheduled = new Map();
 const cacheEpochs = new Map();
+const listeners = new Set();
 let legacyCleanup = null;
 let globalCacheEpoch = 0;
 function todayKey() { const d = new Date(); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; }
@@ -24,12 +25,15 @@ async function clearLegacyKey() {
   await legacyCleanup;
 }
 async function loadEntry(uid) {
-  try { const raw=await AsyncStorage.getItem(KEY_PREFIX+uid); const entry=raw?JSON.parse(raw):null; return entry&&entry.schema===2&&Number(entry.owner_id)===uid&&entry.data?entry:null; } catch (_) { return null; }
+  try { const raw=await AsyncStorage.getItem(KEY_PREFIX+uid); const entry=raw?JSON.parse(raw):null; return entry&&(entry.schema===2||entry.schema===CACHE_SCHEMA)&&Number(entry.owner_id)===uid&&entry.data?entry:null; } catch (_) { return null; }
 }
 async function loadCheck(uid) { try { return JSON.parse(await AsyncStorage.getItem(CHECK_PREFIX+uid)||'null'); } catch (_) { return null; } }
 function cacheEpoch(uid) { return `${globalCacheEpoch}:${cacheEpochs.get(uid)||0}`; }
 function bumpCacheEpoch(uid) { cacheEpochs.set(uid,cacheEpoch(uid)+1);flights.delete(uid); }
-function usableForOffline(entry) { const checked=Number(entry?.scopeCheckedAt); return !!entry&&Number.isFinite(checked)&&checked>0&&checked<=Date.now()&&Date.now()-checked<=OFFLINE_SCOPE_TTL_MS; }
+// Keep the last authorized snapshot available through long offline periods.
+// It remains private to its verified account and is replaced when the server
+// revision or the account's line scope changes.
+function usableForOffline(entry) { const checked=Number(entry?.scopeCheckedAt); return !!entry&&Number.isFinite(checked)&&checked>0&&checked<=Date.now(); }
 function revisionCheckFresh(check,cached) { return !!check&&Number.isFinite(Number(check.checkedAt))&&Date.now()>=Number(check.checkedAt)&&Date.now()-Number(check.checkedAt)<CHECK_TTL_MS&&check.revision===cached?.revision&&check.scope===cached?.scope&&check.etag===cached?.etag; }
 function validPayload(value) { return value&&Array.isArray(value.drivers)&&Array.isArray(value.lines)&&(value.vehicles===undefined||Array.isArray(value.vehicles)); }
 async function writeCheck(uid,revision,scope,etag,epoch) {
@@ -37,35 +41,46 @@ async function writeCheck(uid,revision,scope,etag,epoch) {
   await AsyncStorage.setItem(CHECK_PREFIX+uid,JSON.stringify({checkedAt:Date.now(),revision:revision||null,scope:scope||null,etag:etag||null}));
 }
 function samePayload(a,b) { try { return JSON.stringify(a)===JSON.stringify(b); } catch (_) { return false; } }
+function emitSearchCacheChange(entry) { for(const listener of listeners)try{listener({owner_id:entry.owner_id,revision:entry.revision,scope:entry.scope});}catch(_){} }
+export function subscribeSearchCacheChanges(listener) { if(typeof listener!=='function')return()=>{};listeners.add(listener);return()=>listeners.delete(listener); }
+export async function readSearchCacheEntry(userId=null) {
+  const owner=validOwner(userId==null?await readVerifiedUser().catch(()=>null):{id:userId});
+  if(!owner||validOwner(await readVerifiedUser().catch(()=>null))!==owner)return null;
+  const entry=await loadEntry(owner);
+  return usableForOffline(entry)?entry:null;
+}
 async function refreshForOwner(uid,force,epoch) {
   let cached=await loadEntry(uid);
   const previousCheck=await loadCheck(uid);
-  if(!force&&usableForOffline(cached)&&cached.versioned===true&&revisionCheckFresh(previousCheck,cached))return cached.data;
-  if(!force&&usableForOffline(cached)&&cached.versioned!==true&&cached.day===todayKey())return cached.data;
+  if(!force&&usableForOffline(cached)&&cached.schema>=CACHE_SCHEMA&&cached.versioned===true&&revisionCheckFresh(previousCheck,cached))return cached.data;
+  if(!force&&usableForOffline(cached)&&cached.schema>=CACHE_SCHEMA&&cached.versioned!==true&&cached.day===todayKey())return cached.data;
   if(cacheEpoch(uid)!==epoch||validOwner(await readVerifiedUser().catch(()=>null))!==uid)throw new Error('نشست پیش از تازه‌سازی کش تغییر کرد');
-  const response=await request('/my/search-cache',{noStore:true,queueIfOffline:false,timeoutMs:12000,headers:cached?.versioned&&cached?.etag?{'If-None-Match':cached.etag}:undefined});
+  const response=await request('/my/search-cache',{noStore:true,queueIfOffline:false,timeoutMs:12000,headers:cached?.schema>=CACHE_SCHEMA&&cached?.versioned&&cached?.etag?{'If-None-Match':cached.etag}:undefined});
   const owner=validOwner(await readVerifiedUser().catch(()=>null));
   if(cacheEpoch(uid)!==epoch||owner!==uid)throw new Error('نشست هنگام تازه‌سازی کش تغییر کرد');
-  if(response?.notModified===true&&cached&&response.etag===cached.etag){
+  if(response?.notModified===true&&cached&&cached.schema>=CACHE_SCHEMA&&response.etag===cached.etag){
     cached.scopeCheckedAt=Date.now();
     if(cacheEpoch(uid)!==epoch)throw new Error('کش هنگام تازه‌سازی پاک شد');
     await AsyncStorage.setItem(KEY_PREFIX+uid,JSON.stringify(cached));
     await writeCheck(uid,cached.revision,cached.scope,cached.etag,epoch);
+    for(const listener of listeners)try{listener({owner_id:uid,revision:cached.revision,scope:cached.scope,verified:true,unchanged:true,checkedAt:cached.scopeCheckedAt});}catch(_){}
     return cached.data;
   }
   if(!validPayload(response)||(response?.versioned===true&&!Array.isArray(response.vehicles)))throw new Error('ساختار کش جست‌وجو از سرور معتبر نیست');
   const versioned=response.versioned===true&&typeof response.revision==='string'&&typeof response.scope==='string'&&typeof response.etag==='string'&&response.etag.length<=512;
-  const payload={drivers:response.drivers,vehicles:Array.isArray(response.vehicles)?response.vehicles:[],lines:response.lines};
-  const same=!!cached&&samePayload(cached.data,payload)&&cached.revision===(versioned?response.revision:null)&&cached.scope===(versioned?response.scope:null)&&cached.etag===(versioned?response.etag:null)&&cached.versioned===versioned;
+  const payload={drivers:response.drivers,vehicles:Array.isArray(response.vehicles)?response.vehicles:[],lines:response.lines,bills:Array.isArray(response.bills)?response.bills:[],temp_lines:Array.isArray(response.temp_lines)?response.temp_lines:[]};
+  const same=!!cached&&cached.schema>=CACHE_SCHEMA&&samePayload(cached.data,payload)&&cached.revision===(versioned?response.revision:null)&&cached.scope===(versioned?response.scope:null)&&cached.etag===(versioned?response.etag:null)&&cached.versioned===versioned;
   if(!same){
-    const entry={schema:2,owner_id:uid,versioned,revision:versioned?response.revision:null,scope:versioned?response.scope:null,etag:versioned?response.etag:null,scopeCheckedAt:Date.now(),day:todayKey(),savedAt:Date.now(),data:payload};
+    const entry={schema:CACHE_SCHEMA,owner_id:uid,versioned,revision:versioned?response.revision:null,scope:versioned?response.scope:null,etag:versioned?response.etag:null,scopeCheckedAt:Date.now(),day:todayKey(),savedAt:Date.now(),data:payload};
     if(cacheEpoch(uid)!==epoch)throw new Error('کش هنگام تازه‌سازی پاک شد');
     await AsyncStorage.setItem(KEY_PREFIX+uid,JSON.stringify(entry));
     cached=entry;
+    emitSearchCacheChange(entry);
   } else if(cached) {
     cached.scopeCheckedAt=Date.now();
     if(cacheEpoch(uid)!==epoch)throw new Error('کش هنگام تازه‌سازی پاک شد');
     await AsyncStorage.setItem(KEY_PREFIX+uid,JSON.stringify(cached));
+    for(const listener of listeners)try{listener({owner_id:uid,revision:cached.revision,scope:cached.scope,verified:true,unchanged:true,checkedAt:cached.scopeCheckedAt});}catch(_){}
   }
   await writeCheck(uid,cached.revision,cached.scope,cached.etag,epoch);
   return cached.data;
@@ -104,9 +119,9 @@ export async function refreshSearchCache(force = false) {
   const uid=validOwner(await readVerifiedUser().catch(()=>null));
   if(!uid)return {drivers:[],vehicles:[],lines:[]};
   const cached=await loadEntry(uid),check=await loadCheck(uid),usable=usableForOffline(cached);
-  const fresh=usable&&(cached.versioned===true?revisionCheckFresh(check,cached):cached.day===todayKey());
+  const fresh=usable&&cached.schema>=CACHE_SCHEMA&&(cached.versioned===true?revisionCheckFresh(check,cached):cached.day===todayKey());
   if(!force&&fresh)return cached.data;
-  if(!force&&usable){scheduleRefresh(uid);return cached.data;}
+  if(!force&&usable&&cached.schema>=CACHE_SCHEMA){scheduleRefresh(uid);return cached.data;}
   const timer=scheduled.get(uid);if(timer){clearTimeout(timer);scheduled.delete(uid);}
   return runRefresh(uid,force);
 }
@@ -132,6 +147,25 @@ export async function offlineSearch(q) {
       || (qDigits && dig(d.plate).indexOf(qDigits.slice(0,5)) >= 0)
       || (qDigits && dig(d.plate_normalized).indexOf(qDigits.slice(0,5)) >= 0)
       || (qDigits && dig(d.plate).indexOf(qDigits) >= 0);
+  }).map(d=>{
+    const vehicle=d.vehicle&&typeof d.vehicle==='object'?d.vehicle:(d.vehicle_id?{
+      id:d.vehicle_id,plate:d.vehicle_plate||d.plate,model_name:d.vehicle_model_name||null,
+      model_year:d.vehicle_model_year||null,line_id:d.vehicle_line_id||null,
+      line_code:d.vehicle_line_code||d.line_code||null,line_origin:d.vehicle_line_origin||null,
+      line_destination:d.vehicle_line_destination||null,line_code_in_line:d.line_code_in_line||null,
+      vd_role:d.vehicle_role||null,vd_shift:d.vehicle_shift||null,
+      tech_inspection_expire:d.tech_inspection_expire||null,insurance_expire:d.insurance_expire||null,
+      inspection_status:d.inspection_status||null,insurance_status:d.insurance_status||null,
+      beneficiary_name:d.beneficiary_name||null,
+    }:{});
+    const ownBills=(Array.isArray(data.bills)?data.bills:[]).filter(b=>
+      (d.id&&String(b.driver_id)===String(d.id))||
+      (d.national_id&&String(b.national_id)===String(d.national_id))||
+      (vehicle.id&&String(b.vehicle_id)===String(vehicle.id))||
+      (vehicle.plate&&String(b.plate)===String(vehicle.plate))
+    );
+    const ownTempLines=Array.isArray(d.temp_lines)?d.temp_lines:(Array.isArray(data.temp_lines)?data.temp_lines.filter(row=>String(row.driver_id)===String(d.id)):[]);
+    return {...d,offline_type:'driver',vehicle,offline_bills:ownBills,offline_cache:true,offline_cache_schema:entry.schema,warnings:Array.isArray(d.warnings)?d.warnings:[],temp_lines:ownTempLines};
   });
   const foundVehicles = vehicles.filter((v) => {
     const hay = norm(v.plate) + ' ' + norm(v.plate_normalized) + ' ' + norm(v.model_name);
@@ -139,6 +173,11 @@ export async function offlineSearch(q) {
       || (qPlate && hay.indexOf(qPlate) >= 0)
       || (qDigits && dig(v.plate).indexOf(qDigits.slice(0,5)) >= 0)
       || (qDigits && dig(v.plate_normalized).indexOf(qDigits.slice(0,5)) >= 0);
-  }).map((v) => ({ ...v, offline_type: 'vehicle' }));
+  }).map((v) => {
+    const related=drivers.filter(d=>(v.id&&String(d.vehicle_id)===String(v.id))||(v.plate&&String(d.vehicle_plate||d.plate)===String(v.plate)));
+    const roles={beneficiary:'بهره‌بردار',helper:'کمکی',driver:'راننده'},shifts={morning:'صبح',evening:'عصر',night:'شب',صبح:'صبح',عصر:'عصر',شب:'شب'};
+    const attached=related.map(d=>({...d,role:d.vehicle_role||d.role||null,role_fa:d.role_fa||roles[d.vehicle_role||d.role]||null,shift_fa:d.shift_fa||shifts[d.vehicle_shift]||d.vehicle_shift||null,offline_cache:true,offline_cache_schema:entry.schema,offline_bills:(Array.isArray(data.bills)?data.bills:[]).filter(b=>(d.id&&String(b.driver_id)===String(d.id))||(d.national_id&&String(b.national_id)===String(d.national_id))||(v.id&&String(b.vehicle_id)===String(v.id))||(v.plate&&String(b.plate)===String(v.plate)))}));
+    return {...v,offline_type:'vehicle',drivers:attached,offline_cache:true,offline_cache_schema:entry.schema};
+  });
   return foundDrivers.concat(foundVehicles).slice(0, 50);
 }
