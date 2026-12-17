@@ -1655,6 +1655,36 @@ route('GET', '/api/admin/bill-sms/report', function($p,$b,$u){
   return $rows;
 }, false, 1);
 
+// Web bulk uses its own contract; installed Android clients keep /api/sms/send unchanged.
+require_once __DIR__.'/SmsWebBulk.php';
+route('GET', '/api/sms/web/lines', function($p,$b,$u){
+  if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک وب ندارید.',403);
+  $scope=user_line_ids($u);
+  if ($scope===[]) return [];
+  if ($scope===null) return Db::all("SELECT id,code,origin,destination FROM `lines` ORDER BY code");
+  $marks=implode(',',array_fill(0,count($scope),'?'));
+  return Db::all("SELECT id,code,origin,destination FROM `lines` WHERE id IN ($marks) ORDER BY code",$scope);
+});
+route('GET', '/api/sms/web/drivers', function($p,$b,$u){
+  if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک وب ندارید.',403);
+  try {
+    $requested = ($_GET['line_ids'] ?? '') === '' ? [] : SmsWebBulk::ids(explode(',', $_GET['line_ids']));
+    $scope = user_line_ids($u);
+    if ($requested && is_array($scope) && array_diff($requested,$scope)) Http::error('خط غیرمجاز است',403);
+    return SmsWebBulk::drivers($requested ?: $scope);
+  } catch (SmsWebBulkError $e) { Http::error($e->getMessage(),$e->getCode()); }
+});
+route('POST', '/api/sms/web/send', function($p,$b,$u){
+  if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک وب ندارید.',403);
+  try { return SmsWebBulk::submit($u,$b); }
+  catch (SmsWebBulkError $e) { Http::error($e->getMessage(),$e->getCode()); }
+});
+route('GET', '/api/sms/web/operations/{id}', function($p,$b,$u){
+  if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک وب ندارید.',403);
+  try { return SmsWebBulk::status((int)$u['id'],(int)$p['id']); }
+  catch (SmsWebBulkError $e) { Http::error($e->getMessage(),$e->getCode()); }
+});
+
 route('POST', '/api/sms/send', function($p,$b,$u){
   if (!Sms::isEnabled()) Http::error('سرویس پیامک فعال نیست',400);
   // اجازهٔ ارسال: ادمین یا کاربری که can_send_sms دارد

@@ -155,6 +155,61 @@ class Sms
     }
 
     /**
+     * Web bulk transport only. No automatic retry or legacy logging: the durable
+     * worker owns each recipient and records the outcome atomically.
+     */
+    public static function sendWebBatch(array $mobiles, string $message): array
+    {
+        if (!$mobiles || count($mobiles) > 50) throw new InvalidArgumentException('Invalid SMS provider batch');
+        try {
+            $client = self::client();
+            $user = self::user(); $pass = self::pass();
+        } catch (Throwable $e) {
+            return ['state'=>'failed','error'=>'اتصال اولیه به سرویس پیامک ناموفق بود'];
+        }
+        try {
+            $resp = $client->SendSms([
+                'pUsername'=>$user, 'pPassword'=>$pass,
+                'messages'=>[$message], 'mobiles'=>$mobiles,
+            ]);
+            return self::webBatchResult($resp, count($mobiles));
+        } catch (Throwable $e) {
+            // The provider might have accepted the request before the connection failed.
+            return ['state'=>'unknown','error'=>'پاسخ قطعی وب‌سرویس دریافت نشد؛ ارسال مجدد خودکار انجام نمی‌شود'];
+        }
+    }
+
+    public static function webBatchResult($resp, int $count): array
+    {
+        $raw = $resp->SendSmsResult ?? null;
+        $ids = self::longArray($resp->pMessageIds ?? null);
+        if (count($ids) === $count && $count > 0) {
+            $ids = array_map(static function($id) {
+                return is_numeric($id) && (float)$id != 0 ? (string)$id : null;
+            }, $ids);
+            return ['state'=>'individual','ids'=>$ids,'error'=>'وضعیت برخی شماره‌ها قطعی نیست'];
+        }
+        if ($ids) return ['state'=>'unknown','error'=>'تعداد شناسه‌های دریافتی با گیرندگان مطابق نیست'];
+        if (!is_numeric($raw)) return ['state'=>'unknown','error'=>'پاسخ وب‌سرویس ناقص است'];
+        // Existing Negin integration documents negative SendSmsResult as acceptance.
+        if ((float)$raw < 0) return ['state'=>'sent','id'=>(string)$raw];
+        if ((int)$raw === 409) return ['state'=>'rate_limited','error'=>self::errorText(409)];
+        // Explicit rejection codes only. Internal/unknown results are ambiguous.
+        if (in_array((int)$raw,[1,2,3,4,6,13,14,16,17,18,19,22,24,25,27,101,106,107],true))
+            return ['state'=>'failed','code'=>(int)$raw,'error'=>self::errorText((int)$raw)];
+        return ['state'=>'unknown','error'=>'نتیجه قطعی وب‌سرویس مشخص نیست'];
+    }
+
+    public static function mirrorWebBatch(array $mobiles, string $message): void
+    {
+        if (!$mobiles) return;
+        try {
+            if (class_exists('MessengerHub')) MessengerHub::sendToMobiles($mobiles,$message,'messages','sms',null);
+            elseif (class_exists('BaleBot')) BaleBot::sendToMobiles($mobiles,$message,'messages','sms',null);
+        } catch (Throwable $e) { error_log('web_sms_mirror_failed'); }
+    }
+
+    /**
      * دریافت وضعیت تحویل پیامک‌ها بر اساس شناسه‌ها.
      * GetMessageStatus(pUsername,pPassword,pMessageIds[]) → GetMessageStatusResult(long) + pStatuses(int[]) + pMsgIds(long[])
      * @return array  ['<messageId>'=>statusCode, ...]  یا  ['ok'=>false,'error'=>..]

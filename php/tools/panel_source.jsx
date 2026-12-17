@@ -320,7 +320,9 @@ const db = {
   smsLog: (from,to,kind,sentBy)=> GET(`/admin/sms-log?from=${from}&to=${to}${kind?`&kind=${kind}`:""}${sentBy?`&sent_by=${sentBy}`:""}`),
   smsRefreshStatus: (from,to)=> SEND('POST',`/admin/sms-log/refresh-status?from=${from}&to=${to}`,{}),
   smsDriversByLine: (lineId)=> GET('/sms/drivers-by-line?line_id='+lineId),
-  smsSendMixed: (driver_ids,mobiles,message)=> SEND('POST','/sms/send',{driver_ids,mobiles,message}),
+  smsWebLines: ()=> GET('/sms/web/lines'),
+  smsWebDrivers: (lineIds=[])=> GET('/sms/web/drivers?line_ids='+encodeURIComponent(lineIds.join(','))),
+  smsSendMixed: (driver_ids,mobiles,message,idempotency_key)=> SEND('POST','/sms/web/send',{driver_ids,mobiles,message,idempotency_key}),
   lines: ()=> GET('/admin/lines'),
   expiryPreview: (type,mode,days,lines)=> GET(`/admin/sms-expiry/preview?type=${type}&mode=${mode}&days=${days}${lines?`&lines=${lines}`:""}`),
   expirySample: (type,mode,mobile)=> SEND('POST','/admin/sms-expiry/sample',{type,mode,mobile}),
@@ -11267,22 +11269,31 @@ function SmsReview({message,count,children,label="گیرنده",note=""}){
     <div className="sms-actionbar">{children}</div>
   </section>;
 }
+function normalizeSmsMobile(value){
+  const s=String(value??"").trim().replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g,d=>String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[\s()-]+/g,"");
+  const m=s.match(/^(?:\+98|0098|98|0)?(9[0-9]{9})$/);
+  return m?"0"+m[1]:null;
+}
+function smsMobileTokens(raw){return String(raw??"").split(/[\s,;،]+/).filter(Boolean);}
+function smsWebKey(ref,driverIds,mobiles,message){
+  const signature=JSON.stringify([driverIds.map(Number).sort((a,b)=>a-b),mobiles.map(String).sort(),message.trim()]);
+  if(ref.current?.signature!==signature){
+    const key=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join("");
+    ref.current={signature,key};
+  }
+  return ref.current.key;
+}
+function smsWebResultText(r){
+  return "عملیات "+fa(r.operation_id)+" ثبت شد: "+fa(r.queued||0)+" در صف، "+fa(r.sent||0)+" ارسال موفق، "+fa(r.failed||0)+" ناموفق، "+fa(r.unknown||0)+" نامشخص"+(r.invalid?"، "+fa(r.invalid)+" شماره نامعتبر":"")+(r.duplicate?" (درخواست قبلاً ثبت شده است)":"")+".";
+}
 function SmsCustomList(){
   const [text,setText]=useState("");
   const [message,setMessage]=useState("");
   const [busy,setBusy]=useState(false);
-  const [progress,setProgress]=useState(null);
   const [result,setResult]=useState(null);
   const [fileInfo,setFileInfo]=useState(null);
-
-  const toEn=(s)=>String(s).replace(/[۰-۹]/g,d=>"۰۱۲۳۴۵۶۷۸۹".indexOf(d)).replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d));
-  const parseNumbers=(raw)=>{
-    const en=toEn(raw);
-    const parts=en.split(/[\s,;،\n\r\t]+/).map(x=>x.trim()).filter(Boolean);
-    const cleaned=parts.map(p=>p.replace(/[^\d+]/g,''));
-    const valid=cleaned.filter(p=>/^(\+?98|0)?9\d{9}$/.test(p)||/^\d{10,13}$/.test(p));
-    return Array.from(new Set(valid));
-  };
+  const sending=useRef(false),requestKey=useRef(null);
+  const parseNumbers=raw=>Array.from(new Set(smsMobileTokens(raw).map(normalizeSmsMobile).filter(Boolean)));
   const numbers=parseNumbers(text);
 
   const onFile=async(e)=>{
@@ -11301,19 +11312,18 @@ function SmsCustomList(){
   };
 
   const doSend=async()=>{
+    if(sending.current)return;
     if(!numbers.length){ alert("هیچ شمارهٔ معتبری در لیست یافت نشد."); return; }
     if(!message.trim()){ alert("متن پیامک را وارد کنید."); return; }
     if(!confirm(`ارسال پیامک به ${fa(numbers.length)} شماره؟ (متن یکسان برای همه ارسال می‌شود)`)) return;
-    setBusy(true); setResult(null); setProgress(0);
-    const CH=50; let sent=0, failed=0; const errs=[];
-    for(let i=0;i<numbers.length;i+=CH){
-      const chunk=numbers.slice(i,i+CH);
-      try{ const r=await db.smsSendMixed([],chunk,message); if(!r?.ok)throw new Error(r?.error||"ارسال تأیید نشد"); const n=Math.max(0,Math.min(chunk.length,Number(r.sent)||0)); sent+=n;failed+=chunk.length-n; }
-      catch(e){ failed+=chunk.length; if(errs.length<5) errs.push(e.message||String(e)); }
-      setProgress(Math.round(Math.min(i+CH,numbers.length)/numbers.length*100));
-    }
-    setResult({sent,failed,total:numbers.length,errors:errs});
-    setBusy(false); setProgress(null);
+    sending.current=true; setBusy(true); setResult(null);
+    try {
+      const tokens=smsMobileTokens(text),body=message.trim();
+      const r=await db.smsSendMixed([],tokens,body,smsWebKey(requestKey,[],tokens,body));
+      if(!r?.ok)throw new Error(r?.error||"ثبت ارسال تأیید نشد");
+      setResult(r);
+    } catch(e){alert(e.message||"ثبت ارسال ناموفق بود؛ در تلاش دوباره همین درخواست بررسی می‌شود");}
+    finally {sending.current=false;setBusy(false);}
   };
 
   return(<div>
@@ -11335,13 +11345,12 @@ function SmsCustomList(){
       <textarea className="input" rows={4} style={{width:"100%"}} value={message} onChange={e=>setMessage(e.target.value)} placeholder="متن دلخواه پیامک را اینجا بنویسید…"/>
     </div>
 
-    <SmsReview count={numbers.length} message={message} note="ارسال در بسته‌های حداکثر ۵۰ شماره انجام می‌شود."><button className="btn p" onClick={doSend} disabled={busy||!numbers.length||!message.trim()}>
-      {busy?`در حال ارسال… ${progress!=null?fa(progress)+'٪':''}`:`✉ ارسال به ${fa(numbers.length)} شماره`}
+    <SmsReview count={numbers.length} message={message} note="ارسال توسط صف سامانه انجام می‌شود؛ نتیجه در تاریخچه پیامک ثبت خواهد شد."><button className="btn p" onClick={doSend} disabled={busy||!numbers.length||!message.trim()}>
+      {busy?"در حال ارسال…":`✉ ارسال به ${fa(numbers.length)} شماره`}
     </button></SmsReview>
 
     {result&&<div style={{marginTop:14,background:result.failed?"#fff8e6":"#eafaf1",border:"1px solid "+(result.failed?"#f0d98a":"#b6e6cd"),borderRadius:10,padding:12}}>
-      ✓ ارسال به {fa(result.sent)} شماره موفق{result.failed>0?`، ${fa(result.failed)} شماره ناموفق`:""} از مجموع {fa(result.total)}.
-      {result.errors.length>0&&<div style={{marginTop:6}}>{result.errors.map((e,i)=><div key={i} style={{fontSize:12,color:"var(--danger)"}}>{e}</div>)}</div>}
+      {smsWebResultText(result)}
     </div>}
   </div>);
 }
@@ -11497,35 +11506,36 @@ function BillBulkReport(){
 // تب رانندگان: انتخاب بر اساس خط، چک‌باکس، و ورود دستی شماره
 function SmsDrivers(){
   const linePickerCss=".sms-line-picker{flex:1 1 230px;min-width:220px;max-width:420px;display:grid;gap:5px;align-content:start}.sms-line-picker .label{margin-bottom:0}.sms-line-picker-trigger{width:100%;min-height:42px;display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:right}.sms-line-picker-trigger>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sms-line-picker-menu{margin-top:4px;padding:8px;border:1px solid var(--line,#dce8e2);border-radius:12px;background:var(--card,#fff);box-shadow:0 10px 24px #102e201c}.sms-line-picker-search{position:sticky;top:0;z-index:1;width:100%;margin:0 0 6px;background:var(--card,#fff)}.sms-line-picker-options{max-height:220px;overflow:auto;overscroll-behavior:contain}.sms-line-picker-option{display:block;width:100%;min-height:40px;padding:8px 10px;border:0;border-radius:8px;background:transparent;color:var(--text,#20332b);font:inherit;text-align:right;cursor:pointer}.sms-line-picker-option:hover,.sms-line-picker-option[aria-selected=true]{background:#e8f4ed;color:#07583e}.sms-line-picker-option:focus-visible{outline:2px solid var(--brand,#087f5b);outline-offset:1px}.sms-line-picker-empty{margin:0;padding:10px;color:var(--muted,#687b73);font-size:12px}@media(max-width:600px){.sms-line-picker{flex-basis:100%;min-width:0;max-width:none}}";
-  const [tpls,setTpls]=useState([]); const [lines,setLines]=useState([]); const [lineId,setLineId]=useState("");const [lineQuery,setLineQuery]=useState("");const [lineOpen,setLineOpen]=useState(false);const linePickerRef=useRef(null),lineTriggerRef=useRef(null);
+  const [tpls,setTpls]=useState([]); const [lines,setLines]=useState([]); const [lineIds,setLineIds]=useState([]);const [lineQuery,setLineQuery]=useState("");const [lineOpen,setLineOpen]=useState(false);const linePickerRef=useRef(null),lineTriggerRef=useRef(null);
   const [drivers,setDrivers]=useState([]); const [sel,setSel]=useState({}); const [manual,setManual]=useState([]); const [mInput,setMInput]=useState("");
-  const [msg,setMsg]=useState(""); const [busy,setBusy]=useState(false); const [q,setQ]=useState(""); const [recipientError,setRecipientError]=useState(""); const [loadingDrivers,setLoadingDrivers]=useState(false); const lineRequest=useRef(0);
-  useEffect(()=>{ db.smsTemplates().then(t=>setTpls(t||[])).catch(()=>{}); db.lines().then(l=>setLines(l||[])).catch(()=>{}); loadLine(""); },[]);
+  const [msg,setMsg]=useState(""); const [busy,setBusy]=useState(false); const [q,setQ]=useState(""); const [recipientError,setRecipientError]=useState(""); const [loadingDrivers,setLoadingDrivers]=useState(false); const lineRequest=useRef(0),sending=useRef(false),requestKey=useRef(null);
+  useEffect(()=>{ db.smsTemplates().then(t=>setTpls(t||[])).catch(()=>{}); db.smsWebLines().then(l=>setLines(l||[])).catch(()=>{}); loadLine([]); },[]);
   useEffect(()=>{if(!lineOpen)return;const onPointerDown=event=>{if(!linePickerRef.current?.contains(event.target))setLineOpen(false);};const onKeyDown=event=>{if(event.key==="Escape"){setLineOpen(false);lineTriggerRef.current?.focus();}};document.addEventListener("pointerdown",onPointerDown);document.addEventListener("keydown",onKeyDown);return()=>{document.removeEventListener("pointerdown",onPointerDown);document.removeEventListener("keydown",onKeyDown);};},[lineOpen]);
-  const loadLine=(id)=>{ const serial=++lineRequest.current;setLineId(id);setDrivers([]);setRecipientError("");setLoadingDrivers(true); (id?db.smsDriversByLine(id):db.smsDrivers()).then(d=>{if(serial===lineRequest.current)setDrivers(d||[]);}).catch(e=>{if(serial===lineRequest.current)setRecipientError(e.message||"دریافت رانندگان ناموفق بود");}).finally(()=>{if(serial===lineRequest.current)setLoadingDrivers(false);}); };
+  const loadLine=(ids)=>{ const serial=++lineRequest.current;setLineIds(ids);setDrivers([]);setRecipientError("");setLoadingDrivers(true); db.smsWebDrivers(ids).then(d=>{if(serial===lineRequest.current){setDrivers(d||[]);setSel(prev=>Object.fromEntries((d||[]).filter(row=>prev[row.id]).map(row=>[row.id,true])));}}).catch(e=>{if(serial===lineRequest.current)setRecipientError(e.message||"دریافت رانندگان ناموفق بود");}).finally(()=>{if(serial===lineRequest.current)setLoadingDrivers(false);}); };
   const normalizeLineSearch=value=>String(value||"").trim().toLowerCase().replace(/[يى]/g,"ی").replace(/ك/g,"ک").replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g,d=>String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
   const lineNeedle=normalizeLineSearch(lineQuery);
   const filteredLines=lines.filter(line=>normalizeLineSearch([line.code,line.origin,line.destination].join(" ")).includes(lineNeedle));
   const lineChoices=[...(lineNeedle?[]:[{id:"",label:"همهٔ خطوط مجاز"}]),...filteredLines.map(line=>({id:String(line.id),label:"خط "+line.code+" ("+(line.origin||"—")+"→"+(line.destination||"—")+")"}))];
-  const selectedLine=lines.find(line=>String(line.id)===String(lineId));
-  const selectedLineLabel=selectedLine?"خط "+selectedLine.code+" ("+(selectedLine.origin||"—")+"→"+(selectedLine.destination||"—")+")":"همهٔ خطوط مجاز";
+  const selectedLines=lines.filter(line=>lineIds.includes(String(line.id)));
+  const selectedLineLabel=selectedLines.length===1?"خط "+selectedLines[0].code+" ("+(selectedLines[0].origin||"—")+"→"+(selectedLines[0].destination||"—")+")":selectedLines.length?fa(selectedLines.length)+" خط انتخاب شده":"همهٔ خطوط مجاز";
   const focusLineOption=index=>{const options=linePickerRef.current?.querySelectorAll('[role="option"]');if(options?.length)options[Math.max(0,Math.min(options.length-1,index))]?.focus();};
-  const chooseLine=id=>{setLineOpen(false);setLineQuery("");lineTriggerRef.current?.focus();loadLine(id);};
+  const chooseLine=id=>{if(loadingDrivers)return;loadLine(!id?[]:lineIds.includes(id)?lineIds.filter(x=>x!==id):[...lineIds,id]);};
   const toggle=(id)=>setSel(s=>({...s,[id]:!s[id]}));
   const chosen=drivers.filter(d=>sel[d.id]);
   const filtered=q.trim()?drivers.filter(d=>(d.name||"").includes(q.trim())||(d.mobile||"").includes(q.trim())):drivers;
   const selectAll=()=>{ const ns={...sel}; filtered.forEach(d=>ns[d.id]=true); setSel(ns); };
-  const addManual=()=>{ const raw=String(mInput).replace(/[۰-۹]/g,d=>"۰۱۲۳۴۵۶۷۸۹".indexOf(d)).replace(/[٠-٩]/g,d=>"٠١٢٣٤٥٦٧٨٩".indexOf(d));const values=raw.split(/[\s,،;]+/).filter(Boolean);if(!values.length||values.some(m=>!/^0\d{10}$/.test(m)))return alert("شماره‌ها را به‌صورت ۱۱ رقمی و با ۰ ابتدا وارد کنید");setManual(prev=>Array.from(new Set([...prev,...values])));setMInput(""); };
-  const totalCount=new Set([...chosen.map(d=>String(d.mobile||"").replace(/\s/g,"")),...manual].filter(Boolean)).size;
+  const addManual=()=>{const values=smsMobileTokens(mInput).map(normalizeSmsMobile);if(!values.length)return;const valid=values.filter(Boolean);setManual(prev=>Array.from(new Set([...prev,...valid])));setMInput("");if(valid.length<values.length)alert(fa(values.length-valid.length)+" شماره نامعتبر اضافه نشد.");};
+  const totalCount=new Set([...chosen.map(d=>normalizeSmsMobile(d.mobile)),...manual].filter(Boolean)).size;
   const send=async()=>{
+    if(sending.current)return;
     if(!msg.trim())return alert("متن پیامک را وارد یا قالبی انتخاب کنید");
     if(!totalCount)return alert("حداقل یک گیرنده انتخاب یا وارد کنید");
     if(loadingDrivers||recipientError)return alert("ابتدا فهرست گیرندگان را کامل دریافت کنید");
-    if(totalCount>50)return alert("حداکثر ۵۰ گیرنده در این روش مجاز است؛ برای فهرست بزرگ از تب لیست دلخواه استفاده کنید.");
     if(!confirm(`ارسال پیامک به ${fa(totalCount)} گیرنده؟`))return;
-    setBusy(true);
-    try{ const r=await db.smsSendMixed(chosen.map(d=>d.id),manual,msg.trim()); alert(r.ok?`پیامک به ${fa(r.sent)} شماره ارسال شد.`:("خطا: "+(r.error||""))); }
-    catch(e){ alert(e.message||"خطا در ارسال"); } setBusy(false);
+    sending.current=true;setBusy(true);
+    try{ const ids=chosen.map(d=>d.id),body=msg.trim();const r=await db.smsSendMixed(ids,manual,body,smsWebKey(requestKey,ids,manual,body)); alert(r.ok?smsWebResultText(r):("خطا: "+(r.error||""))); }
+    catch(e){ alert(e.message||"خطا در ثبت ارسال؛ در تلاش دوباره همین درخواست بررسی می‌شود"); }
+    finally{sending.current=false;setBusy(false);}
   };
   return(<div><style>{linePickerCss}</style>
     <div className="sms-section-title">۱. متن پیامک</div><div className="label">قالب پیامک:</div>
@@ -11541,8 +11551,8 @@ function SmsDrivers(){
         </button>
         {lineOpen&&<div className="sms-line-picker-menu">
           <input autoFocus className="input sms-line-picker-search" type="search" aria-label="جستجوی خط تاکسیرانی" placeholder="شماره، مبدأ یا مقصد را جستجو کنید" value={lineQuery} onChange={event=>setLineQuery(event.target.value)} onKeyDown={event=>{if(event.key==="Escape"){setLineOpen(false);lineTriggerRef.current?.focus();}else if(event.key==="ArrowDown"){event.preventDefault();focusLineOption(0);}}}/>
-          <div className="sms-line-picker-options" id="sms-line-options" role="listbox" aria-label="خطوط تاکسیرانی">
-            {lineChoices.map((line,index)=><button key={line.id||"all"} type="button" role="option" aria-selected={String(lineId||"")===line.id} className="sms-line-picker-option" onClick={()=>chooseLine(line.id)} onKeyDown={event=>{if(event.key==="ArrowDown"){event.preventDefault();focusLineOption(index+1);}else if(event.key==="ArrowUp"){event.preventDefault();focusLineOption(index-1);}else if(event.key==="Home"){event.preventDefault();focusLineOption(0);}else if(event.key==="End"){event.preventDefault();focusLineOption(lineChoices.length-1);}}}>{line.label}</button>)}
+          <div className="sms-line-picker-options" id="sms-line-options" role="listbox" aria-multiselectable="true" aria-label="خطوط تاکسیرانی">
+            {lineChoices.map((line,index)=><button key={line.id||"all"} type="button" role="option" aria-selected={line.id?lineIds.includes(line.id):!lineIds.length} className="sms-line-picker-option" onClick={()=>chooseLine(line.id)} onKeyDown={event=>{if(event.key==="ArrowDown"){event.preventDefault();focusLineOption(index+1);}else if(event.key==="ArrowUp"){event.preventDefault();focusLineOption(index-1);}else if(event.key==="Home"){event.preventDefault();focusLineOption(0);}else if(event.key==="End"){event.preventDefault();focusLineOption(lineChoices.length-1);}}}>{line.label}</button>)}
             {!lineChoices.length&&<p className="sms-line-picker-empty" role="status">خطی با این مشخصات پیدا نشد.</p>}
           </div>
         </div>}
@@ -11551,7 +11561,7 @@ function SmsDrivers(){
       <button className="btn g" disabled={loadingDrivers||!filtered.length} onClick={selectAll}>انتخاب همه نتایج</button>
       <button className="btn g" onClick={()=>setSel({})}>پاک‌کردن</button>
     </div>
-    {recipientError?<p role="alert" className="workspace-inline-error">{recipientError} <button className="btn g" onClick={()=>loadLine(lineId)}>تلاش دوباره</button></p>:loadingDrivers?<p role="status">در حال دریافت رانندگان…</p>:filtered.length===0?<p className="muted">راننده‌ای با موبایل مطابق فیلتر یافت نشد.</p>:
+    {recipientError?<p role="alert" className="workspace-inline-error">{recipientError} <button className="btn g" onClick={()=>loadLine(lineIds)}>تلاش دوباره</button></p>:loadingDrivers?<p role="status">در حال دریافت رانندگان…</p>:filtered.length===0?<p className="muted">راننده‌ای با موبایل مطابق فیلتر یافت نشد.</p>:
     <div style={{maxHeight:280,overflow:"auto",border:"1px solid var(--line)",borderRadius:10}}>
       {filtered.map(d=><label key={d.id} className="row" style={{gap:8,padding:"8px 12px",borderBottom:"1px solid var(--line)",cursor:"pointer"}}>
         <input type="checkbox" checked={!!sel[d.id]} onChange={()=>toggle(d.id)}/>
@@ -11566,7 +11576,7 @@ function SmsDrivers(){
       </div>
       {manual.length>0&&<div className="chiprow" style={{marginTop:8}}>{manual.map(m=><span key={m} className="chip" dir="ltr">{m} <button type="button" className="sms-chip-remove" aria-label={"حذف "+m} onClick={()=>setManual(prev=>prev.filter(x=>x!==m))}>×</button></span>)}</div>}
     </div>
-    <SmsReview count={totalCount} message={msg} note={totalCount>50?"این روش حداکثر ۵۰ گیرنده دارد.":"هزینه نهایی توسط سرویس پیامک تعیین می‌شود."}><button className="btn p" disabled={busy||loadingDrivers||!!recipientError||!msg.trim()||!totalCount||totalCount>50} onClick={send}>{busy?"در حال ارسال…":`ارسال به ${fa(totalCount)} گیرنده`}</button></SmsReview>
+    <SmsReview count={totalCount} message={msg} note="هزینه نهایی توسط سرویس پیامک تعیین می‌شود؛ نتیجه ارسال در تاریخچه ثبت خواهد شد."><button className="btn p" disabled={busy||loadingDrivers||!!recipientError||!msg.trim()||!totalCount} onClick={send}>{busy?"در حال ارسال…":`ارسال به ${fa(totalCount)} گیرنده`}</button></SmsReview>
   </div>);
 }
 
