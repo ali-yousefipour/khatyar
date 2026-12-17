@@ -67,6 +67,16 @@ foreach([1,50,51,100,500,1000] as $n){
     check("dispatch $n",$got['sent']===$n&&$got['failed']===0&&$got['unknown']===0&&count(Sms::$calls)===(int)ceil($n/50)
         &&count(array_unique(array_merge(...Sms::$calls)))===$n);
 }
+// Duplicate vehicle associations must not duplicate recipients. The fallback
+// beneficiary/owner relation and selected IDs must obey the same scope.
+Db::run("INSERT INTO vehicle_drivers VALUES(1,1)");
+Db::run("INSERT INTO vehicles VALUES(4,1,NULL,'1')");
+check('single line deduplicates associations',array_map('intval',array_column(SmsWebBulk::drivers([1]),'id'))===[4,1]);
+check('second line uses national ID fallback',array_map('intval',array_column(SmsWebBulk::drivers([2]),'id'))===[2]);
+check('empty scope returns no recipients',SmsWebBulk::drivers([])===[]);
+check('explicit IDs restricted to selected line',array_map('intval',array_column(SmsWebBulk::drivers([1],[1,2,3]),'id'))===[1]);
+check('unrestricted lookup includes all mobile records',count(SmsWebBulk::drivers(null))===4);
+Db::run("DELETE FROM vehicles WHERE id=4");
 $drivers=SmsWebBulk::drivers([1,2]);
 check('multi-line driver lookup including beneficiary fallback',array_column($drivers,'id')===[4,1,2]||count($drivers)===3&&in_array(1,array_column($drivers,'id'))&&in_array(2,array_column($drivers,'id'))&&!in_array(3,array_column($drivers,'id')));
 $r=submit(0,'mixed',null,[1,2,4],['۰۹۱۲۰۰۰۰۰۰۱','00989120000002','09120000004','bad']);
