@@ -16238,13 +16238,13 @@ route('POST', '/api/mobile/error-log', function($p,$b,$u){
 }, false);
 
 route('POST', '/api/cron/delivery-queue/process', function($p,$b,$u){
-  _phase6_ensure_tables();
   $key = $p['key'] ?? $b['key'] ?? '';
   $expected = _phase6_setting('cron_key', getenv('CRON_KEY') ?: '');
-  if ($expected && !hash_equals((string)$expected,(string)$key)) Http::error('کلید کرون نامعتبر است',403);
+  if (!is_string($expected) || $expected==='' || !is_string($key) || !hash_equals($expected,$key)) Http::error('کلید کرون نامعتبر است',403);
+  // Queue processing must not wait for unrelated phase-six schema upgrades.
   $processed = class_exists('DeliveryQueue') ? DeliveryQueue::process((int)($b['limit'] ?? 50)) : ['ok'=>false,'error'=>'DeliveryQueue missing'];
   $dead = _phase6_delivery_sweep(100);
-  return ['ok'=>true,'processed'=>$processed,'dead_letters_moved'=>$dead];
+  return ['ok'=>!empty($processed['ok']),'processed'=>$processed,'dead_letters_moved'=>$dead];
 }, true);
 
 route('GET', '/api/admin/delivery-dead-letters', function($p,$b,$u){ _phase6_ensure_tables(); return Db::all("SELECT * FROM delivery_dead_letters ORDER BY id DESC LIMIT 300"); }, false, ADMIN);
