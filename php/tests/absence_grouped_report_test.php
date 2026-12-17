@@ -11,6 +11,7 @@ function extractAbsence($source,$name,$next){
 }
 function _app_jdate_from_time($value){return '1405/09/25';}
 extractAbsence($source,'_app_en_digits','_app_client_time');
+extractAbsence($source,'_absence_report_finding_reasons','_absence_report_groups');
 extractAbsence($source,'_absence_report_groups','_absence_report_response');
 extractAbsence($source,'_absence_report_workbook','_absence_report_export');
 function verifyAbsence($condition,$label){if(!$condition)throw new RuntimeException($label);echo "PASS $label\n";}
