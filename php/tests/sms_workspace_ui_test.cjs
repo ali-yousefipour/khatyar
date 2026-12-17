@@ -13,6 +13,22 @@ assert(!section.includes('const CH=50'));
 assert(!section.includes('totalCount>50'));
 assert(section.includes('aria-multiselectable="true"'));
 assert(section.includes('db.smsWebDrivers(ids)'));
+const picker=section.slice(section.indexOf('function SmsDrivers(){'),section.indexOf('function SmsExpiry('));
+assert(picker.includes('const [lineIds,setLineIds]=useState(null)'),'no eager registry-wide request');
+assert(!picker.includes('loadLine([]);'),'no full registry load on mount');
+const choose=picker.match(/const chooseLine=id=>\{([\s\S]*?)\n  \};/);
+assert(choose,'line click handler exists');
+assert(!choose[1].includes('if(loadingDrivers)return'),'selection must never be blocked by pending lookup');
+// Execute the actual click handler with state/ref stubs, including rapid changes.
+let selection=null,serial={current:7},loading=true;
+const chooseLine=new Function('lineRequest','setLoadingDrivers','setDrivers','setRecipientError','setLineIds','return id=>{'+choose[1]+'}')(serial,v=>{loading=v;},()=>{},()=>{},fn=>{selection=fn(selection);});
+chooseLine('700');assert.deepEqual(selection,['700']);assert.equal(serial.current,8);assert.equal(loading,true);
+chooseLine('701');assert.deepEqual(selection,['700','701']);assert.equal(serial.current,9);
+chooseLine('700');assert.deepEqual(selection,['701']);
+chooseLine('');assert.deepEqual(selection,[]);
+assert(picker.includes('if(serial===lineRequest.current)'),'stale response guard');
+assert(picker.includes('clearTimeout(timer)'),'debounced request cleanup');
+
 assert(src.includes("SEND('POST','/sms/web/send'"));
 assert(src.includes("SEND('POST','/sms/send'"));
 assert(section.includes('sending.current'));
