@@ -4877,6 +4877,22 @@ route('GET', '/api/admin/shift-report', function($p,$b,$u){
 }, false, ADMIN);
 
 // Group only canonical absence findings; keep all underlying daily rows for review.
+function _absence_report_parse_role_ids($value): ?array {
+  if($value===null||$value==='')return [];
+  if(!is_string($value)||strlen($value)>2048)return null;
+  $ids=[];
+  foreach(explode(',',$value) as $part){
+    $id=filter_var(trim($part),FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+    if($id===false)return null;
+    $ids[(int)$id]=(int)$id;
+    if(count($ids)>100)return null;
+  }
+  return array_values($ids);
+}
+function _absence_report_role_matches(int $personRoleId,int $legacyRoleId,array $roleIds): bool {
+  if($legacyRoleId>0&&$personRoleId!==$legacyRoleId)return false;
+  return !$roleIds||in_array($personRoleId,$roleIds,true);
+}
 function _absence_report_finding_reasons(array $day,bool $includeLateEarly): array {
   $punches=is_array($day['punches']??null)?$day['punches']:[];
   $segments=is_array($day['shift_segments']??null)?$day['shift_segments']:[];
@@ -4940,8 +4956,8 @@ function _absence_report_groups(array $rows,array $people,array $filters): array
   foreach($groups as $g){$n=$g['absence_days'];$stats['days']+=$n;$stats[$n===1?'single':'multiple']++;$stats['max']=max($stats['max'],$n);}
   return ['groups'=>$groups,'stats'=>$stats];
 }
-function _absence_report_response(array $rows,array $allowed,string $from,string $to,string $kind='absent'): array {
-  $filters=['kind'=>$kind];
+function _absence_report_response(array $rows,array $allowed,string $from,string $to,string $kind='absent',array $roleIds=[]): array {
+  $filters=['kind'=>$kind,'role_ids'=>$roleIds];
   if($kind==='incomplete'){
     $reason=$_GET['reason']??'';
     if(!in_array($reason,['','خروج ثبت نشده','تردد تکراری','عدم انطباق با شیفت','تأخیر در ورود','تعجیل در خروج'],true))Http::error('نوع نقص تردد نامعتبر است',422);
@@ -4993,6 +5009,7 @@ function _absence_report_workbook(array $report,string $from,string $to,array $f
   foreach($filterLabels as $key=>$label)if((string)($filters[$key]??'')!=='')$descriptions[]=$label.': '.$filters[$key];
   if($incomplete&&!empty($filters['include_late_early']))$descriptions[]='نمایش تأخیر ورود و تعجیل خروج: فعال';
   foreach(['zone_id'=>'شناسه منطقه','role_id'=>'شناسه سمت'] as $key=>$label)if(!empty($_GET[$key]))$descriptions[]=$label.': '.(int)$_GET[$key];
+  if(!empty($filters['role_ids']))$descriptions[]='شناسه سمت‌های انتخاب‌شده: '.implode('،',array_map('intval',$filters['role_ids']));
   $subtitle='بازه: '.str_replace('-','/',$from).' تا '.str_replace('-','/',$to).' | تهیه: '._app_jdate_from_time('now').' '.date('H:i');
   $totals=($incomplete?'افراد دارای مغایرت: ':'افراد غائب: ').$report['stats']['people'].($incomplete?' | روزهای دارای ایراد: ':' | روزهای غیبت: ').$report['stats']['days'];
   foreach([$summary,$detail] as $writer){
@@ -5031,6 +5048,7 @@ route('GET', '/api/admin/shift-report/range', function($p,$b,$u){
   if($fy<1300||$ty>1500||($ty-$fy)*12+$tm-$fm>11)Http::error('حداکثر بازه گزارش ۱۲ ماه است',422);
   $zoneId=filter_var($_GET['zone_id']??0,FILTER_VALIDATE_INT);
   $roleId=filter_var($_GET['role_id']??0,FILTER_VALIDATE_INT);
+  $roleIds=_absence_report_parse_role_ids($_GET['role_ids']??'');
   $view=$_GET['finding_view']??'';
   $absenceGrouped=$view==='absence_grouped';
   $incompleteGrouped=$view==='incomplete_grouped';
@@ -5043,15 +5061,15 @@ route('GET', '/api/admin/shift-report/range', function($p,$b,$u){
     $limit=$absenceGrouped?$yesterday:ShiftCalc::normJdate(_app_jdate_from_time('now'));
     if($to>$limit)Http::error($absenceGrouped?'تاریخ پایان گزارش غیبت باید حداکثر دیروز باشد':'تاریخ پایان گزارش تردد نباید در آینده باشد',422);
   }
-  if($zoneId===false||$roleId===false||$zoneId<0||$roleId<0)Http::error('فیلتر منطقه یا سمت نامعتبر است',422);
+  if($zoneId===false||$roleId===false||$zoneId<0||$roleId<0||$roleIds===null)Http::error('فیلتر منطقه یا سمت نامعتبر است',422);
   $people=Db::all('SELECT id,zone_id,role_id FROM users WHERE is_active=1');
   $allowed=[];
   foreach($people as $person){
     if($zoneId&&((int)$person['zone_id']!==$zoneId))continue;
-    if($roleId&&((int)$person['role_id']!==$roleId))continue;
+    if(!_absence_report_role_matches((int)$person['role_id'],(int)$roleId,$roleIds))continue;
     $allowed[(int)$person['id']]=true;
   }
-  if (!$allowed) return $grouped?_absence_report_response([],[],$from,$to,$findingKind):['from'=>$from,'to'=>$to,'rows'=>[]];
+  if (!$allowed) return $grouped?_absence_report_response([],[],$from,$to,$findingKind,$roleIds):['from'=>$from,'to'=>$to,'rows'=>[]];
   $employmentWindows=$includeAttendanceDetails?_work_employment_windows():[];
   $rows=[];
   for($year=$fy,$month=$fm;$year<$ty||($year===$ty&&$month<=$tm);){
@@ -5107,7 +5125,7 @@ route('GET', '/api/admin/shift-report/range', function($p,$b,$u){
       return $rows;
     });
   }
-  if($grouped)return _absence_report_response($rows,$allowed,$from,$to,$findingKind);
+  if($grouped)return _absence_report_response($rows,$allowed,$from,$to,$findingKind,$roleIds);
   return ['from'=>$from,'to'=>$to,'rows'=>$rows];
 }, false, ADMIN);
 

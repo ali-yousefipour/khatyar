@@ -11,10 +11,15 @@ function extractAbsence($source,$name,$next){
 }
 function _app_jdate_from_time($value){return '1405/09/25';}
 extractAbsence($source,'_app_en_digits','_app_client_time');
+extractAbsence($source,'_absence_report_parse_role_ids','_absence_report_finding_reasons');
 extractAbsence($source,'_absence_report_finding_reasons','_absence_report_groups');
 extractAbsence($source,'_absence_report_groups','_absence_report_response');
 extractAbsence($source,'_absence_report_workbook','_absence_report_export');
 function verifyAbsence($condition,$label){if(!$condition)throw new RuntimeException($label);echo "PASS $label\n";}
+verifyAbsence(_absence_report_parse_role_ids('3,1,3')===[3,1],'multi-role filter parses positive ids and removes duplicates');
+verifyAbsence(_absence_report_parse_role_ids('')===[],'empty multi-role filter leaves all roles included');
+verifyAbsence(_absence_report_parse_role_ids('1,,2')===null&&_absence_report_parse_role_ids('-2,3')===null&&_absence_report_parse_role_ids(['1','2'])===null,'invalid multi-role filters are rejected');
+verifyAbsence(_absence_report_role_matches(3,0,[2,3])&&!_absence_report_role_matches(4,0,[2,3])&&!_absence_report_role_matches(3,4,[2,3]),'multi-role filter matches any selected role while legacy single-role filtering remains compatible');
 $day=static fn($date,$absent=1,$shift='روز')=>['jdate'=>$date,'absent'=>$absent,'effective_shift_title'=>$shift,'expected'=>'08:00','punches'=>[],'absence_shortage'=>'08:00'];
 $rows=[
  ['user_id'=>1,'name'=>'=SUM(1+1)','role'=>'بازرس','attendance_details'=>[$day('1405/09/04'),$day('1405-09-04'),$day('1405/09/06',1,'شب'),$day('1405/09/07',0)]],
