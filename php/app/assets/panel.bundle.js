@@ -518,6 +518,7 @@ const db = {
     smsRefreshStatus: (from, to) => SEND('POST', `/admin/sms-log/refresh-status?from=${from}&to=${to}`, {}),
     smsDriversByLine: (lineId) => GET('/sms/drivers-by-line?line_id=' + lineId),
     smsWebLines: () => GET('/sms/web/lines'),
+    smsWebStatus: id => GET('/sms/web/operations/' + encodeURIComponent(id), { ttl: 0 }),
     smsWebDrivers: (lineIds = []) => GET('/sms/web/drivers?line_ids=' + encodeURIComponent(lineIds.join(','))),
     smsSendMixed: (driver_ids, mobiles, message, idempotency_key) => SEND('POST', '/sms/web/send', { driver_ids, mobiles, message, idempotency_key }),
     lines: () => GET('/admin/lines'),
@@ -20828,6 +20829,48 @@ function smsWebKey(ref, driverIds, mobiles, message) {
 function smsWebResultText(r) {
     return "عملیات " + fa(r.operation_id) + " ثبت شد: " + fa(r.queued || 0) + " در صف، " + fa(r.sent || 0) + " ارسال موفق، " + fa(r.failed || 0) + " ناموفق، " + fa(r.unknown || 0) + " نامشخص" + (r.invalid ? "، " + fa(r.invalid) + " شماره نامعتبر" : "") + (r.duplicate ? " (درخواست قبلاً ثبت شده است)" : "") + ".";
 }
+function SmsWebProgress({ initial }) {
+    const [status, setStatus] = useState(initial), [error, setError] = useState(""), [retry, setRetry] = useState(0);
+    const id = initial.operation_id;
+    useEffect(() => {
+        let active = true, timer;
+        setError("");
+        const poll = async () => {
+            try {
+                const next = await db.smsWebStatus(id);
+                if (!active)
+                    return;
+                if (!(next === null || next === void 0 ? void 0 : next.ok) || Number(next.operation_id) !== Number(id))
+                    throw new Error("وضعیت عملیات معتبر نیست");
+                setStatus(next);
+                if (Number(next.queued) > 0)
+                    timer = setTimeout(poll, 10000);
+            }
+            catch (e) {
+                if (active)
+                    setError(e.message || "دریافت وضعیت ارسال ناموفق بود");
+            }
+        };
+        if (Number(initial.queued) > 0 || retry > 0)
+            timer = setTimeout(poll, retry > 0 ? 0 : 10000);
+        return () => { active = false; clearTimeout(timer); };
+    }, [id, retry]);
+    const total = Number(status.total) || 0, queued = Number(status.queued) || 0;
+    const percent = total > 0 ? Math.max(0, Math.min(100, Math.floor((total - queued) * 100 / total))) : 0;
+    return React.createElement("div", { role: "status", "aria-live": "polite", style: { marginTop: 14, padding: 12, border: "1px solid var(--line)", borderRadius: 10 } },
+        React.createElement("strong", null,
+            queued > 0 ? "در حال پردازش صف ارسال" : "پردازش صف پایان یافت",
+            " \u2014 ",
+            fa(percent),
+            "\u066A"),
+        React.createElement("progress", { max: 100, value: percent, "aria-label": "\u062F\u0631\u0635\u062F \u067E\u0631\u062F\u0627\u0632\u0634 \u06AF\u06CC\u0631\u0646\u062F\u06AF\u0627\u0646", style: { width: "100%", height: 12, margin: "8px 0" } }),
+        React.createElement("div", null, smsWebResultText(status)),
+        React.createElement("small", { className: "muted" }, "\u062F\u0631\u0635\u062F\u060C \u062A\u0639\u062F\u0627\u062F \u06AF\u06CC\u0631\u0646\u062F\u06AF\u0627\u0646 \u062A\u0639\u06CC\u06CC\u0646\u200C\u062A\u06A9\u0644\u06CC\u0641\u200C\u0634\u062F\u0647 \u0627\u0633\u062A\u061B \u0627\u0631\u0633\u0627\u0644 \u0645\u0648\u0641\u0642 \u0628\u0647 \u0645\u0639\u0646\u06CC \u062A\u062D\u0648\u06CC\u0644 \u0642\u0637\u0639\u06CC \u0628\u0647 \u06AF\u0648\u0634\u06CC \u0646\u06CC\u0633\u062A."),
+        error && React.createElement("p", { role: "alert" },
+            error,
+            " ",
+            React.createElement("button", { type: "button", className: "btn g", onClick: () => setRetry(n => n + 1) }, "\u062A\u0627\u0632\u0647\u200C\u0633\u0627\u0632\u06CC \u0648\u0636\u0639\u06CC\u062A")));
+}
 function SmsCustomList() {
     const [text, setText] = useState("");
     const [message, setMessage] = useState("");
@@ -20913,7 +20956,7 @@ function SmsCustomList() {
             React.createElement("textarea", { className: "input", rows: 4, style: { width: "100%" }, value: message, onChange: e => setMessage(e.target.value), placeholder: "\u0645\u062A\u0646 \u062F\u0644\u062E\u0648\u0627\u0647 \u067E\u06CC\u0627\u0645\u06A9 \u0631\u0627 \u0627\u06CC\u0646\u062C\u0627 \u0628\u0646\u0648\u06CC\u0633\u06CC\u062F\u2026" })),
         React.createElement(SmsReview, { count: numbers.length, message: message, note: "\u0627\u0631\u0633\u0627\u0644 \u062A\u0648\u0633\u0637 \u0635\u0641 \u0633\u0627\u0645\u0627\u0646\u0647 \u0627\u0646\u062C\u0627\u0645 \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u0646\u062A\u06CC\u062C\u0647 \u062F\u0631 \u062A\u0627\u0631\u06CC\u062E\u0686\u0647 \u067E\u06CC\u0627\u0645\u06A9 \u062B\u0628\u062A \u062E\u0648\u0627\u0647\u062F \u0634\u062F." },
             React.createElement("button", { className: "btn p", onClick: doSend, disabled: busy || !numbers.length || !message.trim() }, busy ? "در حال ارسال…" : `✉ ارسال به ${fa(numbers.length)} شماره`)),
-        result && React.createElement("div", { style: { marginTop: 14, background: result.failed ? "#fff8e6" : "#eafaf1", border: "1px solid " + (result.failed ? "#f0d98a" : "#b6e6cd"), borderRadius: 10, padding: 12 } }, smsWebResultText(result))));
+        result && React.createElement(SmsWebProgress, { key: result.operation_id, initial: result })));
 }
 function SmsSend() {
     const TABS = [["drivers", "به رانندگان"], ["custom", "لیست دلخواه (تایپی/اکسل)"], ["bill_bulk", "آبونمان (گروهی)"], ["taxi_lic", "پروانهٔ تاکسیرانی"], ["op_lic", "پروانهٔ بهره‌برداری"], ["inspection", "معاینهٔ فنی"], ["insurance", "بیمهٔ شخص ثالث"]];
@@ -21180,7 +21223,9 @@ function SmsDrivers() {
     const linePickerCss = ".sms-line-picker{flex:1 1 230px;min-width:220px;max-width:420px;display:grid;gap:5px;align-content:start}.sms-line-picker .label{margin-bottom:0}.sms-line-picker-trigger{width:100%;min-height:42px;display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:right}.sms-line-picker-trigger>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sms-line-picker-menu{margin-top:4px;padding:8px;border:1px solid var(--line,#dce8e2);border-radius:12px;background:var(--card,#fff);box-shadow:0 10px 24px #102e201c}.sms-line-picker-search{position:sticky;top:0;z-index:1;width:100%;margin:0 0 6px;background:var(--card,#fff)}.sms-line-picker-options{max-height:220px;overflow:auto;overscroll-behavior:contain}.sms-line-picker-option{display:block;width:100%;min-height:40px;padding:8px 10px;border:0;border-radius:8px;background:transparent;color:var(--text,#20332b);font:inherit;text-align:right;cursor:pointer}.sms-line-picker-option:hover,.sms-line-picker-option[aria-selected=true]{background:#e8f4ed;color:#07583e}.sms-line-picker-option:focus-visible{outline:2px solid var(--brand,#087f5b);outline-offset:1px}.sms-line-picker-empty{margin:0;padding:10px;color:var(--muted,#687b73);font-size:12px}@media(max-width:600px){.sms-line-picker{flex-basis:100%;min-width:0;max-width:none}}";
     const [tpls, setTpls] = useState([]);
     const [lines, setLines] = useState([]);
-    const [lineIds, setLineIds] = useState([]);
+    const [lineIds, setLineIds] = useState(null);
+    const [lineError, setLineError] = useState("");
+    const [loadingLines, setLoadingLines] = useState(false);
     const [lineQuery, setLineQuery] = useState("");
     const [lineOpen, setLineOpen] = useState(false);
     const linePickerRef = useRef(null), lineTriggerRef = useRef(null);
@@ -21189,19 +21234,24 @@ function SmsDrivers() {
     const [manual, setManual] = useState([]);
     const [mInput, setMInput] = useState("");
     const [msg, setMsg] = useState("");
+    const [result, setResult] = useState(null);
     const [busy, setBusy] = useState(false);
     const [q, setQ] = useState("");
     const [recipientError, setRecipientError] = useState("");
     const [loadingDrivers, setLoadingDrivers] = useState(false);
     const lineRequest = useRef(0), sending = useRef(false), requestKey = useRef(null);
-    useEffect(() => { db.smsTemplates().then(t => setTpls(t || [])).catch(() => { }); db.smsWebLines().then(l => setLines(l || [])).catch(() => { }); loadLine([]); }, []);
+    const loadLines = () => { setLoadingLines(true); setLineError(""); db.smsWebLines().then(l => setLines(Array.isArray(l) ? l : [])).catch(e => setLineError(e.message || "دریافت خطوط ناموفق بود")).finally(() => setLoadingLines(false)); };
+    useEffect(() => { db.smsTemplates().then(t => setTpls(t || [])).catch(() => { }); loadLines(); return () => { lineRequest.current++; }; }, []);
+    // Fetch only after explicit selection. Changes remain responsive while a previous request is in flight.
+    useEffect(() => { if (lineIds === null)
+        return; const timer = setTimeout(() => loadLine(lineIds), 150); return () => clearTimeout(timer); }, [lineIds]);
     useEffect(() => { if (!lineOpen)
         return; const onPointerDown = event => { var _a; if (!((_a = linePickerRef.current) === null || _a === void 0 ? void 0 : _a.contains(event.target)))
         setLineOpen(false); }; const onKeyDown = event => { var _a; if (event.key === "Escape") {
         setLineOpen(false);
         (_a = lineTriggerRef.current) === null || _a === void 0 ? void 0 : _a.focus();
     } }; document.addEventListener("pointerdown", onPointerDown); document.addEventListener("keydown", onKeyDown); return () => { document.removeEventListener("pointerdown", onPointerDown); document.removeEventListener("keydown", onKeyDown); }; }, [lineOpen]);
-    const loadLine = (ids) => { const serial = ++lineRequest.current; setLineIds(ids); setDrivers([]); setRecipientError(""); setLoadingDrivers(true); db.smsWebDrivers(ids).then(d => { if (serial === lineRequest.current) {
+    const loadLine = (ids) => { const serial = ++lineRequest.current; setDrivers([]); setRecipientError(""); setLoadingDrivers(true); db.smsWebDrivers(ids).then(d => { if (serial === lineRequest.current) {
         setDrivers(d || []);
         setSel(prev => Object.fromEntries((d || []).filter(row => prev[row.id]).map(row => [row.id, true])));
     } }).catch(e => { if (serial === lineRequest.current)
@@ -21211,12 +21261,18 @@ function SmsDrivers() {
     const lineNeedle = normalizeLineSearch(lineQuery);
     const filteredLines = lines.filter(line => normalizeLineSearch([line.code, line.origin, line.destination].join(" ")).includes(lineNeedle));
     const lineChoices = [...(lineNeedle ? [] : [{ id: "", label: "همهٔ خطوط مجاز" }]), ...filteredLines.map(line => ({ id: String(line.id), label: "خط " + line.code + " (" + (line.origin || "—") + "→" + (line.destination || "—") + ")" }))];
-    const selectedLines = lines.filter(line => lineIds.includes(String(line.id)));
-    const selectedLineLabel = selectedLines.length === 1 ? "خط " + selectedLines[0].code + " (" + (selectedLines[0].origin || "—") + "→" + (selectedLines[0].destination || "—") + ")" : selectedLines.length ? fa(selectedLines.length) + " خط انتخاب شده" : "همهٔ خطوط مجاز";
+    const selectedLines = lines.filter(line => (lineIds || []).includes(String(line.id)));
+    const selectedLineLabel = selectedLines.length === 1 ? "خط " + selectedLines[0].code + " (" + (selectedLines[0].origin || "—") + "→" + (selectedLines[0].destination || "—") + ")" : selectedLines.length ? fa(selectedLines.length) + " خط انتخاب شده" : lineIds === null ? "انتخاب خط تاکسیرانی" : "همهٔ خطوط مجاز";
     const focusLineOption = index => { var _a, _b; const options = (_a = linePickerRef.current) === null || _a === void 0 ? void 0 : _a.querySelectorAll('[role="option"]'); if (options === null || options === void 0 ? void 0 : options.length)
         (_b = options[Math.max(0, Math.min(options.length - 1, index))]) === null || _b === void 0 ? void 0 : _b.focus(); };
-    const chooseLine = id => { if (loadingDrivers)
-        return; loadLine(!id ? [] : lineIds.includes(id) ? lineIds.filter(x => x !== id) : [...lineIds, id]); };
+    const chooseLine = id => {
+        // Invalidate older responses immediately; do not lock the picker during a slow request.
+        lineRequest.current++;
+        setLoadingDrivers(true);
+        setDrivers([]);
+        setRecipientError("");
+        setLineIds(prev => !id ? [] : (prev || []).includes(id) ? prev.filter(x => x !== id) : [...(prev || []), id]);
+    };
     const toggle = (id) => setSel(s => ({ ...s, [id]: !s[id] }));
     const chosen = drivers.filter(d => sel[d.id]);
     const filtered = q.trim() ? drivers.filter(d => (d.name || "").includes(q.trim()) || (d.mobile || "").includes(q.trim())) : drivers;
@@ -21238,10 +21294,13 @@ function SmsDrivers() {
             return;
         sending.current = true;
         setBusy(true);
+        setResult(null);
         try {
             const ids = chosen.map(d => d.id), body = msg.trim();
             const r = await db.smsSendMixed(ids, manual, body, smsWebKey(requestKey, ids, manual, body));
-            alert(r.ok ? smsWebResultText(r) : ("خطا: " + (r.error || "")));
+            if (!(r === null || r === void 0 ? void 0 : r.ok))
+                throw new Error((r === null || r === void 0 ? void 0 : r.error) || "ثبت ارسال تأیید نشد");
+            setResult(r);
         }
         catch (e) {
             alert(e.message || "خطا در ثبت ارسال؛ در تلاش دوباره همین درخواست بررسی می‌شود");
@@ -21273,7 +21332,7 @@ function SmsDrivers() {
                             focusLineOption(0);
                         } } }),
                     React.createElement("div", { className: "sms-line-picker-options", id: "sms-line-options", role: "listbox", "aria-multiselectable": "true", "aria-label": "\u062E\u0637\u0648\u0637 \u062A\u0627\u06A9\u0633\u06CC\u0631\u0627\u0646\u06CC" },
-                        lineChoices.map((line, index) => React.createElement("button", { key: line.id || "all", type: "button", role: "option", "aria-selected": line.id ? lineIds.includes(line.id) : !lineIds.length, className: "sms-line-picker-option", onClick: () => chooseLine(line.id), onKeyDown: event => { if (event.key === "ArrowDown") {
+                        lineChoices.map((line, index) => React.createElement("button", { key: line.id || "all", type: "button", role: "option", "aria-selected": line.id ? (lineIds || []).includes(line.id) : lineIds !== null && !lineIds.length, className: "sms-line-picker-option", onClick: () => chooseLine(line.id), onKeyDown: event => { if (event.key === "ArrowDown") {
                                 event.preventDefault();
                                 focusLineOption(index + 1);
                             }
@@ -21289,14 +21348,17 @@ function SmsDrivers() {
                                 event.preventDefault();
                                 focusLineOption(lineChoices.length - 1);
                             } } }, line.label)),
-                        !lineChoices.length && React.createElement("p", { className: "sms-line-picker-empty", role: "status" }, "\u062E\u0637\u06CC \u0628\u0627 \u0627\u06CC\u0646 \u0645\u0634\u062E\u0635\u0627\u062A \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F.")))),
+                        loadingLines ? React.createElement("p", { role: "status" }, "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u062E\u0637\u0648\u0637\u2026") : lineError ? React.createElement("p", { role: "alert" },
+                            lineError,
+                            " ",
+                            React.createElement("button", { type: "button", className: "btn g", onClick: loadLines }, "\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647")) : !lineChoices.length ? React.createElement("p", { className: "sms-line-picker-empty", role: "status" }, "\u062E\u0637\u06CC \u0628\u0627 \u0627\u06CC\u0646 \u0645\u0634\u062E\u0635\u0627\u062A \u067E\u06CC\u062F\u0627 \u0646\u0634\u062F.") : null))),
             React.createElement("input", { className: "input", style: { maxWidth: 160 }, placeholder: "\u062C\u0633\u062A\u062C\u0648\u06CC \u0631\u0627\u0646\u0646\u062F\u0647\u2026", value: q, onChange: e => setQ(e.target.value) }),
             React.createElement("button", { className: "btn g", disabled: loadingDrivers || !filtered.length, onClick: selectAll }, "\u0627\u0646\u062A\u062E\u0627\u0628 \u0647\u0645\u0647 \u0646\u062A\u0627\u06CC\u062C"),
             React.createElement("button", { className: "btn g", onClick: () => setSel({}) }, "\u067E\u0627\u06A9\u200C\u06A9\u0631\u062F\u0646")),
         recipientError ? React.createElement("p", { role: "alert", className: "workspace-inline-error" },
             recipientError,
             " ",
-            React.createElement("button", { className: "btn g", onClick: () => loadLine(lineIds) }, "\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647")) : loadingDrivers ? React.createElement("p", { role: "status" }, "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0631\u0627\u0646\u0646\u062F\u06AF\u0627\u0646\u2026") : filtered.length === 0 ? React.createElement("p", { className: "muted" }, "\u0631\u0627\u0646\u0646\u062F\u0647\u200C\u0627\u06CC \u0628\u0627 \u0645\u0648\u0628\u0627\u06CC\u0644 \u0645\u0637\u0627\u0628\u0642 \u0641\u06CC\u0644\u062A\u0631 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F.") :
+            React.createElement("button", { className: "btn g", onClick: () => loadLine(lineIds) }, "\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647")) : loadingDrivers ? React.createElement("p", { role: "status" }, "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0631\u0627\u0646\u0646\u062F\u06AF\u0627\u0646\u2026") : lineIds === null ? React.createElement("p", { className: "muted" }, "\u0628\u0631\u0627\u06CC \u062F\u0631\u06CC\u0627\u0641\u062A \u0631\u0627\u0646\u0646\u062F\u06AF\u0627\u0646\u060C \u06CC\u06A9 \u06CC\u0627 \u0686\u0646\u062F \u062E\u0637 \u06CC\u0627 \u06AF\u0632\u06CC\u0646\u0647 \u0647\u0645\u0647\u0654 \u062E\u0637\u0648\u0637 \u0645\u062C\u0627\u0632 \u0631\u0627 \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646\u06CC\u062F.") : filtered.length === 0 ? React.createElement("p", { className: "muted" }, "\u0631\u0627\u0646\u0646\u062F\u0647\u200C\u0627\u06CC \u0628\u0627 \u0645\u0648\u0628\u0627\u06CC\u0644 \u0645\u0637\u0627\u0628\u0642 \u0641\u06CC\u0644\u062A\u0631 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F.") :
             React.createElement("div", { style: { maxHeight: 280, overflow: "auto", border: "1px solid var(--line)", borderRadius: 10 } }, filtered.map(d => React.createElement("label", { key: d.id, className: "row", style: { gap: 8, padding: "8px 12px", borderBottom: "1px solid var(--line)", cursor: "pointer" } },
                 React.createElement("input", { type: "checkbox", checked: !!sel[d.id], onChange: () => toggle(d.id) }),
                 React.createElement("span", { style: { flex: 1 } }, d.name),
@@ -21312,7 +21374,8 @@ function SmsDrivers() {
                 " ",
                 React.createElement("button", { type: "button", className: "sms-chip-remove", "aria-label": "حذف " + m, onClick: () => setManual(prev => prev.filter(x => x !== m)) }, "\u00D7"))))),
         React.createElement(SmsReview, { count: totalCount, message: msg, note: "\u0647\u0632\u06CC\u0646\u0647 \u0646\u0647\u0627\u06CC\u06CC \u062A\u0648\u0633\u0637 \u0633\u0631\u0648\u06CC\u0633 \u067E\u06CC\u0627\u0645\u06A9 \u062A\u0639\u06CC\u06CC\u0646 \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u0646\u062A\u06CC\u062C\u0647 \u0627\u0631\u0633\u0627\u0644 \u062F\u0631 \u062A\u0627\u0631\u06CC\u062E\u0686\u0647 \u062B\u0628\u062A \u062E\u0648\u0627\u0647\u062F \u0634\u062F." },
-            React.createElement("button", { className: "btn p", disabled: busy || loadingDrivers || !!recipientError || !msg.trim() || !totalCount, onClick: send }, busy ? "در حال ارسال…" : `ارسال به ${fa(totalCount)} گیرنده`))));
+            React.createElement("button", { className: "btn p", disabled: busy || loadingDrivers || !!recipientError || !msg.trim() || !totalCount, onClick: send }, busy ? "در حال ارسال…" : `ارسال به ${fa(totalCount)} گیرنده`)),
+        result && React.createElement(SmsWebProgress, { key: result.operation_id, initial: result })));
 }
 // تب انقضا: پروانه/معاینه/بیمه
 function SmsExpiry({ type, title }) {
