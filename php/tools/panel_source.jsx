@@ -321,6 +321,7 @@ const db = {
   smsRefreshStatus: (from,to)=> SEND('POST',`/admin/sms-log/refresh-status?from=${from}&to=${to}`,{}),
   smsDriversByLine: (lineId)=> GET('/sms/drivers-by-line?line_id='+lineId),
   smsWebLines: ()=> GET('/sms/web/lines'),
+  smsWebStatus: id=>GET('/sms/web/operations/'+encodeURIComponent(id),{ttl:0}),
   smsWebDrivers: (lineIds=[])=> GET('/sms/web/drivers?line_ids='+encodeURIComponent(lineIds.join(','))),
   smsSendMixed: (driver_ids,mobiles,message,idempotency_key)=> SEND('POST','/sms/web/send',{driver_ids,mobiles,message,idempotency_key}),
   lines: ()=> GET('/admin/lines'),
@@ -11286,6 +11287,34 @@ function smsWebKey(ref,driverIds,mobiles,message){
 function smsWebResultText(r){
   return "عملیات "+fa(r.operation_id)+" ثبت شد: "+fa(r.queued||0)+" در صف، "+fa(r.sent||0)+" ارسال موفق، "+fa(r.failed||0)+" ناموفق، "+fa(r.unknown||0)+" نامشخص"+(r.invalid?"، "+fa(r.invalid)+" شماره نامعتبر":"")+(r.duplicate?" (درخواست قبلاً ثبت شده است)":"")+".";
 }
+function SmsWebProgress({initial}){
+  const [status,setStatus]=useState(initial),[error,setError]=useState(""),[retry,setRetry]=useState(0);
+  const id=initial.operation_id;
+  useEffect(()=>{
+    let active=true,timer;
+    setError("");
+    const poll=async()=>{
+      try{
+        const next=await db.smsWebStatus(id);
+        if(!active)return;
+        if(!next?.ok||Number(next.operation_id)!==Number(id))throw new Error("وضعیت عملیات معتبر نیست");
+        setStatus(next);
+        if(Number(next.queued)>0)timer=setTimeout(poll,10000);
+      }catch(e){if(active)setError(e.message||"دریافت وضعیت ارسال ناموفق بود");}
+    };
+    if(Number(initial.queued)>0||retry>0)timer=setTimeout(poll,retry>0?0:10000);
+    return()=>{active=false;clearTimeout(timer);};
+  },[id,retry]);
+  const total=Number(status.total)||0,queued=Number(status.queued)||0;
+  const percent=total>0?Math.max(0,Math.min(100,Math.floor((total-queued)*100/total))):0;
+  return <div role="status" aria-live="polite" style={{marginTop:14,padding:12,border:"1px solid var(--line)",borderRadius:10}}>
+    <strong>{queued>0?"در حال پردازش صف ارسال":"پردازش صف پایان یافت"} — {fa(percent)}٪</strong>
+    <progress max={100} value={percent} aria-label="درصد پردازش گیرندگان" style={{width:"100%",height:12,margin:"8px 0"}}/>
+    <div>{smsWebResultText(status)}</div>
+    <small className="muted">درصد، تعداد گیرندگان تعیین‌تکلیف‌شده است؛ ارسال موفق به معنی تحویل قطعی به گوشی نیست.</small>
+    {error&&<p role="alert">{error} <button type="button" className="btn g" onClick={()=>setRetry(n=>n+1)}>تازه‌سازی وضعیت</button></p>}
+  </div>;
+}
 function SmsCustomList(){
   const [text,setText]=useState("");
   const [message,setMessage]=useState("");
@@ -11349,9 +11378,7 @@ function SmsCustomList(){
       {busy?"در حال ارسال…":`✉ ارسال به ${fa(numbers.length)} شماره`}
     </button></SmsReview>
 
-    {result&&<div style={{marginTop:14,background:result.failed?"#fff8e6":"#eafaf1",border:"1px solid "+(result.failed?"#f0d98a":"#b6e6cd"),borderRadius:10,padding:12}}>
-      {smsWebResultText(result)}
-    </div>}
+    {result&&<SmsWebProgress key={result.operation_id} initial={result}/>}
   </div>);
 }
 
@@ -11508,7 +11535,7 @@ function SmsDrivers(){
   const linePickerCss=".sms-line-picker{flex:1 1 230px;min-width:220px;max-width:420px;display:grid;gap:5px;align-content:start}.sms-line-picker .label{margin-bottom:0}.sms-line-picker-trigger{width:100%;min-height:42px;display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:right}.sms-line-picker-trigger>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sms-line-picker-menu{margin-top:4px;padding:8px;border:1px solid var(--line,#dce8e2);border-radius:12px;background:var(--card,#fff);box-shadow:0 10px 24px #102e201c}.sms-line-picker-search{position:sticky;top:0;z-index:1;width:100%;margin:0 0 6px;background:var(--card,#fff)}.sms-line-picker-options{max-height:220px;overflow:auto;overscroll-behavior:contain}.sms-line-picker-option{display:block;width:100%;min-height:40px;padding:8px 10px;border:0;border-radius:8px;background:transparent;color:var(--text,#20332b);font:inherit;text-align:right;cursor:pointer}.sms-line-picker-option:hover,.sms-line-picker-option[aria-selected=true]{background:#e8f4ed;color:#07583e}.sms-line-picker-option:focus-visible{outline:2px solid var(--brand,#087f5b);outline-offset:1px}.sms-line-picker-empty{margin:0;padding:10px;color:var(--muted,#687b73);font-size:12px}@media(max-width:600px){.sms-line-picker{flex-basis:100%;min-width:0;max-width:none}}";
   const [tpls,setTpls]=useState([]); const [lines,setLines]=useState([]); const [lineIds,setLineIds]=useState(null);const [lineError,setLineError]=useState("");const [loadingLines,setLoadingLines]=useState(false);const [lineQuery,setLineQuery]=useState("");const [lineOpen,setLineOpen]=useState(false);const linePickerRef=useRef(null),lineTriggerRef=useRef(null);
   const [drivers,setDrivers]=useState([]); const [sel,setSel]=useState({}); const [manual,setManual]=useState([]); const [mInput,setMInput]=useState("");
-  const [msg,setMsg]=useState(""); const [busy,setBusy]=useState(false); const [q,setQ]=useState(""); const [recipientError,setRecipientError]=useState(""); const [loadingDrivers,setLoadingDrivers]=useState(false); const lineRequest=useRef(0),sending=useRef(false),requestKey=useRef(null);
+  const [msg,setMsg]=useState(""); const [result,setResult]=useState(null); const [busy,setBusy]=useState(false); const [q,setQ]=useState(""); const [recipientError,setRecipientError]=useState(""); const [loadingDrivers,setLoadingDrivers]=useState(false); const lineRequest=useRef(0),sending=useRef(false),requestKey=useRef(null);
   const loadLines=()=>{setLoadingLines(true);setLineError("");db.smsWebLines().then(l=>setLines(Array.isArray(l)?l:[])).catch(e=>setLineError(e.message||"دریافت خطوط ناموفق بود")).finally(()=>setLoadingLines(false));};
   useEffect(()=>{db.smsTemplates().then(t=>setTpls(t||[])).catch(()=>{});loadLines();return()=>{lineRequest.current++;};},[]);
   // Fetch only after explicit selection. Changes remain responsive while a previous request is in flight.
@@ -11539,8 +11566,8 @@ function SmsDrivers(){
     if(!totalCount)return alert("حداقل یک گیرنده انتخاب یا وارد کنید");
     if(loadingDrivers||recipientError)return alert("ابتدا فهرست گیرندگان را کامل دریافت کنید");
     if(!confirm(`ارسال پیامک به ${fa(totalCount)} گیرنده؟`))return;
-    sending.current=true;setBusy(true);
-    try{ const ids=chosen.map(d=>d.id),body=msg.trim();const r=await db.smsSendMixed(ids,manual,body,smsWebKey(requestKey,ids,manual,body)); alert(r.ok?smsWebResultText(r):("خطا: "+(r.error||""))); }
+    sending.current=true;setBusy(true);setResult(null);
+    try{ const ids=chosen.map(d=>d.id),body=msg.trim();const r=await db.smsSendMixed(ids,manual,body,smsWebKey(requestKey,ids,manual,body)); if(!r?.ok)throw new Error(r?.error||"ثبت ارسال تأیید نشد");setResult(r); }
     catch(e){ alert(e.message||"خطا در ثبت ارسال؛ در تلاش دوباره همین درخواست بررسی می‌شود"); }
     finally{sending.current=false;setBusy(false);}
   };
@@ -11584,6 +11611,7 @@ function SmsDrivers(){
       {manual.length>0&&<div className="chiprow" style={{marginTop:8}}>{manual.map(m=><span key={m} className="chip" dir="ltr">{m} <button type="button" className="sms-chip-remove" aria-label={"حذف "+m} onClick={()=>setManual(prev=>prev.filter(x=>x!==m))}>×</button></span>)}</div>}
     </div>
     <SmsReview count={totalCount} message={msg} note="هزینه نهایی توسط سرویس پیامک تعیین می‌شود؛ نتیجه ارسال در تاریخچه ثبت خواهد شد."><button className="btn p" disabled={busy||loadingDrivers||!!recipientError||!msg.trim()||!totalCount} onClick={send}>{busy?"در حال ارسال…":`ارسال به ${fa(totalCount)} گیرنده`}</button></SmsReview>
+    {result&&<SmsWebProgress key={result.operation_id} initial={result}/>}
   </div>);
 }
 
