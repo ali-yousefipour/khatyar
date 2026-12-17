@@ -11295,7 +11295,7 @@ function smsWebKey(ref,driverIds,mobiles,message){
   return ref.current.key;
 }
 function smsWebResultText(r){
-  return "عملیات "+fa(r.operation_id)+" ثبت شد: "+fa(r.queued||0)+" در صف، "+fa(r.sent||0)+" ارسال موفق، "+fa(r.failed||0)+" ناموفق، "+fa(r.unknown||0)+" نامشخص"+(r.invalid?"، "+fa(r.invalid)+" شماره نامعتبر":"")+(r.duplicate?" (درخواست قبلاً ثبت شده است)":"")+".";
+  return "عملیات "+fa(r.operation_id)+" ثبت شد: "+fa(r.queued||0)+" در صف، "+fa(r.sent||0)+" ارسال موفق، "+fa(r.failed||0)+" ناموفق، "+fa(r.cancelled||0)+" لغوشده، "+fa(r.unknown||0)+" نامشخص"+(r.invalid?"، "+fa(r.invalid)+" شماره نامعتبر":"")+(r.duplicate?" (درخواست قبلاً ثبت شده است)":"")+".";
 }
 function SmsWebProgress({initial,onClose,onUpdate,autoStart=true}){
   const [status,setStatus]=useState(initial),[error,setError]=useState(""),[retry,setRetry]=useState(0),[open,setOpen]=useState(true);
@@ -11338,6 +11338,7 @@ function SmsWebProgress({initial,onClose,onUpdate,autoStart=true}){
         {[["کل گیرندگان",total],["در انتظار / پردازش",queued],["ارسال موفق",status.sent],["ناموفق",status.failed],["لغوشده",status.cancelled],["نامشخص",status.unknown]].map(([label,n])=><div key={label} style={{padding:10,border:"1px solid var(--line)",borderRadius:9}}>{label}: <b>{fa(n||0)}</b></div>)}
       </div>
       <div className="muted" style={{fontSize:12,marginTop:8}}>{smsWebResultText(status)}</div>
+      {!!status.errors?.length&&<div style={{textAlign:"right",marginTop:10}}>{status.errors.map((item,i)=><p key={i} className="muted">{fa(item.n)} گیرنده: {item.error}</p>)}</div>}
       <p className="muted" style={{fontSize:12,lineHeight:1.9,marginTop:14}}>درصد بر اساس تعیین تکلیف گیرندگان است؛ ارسال موفق به معنی تحویل قطعی به گوشی نیست. بستن پنجره عملیات را لغو نمی‌کند.</p>
       {error&&<p role="alert" className="workspace-inline-error">{error} <button type="button" className="btn g" onClick={()=>setRetry(n=>n+1)}>ادامه پردازش</button></p>}
       <button type="button" className="btn p" onClick={close}>{queued>0?"بستن و مراجعه به صف ارسال":"بستن"}</button>
@@ -11413,7 +11414,7 @@ function SmsCustomList(){
       const tokens=smsMobileTokens(text),body=message.trim();
       const r=await db.smsSendMixed([],tokens,body,smsWebKey(requestKey,[],tokens,body));
       if(!r?.ok)throw new Error(r?.error||"ثبت ارسال تأیید نشد");
-      setResult(r);
+      requestKey.current=null;setResult(r);
     } catch(e){alert(e.message||"ثبت ارسال ناموفق بود؛ در تلاش دوباره همین درخواست بررسی می‌شود");}
     finally {sending.current=false;setBusy(false);}
   };
@@ -11630,7 +11631,7 @@ function SmsDrivers(){
     if(loadingDrivers||recipientError)return alert("ابتدا فهرست گیرندگان را کامل دریافت کنید");
     if(!confirm(`ارسال پیامک به ${fa(totalCount)} گیرنده؟`))return;
     sending.current=true;setBusy(true);setResult(null);
-    try{ const ids=chosen.map(d=>d.id),body=msg.trim();const r=await db.smsSendMixed(ids,manual,body,smsWebKey(requestKey,ids,manual,body)); if(!r?.ok)throw new Error(r?.error||"ثبت ارسال تأیید نشد");setResult(r); }
+    try{ const ids=chosen.map(d=>d.id),body=msg.trim();const r=await db.smsSendMixed(ids,manual,body,smsWebKey(requestKey,ids,manual,body)); if(!r?.ok)throw new Error(r?.error||"ثبت ارسال تأیید نشد");requestKey.current=null;setResult(r); }
     catch(e){ alert(e.message||"خطا در ثبت ارسال؛ در تلاش دوباره همین درخواست بررسی می‌شود"); }
     finally{sending.current=false;setBusy(false);}
   };
