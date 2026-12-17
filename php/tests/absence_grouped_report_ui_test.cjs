@@ -12,6 +12,13 @@ for(const code of [source,bundle]){
  for(const token of ["'absence_grouped'","'incomplete_grouped'","finding_reasons","aria-expanded","AttendanceDailyReport","initialDetailDate","result.stats","page_size","ag-mobile-results","ag-person-card","data-label","ag-person-detail-toggle","@media(max-width:900px)"]) {
    assert(component.replace(/\s+/g,'').includes(token.replace(/\s+/g,'')),token);
  }
+ for(const token of ['گام‌های پیشنهادی بررسی','پیشروی در فهرست روزهای دارای مغایرت','پیشروی در فهرست نقص‌های تردد','نمایش جمع‌بندی','به انتهای فهرست رسیدید','wizard.totalCases','aria-label'])assert(component.includes(token),token);
+ for(const reason of ['خروج ثبت نشده','تردد تکراری','عدم انطباق با شیفت','تأخیر در ورود','تعجیل در خروج'])assert(new RegExp("'"+reason+"'\\s*:").test(component),`wizard guidance for ${reason}`);
+ const wizardStart=component.search(/\b(?:const|var)\s+wizardItemsFor\s*=/),wizardEnd=component.search(/\b(?:const|var)\s+locked\s*=/);
+ assert(wizardStart>=0&&wizardEnd>wizardStart,'guided wizard code bounds');
+ const wizard=component.slice(wizardStart,wizardEnd);
+ assert(wizard.includes('/admin/shift-report/range?')&&wizard.includes('query(page)')&&wizard.includes('GET('),'wizard follows the applied report filters');
+ assert(!/\bSEND\s*\(\s*['"]POST/.test(wizard),'wizard does not write or resolve attendance automatically');
  assert(component.replace(/\s+/g,'').includes('detailOnly:true'),'grouped rows open attendance detail-only mode');
  assert(component.includes('onDetailClose'),'grouped detail modal close callback');
  const attendanceStart=code.indexOf('function AttendanceDailyReport(');

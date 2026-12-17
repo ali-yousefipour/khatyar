@@ -127,7 +127,13 @@ checkFinding(str_contains($panel,"include_late_early:'0'")&&str_contains($panel,
 checkFinding(str_contains($panel,"role_ids:[]")&&str_contains($panel,"checked:selectedRoleIds.includes(String(item.id))")&&str_contains($panel,"q.set(key,value.join(','))")&&str_contains($source,'_absence_report_role_matches((int)$person[\'role_id\']'),'multiple role checkboxes are serialized and applied to the full server-side report');
 checkFinding(str_contains($panel,"'aria-expanded':filtersOpen")&&str_contains($panel,"'aria-controls':'ag-filter-panel-'+kind")&&str_contains($panel,"'جمع‌کردن فیلترها'")&&str_contains($panel,"'نمایش فیلترها'"),'filter panel can be collapsed accessibly while retaining a summary');
 checkFinding(str_contains($panel,'const loadWizardPage=async page=>')&&str_contains($panel,'wizardPages.current')&&str_contains($source,'function _absence_report_groups('),'wizard loads filtered results sequentially by report page');
-checkFinding(str_contains($panel,'const wizardGuidance=')&&str_contains($panel,'این راهنما فقط برای بررسی انسانی است')&&str_contains($panel,'مشاهده جزئیات تردد'),'wizard explains review steps and links to the human attendance detail');
+$wizardStart=strpos($panel,'const wizardItemsFor=');
+$wizardEnd=strpos($panel,'const locked=',$wizardStart);
+if($wizardStart===false||$wizardEnd===false)throw new RuntimeException('incomplete attendance wizard not found');
+$wizardSource=substr($panel,$wizardStart,$wizardEnd-$wizardStart);
+checkFinding(str_contains($panel,'const wizardGuidance=')&&str_contains($panel,'گام‌های پیشنهادی بررسی')&&str_contains($panel,'این ویزارد فقط راهنمای بررسی انسانی است')&&str_contains($panel,'مشاهده جزئیات تردد'),'wizard provides issue-specific guidance and links to the human attendance detail');
+checkFinding(str_contains($panel,'پیشروی در فهرست روزهای دارای مغایرت')&&str_contains($panel,'نمایش جمع‌بندی')&&str_contains($panel,'به انتهای فهرست رسیدید')&&str_contains($panel,'wizard.totalCases'),'wizard shows filtered-list progress and a completion summary');
+checkFinding(str_contains($wizardSource,"GET('/admin/shift-report/range?'+query(page))")&&!str_contains($wizardSource,"SEND('POST'")&&!str_contains($wizardSource,"SEND(\"POST\""),'wizard remains read-only and obtains cases through the existing filtered report');
 
 $expiryStart=strpos($source,'function _my_expiring_validity_status(');
 $expiryEnd=strpos($source,"route('GET', '/api/my/expiring'",$expiryStart);
