@@ -517,7 +517,9 @@ const db = {
     smsLog: (from, to, kind, sentBy) => GET(`/admin/sms-log?from=${from}&to=${to}${kind ? `&kind=${kind}` : ""}${sentBy ? `&sent_by=${sentBy}` : ""}`),
     smsRefreshStatus: (from, to) => SEND('POST', `/admin/sms-log/refresh-status?from=${from}&to=${to}`, {}),
     smsDriversByLine: (lineId) => GET('/sms/drivers-by-line?line_id=' + lineId),
-    smsSendMixed: (driver_ids, mobiles, message) => SEND('POST', '/sms/send', { driver_ids, mobiles, message }),
+    smsWebLines: () => GET('/sms/web/lines'),
+    smsWebDrivers: (lineIds = []) => GET('/sms/web/drivers?line_ids=' + encodeURIComponent(lineIds.join(','))),
+    smsSendMixed: (driver_ids, mobiles, message, idempotency_key) => SEND('POST', '/sms/web/send', { driver_ids, mobiles, message, idempotency_key }),
     lines: () => GET('/admin/lines'),
     expiryPreview: (type, mode, days, lines) => GET(`/admin/sms-expiry/preview?type=${type}&mode=${mode}&days=${days}${lines ? `&lines=${lines}` : ""}`),
     expirySample: (type, mode, mobile) => SEND('POST', '/admin/sms-expiry/sample', { type, mode, mobile }),
@@ -20808,21 +20810,32 @@ function SmsReview({ message, count, children, label = "گیرنده", note = ""
         note && React.createElement("p", { className: "muted" }, note),
         React.createElement("div", { className: "sms-actionbar" }, children));
 }
+function normalizeSmsMobile(value) {
+    const s = String(value !== null && value !== void 0 ? value : "").trim().replace(/[۰-۹]/g, d => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g, d => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[\s()-]+/g, "");
+    const m = s.match(/^(?:\+98|0098|98|0)?(9[0-9]{9})$/);
+    return m ? "0" + m[1] : null;
+}
+function smsMobileTokens(raw) { return String(raw !== null && raw !== void 0 ? raw : "").split(/[\s,;،]+/).filter(Boolean); }
+function smsWebKey(ref, driverIds, mobiles, message) {
+    var _a;
+    const signature = JSON.stringify([driverIds.map(Number).sort((a, b) => a - b), mobiles.map(String).sort(), message.trim()]);
+    if (((_a = ref.current) === null || _a === void 0 ? void 0 : _a.signature) !== signature) {
+        const key = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join("");
+        ref.current = { signature, key };
+    }
+    return ref.current.key;
+}
+function smsWebResultText(r) {
+    return "عملیات " + fa(r.operation_id) + " ثبت شد: " + fa(r.queued || 0) + " در صف، " + fa(r.sent || 0) + " ارسال موفق، " + fa(r.failed || 0) + " ناموفق، " + fa(r.unknown || 0) + " نامشخص" + (r.invalid ? "، " + fa(r.invalid) + " شماره نامعتبر" : "") + (r.duplicate ? " (درخواست قبلاً ثبت شده است)" : "") + ".";
+}
 function SmsCustomList() {
     const [text, setText] = useState("");
     const [message, setMessage] = useState("");
     const [busy, setBusy] = useState(false);
-    const [progress, setProgress] = useState(null);
     const [result, setResult] = useState(null);
     const [fileInfo, setFileInfo] = useState(null);
-    const toEn = (s) => String(s).replace(/[۰-۹]/g, d => "۰۱۲۳۴۵۶۷۸۹".indexOf(d)).replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d));
-    const parseNumbers = (raw) => {
-        const en = toEn(raw);
-        const parts = en.split(/[\s,;،\n\r\t]+/).map(x => x.trim()).filter(Boolean);
-        const cleaned = parts.map(p => p.replace(/[^\d+]/g, ''));
-        const valid = cleaned.filter(p => /^(\+?98|0)?9\d{9}$/.test(p) || /^\d{10,13}$/.test(p));
-        return Array.from(new Set(valid));
-    };
+    const sending = useRef(false), requestKey = useRef(null);
+    const parseNumbers = raw => Array.from(new Set(smsMobileTokens(raw).map(normalizeSmsMobile).filter(Boolean)));
     const numbers = parseNumbers(text);
     const onFile = async (e) => {
         const file = e.target.files[0];
@@ -20844,6 +20857,8 @@ function SmsCustomList() {
         e.target.value = "";
     };
     const doSend = async () => {
+        if (sending.current)
+            return;
         if (!numbers.length) {
             alert("هیچ شمارهٔ معتبری در لیست یافت نشد.");
             return;
@@ -20854,32 +20869,23 @@ function SmsCustomList() {
         }
         if (!confirm(`ارسال پیامک به ${fa(numbers.length)} شماره؟ (متن یکسان برای همه ارسال می‌شود)`))
             return;
+        sending.current = true;
         setBusy(true);
         setResult(null);
-        setProgress(0);
-        const CH = 50;
-        let sent = 0, failed = 0;
-        const errs = [];
-        for (let i = 0; i < numbers.length; i += CH) {
-            const chunk = numbers.slice(i, i + CH);
-            try {
-                const r = await db.smsSendMixed([], chunk, message);
-                if (!(r === null || r === void 0 ? void 0 : r.ok))
-                    throw new Error((r === null || r === void 0 ? void 0 : r.error) || "ارسال تأیید نشد");
-                const n = Math.max(0, Math.min(chunk.length, Number(r.sent) || 0));
-                sent += n;
-                failed += chunk.length - n;
-            }
-            catch (e) {
-                failed += chunk.length;
-                if (errs.length < 5)
-                    errs.push(e.message || String(e));
-            }
-            setProgress(Math.round(Math.min(i + CH, numbers.length) / numbers.length * 100));
+        try {
+            const tokens = smsMobileTokens(text), body = message.trim();
+            const r = await db.smsSendMixed([], tokens, body, smsWebKey(requestKey, [], tokens, body));
+            if (!(r === null || r === void 0 ? void 0 : r.ok))
+                throw new Error((r === null || r === void 0 ? void 0 : r.error) || "ثبت ارسال تأیید نشد");
+            setResult(r);
         }
-        setResult({ sent, failed, total: numbers.length, errors: errs });
-        setBusy(false);
-        setProgress(null);
+        catch (e) {
+            alert(e.message || "ثبت ارسال ناموفق بود؛ در تلاش دوباره همین درخواست بررسی می‌شود");
+        }
+        finally {
+            sending.current = false;
+            setBusy(false);
+        }
     };
     return (React.createElement("div", null,
         React.createElement("p", { style: { fontSize: 13, color: "var(--muted)", marginBottom: 12 } }, "\u0634\u0645\u0627\u0631\u0647\u200C\u0647\u0627 \u0631\u0627 \u0645\u0633\u062A\u0642\u06CC\u0645 \u062A\u0627\u06CC\u067E/\u062C\u0627\u06CC\u200C\u06AF\u0630\u0627\u0631\u06CC \u06A9\u0646\u06CC\u062F (\u0647\u0631 \u0634\u0645\u0627\u0631\u0647 \u062F\u0631 \u06CC\u06A9 \u062E\u0637\u060C \u06CC\u0627 \u062C\u062F\u0627\u0634\u062F\u0647 \u0628\u0627 \u06A9\u0627\u0645\u0627/\u0641\u0627\u0635\u0644\u0647) \u06CC\u0627 \u06CC\u06A9 \u0641\u0627\u06CC\u0644 \u0627\u06A9\u0633\u0644 \u0628\u0627\u0631\u06AF\u0630\u0627\u0631\u06CC \u06A9\u0646\u06CC\u062F \u2014 \u0647\u0645\u0647\u0654 \u0633\u0644\u0648\u0644\u200C\u0647\u0627\u06CC \u0647\u0645\u0647\u0654 \u0633\u062A\u0648\u0646\u200C\u0647\u0627 \u0628\u0631\u0631\u0633\u06CC \u0648 \u0634\u0645\u0627\u0631\u0647\u200C\u0647\u0627\u06CC \u0645\u0639\u062A\u0628\u0631 \u0627\u0632 \u0645\u06CC\u0627\u0646 \u0622\u0646\u200C\u0647\u0627 \u0627\u0633\u062A\u062E\u0631\u0627\u062C \u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u0633\u067E\u0633 \u0645\u062A\u0646 \u062F\u0644\u062E\u0648\u0627\u0647 \u0631\u0627 \u0628\u0646\u0648\u06CC\u0633\u06CC\u062F \u0648 \u0627\u0631\u0633\u0627\u0644 \u06A9\u0646\u06CC\u062F."),
@@ -20905,17 +20911,9 @@ function SmsCustomList() {
         React.createElement("div", { style: { marginBottom: 10 } },
             React.createElement("label", { className: "label" }, "\u0645\u062A\u0646 \u067E\u06CC\u0627\u0645\u06A9 (\u0628\u0631\u0627\u06CC \u0647\u0645\u0647\u0654 \u0634\u0645\u0627\u0631\u0647\u200C\u0647\u0627 \u06CC\u06A9\u0633\u0627\u0646 \u0627\u0631\u0633\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F)"),
             React.createElement("textarea", { className: "input", rows: 4, style: { width: "100%" }, value: message, onChange: e => setMessage(e.target.value), placeholder: "\u0645\u062A\u0646 \u062F\u0644\u062E\u0648\u0627\u0647 \u067E\u06CC\u0627\u0645\u06A9 \u0631\u0627 \u0627\u06CC\u0646\u062C\u0627 \u0628\u0646\u0648\u06CC\u0633\u06CC\u062F\u2026" })),
-        React.createElement(SmsReview, { count: numbers.length, message: message, note: "\u0627\u0631\u0633\u0627\u0644 \u062F\u0631 \u0628\u0633\u062A\u0647\u200C\u0647\u0627\u06CC \u062D\u062F\u0627\u06A9\u062B\u0631 \u06F5\u06F0 \u0634\u0645\u0627\u0631\u0647 \u0627\u0646\u062C\u0627\u0645 \u0645\u06CC\u200C\u0634\u0648\u062F." },
-            React.createElement("button", { className: "btn p", onClick: doSend, disabled: busy || !numbers.length || !message.trim() }, busy ? `در حال ارسال… ${progress != null ? fa(progress) + '٪' : ''}` : `✉ ارسال به ${fa(numbers.length)} شماره`)),
-        result && React.createElement("div", { style: { marginTop: 14, background: result.failed ? "#fff8e6" : "#eafaf1", border: "1px solid " + (result.failed ? "#f0d98a" : "#b6e6cd"), borderRadius: 10, padding: 12 } },
-            "\u2713 \u0627\u0631\u0633\u0627\u0644 \u0628\u0647 ",
-            fa(result.sent),
-            " \u0634\u0645\u0627\u0631\u0647 \u0645\u0648\u0641\u0642",
-            result.failed > 0 ? `، ${fa(result.failed)} شماره ناموفق` : "",
-            " \u0627\u0632 \u0645\u062C\u0645\u0648\u0639 ",
-            fa(result.total),
-            ".",
-            result.errors.length > 0 && React.createElement("div", { style: { marginTop: 6 } }, result.errors.map((e, i) => React.createElement("div", { key: i, style: { fontSize: 12, color: "var(--danger)" } }, e))))));
+        React.createElement(SmsReview, { count: numbers.length, message: message, note: "\u0627\u0631\u0633\u0627\u0644 \u062A\u0648\u0633\u0637 \u0635\u0641 \u0633\u0627\u0645\u0627\u0646\u0647 \u0627\u0646\u062C\u0627\u0645 \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u0646\u062A\u06CC\u062C\u0647 \u062F\u0631 \u062A\u0627\u0631\u06CC\u062E\u0686\u0647 \u067E\u06CC\u0627\u0645\u06A9 \u062B\u0628\u062A \u062E\u0648\u0627\u0647\u062F \u0634\u062F." },
+            React.createElement("button", { className: "btn p", onClick: doSend, disabled: busy || !numbers.length || !message.trim() }, busy ? "در حال ارسال…" : `✉ ارسال به ${fa(numbers.length)} شماره`)),
+        result && React.createElement("div", { style: { marginTop: 14, background: result.failed ? "#fff8e6" : "#eafaf1", border: "1px solid " + (result.failed ? "#f0d98a" : "#b6e6cd"), borderRadius: 10, padding: 12 } }, smsWebResultText(result))));
 }
 function SmsSend() {
     const TABS = [["drivers", "به رانندگان"], ["custom", "لیست دلخواه (تایپی/اکسل)"], ["bill_bulk", "آبونمان (گروهی)"], ["taxi_lic", "پروانهٔ تاکسیرانی"], ["op_lic", "پروانهٔ بهره‌برداری"], ["inspection", "معاینهٔ فنی"], ["insurance", "بیمهٔ شخص ثالث"]];
@@ -21182,7 +21180,7 @@ function SmsDrivers() {
     const linePickerCss = ".sms-line-picker{flex:1 1 230px;min-width:220px;max-width:420px;display:grid;gap:5px;align-content:start}.sms-line-picker .label{margin-bottom:0}.sms-line-picker-trigger{width:100%;min-height:42px;display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:right}.sms-line-picker-trigger>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sms-line-picker-menu{margin-top:4px;padding:8px;border:1px solid var(--line,#dce8e2);border-radius:12px;background:var(--card,#fff);box-shadow:0 10px 24px #102e201c}.sms-line-picker-search{position:sticky;top:0;z-index:1;width:100%;margin:0 0 6px;background:var(--card,#fff)}.sms-line-picker-options{max-height:220px;overflow:auto;overscroll-behavior:contain}.sms-line-picker-option{display:block;width:100%;min-height:40px;padding:8px 10px;border:0;border-radius:8px;background:transparent;color:var(--text,#20332b);font:inherit;text-align:right;cursor:pointer}.sms-line-picker-option:hover,.sms-line-picker-option[aria-selected=true]{background:#e8f4ed;color:#07583e}.sms-line-picker-option:focus-visible{outline:2px solid var(--brand,#087f5b);outline-offset:1px}.sms-line-picker-empty{margin:0;padding:10px;color:var(--muted,#687b73);font-size:12px}@media(max-width:600px){.sms-line-picker{flex-basis:100%;min-width:0;max-width:none}}";
     const [tpls, setTpls] = useState([]);
     const [lines, setLines] = useState([]);
-    const [lineId, setLineId] = useState("");
+    const [lineIds, setLineIds] = useState([]);
     const [lineQuery, setLineQuery] = useState("");
     const [lineOpen, setLineOpen] = useState(false);
     const linePickerRef = useRef(null), lineTriggerRef = useRef(null);
@@ -21195,54 +21193,63 @@ function SmsDrivers() {
     const [q, setQ] = useState("");
     const [recipientError, setRecipientError] = useState("");
     const [loadingDrivers, setLoadingDrivers] = useState(false);
-    const lineRequest = useRef(0);
-    useEffect(() => { db.smsTemplates().then(t => setTpls(t || [])).catch(() => { }); db.lines().then(l => setLines(l || [])).catch(() => { }); loadLine(""); }, []);
+    const lineRequest = useRef(0), sending = useRef(false), requestKey = useRef(null);
+    useEffect(() => { db.smsTemplates().then(t => setTpls(t || [])).catch(() => { }); db.smsWebLines().then(l => setLines(l || [])).catch(() => { }); loadLine([]); }, []);
     useEffect(() => { if (!lineOpen)
         return; const onPointerDown = event => { var _a; if (!((_a = linePickerRef.current) === null || _a === void 0 ? void 0 : _a.contains(event.target)))
         setLineOpen(false); }; const onKeyDown = event => { var _a; if (event.key === "Escape") {
         setLineOpen(false);
         (_a = lineTriggerRef.current) === null || _a === void 0 ? void 0 : _a.focus();
     } }; document.addEventListener("pointerdown", onPointerDown); document.addEventListener("keydown", onKeyDown); return () => { document.removeEventListener("pointerdown", onPointerDown); document.removeEventListener("keydown", onKeyDown); }; }, [lineOpen]);
-    const loadLine = (id) => { const serial = ++lineRequest.current; setLineId(id); setDrivers([]); setRecipientError(""); setLoadingDrivers(true); (id ? db.smsDriversByLine(id) : db.smsDrivers()).then(d => { if (serial === lineRequest.current)
-        setDrivers(d || []); }).catch(e => { if (serial === lineRequest.current)
+    const loadLine = (ids) => { const serial = ++lineRequest.current; setLineIds(ids); setDrivers([]); setRecipientError(""); setLoadingDrivers(true); db.smsWebDrivers(ids).then(d => { if (serial === lineRequest.current) {
+        setDrivers(d || []);
+        setSel(prev => Object.fromEntries((d || []).filter(row => prev[row.id]).map(row => [row.id, true])));
+    } }).catch(e => { if (serial === lineRequest.current)
         setRecipientError(e.message || "دریافت رانندگان ناموفق بود"); }).finally(() => { if (serial === lineRequest.current)
         setLoadingDrivers(false); }); };
     const normalizeLineSearch = value => String(value || "").trim().toLowerCase().replace(/[يى]/g, "ی").replace(/ك/g, "ک").replace(/[۰-۹]/g, d => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g, d => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
     const lineNeedle = normalizeLineSearch(lineQuery);
     const filteredLines = lines.filter(line => normalizeLineSearch([line.code, line.origin, line.destination].join(" ")).includes(lineNeedle));
     const lineChoices = [...(lineNeedle ? [] : [{ id: "", label: "همهٔ خطوط مجاز" }]), ...filteredLines.map(line => ({ id: String(line.id), label: "خط " + line.code + " (" + (line.origin || "—") + "→" + (line.destination || "—") + ")" }))];
-    const selectedLine = lines.find(line => String(line.id) === String(lineId));
-    const selectedLineLabel = selectedLine ? "خط " + selectedLine.code + " (" + (selectedLine.origin || "—") + "→" + (selectedLine.destination || "—") + ")" : "همهٔ خطوط مجاز";
+    const selectedLines = lines.filter(line => lineIds.includes(String(line.id)));
+    const selectedLineLabel = selectedLines.length === 1 ? "خط " + selectedLines[0].code + " (" + (selectedLines[0].origin || "—") + "→" + (selectedLines[0].destination || "—") + ")" : selectedLines.length ? fa(selectedLines.length) + " خط انتخاب شده" : "همهٔ خطوط مجاز";
     const focusLineOption = index => { var _a, _b; const options = (_a = linePickerRef.current) === null || _a === void 0 ? void 0 : _a.querySelectorAll('[role="option"]'); if (options === null || options === void 0 ? void 0 : options.length)
         (_b = options[Math.max(0, Math.min(options.length - 1, index))]) === null || _b === void 0 ? void 0 : _b.focus(); };
-    const chooseLine = id => { var _a; setLineOpen(false); setLineQuery(""); (_a = lineTriggerRef.current) === null || _a === void 0 ? void 0 : _a.focus(); loadLine(id); };
+    const chooseLine = id => { if (loadingDrivers)
+        return; loadLine(!id ? [] : lineIds.includes(id) ? lineIds.filter(x => x !== id) : [...lineIds, id]); };
     const toggle = (id) => setSel(s => ({ ...s, [id]: !s[id] }));
     const chosen = drivers.filter(d => sel[d.id]);
     const filtered = q.trim() ? drivers.filter(d => (d.name || "").includes(q.trim()) || (d.mobile || "").includes(q.trim())) : drivers;
     const selectAll = () => { const ns = { ...sel }; filtered.forEach(d => ns[d.id] = true); setSel(ns); };
-    const addManual = () => { const raw = String(mInput).replace(/[۰-۹]/g, d => "۰۱۲۳۴۵۶۷۸۹".indexOf(d)).replace(/[٠-٩]/g, d => "٠١٢٣٤٥٦٧٨٩".indexOf(d)); const values = raw.split(/[\s,،;]+/).filter(Boolean); if (!values.length || values.some(m => !/^0\d{10}$/.test(m)))
-        return alert("شماره‌ها را به‌صورت ۱۱ رقمی و با ۰ ابتدا وارد کنید"); setManual(prev => Array.from(new Set([...prev, ...values]))); setMInput(""); };
-    const totalCount = new Set([...chosen.map(d => String(d.mobile || "").replace(/\s/g, "")), ...manual].filter(Boolean)).size;
+    const addManual = () => { const values = smsMobileTokens(mInput).map(normalizeSmsMobile); if (!values.length)
+        return; const valid = values.filter(Boolean); setManual(prev => Array.from(new Set([...prev, ...valid]))); setMInput(""); if (valid.length < values.length)
+        alert(fa(values.length - valid.length) + " شماره نامعتبر اضافه نشد."); };
+    const totalCount = new Set([...chosen.map(d => normalizeSmsMobile(d.mobile)), ...manual].filter(Boolean)).size;
     const send = async () => {
+        if (sending.current)
+            return;
         if (!msg.trim())
             return alert("متن پیامک را وارد یا قالبی انتخاب کنید");
         if (!totalCount)
             return alert("حداقل یک گیرنده انتخاب یا وارد کنید");
         if (loadingDrivers || recipientError)
             return alert("ابتدا فهرست گیرندگان را کامل دریافت کنید");
-        if (totalCount > 50)
-            return alert("حداکثر ۵۰ گیرنده در این روش مجاز است؛ برای فهرست بزرگ از تب لیست دلخواه استفاده کنید.");
         if (!confirm(`ارسال پیامک به ${fa(totalCount)} گیرنده؟`))
             return;
+        sending.current = true;
         setBusy(true);
         try {
-            const r = await db.smsSendMixed(chosen.map(d => d.id), manual, msg.trim());
-            alert(r.ok ? `پیامک به ${fa(r.sent)} شماره ارسال شد.` : ("خطا: " + (r.error || "")));
+            const ids = chosen.map(d => d.id), body = msg.trim();
+            const r = await db.smsSendMixed(ids, manual, body, smsWebKey(requestKey, ids, manual, body));
+            alert(r.ok ? smsWebResultText(r) : ("خطا: " + (r.error || "")));
         }
         catch (e) {
-            alert(e.message || "خطا در ارسال");
+            alert(e.message || "خطا در ثبت ارسال؛ در تلاش دوباره همین درخواست بررسی می‌شود");
         }
-        setBusy(false);
+        finally {
+            sending.current = false;
+            setBusy(false);
+        }
     };
     return (React.createElement("div", null,
         React.createElement("style", null, linePickerCss),
@@ -21265,8 +21272,8 @@ function SmsDrivers() {
                             event.preventDefault();
                             focusLineOption(0);
                         } } }),
-                    React.createElement("div", { className: "sms-line-picker-options", id: "sms-line-options", role: "listbox", "aria-label": "\u062E\u0637\u0648\u0637 \u062A\u0627\u06A9\u0633\u06CC\u0631\u0627\u0646\u06CC" },
-                        lineChoices.map((line, index) => React.createElement("button", { key: line.id || "all", type: "button", role: "option", "aria-selected": String(lineId || "") === line.id, className: "sms-line-picker-option", onClick: () => chooseLine(line.id), onKeyDown: event => { if (event.key === "ArrowDown") {
+                    React.createElement("div", { className: "sms-line-picker-options", id: "sms-line-options", role: "listbox", "aria-multiselectable": "true", "aria-label": "\u062E\u0637\u0648\u0637 \u062A\u0627\u06A9\u0633\u06CC\u0631\u0627\u0646\u06CC" },
+                        lineChoices.map((line, index) => React.createElement("button", { key: line.id || "all", type: "button", role: "option", "aria-selected": line.id ? lineIds.includes(line.id) : !lineIds.length, className: "sms-line-picker-option", onClick: () => chooseLine(line.id), onKeyDown: event => { if (event.key === "ArrowDown") {
                                 event.preventDefault();
                                 focusLineOption(index + 1);
                             }
@@ -21289,7 +21296,7 @@ function SmsDrivers() {
         recipientError ? React.createElement("p", { role: "alert", className: "workspace-inline-error" },
             recipientError,
             " ",
-            React.createElement("button", { className: "btn g", onClick: () => loadLine(lineId) }, "\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647")) : loadingDrivers ? React.createElement("p", { role: "status" }, "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0631\u0627\u0646\u0646\u062F\u06AF\u0627\u0646\u2026") : filtered.length === 0 ? React.createElement("p", { className: "muted" }, "\u0631\u0627\u0646\u0646\u062F\u0647\u200C\u0627\u06CC \u0628\u0627 \u0645\u0648\u0628\u0627\u06CC\u0644 \u0645\u0637\u0627\u0628\u0642 \u0641\u06CC\u0644\u062A\u0631 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F.") :
+            React.createElement("button", { className: "btn g", onClick: () => loadLine(lineIds) }, "\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647")) : loadingDrivers ? React.createElement("p", { role: "status" }, "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0631\u0627\u0646\u0646\u062F\u06AF\u0627\u0646\u2026") : filtered.length === 0 ? React.createElement("p", { className: "muted" }, "\u0631\u0627\u0646\u0646\u062F\u0647\u200C\u0627\u06CC \u0628\u0627 \u0645\u0648\u0628\u0627\u06CC\u0644 \u0645\u0637\u0627\u0628\u0642 \u0641\u06CC\u0644\u062A\u0631 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F.") :
             React.createElement("div", { style: { maxHeight: 280, overflow: "auto", border: "1px solid var(--line)", borderRadius: 10 } }, filtered.map(d => React.createElement("label", { key: d.id, className: "row", style: { gap: 8, padding: "8px 12px", borderBottom: "1px solid var(--line)", cursor: "pointer" } },
                 React.createElement("input", { type: "checkbox", checked: !!sel[d.id], onChange: () => toggle(d.id) }),
                 React.createElement("span", { style: { flex: 1 } }, d.name),
@@ -21304,8 +21311,8 @@ function SmsDrivers() {
                 m,
                 " ",
                 React.createElement("button", { type: "button", className: "sms-chip-remove", "aria-label": "حذف " + m, onClick: () => setManual(prev => prev.filter(x => x !== m)) }, "\u00D7"))))),
-        React.createElement(SmsReview, { count: totalCount, message: msg, note: totalCount > 50 ? "این روش حداکثر ۵۰ گیرنده دارد." : "هزینه نهایی توسط سرویس پیامک تعیین می‌شود." },
-            React.createElement("button", { className: "btn p", disabled: busy || loadingDrivers || !!recipientError || !msg.trim() || !totalCount || totalCount > 50, onClick: send }, busy ? "در حال ارسال…" : `ارسال به ${fa(totalCount)} گیرنده`))));
+        React.createElement(SmsReview, { count: totalCount, message: msg, note: "\u0647\u0632\u06CC\u0646\u0647 \u0646\u0647\u0627\u06CC\u06CC \u062A\u0648\u0633\u0637 \u0633\u0631\u0648\u06CC\u0633 \u067E\u06CC\u0627\u0645\u06A9 \u062A\u0639\u06CC\u06CC\u0646 \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u0646\u062A\u06CC\u062C\u0647 \u0627\u0631\u0633\u0627\u0644 \u062F\u0631 \u062A\u0627\u0631\u06CC\u062E\u0686\u0647 \u062B\u0628\u062A \u062E\u0648\u0627\u0647\u062F \u0634\u062F." },
+            React.createElement("button", { className: "btn p", disabled: busy || loadingDrivers || !!recipientError || !msg.trim() || !totalCount, onClick: send }, busy ? "در حال ارسال…" : `ارسال به ${fa(totalCount)} گیرنده`))));
 }
 // تب انقضا: پروانه/معاینه/بیمه
 function SmsExpiry({ type, title }) {
