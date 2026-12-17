@@ -5,6 +5,11 @@ on:
       - 'php/tools/panel_source.jsx'
       - 'php/app/assets/panel.bundle.css'
       - 'php/tests/sms_workspace_ui_test.cjs'
+      - 'php/tests/sms_web_*_test.php'
+      - 'php/lib/SmsWebBulk.php'
+      - 'php/lib/Sms.php'
+      - 'php/lib/DeliveryQueue.php'
+      - 'php/lib/routes.php'
       - '.github/workflows/sms-workspace-qa.yml'
   workflow_dispatch:
 permissions:
@@ -12,6 +17,19 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: local-fixture-password
+          MYSQL_DATABASE: khatyar_sms_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -plocal-fixture-password"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -22,3 +40,14 @@ jobs:
         working-directory: php
       - run: node --check php/app/assets/panel.bundle.js
       - run: node php/tests/sms_workspace_ui_test.cjs
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_mysql, mbstring
+      - run: php -l php/lib/SmsWebBulk.php && php -l php/lib/Sms.php && php -l php/lib/DeliveryQueue.php && php -l php/lib/routes.php
+      - run: php php/tests/sms_web_provider_test.php
+      - run: php php/tests/delivery_queue_retry_test.php
+      - run: php php/tests/sms_web_bulk_test.php
+        env:
+          SMS_TEST_DB: khatyar_sms_test
+          SMS_TEST_PASSWORD: local-fixture-password
