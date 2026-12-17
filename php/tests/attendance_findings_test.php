@@ -45,13 +45,26 @@ checkFinding(str_contains($source,"\$includeLateEarly=\$_GET['include_late_early
 checkFinding(str_contains($source,"\$filterLabels['reason']='نوع نقص تردد'")&&str_contains($source,'نمایش تأخیر ورود و تعجیل خروج: فعال'),'Excel export describes the selected finding type and optional display setting');
 
 $shift=['title'=>'شیفت روز','type'=>'simple','segments'=>[['s'=>'08:00','e'=>'16:00','es'=>'08:00','le'=>'16:00']]];
-$base=['jdate'=>'1405/10/25','expected'=>'08:00','late_in'=>'00:00','early_out'=>'00:00'];
+$base=['jdate'=>'1405/10/25','expected'=>'08:00','shortage'=>'00:00','surplus'=>'00:00','late_in'=>'00:00','early_out'=>'00:00'];
 $normal=_attendance_finding_day_metadata_for_shift($base+['punches'=>[['in_full'=>'2026-01-15 08:00:00','out_full'=>'2026-01-15 16:00:00']]],$shift);
 checkFinding(!$normal['duplicate_attendance']&&!$normal['shift_mismatch'],'valid scheduled attendance is not flagged');
-$outside=_attendance_finding_day_metadata_for_shift($base+['punches'=>[['in_full'=>'2026-01-15 19:00:00','out_full'=>'2026-01-15 20:00:00']]],$shift);
+$outside=_attendance_finding_day_metadata_for_shift(array_replace($base,['shortage'=>'07:00','punches'=>[['in_full'=>'2026-01-15 19:00:00','out_full'=>'2026-01-15 20:00:00']]]),$shift);
 checkFinding($outside['shift_mismatch']&&in_array('جلسه خارج از پنجره‌های مجاز شیفت',$outside['shift_mismatch_details'],true),'attendance outside shift window is reported');
-$late=_attendance_finding_day_metadata_for_shift(array_replace($base,['late_in'=>'00:20','punches'=>[['in_full'=>'2026-01-15 08:00:00','out_full'=>'2026-01-15 16:00:00']]]),$shift);
-checkFinding($late['shift_mismatch'],'late arrival beyond grace is reported');
+$late=_attendance_finding_day_metadata_for_shift(array_replace($base,['late_in'=>'00:20','shortage'=>'00:20','punches'=>[['in_full'=>'2026-01-15 08:20:00','out_full'=>'2026-01-15 16:00:00']]]),$shift);
+checkFinding(!$late['shift_mismatch']&&_absence_report_finding_reasons($late,false)===[]&&_absence_report_finding_reasons($late,true)===['تأخیر در ورود'],'minor late arrival stays out of shift mismatch but remains separately filterable');
+$earlyOut=_attendance_finding_day_metadata_for_shift(array_replace($base,['early_out'=>'00:15','shortage'=>'00:15','punches'=>[['in_full'=>'2026-01-15 08:00:00','out_full'=>'2026-01-15 15:45:00']]]),$shift);
+checkFinding(!$earlyOut['shift_mismatch']&&_absence_report_finding_reasons($earlyOut,true)===['تعجیل در خروج'],'minor early departure remains a separate optional finding');
+$fiveHourShift=['title'=>'شیفت ۸ تا ۱۳','type'=>'simple','segments'=>[['s'=>'08:00','e'=>'13:00']]];
+$earlyAndLate=_attendance_finding_day_metadata_for_shift(['jdate'=>'1405/10/25','expected'=>'05:00','shortage'=>'00:00','surplus'=>'00:33','late_in'=>'00:00','early_out'=>'00:00','punches'=>[['in_full'=>'2026-01-15 07:30:00','out_full'=>'2026-01-15 13:30:00']]],$fiveHourShift);
+checkFinding(!$earlyAndLate['shift_mismatch'],'early arrival and late departure with no significant excess are not shift mismatch');
+$largeShortage=_attendance_finding_day_metadata_for_shift(['jdate'=>'1405/10/25','expected'=>'05:00','shortage'=>'03:00','surplus'=>'00:00','late_in'=>'02:00','early_out'=>'01:00','punches'=>[['in_full'=>'2026-01-15 10:00:00','out_full'=>'2026-01-15 12:00:00']]],$fiveHourShift);
+checkFinding($largeShortage['shift_mismatch']&&str_contains(implode(' ',$largeShortage['shift_mismatch_details']),'کسری کار 03:00'),'large edge deviation with significant shortage is a shift mismatch');
+$largeSurplus=_attendance_finding_day_metadata_for_shift(['jdate'=>'1405/10/25','expected'=>'05:00','shortage'=>'00:00','surplus'=>'02:33','late_in'=>'00:00','early_out'=>'00:00','punches'=>[['in_full'=>'2026-01-15 06:00:00','out_full'=>'2026-01-15 14:00:00']]],$fiveHourShift);
+checkFinding($largeSurplus['shift_mismatch']&&str_contains(implode(' ',$largeSurplus['shift_mismatch_details']),'مازاد حضور 02:33'),'large edge deviation with significant surplus is a shift mismatch');
+$largeDeviationSmallSurplus=_attendance_finding_day_metadata_for_shift(['jdate'=>'1405/10/25','expected'=>'05:00','shortage'=>'00:00','surplus'=>'00:30','late_in'=>'00:00','early_out'=>'00:00','punches'=>[['in_full'=>'2026-01-15 06:00:00','out_full'=>'2026-01-15 13:00:00']]],$fiveHourShift);
+checkFinding(!$largeDeviationSmallSurplus['shift_mismatch'],'large clock deviation alone without significant shortage or surplus is not a shift mismatch');
+$openShiftSession=_attendance_finding_day_metadata_for_shift(['jdate'=>'1405/10/25','expected'=>'05:00','shortage'=>'00:00','surplus'=>'01:00','late_in'=>'00:00','early_out'=>'00:00','punches'=>[['in_full'=>'2026-01-15 06:00:00','out_full'=>null]]],$fiveHourShift);
+checkFinding(!$openShiftSession['shift_mismatch'],'an open attendance session is not finalized as a shift mismatch');
 $extra=_attendance_finding_day_metadata_for_shift($base+['punches'=>[
   ['in_full'=>'2026-01-15 08:00:00','out_full'=>'2026-01-15 10:00:00'],
   ['in_full'=>'2026-01-15 12:00:00','out_full'=>'2026-01-15 16:00:00'],
@@ -100,6 +113,7 @@ $monthlyEnd=strpos($source,'// مجوز مستقل گزارش کارکرد ما�
 if($monthlyStart===false||$monthlyEnd===false)throw new RuntimeException('monthly report implementation not found');
 $monthlySource=substr($source,$monthlyStart,$monthlyEnd-$monthlyStart);
 checkFinding(str_contains($monthlySource,'if ($lastDay > 0 && !$includeAttendanceDetails)'),'finding requests skip duplicate canonical daily reconciliation');
+checkFinding(str_contains($monthlySource,"'surplus'=>_hm_min(\$w['surplus']??0)"),'incomplete report receives canonical daily surplus minutes');
 checkFinding(str_contains($monthlySource,'if (!$dayShift) {')&&str_contains($monthlySource,'_attendance_finding_day_metadata_for_shift($findingDay,null,null)')&&str_contains($monthlySource,"\$findingDay['effective_shift_title']='بدون شیفت';"),'unassigned-shift punches remain visible and clearly labeled');
 checkFinding(str_contains($monthlySource,"'absence_shortage'=>_hm_min(\$dayAbsent)"),'daily absence details preserve leave-adjusted shortage');
 

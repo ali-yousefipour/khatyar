@@ -4555,6 +4555,7 @@ function _shift_month_report_impl($jy, $jm, $throughJdate=null, $onlyUserId=null
         ],$rows));
         $findingDay=['jdate'=>str_replace('-','/',$jdate),'punches'=>$findingPunches,
           'expected'=>_hm_min($w['expected']??0),'shortage'=>_hm_min($w['shortage']??0),
+          'surplus'=>_hm_min($w['surplus']??0),
           'absence_shortage'=>_hm_min($w['shortage']??0),'absent'=>0,
           'late_in'=>_hm_min($w['late_in']??0),'early_out'=>_hm_min($w['early_out']??0)];
         $attendanceDetailsByUser[$reportUid][]=_attendance_finding_day_metadata_for_shift($findingDay,$shift,$dr);
@@ -4674,17 +4675,31 @@ function _attendance_finding_day_metadata_for_shift(array $day,$shift,$dayRow=nu
     if(preg_match('/^(\d+):(\d{2})$/',(string)$value,$m))return (int)$m[1]*60+(int)$m[2];
     return 0;
   };
+  $base=ShiftCalc::jdateToTs($jdate);
+  $scheduledStart=null;$scheduledEnd=null;
+  if($base!==null)foreach($segments as $segment){
+    $window=ShiftCalc::segmentWindow($segment,$base);
+    if(!$window)continue;
+    $scheduledStart=$scheduledStart===null?$window[0]:min($scheduledStart,$window[0]);
+    $scheduledEnd=$scheduledEnd===null?$window[1]:max($scheduledEnd,$window[1]);
+  }
   $checkins=[];$segmentAttendanceCounts=array_fill(0,$segmentCount,0);$outsideMismatch=false;
+  $hasOpenPunch=false;$firstCompleteIn=null;$lastCompleteOut=null;
   if($punches){
-    $base=ShiftCalc::jdateToTs($jdate);
     foreach($punches as $punch){
       $in=!empty($punch['in_full'])?strtotime((string)$punch['in_full']):0;
-      $out=!empty($punch['out_full'])?strtotime((string)$punch['out_full']):time();
+      $isOpen=empty($punch['out_full']);
+      if($isOpen)$hasOpenPunch=true;
+      $out=$isOpen?time():strtotime((string)$punch['out_full']);
       if(!$in||!$out)continue;
       [$in,$out]=ShiftCalc::normalizeSessionPair($in,$out);
       if($out<=$in)continue;
       $inKey=date('Y-m-d H:i:s',$in);
       $checkins[$inKey]=($checkins[$inKey]??0)+1;
+      if(!$isOpen){
+        $firstCompleteIn=$firstCompleteIn===null?$in:min($firstCompleteIn,$in);
+        $lastCompleteOut=$lastCompleteOut===null?$out:max($lastCompleteOut,$out);
+      }
       // Automatic/floating shifts, off-days, and unassigned days may have no
       // fixed windows. Without a window, attendance itself cannot prove a
       // mismatch; repeated check-ins are still detected below.
@@ -4701,9 +4716,23 @@ function _attendance_finding_day_metadata_for_shift(array $day,$shift,$dayRow=nu
     }
   }
   $mismatchDetails=[];
-  if($outsideMismatch)$mismatchDetails[]='جلسه خارج از پنجره‌های مجاز شیفت';
-  if($segmentCount>0&&$minutes($day['late_in']??0)>0)$mismatchDetails[]='دیرکرد ورود فراتر از مهلت مجاز';
-  if($segmentCount>0&&$minutes($day['early_out']??0)>0)$mismatchDetails[]='تعجیل خروج فراتر از مهلت مجاز';
+  $expected=$minutes($day['expected']??0);
+  $shortage=$minutes($day['shortage']??0);
+  $surplus=$minutes($day['surplus']??0);
+  $majorThreshold=max(60,(int)ceil($expected*0.2));
+  $edgeDeviation=0;
+  if($scheduledStart!==null&&$scheduledEnd!==null&&$firstCompleteIn!==null&&$lastCompleteOut!==null)
+    $edgeDeviation=(int)floor(max(abs($firstCompleteIn-$scheduledStart),abs($lastCompleteOut-$scheduledEnd))/60);
+  $majorShiftMismatch=$segmentCount>0&&$expected>0&&!$hasOpenPunch&&$firstCompleteIn!==null&&
+    $edgeDeviation>=$majorThreshold&&max($shortage,$surplus)>=$majorThreshold;
+  if($majorShiftMismatch){
+    if($outsideMismatch)$mismatchDetails[]='جلسه خارج از پنجره‌های مجاز شیفت';
+    $mismatchDetails[]='اختلاف زیاد زمان ورود/خروج با شیفت: '.sprintf('%02d:%02d',intdiv($edgeDeviation,60),$edgeDeviation%60);
+    $balanceDetails=[];
+    if($shortage>=$majorThreshold)$balanceDetails[]='کسری کار '.sprintf('%02d:%02d',intdiv($shortage,60),$shortage%60);
+    if($surplus>=$majorThreshold)$balanceDetails[]='مازاد حضور '.sprintf('%02d:%02d',intdiv($surplus,60),$surplus%60);
+    if($balanceDetails)$mismatchDetails[]=implode('، ',$balanceDetails);
+  }
   $duplicate=(bool)array_filter($checkins,static fn($count)=>$count>1);
   if((bool)array_filter($segmentAttendanceCounts,static fn($count)=>$count>1))$duplicate=true;
   if($segmentCount>0&&count($punches)>$segmentCount)$duplicate=true;
@@ -4967,8 +4996,8 @@ function _absence_report_finding_reasons(array $day,bool $includeLateEarly): arr
     return 0;
   };
   $shiftMismatch=!empty($day['shift_mismatch']);
-  $late=in_array($lateDetail,$details,true)||($shiftMismatch&&$minutes($day['late_in']??0)>0);
-  $early=in_array($earlyDetail,$details,true)||($shiftMismatch&&$minutes($day['early_out']??0)>0);
+  $late=in_array($lateDetail,$details,true)||$minutes($day['late_in']??0)>0;
+  $early=in_array($earlyDetail,$details,true)||$minutes($day['early_out']??0)>0;
   $structuralMismatch=(bool)array_filter($details,static fn($detail)=>!in_array($detail,[$lateDetail,$earlyDetail],true));
   if($shiftMismatch&&!$details&&!$late&&!$early)$structuralMismatch=true;
   if($structuralMismatch)$reasons[]='عدم انطباق با شیفت';
