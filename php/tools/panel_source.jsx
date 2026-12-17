@@ -11509,7 +11509,7 @@ function SmsDrivers(){
   const [tpls,setTpls]=useState([]); const [lines,setLines]=useState([]); const [lineIds,setLineIds]=useState([]);const [lineQuery,setLineQuery]=useState("");const [lineOpen,setLineOpen]=useState(false);const linePickerRef=useRef(null),lineTriggerRef=useRef(null);
   const [drivers,setDrivers]=useState([]); const [sel,setSel]=useState({}); const [manual,setManual]=useState([]); const [mInput,setMInput]=useState("");
   const [msg,setMsg]=useState(""); const [busy,setBusy]=useState(false); const [q,setQ]=useState(""); const [recipientError,setRecipientError]=useState(""); const [loadingDrivers,setLoadingDrivers]=useState(false); const lineRequest=useRef(0),sending=useRef(false),requestKey=useRef(null);
-  useEffect(()=>{ db.smsTemplates().then(t=>setTpls(t||[])).catch(()=>{}); db.smsWebLines().then(l=>setLines(l||[])).catch(()=>{}); loadLine([]); },[]);
+  useEffect(()=>{ db.smsTemplates().then(t=>setTpls(t||[])).catch(()=>{}); db.smsWebLines().then(l=>setLines(l||[])).catch(()=>{}); },[]);
   useEffect(()=>{if(!lineOpen)return;const onPointerDown=event=>{if(!linePickerRef.current?.contains(event.target))setLineOpen(false);};const onKeyDown=event=>{if(event.key==="Escape"){setLineOpen(false);lineTriggerRef.current?.focus();}};document.addEventListener("pointerdown",onPointerDown);document.addEventListener("keydown",onKeyDown);return()=>{document.removeEventListener("pointerdown",onPointerDown);document.removeEventListener("keydown",onKeyDown);};},[lineOpen]);
   const loadLine=(ids)=>{ const serial=++lineRequest.current;setLineIds(ids);setDrivers([]);setRecipientError("");setLoadingDrivers(true); db.smsWebDrivers(ids).then(d=>{if(serial===lineRequest.current){setDrivers(d||[]);setSel(prev=>Object.fromEntries((d||[]).filter(row=>prev[row.id]).map(row=>[row.id,true])));}}).catch(e=>{if(serial===lineRequest.current)setRecipientError(e.message||"دریافت رانندگان ناموفق بود");}).finally(()=>{if(serial===lineRequest.current)setLoadingDrivers(false);}); };
   const normalizeLineSearch=value=>String(value||"").trim().toLowerCase().replace(/[يى]/g,"ی").replace(/ك/g,"ک").replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g,d=>String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
@@ -11517,9 +11517,9 @@ function SmsDrivers(){
   const filteredLines=lines.filter(line=>normalizeLineSearch([line.code,line.origin,line.destination].join(" ")).includes(lineNeedle));
   const lineChoices=[...(lineNeedle?[]:[{id:"",label:"همهٔ خطوط مجاز"}]),...filteredLines.map(line=>({id:String(line.id),label:"خط "+line.code+" ("+(line.origin||"—")+"→"+(line.destination||"—")+")"}))];
   const selectedLines=lines.filter(line=>lineIds.includes(String(line.id)));
-  const selectedLineLabel=selectedLines.length===1?"خط "+selectedLines[0].code+" ("+(selectedLines[0].origin||"—")+"→"+(selectedLines[0].destination||"—")+")":selectedLines.length?fa(selectedLines.length)+" خط انتخاب شده":"همهٔ خطوط مجاز";
+  const selectedLineLabel=selectedLines.length===1?"خط "+selectedLines[0].code+" ("+(selectedLines[0].origin||"—")+"→"+(selectedLines[0].destination||"—")+")":selectedLines.length?fa(selectedLines.length)+" خط انتخاب شده":lineRequest.current?"همهٔ خطوط مجاز":"انتخاب خط تاکسیرانی";
   const focusLineOption=index=>{const options=linePickerRef.current?.querySelectorAll('[role="option"]');if(options?.length)options[Math.max(0,Math.min(options.length-1,index))]?.focus();};
-  const chooseLine=id=>{if(loadingDrivers)return;loadLine(!id?[]:lineIds.includes(id)?lineIds.filter(x=>x!==id):[...lineIds,id]);};
+  const chooseLine=id=>{loadLine(!id?[]:lineIds.includes(id)?lineIds.filter(x=>x!==id):[...lineIds,id]);};
   const toggle=(id)=>setSel(s=>({...s,[id]:!s[id]}));
   const chosen=drivers.filter(d=>sel[d.id]);
   const filtered=q.trim()?drivers.filter(d=>(d.name||"").includes(q.trim())||(d.mobile||"").includes(q.trim())):drivers;
@@ -11552,7 +11552,7 @@ function SmsDrivers(){
         {lineOpen&&<div className="sms-line-picker-menu">
           <input autoFocus className="input sms-line-picker-search" type="search" aria-label="جستجوی خط تاکسیرانی" placeholder="شماره، مبدأ یا مقصد را جستجو کنید" value={lineQuery} onChange={event=>setLineQuery(event.target.value)} onKeyDown={event=>{if(event.key==="Escape"){setLineOpen(false);lineTriggerRef.current?.focus();}else if(event.key==="ArrowDown"){event.preventDefault();focusLineOption(0);}}}/>
           <div className="sms-line-picker-options" id="sms-line-options" role="listbox" aria-multiselectable="true" aria-label="خطوط تاکسیرانی">
-            {lineChoices.map((line,index)=><button key={line.id||"all"} type="button" role="option" aria-selected={line.id?lineIds.includes(line.id):!lineIds.length} className="sms-line-picker-option" onClick={()=>chooseLine(line.id)} onKeyDown={event=>{if(event.key==="ArrowDown"){event.preventDefault();focusLineOption(index+1);}else if(event.key==="ArrowUp"){event.preventDefault();focusLineOption(index-1);}else if(event.key==="Home"){event.preventDefault();focusLineOption(0);}else if(event.key==="End"){event.preventDefault();focusLineOption(lineChoices.length-1);}}}>{line.label}</button>)}
+            {lineChoices.map((line,index)=><button key={line.id||"all"} type="button" role="option" aria-selected={line.id?lineIds.includes(line.id):lineRequest.current>0&&!lineIds.length} className="sms-line-picker-option" onClick={()=>chooseLine(line.id)} onKeyDown={event=>{if(event.key==="ArrowDown"){event.preventDefault();focusLineOption(index+1);}else if(event.key==="ArrowUp"){event.preventDefault();focusLineOption(index-1);}else if(event.key==="Home"){event.preventDefault();focusLineOption(0);}else if(event.key==="End"){event.preventDefault();focusLineOption(lineChoices.length-1);}}}>{line.label}</button>)}
             {!lineChoices.length&&<p className="sms-line-picker-empty" role="status">خطی با این مشخصات پیدا نشد.</p>}
           </div>
         </div>}
@@ -11561,7 +11561,7 @@ function SmsDrivers(){
       <button className="btn g" disabled={loadingDrivers||!filtered.length} onClick={selectAll}>انتخاب همه نتایج</button>
       <button className="btn g" onClick={()=>setSel({})}>پاک‌کردن</button>
     </div>
-    {recipientError?<p role="alert" className="workspace-inline-error">{recipientError} <button className="btn g" onClick={()=>loadLine(lineIds)}>تلاش دوباره</button></p>:loadingDrivers?<p role="status">در حال دریافت رانندگان…</p>:filtered.length===0?<p className="muted">راننده‌ای با موبایل مطابق فیلتر یافت نشد.</p>:
+    {recipientError?<p role="alert" className="workspace-inline-error">{recipientError} <button className="btn g" onClick={()=>loadLine(lineIds)}>تلاش دوباره</button></p>:loadingDrivers?<p role="status">در حال دریافت رانندگان…</p>:filtered.length===0?<p className="muted">{lineRequest.current?"راننده‌ای با موبایل مطابق فیلتر یافت نشد.":"یک یا چند خط یا همهٔ خطوط مجاز را انتخاب کنید."}</p>:
     <div style={{maxHeight:280,overflow:"auto",border:"1px solid var(--line)",borderRadius:10}}>
       {filtered.map(d=><label key={d.id} className="row" style={{gap:8,padding:"8px 12px",borderBottom:"1px solid var(--line)",cursor:"pointer"}}>
         <input type="checkbox" checked={!!sel[d.id]} onChange={()=>toggle(d.id)}/>
