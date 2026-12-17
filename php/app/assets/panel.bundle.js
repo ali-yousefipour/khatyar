@@ -519,6 +519,17 @@ const db = {
     smsDriversByLine: (lineId) => GET('/sms/drivers-by-line?line_id=' + lineId),
     smsWebLines: () => GET('/sms/web/lines'),
     smsWebStatus: id => GET('/sms/web/operations/' + encodeURIComponent(id), { ttl: 0 }),
+    smsWebQueue: () => GET('/sms/web/operations', { ttl: 0 }),
+    smsWebDetail: id => GET('/sms/web/operations/' + encodeURIComponent(id) + '/detail', { ttl: 0 }),
+    smsWebEdit: (id, body) => SEND('PUT', '/sms/web/operations/' + encodeURIComponent(id), body),
+    smsWebCancel: id => SEND('POST', '/sms/web/operations/' + encodeURIComponent(id) + '/cancel', {}),
+    smsWebProcess: async (id) => {
+        const r = await _fetchWithAuth(API_BASE + '/sms/web/operations/' + encodeURIComponent(id) + '/process', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+        const v = await _readJsonResponse(r);
+        if (!r.ok || !(v === null || v === void 0 ? void 0 : v.ok))
+            throw new Error((v === null || v === void 0 ? void 0 : v.error) || (v === null || v === void 0 ? void 0 : v.message) || 'پردازش صف ناموفق بود');
+        return v;
+    },
     smsWebDrivers: (lineIds = []) => GET('/sms/web/drivers?line_ids=' + encodeURIComponent(lineIds.join(','))),
     smsSendMixed: (driver_ids, mobiles, message, idempotency_key) => SEND('POST', '/sms/web/send', { driver_ids, mobiles, message, idempotency_key }),
     lines: () => GET('/admin/lines'),
@@ -20827,49 +20838,183 @@ function smsWebKey(ref, driverIds, mobiles, message) {
     return ref.current.key;
 }
 function smsWebResultText(r) {
-    return "عملیات " + fa(r.operation_id) + " ثبت شد: " + fa(r.queued || 0) + " در صف، " + fa(r.sent || 0) + " ارسال موفق، " + fa(r.failed || 0) + " ناموفق، " + fa(r.unknown || 0) + " نامشخص" + (r.invalid ? "، " + fa(r.invalid) + " شماره نامعتبر" : "") + (r.duplicate ? " (درخواست قبلاً ثبت شده است)" : "") + ".";
+    return "عملیات " + fa(r.operation_id) + " ثبت شد: " + fa(r.queued || 0) + " در صف، " + fa(r.sent || 0) + " ارسال موفق، " + fa(r.failed || 0) + " ناموفق، " + fa(r.cancelled || 0) + " لغوشده، " + fa(r.unknown || 0) + " نامشخص" + (r.invalid ? "، " + fa(r.invalid) + " شماره نامعتبر" : "") + (r.duplicate ? " (درخواست قبلاً ثبت شده است)" : "") + ".";
 }
-function SmsWebProgress({ initial }) {
-    const [status, setStatus] = useState(initial), [error, setError] = useState(""), [retry, setRetry] = useState(0);
+function SmsWebProgress({ initial, onClose, onUpdate, autoStart = true }) {
+    var _a;
+    const [status, setStatus] = useState(initial), [error, setError] = useState(""), [retry, setRetry] = useState(0), [open, setOpen] = useState(true);
     const id = initial.operation_id;
+    const updateRef = useRef(onUpdate);
+    updateRef.current = onUpdate;
     useEffect(() => {
+        if (!open || !autoStart)
+            return;
         let active = true, timer;
         setError("");
         const poll = async () => {
+            var _a, _b;
             try {
-                const next = await db.smsWebStatus(id);
+                // Read authoritative status, then ask the owner-scoped worker to run
+                // one bounded batch if cron has not completed the campaign.
+                let next = await db.smsWebStatus(id);
                 if (!active)
                     return;
                 if (!(next === null || next === void 0 ? void 0 : next.ok) || Number(next.operation_id) !== Number(id))
                     throw new Error("وضعیت عملیات معتبر نیست");
                 setStatus(next);
-                if (Number(next.queued) > 0)
-                    timer = setTimeout(poll, 10000);
+                (_a = updateRef.current) === null || _a === void 0 ? void 0 : _a.call(updateRef, next);
+                if (Number(next.queued) > 0) {
+                    next = await db.smsWebProcess(id);
+                    if (!active)
+                        return;
+                    if (!(next === null || next === void 0 ? void 0 : next.ok) || Number(next.operation_id) !== Number(id))
+                        throw new Error("وضعیت پردازش معتبر نیست");
+                    setStatus(next);
+                    (_b = updateRef.current) === null || _b === void 0 ? void 0 : _b.call(updateRef, next);
+                    if (Number(next.queued) > 0)
+                        timer = setTimeout(poll, 10000);
+                }
             }
             catch (e) {
                 if (active)
                     setError(e.message || "دریافت وضعیت ارسال ناموفق بود");
             }
         };
-        if (Number(initial.queued) > 0 || retry > 0)
-            timer = setTimeout(poll, retry > 0 ? 0 : 10000);
+        if (Number(status.queued) > 0 || retry > 0)
+            timer = setTimeout(poll, retry > 0 ? 0 : 1000);
         return () => { active = false; clearTimeout(timer); };
-    }, [id, retry]);
+    }, [id, retry, open, autoStart]);
     const total = Number(status.total) || 0, queued = Number(status.queued) || 0;
     const percent = total > 0 ? Math.max(0, Math.min(100, Math.floor((total - queued) * 100 / total))) : 0;
-    return React.createElement("div", { role: "status", "aria-live": "polite", style: { marginTop: 14, padding: 12, border: "1px solid var(--line)", borderRadius: 10 } },
-        React.createElement("strong", null,
-            queued > 0 ? "در حال پردازش صف ارسال" : "پردازش صف پایان یافت",
-            " \u2014 ",
-            fa(percent),
-            "\u066A"),
-        React.createElement("progress", { max: 100, value: percent, "aria-label": "\u062F\u0631\u0635\u062F \u067E\u0631\u062F\u0627\u0632\u0634 \u06AF\u06CC\u0631\u0646\u062F\u06AF\u0627\u0646", style: { width: "100%", height: 12, margin: "8px 0" } }),
-        React.createElement("div", null, smsWebResultText(status)),
-        React.createElement("small", { className: "muted" }, "\u062F\u0631\u0635\u062F\u060C \u062A\u0639\u062F\u0627\u062F \u06AF\u06CC\u0631\u0646\u062F\u06AF\u0627\u0646 \u062A\u0639\u06CC\u06CC\u0646\u200C\u062A\u06A9\u0644\u06CC\u0641\u200C\u0634\u062F\u0647 \u0627\u0633\u062A\u061B \u0627\u0631\u0633\u0627\u0644 \u0645\u0648\u0641\u0642 \u0628\u0647 \u0645\u0639\u0646\u06CC \u062A\u062D\u0648\u06CC\u0644 \u0642\u0637\u0639\u06CC \u0628\u0647 \u06AF\u0648\u0634\u06CC \u0646\u06CC\u0633\u062A."),
-        error && React.createElement("p", { role: "alert" },
-            error,
-            " ",
-            React.createElement("button", { type: "button", className: "btn g", onClick: () => setRetry(n => n + 1) }, "\u062A\u0627\u0632\u0647\u200C\u0633\u0627\u0632\u06CC \u0648\u0636\u0639\u06CC\u062A")));
+    const close = () => { setOpen(false); onClose === null || onClose === void 0 ? void 0 : onClose(); };
+    if (!open)
+        return React.createElement("button", { type: "button", className: "btn g", style: { marginTop: 12 }, onClick: () => setOpen(true) },
+            "\u0645\u0634\u0627\u0647\u062F\u0647 \u0648 \u0627\u062F\u0627\u0645\u0647 \u0648\u0636\u0639\u06CC\u062A \u0639\u0645\u0644\u06CC\u0627\u062A ",
+            fa(id));
+    return React.createElement(Modal, { title: "\u067E\u06CC\u0634\u0631\u0641\u062A \u0627\u0631\u0633\u0627\u0644 \u067E\u06CC\u0627\u0645\u06A9", onClose: close, style: { maxWidth: 520, width: "92vw" } },
+        React.createElement("div", { dir: "rtl", role: "status", "aria-live": "polite", style: { padding: 16, textAlign: "center" } },
+            React.createElement("div", { style: { fontSize: 38, fontWeight: 800, color: "var(--brand,#087f5b)" } },
+                fa(percent),
+                "\u066A"),
+            React.createElement("strong", null, queued > 0 ? "در حال پردازش صف ارسال" : "پردازش صف پایان یافت"),
+            React.createElement("progress", { max: 100, value: percent, "aria-label": "\u062F\u0631\u0635\u062F \u067E\u0631\u062F\u0627\u0632\u0634 \u06AF\u06CC\u0631\u0646\u062F\u06AF\u0627\u0646", style: { width: "100%", height: 18, margin: "16px 0", accentColor: "#087f5b" } }),
+            React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(2,minmax(0,1fr))", gap: 8, textAlign: "right" } }, [["کل گیرندگان", total], ["در انتظار / پردازش", queued], ["ارسال موفق", status.sent], ["ناموفق", status.failed], ["لغوشده", status.cancelled], ["نامشخص", status.unknown]].map(([label, n]) => React.createElement("div", { key: label, style: { padding: 10, border: "1px solid var(--line)", borderRadius: 9 } },
+                label,
+                ": ",
+                React.createElement("b", null, fa(n || 0))))),
+            React.createElement("div", { className: "muted", style: { fontSize: 12, marginTop: 8 } }, smsWebResultText(status)),
+            !!((_a = status.errors) === null || _a === void 0 ? void 0 : _a.length) && React.createElement("div", { style: { textAlign: "right", marginTop: 10 } }, status.errors.map((item, i) => React.createElement("p", { key: i, className: "muted" },
+                fa(item.n),
+                " \u06AF\u06CC\u0631\u0646\u062F\u0647: ",
+                item.error))),
+            React.createElement("p", { className: "muted", style: { fontSize: 12, lineHeight: 1.9, marginTop: 14 } }, "\u062F\u0631\u0635\u062F \u0628\u0631 \u0627\u0633\u0627\u0633 \u062A\u0639\u06CC\u06CC\u0646 \u062A\u06A9\u0644\u06CC\u0641 \u06AF\u06CC\u0631\u0646\u062F\u06AF\u0627\u0646 \u0627\u0633\u062A\u061B \u0627\u0631\u0633\u0627\u0644 \u0645\u0648\u0641\u0642 \u0628\u0647 \u0645\u0639\u0646\u06CC \u062A\u062D\u0648\u06CC\u0644 \u0642\u0637\u0639\u06CC \u0628\u0647 \u06AF\u0648\u0634\u06CC \u0646\u06CC\u0633\u062A. \u0628\u0633\u062A\u0646 \u067E\u0646\u062C\u0631\u0647 \u0639\u0645\u0644\u06CC\u0627\u062A \u0631\u0627 \u0644\u063A\u0648 \u0646\u0645\u06CC\u200C\u06A9\u0646\u062F."),
+            error && React.createElement("p", { role: "alert", className: "workspace-inline-error" },
+                error,
+                " ",
+                React.createElement("button", { type: "button", className: "btn g", onClick: () => setRetry(n => n + 1) }, "\u0627\u062F\u0627\u0645\u0647 \u067E\u0631\u062F\u0627\u0632\u0634")),
+            React.createElement("button", { type: "button", className: "btn p", onClick: close }, queued > 0 ? "بستن و مراجعه به صف ارسال" : "بستن")));
+}
+function SmsWebQueue({ active }) {
+    const [items, setItems] = useState([]), [loading, setLoading] = useState(false), [error, setError] = useState(""), [edit, setEdit] = useState(null), [progress, setProgress] = useState(null), [busy, setBusy] = useState(false);
+    const serial = useRef(0);
+    const load = async () => { const seq = ++serial.current; setLoading(true); setError(""); try {
+        const r = await db.smsWebQueue();
+        if (seq === serial.current)
+            setItems(r.items || []);
+    }
+    catch (e) {
+        if (seq === serial.current)
+            setError(e.message || "دریافت صف ناموفق بود");
+    }
+    finally {
+        if (seq === serial.current)
+            setLoading(false);
+    } };
+    useEffect(() => { if (active)
+        load(); return () => { serial.current++; }; }, [active]);
+    const change = async (row) => { setBusy(true); setError(""); try {
+        const r = await db.smsWebDetail(row.operation_id);
+        if (!r.pending || r.pending !== r.total || r.attempted)
+            throw new Error("ارسال آغاز شده و ویرایش دیگر مجاز نیست");
+        setEdit({ ...r, numbers: r.mobiles.join("\n") });
+    }
+    catch (e) {
+        setError(e.message);
+    }
+    finally {
+        setBusy(false);
+    } };
+    const save = async () => { if (!edit || busy)
+        return; setBusy(true); setError(""); try {
+        await db.smsWebEdit(edit.operation_id, { message: edit.body, mobiles: smsMobileTokens(edit.numbers) });
+        setEdit(null);
+        await load();
+    }
+    catch (e) {
+        setError(e.message);
+    }
+    finally {
+        setBusy(false);
+    } };
+    const cancel = async (row) => { if (busy || !confirm("لغو " + fa(row.pending) + " گیرنده در انتظار؟ پیامک‌های ارسال‌شده قابل بازگشت نیستند."))
+        return; setBusy(true); setError(""); try {
+        await db.smsWebCancel(row.operation_id);
+        await load();
+    }
+    catch (e) {
+        setError(e.message);
+    }
+    finally {
+        setBusy(false);
+    } };
+    return React.createElement("div", { dir: "rtl" },
+        React.createElement("div", { className: "row", style: { justifyContent: "space-between", flexWrap: "wrap", gap: 8 } },
+            React.createElement("div", null,
+                React.createElement("h4", null, "\u0635\u0641 \u0627\u0631\u0633\u0627\u0644 \u067E\u06CC\u0627\u0645\u06A9"),
+                React.createElement("p", { className: "muted" }, "\u0639\u0645\u0644\u06CC\u0627\u062A \u062D\u0633\u0627\u0628 \u0634\u0645\u0627\u061B \u0648\u06CC\u0631\u0627\u06CC\u0634 \u0645\u062A\u0646 \u0648 \u0634\u0645\u0627\u0631\u0647\u200C\u0647\u0627 \u0641\u0642\u0637 \u067E\u06CC\u0634 \u0627\u0632 \u0627\u0648\u0644\u06CC\u0646 \u062A\u0644\u0627\u0634 \u0627\u0631\u0633\u0627\u0644 \u0648 \u0644\u063A\u0648 \u0628\u0631\u0627\u06CC \u06AF\u06CC\u0631\u0646\u062F\u06AF\u0627\u0646 \u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u0627\u0645\u06A9\u0627\u0646\u200C\u067E\u0630\u06CC\u0631 \u0627\u0633\u062A.")),
+            React.createElement("button", { type: "button", className: "btn g", disabled: loading || busy, onClick: load }, "\u062A\u0627\u0632\u0647\u200C\u0633\u0627\u0632\u06CC")),
+        error && !edit && React.createElement("p", { role: "alert", className: "workspace-inline-error" }, error),
+        loading && React.createElement("p", { role: "status" }, "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0635\u0641\u2026"),
+        !loading && !items.length && React.createElement("p", { className: "muted" }, "\u0639\u0645\u0644\u06CC\u0627\u062A\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A."),
+        React.createElement("div", { style: { display: "grid", gap: 12 } }, items.map(row => React.createElement("article", { key: row.operation_id, style: { border: "1px solid var(--line)", borderRadius: 12, padding: 14 } },
+            React.createElement("div", { className: "row", style: { justifyContent: "space-between", gap: 8, flexWrap: "wrap" } },
+                React.createElement("strong", null,
+                    "\u0639\u0645\u0644\u06CC\u0627\u062A ",
+                    fa(row.operation_id)),
+                React.createElement("span", { className: "muted" }, fa(row.created_at))),
+            React.createElement("p", { style: { whiteSpace: "pre-wrap", overflowWrap: "anywhere" } }, row.body),
+            React.createElement("p", { className: "muted" },
+                "\u06A9\u0644: ",
+                fa(row.total),
+                " | \u0627\u0646\u062A\u0638\u0627\u0631: ",
+                fa(row.pending),
+                " | \u062F\u0631 \u062D\u0627\u0644 \u067E\u0631\u062F\u0627\u0632\u0634: ",
+                fa(row.processing),
+                " | \u0645\u0648\u0641\u0642: ",
+                fa(row.sent),
+                " | \u0646\u0627\u0645\u0648\u0641\u0642: ",
+                fa(row.failed),
+                " | \u0644\u063A\u0648: ",
+                fa(row.cancelled),
+                " | \u0646\u0627\u0645\u0634\u062E\u0635: ",
+                fa(row.unknown)),
+            React.createElement("div", { className: "row", style: { gap: 8, flexWrap: "wrap" } },
+                !!row.queued && React.createElement("button", { type: "button", className: "btn p", disabled: busy, onClick: () => setProgress(row) }, "\u0627\u062F\u0627\u0645\u0647 \u067E\u0631\u062F\u0627\u0632\u0634 \u0648 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0631\u0635\u062F"),
+                !!row.pending && row.pending === row.total && !row.attempted && React.createElement("button", { type: "button", className: "btn g", disabled: busy, onClick: () => change(row) }, "\u0648\u06CC\u0631\u0627\u06CC\u0634"),
+                !!row.pending && React.createElement("button", { type: "button", className: "btn g", disabled: busy, onClick: () => cancel(row) }, "\u0644\u063A\u0648 \u0628\u0627\u0642\u06CC\u0645\u0627\u0646\u062F\u0647"))))),
+        edit && React.createElement(Modal, { title: "ویرایش عملیات " + fa(edit.operation_id), onClose: () => { if (!busy) {
+                setEdit(null);
+                setError("");
+            } }, style: { maxWidth: 600, width: "92vw" } },
+            React.createElement("label", { className: "label" }, "\u0645\u062A\u0646 \u067E\u06CC\u0627\u0645\u06A9"),
+            React.createElement("textarea", { className: "input", rows: 4, value: edit.body, disabled: busy, onChange: e => setEdit(p => ({ ...p, body: e.target.value })) }),
+            React.createElement("label", { className: "label" }, "\u0634\u0645\u0627\u0631\u0647 \u06AF\u06CC\u0631\u0646\u062F\u06AF\u0627\u0646 (\u0647\u0631 \u0634\u0645\u0627\u0631\u0647 \u06CC\u06A9 \u0633\u0637\u0631)"),
+            React.createElement("textarea", { className: "input", dir: "ltr", rows: 8, value: edit.numbers, disabled: busy, onChange: e => setEdit(p => ({ ...p, numbers: e.target.value })) }),
+            error && React.createElement("p", { role: "alert", className: "workspace-inline-error" }, error),
+            React.createElement("div", { className: "row", style: { gap: 8, marginTop: 12 } },
+                React.createElement("button", { type: "button", className: "btn p", disabled: busy || !edit.body.trim() || !edit.numbers.trim(), onClick: save }, "\u0630\u062E\u06CC\u0631\u0647 \u062A\u063A\u06CC\u06CC\u0631\u0627\u062A"),
+                React.createElement("button", { type: "button", className: "btn g", disabled: busy, onClick: () => { setEdit(null); setError(""); } }, "\u0627\u0646\u0635\u0631\u0627\u0641"))),
+        progress && active && React.createElement(SmsWebProgress, { key: progress.operation_id, initial: progress, onClose: () => { setProgress(null); load(); }, onUpdate: next => setItems(prev => prev.map(row => row.operation_id === next.operation_id ? { ...row, ...next } : row)) }));
 }
 function SmsCustomList() {
     const [text, setText] = useState("");
@@ -20920,6 +21065,7 @@ function SmsCustomList() {
             const r = await db.smsSendMixed([], tokens, body, smsWebKey(requestKey, [], tokens, body));
             if (!(r === null || r === void 0 ? void 0 : r.ok))
                 throw new Error((r === null || r === void 0 ? void 0 : r.error) || "ثبت ارسال تأیید نشد");
+            requestKey.current = null;
             setResult(r);
         }
         catch (e) {
@@ -20959,7 +21105,7 @@ function SmsCustomList() {
         result && React.createElement(SmsWebProgress, { key: result.operation_id, initial: result })));
 }
 function SmsSend() {
-    const TABS = [["drivers", "به رانندگان"], ["custom", "لیست دلخواه (تایپی/اکسل)"], ["bill_bulk", "آبونمان (گروهی)"], ["taxi_lic", "پروانهٔ تاکسیرانی"], ["op_lic", "پروانهٔ بهره‌برداری"], ["inspection", "معاینهٔ فنی"], ["insurance", "بیمهٔ شخص ثالث"]];
+    const TABS = [["drivers", "به رانندگان"], ["custom", "لیست دلخواه (تایپی/اکسل)"], ["bill_bulk", "آبونمان (گروهی)"], ["taxi_lic", "پروانهٔ تاکسیرانی"], ["op_lic", "پروانهٔ بهره‌برداری"], ["inspection", "معاینهٔ فنی"], ["insurance", "بیمهٔ شخص ثالث"], ["queue", "صف ارسال"]];
     const [tab, setTab] = useState("drivers");
     const [visited, setVisited] = useState(["drivers"]);
     const activate = k => { setVisited(prev => prev.includes(k) ? prev : [...prev, k]); setTab(k); };
@@ -20973,7 +21119,7 @@ function SmsSend() {
             React.createElement("strong", null, "\u0641\u0631\u0633\u062A\u0646\u062F\u0647: \u0633\u0631\u0648\u06CC\u0633 \u067E\u06CC\u0627\u0645\u06A9\u06CC \u0633\u0627\u0645\u0627\u0646\u0647"),
             React.createElement("span", null, "\u0634\u0645\u0627\u0631\u0647 \u0641\u0631\u0633\u062A\u0646\u062F\u0647 \u0631\u0627 \u0633\u0631\u0648\u06CC\u0633 \u067E\u06CC\u0627\u0645\u06A9\u06CC \u062A\u0639\u06CC\u06CC\u0646 \u0645\u06CC\u200C\u06A9\u0646\u062F\u061B \u062E\u0637 \u062A\u0627\u06A9\u0633\u06CC\u0631\u0627\u0646\u06CC \u0641\u0642\u0637 \u0628\u0631\u0627\u06CC \u0627\u0646\u062A\u062E\u0627\u0628 \u06AF\u06CC\u0631\u0646\u062F\u06AF\u0627\u0646 \u0627\u0633\u062A.")),
         React.createElement("div", { className: "tabbar sms-methods", "aria-label": "\u0631\u0648\u0634 \u0627\u0631\u0633\u0627\u0644 \u067E\u06CC\u0627\u0645\u06A9" }, TABS.map(([k, t]) => React.createElement("button", { type: "button", key: k, className: "tabbtn" + (tab === k ? " on" : ""), "aria-pressed": tab === k, onClick: () => activate(k) }, t))),
-        TABS.filter(([k]) => visited.includes(k)).map(([k, t]) => React.createElement("section", { key: k, hidden: tab !== k, className: "sms-method-panel", "aria-label": t }, k === "drivers" ? React.createElement(SmsDrivers, null) : k === "custom" ? React.createElement(SmsCustomList, null) : k === "bill_bulk" ? React.createElement(SmsBillBulk, null) : React.createElement(SmsExpiry, { type: k, title: t })))));
+        TABS.filter(([k]) => visited.includes(k)).map(([k, t]) => React.createElement("section", { key: k, hidden: tab !== k, className: "sms-method-panel", "aria-label": t }, k === "drivers" ? React.createElement(SmsDrivers, null) : k === "custom" ? React.createElement(SmsCustomList, null) : k === "bill_bulk" ? React.createElement(SmsBillBulk, null) : k === "queue" ? React.createElement(SmsWebQueue, { active: tab === k }) : React.createElement(SmsExpiry, { type: k, title: t })))));
 }
 function SmsBillBulk() {
     const [opts, setOpts] = useState({ dates: [], lines: [], contacts: [] });
@@ -21300,6 +21446,7 @@ function SmsDrivers() {
             const r = await db.smsSendMixed(ids, manual, body, smsWebKey(requestKey, ids, manual, body));
             if (!(r === null || r === void 0 ? void 0 : r.ok))
                 throw new Error((r === null || r === void 0 ? void 0 : r.error) || "ثبت ارسال تأیید نشد");
+            requestKey.current = null;
             setResult(r);
         }
         catch (e) {
