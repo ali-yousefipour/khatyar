@@ -126,4 +126,34 @@ check('stale claim recovery is unknown',drain($r['operation_id'],1)['unknown']==
 $r=submit(0,'revocation',null,[1],[]);
 Db::run("UPDATE vehicles SET line_id=3 WHERE id=1");
 check('dispatch rechecks driver authorization',drain($r['operation_id'],1)['failed']===1&&Sms::$calls===[]);
+// Owner-scoped fallback processes an existing campaign without waiting for cron.
+$r=submit(51,'targeted fallback');$otherOp=submit(1,'unrelated fallback');
+$first=$r['operation_id'];$second=$otherOp['operation_id'];ready();Sms::$calls=[];
+check('targeted worker selects requested operation',SmsWebBulk::processOne($second)['sent']===1
+    &&SmsWebBulk::status(1,$first)['queued']===51&&SmsWebBulk::status(1,$second)['sent']===1);
+ready();check('targeted worker handles first batch',SmsWebBulk::processOne($first)['sent']===50);
+check('partial send prevents editing',rejects(409,fn()=>SmsWebBulk::edit(1,$first,['message'=>'changed','mobiles'=>numbers(51)])));
+$cancel=SmsWebBulk::cancel(1,$first);
+check('cancel only remaining recipients',$cancel['sent']===50&&$cancel['cancelled']===1&&$cancel['queued']===0&&$cancel['failed']===0);
+ready();SmsWebBulk::processOne($first);
+check('cancelled remainder never sends',count(Sms::$calls)===2);
+$r=submit(3,'editable original');$id=$r['operation_id'];
+check('other owner cannot access details or edit or cancel',rejects(404,fn()=>SmsWebBulk::detail(2,$id))
+    &&rejects(404,fn()=>SmsWebBulk::edit(2,$id,['message'=>'changed','mobiles'=>numbers(2)]))
+    &&rejects(404,fn()=>SmsWebBulk::cancel(2,$id))&&SmsWebBulk::listing(2)['items']===[]);
+check('queue listing contains owned operation',in_array($id,array_column(SmsWebBulk::listing(1)['items'],'operation_id'),true));
+check('invalid edit rejected',rejects(400,fn()=>SmsWebBulk::edit(1,$id,['message'=>'edited','mobiles'=>['invalid']])));
+$other->query("SELECT GET_LOCK('khatyar:smsweb:dispatch',0)");
+check('mutation cannot race active dispatch',rejects(409,fn()=>SmsWebBulk::cancel(1,$id)));
+$other->query("SELECT RELEASE_LOCK('khatyar:smsweb:dispatch')");
+$newNumbers=['09129999999','09128888888','+989129999999'];
+$updated=SmsWebBulk::edit(1,$id,['message'=>'edited content','mobiles'=>$newNumbers]);
+$detail=SmsWebBulk::detail(1,$id);
+check('edit replaces pending message and normalizes numbers',$updated['total']===2&&$updated['queued']===2
+    &&$detail['body']==='edited content'&&$detail['mobiles']===['09128888888','09129999999']);
+check('edited content reaches worker',drain($id,2)['sent']===2&&end(Sms::$calls)===['09128888888','09129999999']);
+$r=submit(1,'cancel entire');$id=$r['operation_id'];
+check('cancel entire operation',SmsWebBulk::cancel(1,$id)['cancelled']===1);
+check('repeat cancellation idempotent',SmsWebBulk::cancel(1,$id)['cancelled']===1);
+check('cancelled campaign can be intentionally recreated',submit(1,'cancel entire')['operation_id']!==$id);
 check('no live SMS provider used',true);
