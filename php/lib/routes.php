@@ -1679,6 +1679,36 @@ route('POST', '/api/sms/web/send', function($p,$b,$u){
   try { return SmsWebBulk::submit($u,$b); }
   catch (SmsWebBulkError $e) { Http::error($e->getMessage(),$e->getCode()); }
 });
+// Owner-scoped queue operations; never expose the general cron or its secret.
+route('GET', '/api/sms/web/operations', function($p,$b,$u){
+  if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک وب ندارید.',403);
+  return SmsWebBulk::listing((int)$u['id']);
+});
+route('GET', '/api/sms/web/operations/{id}/detail', function($p,$b,$u){
+  if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک وب ندارید.',403);
+  try { return SmsWebBulk::detail((int)$u['id'],(int)$p['id']); }
+  catch (SmsWebBulkError $e) { Http::error($e->getMessage(),$e->getCode()); }
+});
+route('PUT', '/api/sms/web/operations/{id}', function($p,$b,$u){
+  if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک وب ندارید.',403);
+  try { return SmsWebBulk::edit((int)$u['id'],(int)$p['id'],$b); }
+  catch (SmsWebBulkError $e) { Http::error($e->getMessage(),$e->getCode()); }
+});
+route('POST', '/api/sms/web/operations/{id}/cancel', function($p,$b,$u){
+  if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک وب ندارید.',403);
+  try { return SmsWebBulk::cancel((int)$u['id'],(int)$p['id']); }
+  catch (SmsWebBulkError $e) { Http::error($e->getMessage(),$e->getCode()); }
+});
+route('POST', '/api/sms/web/operations/{id}/process', function($p,$b,$u){
+  if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک وب ندارید.',403);
+  try {
+    $uid=(int)$u['id']; $id=(int)$p['id'];
+    $status=SmsWebBulk::status($uid,$id);
+    if (!$status['queued']) return $status;
+    $worker=SmsWebBulk::processOne($id);
+    return SmsWebBulk::status($uid,$id)+['worker'=>$worker];
+  } catch (SmsWebBulkError $e) { Http::error($e->getMessage(),$e->getCode()); }
+});
 route('GET', '/api/sms/web/operations/{id}', function($p,$b,$u){
   if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک وب ندارید.',403);
   try { return SmsWebBulk::status((int)$u['id'],(int)$p['id']); }
