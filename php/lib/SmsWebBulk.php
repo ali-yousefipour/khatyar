@@ -189,7 +189,9 @@ class SmsWebBulk
         if (!$op) throw new SmsWebBulkError('عملیات ارسال یافت نشد',404);
         $counts=self::counts(self::countRows($id));
         $counts['attempted']=(int)(Db::one("SELECT COALESCE(SUM(attempts),0) n FROM delivery_queue WHERE channel='sms_web_bulk' AND target_id=?",[$id])['n']??0);
-        return ['ok'=>true,'operation_id'=>$id,'invalid'=>(int)$op['invalid_count']]+$counts;
+        $errors=Db::all("SELECT error,COUNT(*) n FROM sms_web_recipients WHERE operation_id=?
+            AND state IN ('failed','unknown') AND error IS NOT NULL AND error<>? GROUP BY error ORDER BY n DESC LIMIT 5",[$id,self::CANCELLED]);
+        return ['ok'=>true,'operation_id'=>$id,'invalid'=>(int)$op['invalid_count'],'errors'=>$errors]+$counts;
     }
 
     public static function listing(int $uid): array
