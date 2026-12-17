@@ -3,6 +3,14 @@ const fs=require('node:fs');
 const vm=require('node:vm');
 const source=fs.readFileSync('php/tools/panel_source.jsx','utf8');
 const bundle=fs.readFileSync('php/app/assets/panel.bundle.js','utf8');
+const panelCss=fs.readFileSync('php/app/assets/panel.bundle.css','utf8');
+const punchCardRule=panelCss.indexOf('.attendance-detail-dialog .attendance-punch-table tbody tr{display:grid;');
+const responsiveDetailStart=panelCss.lastIndexOf('@media(max-width:900px){',punchCardRule);
+assert(responsiveDetailStart>=0,'attendance details use card layout on narrow desktop and tablet viewports');
+const responsiveDetailEnd=panelCss.indexOf('\n}',punchCardRule);
+assert(responsiveDetailEnd>responsiveDetailStart,'responsive attendance detail styles have a complete media block');
+const responsiveDetailCss=panelCss.slice(responsiveDetailStart,responsiveDetailEnd);
+for(const token of ['.attendance-detail-dialog .attendance-punch-table tbody tr{display:grid;','.attendance-detail-dialog .attendance-punch-table tbody td:nth-child(4)::before{content:"دستگاه"}'])assert(responsiveDetailCss.includes(token),token);
 for(const code of [source,bundle]){
  const start=code.indexOf('function GroupedAbsenceReport(');
  const end=code.indexOf('function AttendanceReport(props)',start);
