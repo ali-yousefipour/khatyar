@@ -18,6 +18,32 @@ $end=strpos($source,'function _attendance_finding_day_metadata(', $start+1);
 if($start===false||$end===false)throw new RuntimeException('attendance finding helpers not found');
 eval(substr($source,$start,$end-$start));
 
+$reportHelperStart=strpos($source,'function _absence_report_finding_reasons(');
+$reportHelperEnd=strpos($source,'function _absence_report_groups(', $reportHelperStart+1);
+if($reportHelperStart===false||$reportHelperEnd===false)throw new RuntimeException('incomplete attendance report helpers not found');
+eval(substr($source,$reportHelperStart,$reportHelperEnd-$reportHelperStart));
+$lateFinding=['jdate'=>'1405/10/25','shift_mismatch'=>true,'late_in'=>'00:20','early_out'=>'00:00','shift_mismatch_details'=>['دیرکرد ورود فراتر از مهلت مجاز'],'punches'=>[['in_full'=>'2026-01-15 08:20:00','out_full'=>'2026-01-15 16:00:00']]];
+$earlyFinding=['jdate'=>'1405/10/26','shift_mismatch'=>true,'late_in'=>'00:00','early_out'=>'00:15','shift_mismatch_details'=>['تعجیل خروج فراتر از مهلت مجاز'],'punches'=>[['in_full'=>'2026-01-16 08:00:00','out_full'=>'2026-01-16 15:45:00']]];
+$structuralFinding=['jdate'=>'1405/10/27','shift_mismatch'=>true,'shift_mismatch_details'=>['جلسه خارج از پنجره‌های مجاز شیفت'],'punches'=>[['in_full'=>'2026-01-17 19:00:00','out_full'=>'2026-01-17 20:00:00']]];
+checkFinding(_absence_report_finding_reasons($lateFinding,false)===[],'late arrival is omitted when its checkbox is off');
+checkFinding(_absence_report_finding_reasons($lateFinding,true)===['تأخیر در ورود'],'late arrival receives its own filter type when enabled');
+checkFinding(_absence_report_finding_reasons($earlyFinding,false)===[]&&_absence_report_finding_reasons($earlyFinding,true)===['تعجیل در خروج'],'early departure is hidden by default and filterable when enabled');
+checkFinding(_absence_report_finding_reasons($structuralFinding,false)===['عدم انطباق با شیفت'],'structural shift mismatch remains visible with late and early findings disabled');
+checkFinding(_absence_report_finding_reasons(['punches'=>[['in_full'=>'2026-01-15 08:00:00','out_full'=>null]]],false)===['خروج ثبت نشده'],'open attendance remains reportable with the optional checkbox off');
+checkFinding(_absence_report_finding_reasons(['duplicate_attendance'=>true,'punches'=>[]],false)===['تردد تکراری'],'duplicate attendance remains reportable with the optional checkbox off');
+$groupStart=strpos($source,'function _absence_report_groups(');
+$groupEnd=strpos($source,'function _absence_report_response(', $groupStart+1);
+if($groupStart===false||$groupEnd===false)throw new RuntimeException('incomplete attendance report grouping not found');
+eval(substr($source,$groupStart,$groupEnd-$groupStart));
+$groupRows=[['user_id'=>9,'name'=>'کاربر آزمون','attendance_details'=>[$lateFinding,$earlyFinding,$structuralFinding]]];
+$groupPeople=[9=>['personnel_code'=>'9001']];
+$groupDefault=_absence_report_groups($groupRows,$groupPeople,['kind'=>'incomplete']);
+$groupEnabled=_absence_report_groups($groupRows,$groupPeople,['kind'=>'incomplete','include_late_early'=>true]);
+checkFinding($groupDefault['stats']['days']===1&&$groupDefault['groups'][0]['attendance_details'][0]['finding_reasons']===['عدم انطباق با شیفت'],'grouped report excludes only late and early findings by default');
+checkFinding($groupEnabled['stats']['days']===3,'grouped report includes late and early findings only when enabled');
+checkFinding(str_contains($source,"\$includeLateEarly=\$_GET['include_late_early']??'0'")&&str_contains($source,"!in_array(\$includeLateEarly,['0','1'],true)"),'API defaults the optional display filter off and validates its values');
+checkFinding(str_contains($source,"\$filterLabels['reason']='نوع نقص تردد'")&&str_contains($source,'نمایش تأخیر ورود و تعجیل خروج: فعال'),'Excel export describes the selected finding type and optional display setting');
+
 $shift=['title'=>'شیفت روز','type'=>'simple','segments'=>[['s'=>'08:00','e'=>'16:00','es'=>'08:00','le'=>'16:00']]];
 $base=['jdate'=>'1405/10/25','expected'=>'08:00','late_in'=>'00:00','early_out'=>'00:00'];
 $normal=_attendance_finding_day_metadata_for_shift($base+['punches'=>[['in_full'=>'2026-01-15 08:00:00','out_full'=>'2026-01-15 16:00:00']]],$shift);
@@ -83,6 +109,9 @@ checkFinding(str_contains($panel,'const yesterday=previousJalaliDay(today);'),'a
 checkFinding(str_contains($panel,"if(kind==='absent'&&startDate>endDate)startDate=new Date(endDate);"),'month shortcut remains valid when there are no completed current-month days');
 checkFinding(str_contains($panel,"['incomplete','ترددهای ناقص'],['absent','گزارش‌گیری غایبین']")&&str_contains($panel,'onClick={()=>openDetail(person,day)}')&&str_contains($panel,'onKeyDown={event=>rowKeyDown(event,person,day)}')&&str_contains($panel,'const openDetail=(person,day)=>')&&str_contains($panel,'initialFrom={detail.jdate||applied?.from||from}')&&str_contains($panel,'initialTo={detail.jdate||applied?.to||to}')&&str_contains($panel,'initialDetailDate={detail.jdate}')&&str_contains($panel,'if(day)setOpenDay(String(day.jdate||day.date||initialDetailDate))'),'each incomplete or absent finding opens that person and date in the attendance detail modal');
 checkFinding(str_contains($panel,"if(punches.some(p=>!p.out_full))reasons.push('خروج ثبت نشده')"),'an open punch remains an incomplete finding even without a shift');
+checkFinding(str_contains($panel,"include_late_early:'0'")&&str_contains($panel,"checked:filters.include_late_early==='1'")&&str_contains($panel,"'نوع نقص تردد'"),'late and early attendance filter is explicit and off by default');
+checkFinding(str_contains($panel,'const loadWizardPage=async page=>')&&str_contains($panel,'wizardPages.current')&&str_contains($source,'function _absence_report_groups('),'wizard loads filtered results sequentially by report page');
+checkFinding(str_contains($panel,'const wizardGuidance=')&&str_contains($panel,'این راهنما فقط برای بررسی انسانی است')&&str_contains($panel,'مشاهده جزئیات تردد'),'wizard explains review steps and links to the human attendance detail');
 
 $expiryStart=strpos($source,'function _my_expiring_validity_status(');
 $expiryEnd=strpos($source,"route('GET', '/api/my/expiring'",$expiryStart);

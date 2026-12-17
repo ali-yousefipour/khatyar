@@ -4877,6 +4877,30 @@ route('GET', '/api/admin/shift-report', function($p,$b,$u){
 }, false, ADMIN);
 
 // Group only canonical absence findings; keep all underlying daily rows for review.
+function _absence_report_finding_reasons(array $day,bool $includeLateEarly): array {
+  $punches=is_array($day['punches']??null)?$day['punches']:[];
+  $segments=is_array($day['shift_segments']??null)?$day['shift_segments']:[];
+  $reasons=[];
+  foreach($punches as $punch)if(empty($punch['out_full'])){$reasons[]='خروج ثبت نشده';break;}
+  if(!empty($day['duplicate_attendance'])||(count($punches)>1&&$segments&&count($punches)>count($segments)))$reasons[]='تردد تکراری';
+  $details=is_array($day['shift_mismatch_details']??null)?array_values(array_filter(array_map('strval',$day['shift_mismatch_details']))):[];
+  $lateDetail='دیرکرد ورود فراتر از مهلت مجاز';$earlyDetail='تعجیل خروج فراتر از مهلت مجاز';
+  $minutes=static function($value){
+    if(is_numeric($value))return max(0,(int)$value);
+    if(preg_match('/^(\d+):(\d{2})$/',(string)$value,$m))return (int)$m[1]*60+(int)$m[2];
+    return 0;
+  };
+  $shiftMismatch=!empty($day['shift_mismatch']);
+  $late=in_array($lateDetail,$details,true)||($shiftMismatch&&$minutes($day['late_in']??0)>0);
+  $early=in_array($earlyDetail,$details,true)||($shiftMismatch&&$minutes($day['early_out']??0)>0);
+  $structuralMismatch=(bool)array_filter($details,static fn($detail)=>!in_array($detail,[$lateDetail,$earlyDetail],true));
+  if($shiftMismatch&&!$details&&!$late&&!$early)$structuralMismatch=true;
+  if($structuralMismatch)$reasons[]='عدم انطباق با شیفت';
+  if($includeLateEarly&&$late)$reasons[]='تأخیر در ورود';
+  if($includeLateEarly&&$early)$reasons[]='تعجیل در خروج';
+  return $reasons;
+}
+
 function _absence_report_groups(array $rows,array $people,array $filters): array {
   $groups=[];
   $incomplete=($filters['kind']??'absent')==='incomplete';
@@ -4891,15 +4915,12 @@ function _absence_report_groups(array $rows,array $people,array $filters): array
     $dates=[];
     foreach($person['attendance_details']??[] as $day){
       if($incomplete){
-        $punches=is_array($day['punches']??null)?$day['punches']:[];
-        $segments=is_array($day['shift_segments']??null)?$day['shift_segments']:[];
-        $reasons=[];
-        foreach($punches as $punch)if(empty($punch['out_full'])){$reasons[]='خروج ثبت نشده';break;}
-        if(!empty($day['duplicate_attendance'])||(count($punches)>1&&count($segments)>0&&count($punches)>count($segments)))$reasons[]='تردد تکراری';
-        if(!empty($day['shift_mismatch']))$reasons[]='عدم انطباق با شیفت';
+        $reasons=_absence_report_finding_reasons($day,!empty($filters['include_late_early']));
         if(!$reasons)continue;
         if(!empty($filters['reason'])&&!in_array($filters['reason'],$reasons,true))continue;
         $day['finding_reasons']=$reasons;
+        if(empty($filters['include_late_early'])&&is_array($day['shift_mismatch_details']??null))
+          $day['shift_mismatch_details']=array_values(array_filter($day['shift_mismatch_details'],static fn($detail)=>!in_array((string)$detail,['دیرکرد ورود فراتر از مهلت مجاز','تعجیل خروج فراتر از مهلت مجاز'],true)));
       }elseif((int)($day['absent']??0)<=0)continue;
       $date=ShiftCalc::normJdate($day['jdate']??$day['date']??'');
       if(!$date||!$contains($day['effective_shift_title']??$group['shift'],$filters['shift']??''))continue;
@@ -4923,8 +4944,12 @@ function _absence_report_response(array $rows,array $allowed,string $from,string
   $filters=['kind'=>$kind];
   if($kind==='incomplete'){
     $reason=$_GET['reason']??'';
-    if(!in_array($reason,['','خروج ثبت نشده','تردد تکراری','عدم انطباق با شیفت'],true))Http::error('نوع مغایرت نامعتبر است',422);
+    if(!in_array($reason,['','خروج ثبت نشده','تردد تکراری','عدم انطباق با شیفت','تأخیر در ورود','تعجیل در خروج'],true))Http::error('نوع نقص تردد نامعتبر است',422);
+    $includeLateEarly=$_GET['include_late_early']??'0';
+    if(!is_string($includeLateEarly)||!in_array($includeLateEarly,['0','1'],true))Http::error('تنظیم نمایش تأخیر و تعجیل نامعتبر است',422);
+    if($includeLateEarly!=='1'&&in_array($reason,['تأخیر در ورود','تعجیل در خروج'],true))Http::error('برای فیلتر تأخیر یا تعجیل، گزینهٔ نمایش آن‌ها را فعال کنید',422);
     $filters['reason']=$reason;
+    $filters['include_late_early']=$includeLateEarly==='1';
   }
   foreach(['name','personnel_code','line','location','shift'] as $key){
     $value=$_GET[$key]??'';
@@ -4963,9 +4988,10 @@ function _absence_report_workbook(array $report,string $from,string $to,array $f
   $summary=new XlsxWriter(['ردیف','نام و نام خانوادگی','کد پرسنلی','سمت','منطقه','خط','محل خدمت',$incomplete?'تعداد روزهای دارای ایراد':'تعداد روزهای غیبت',$incomplete?'اولین مغایرت':'اولین غیبت',$incomplete?'آخرین مغایرت':'آخرین غیبت']);
   $detail=new XlsxWriter(['ردیف','نام و نام خانوادگی','کد پرسنلی','سمت','منطقه','خط','محل خدمت',$incomplete?'تاریخ مغایرت':'تاریخ غیبت','شیفت مؤثر','بازه شیفت','موظفی','ورود / خروج','مورد گزارش‌شده',$incomplete?'جزئیات مغایرت':'کسری']);
   $filterLabels=['name'=>'نام','personnel_code'=>'کد پرسنلی','line'=>'خط','location'=>'محل خدمت','shift'=>'شیفت','min_days'=>'حداقل روز','max_days'=>'حداکثر روز'];
-  if($incomplete)$filterLabels['reason']='نوع مغایرت';
+  if($incomplete)$filterLabels['reason']='نوع نقص تردد';
   $descriptions=[];
   foreach($filterLabels as $key=>$label)if((string)($filters[$key]??'')!=='')$descriptions[]=$label.': '.$filters[$key];
+  if($incomplete&&!empty($filters['include_late_early']))$descriptions[]='نمایش تأخیر ورود و تعجیل خروج: فعال';
   foreach(['zone_id'=>'شناسه منطقه','role_id'=>'شناسه سمت'] as $key=>$label)if(!empty($_GET[$key]))$descriptions[]=$label.': '.(int)$_GET[$key];
   $subtitle='بازه: '.str_replace('-','/',$from).' تا '.str_replace('-','/',$to).' | تهیه: '._app_jdate_from_time('now').' '.date('H:i');
   $totals=($incomplete?'افراد دارای مغایرت: ':'افراد غائب: ').$report['stats']['people'].($incomplete?' | روزهای دارای ایراد: ':' | روزهای غیبت: ').$report['stats']['days'];
