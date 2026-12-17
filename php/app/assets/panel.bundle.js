@@ -16361,7 +16361,7 @@ function AttendanceDailyReport({ initialUserId = null, initialName = '', initial
                         React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(130px,1fr))", gap: 8, marginBottom: 14 } }, [["شیفت مؤثر", d.effective_shift_title || d.shift_title || (typeof d.shift === "string" ? d.shift : "") || ((_a = d.shift) === null || _a === void 0 ? void 0 : _a.title) || ((_b = d.shift) === null || _b === void 0 ? void 0 : _b.name) || "—"], ["موظفی", dayVal(d, "expected")], ["حضور در شیفت", dayVal(d, "in_shift")], ["کسری کار", dayVal(d, "shortage")], ["غیبت", dayVal(d, "absent")], ["جمع غیبت و کسری کار", dayVal(d, "absence_shortage")]].map(([label, value]) => React.createElement("div", { key: label, style: { padding: 10, border: "1px solid var(--line)", borderRadius: 9, minWidth: 0 } },
                             React.createElement("small", { style: { display: "block", color: "var(--muted)" } }, label),
                             React.createElement("strong", { style: { display: "block", overflowWrap: "anywhere" } }, value)))),
-                        (d.punches || []).length ? React.createElement("div", { style: { overflowX: "auto", border: "1px solid var(--line)", borderRadius: 10 } },
+                        (d.punches || []).length ? React.createElement("div", { className: "attendance-punch-table", style: { overflowX: "auto", border: "1px solid var(--line)", borderRadius: 10 } },
                             React.createElement("table", { style: { width: "100%", minWidth: 720, tableLayout: "fixed" } },
                                 React.createElement("thead", null,
                                     React.createElement("tr", null,
