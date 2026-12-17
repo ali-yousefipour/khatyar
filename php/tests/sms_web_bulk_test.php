@@ -67,6 +67,10 @@ foreach([1,50,51,100,500,1000] as $n){
     check("dispatch $n",$got['sent']===$n&&$got['failed']===0&&$got['unknown']===0&&count(Sms::$calls)===(int)ceil($n/50)
         &&count(array_unique(array_merge(...Sms::$calls)))===$n);
 }
+Db::run('INSERT INTO vehicle_drivers VALUES(2,2),(1,1)');
+check('single line exact scope',array_column(SmsWebBulk::drivers([2]),'id')===[2]);
+check('empty authorized scope',SmsWebBulk::drivers([])===[]);
+check('selected ids cannot escape scope',SmsWebBulk::drivers([2],[1])===[]);
 $drivers=SmsWebBulk::drivers([1,2]);
 check('multi-line driver lookup including beneficiary fallback',array_column($drivers,'id')===[4,1,2]||count($drivers)===3&&in_array(1,array_column($drivers,'id'))&&in_array(2,array_column($drivers,'id'))&&!in_array(3,array_column($drivers,'id')));
 $r=submit(0,'mixed',null,[1,2,4],['۰۹۱۲۰۰۰۰۰۰۱','00989120000002','09120000004','bad']);
