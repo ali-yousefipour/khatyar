@@ -1679,6 +1679,36 @@ route('POST', '/api/sms/web/send', function($p,$b,$u){
   try { return SmsWebBulk::submit($u,$b); }
   catch (SmsWebBulkError $e) { Http::error($e->getMessage(),$e->getCode()); }
 });
+// Owner-scoped queue operations; never expose the general cron or its secret.
+route('GET', '/api/sms/web/operations', function($p,$b,$u){
+  if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک وب ندارید.',403);
+  return SmsWebBulk::listing((int)$u['id']);
+});
+route('GET', '/api/sms/web/operations/{id}/detail', function($p,$b,$u){
+  if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک وب ندارید.',403);
+  try { return SmsWebBulk::detail((int)$u['id'],(int)$p['id']); }
+  catch (SmsWebBulkError $e) { Http::error($e->getMessage(),$e->getCode()); }
+});
+route('PUT', '/api/sms/web/operations/{id}', function($p,$b,$u){
+  if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک وب ندارید.',403);
+  try { return SmsWebBulk::edit((int)$u['id'],(int)$p['id'],$b); }
+  catch (SmsWebBulkError $e) { Http::error($e->getMessage(),$e->getCode()); }
+});
+route('POST', '/api/sms/web/operations/{id}/cancel', function($p,$b,$u){
+  if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک وب ندارید.',403);
+  try { return SmsWebBulk::cancel((int)$u['id'],(int)$p['id']); }
+  catch (SmsWebBulkError $e) { Http::error($e->getMessage(),$e->getCode()); }
+});
+route('POST', '/api/sms/web/operations/{id}/process', function($p,$b,$u){
+  if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک وب ندارید.',403);
+  try {
+    $uid=(int)$u['id']; $id=(int)$p['id'];
+    $status=SmsWebBulk::status($uid,$id);
+    if (!$status['queued']) return $status;
+    $worker=SmsWebBulk::processOne($id);
+    return SmsWebBulk::status($uid,$id)+['worker'=>$worker];
+  } catch (SmsWebBulkError $e) { Http::error($e->getMessage(),$e->getCode()); }
+});
 route('GET', '/api/sms/web/operations/{id}', function($p,$b,$u){
   if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک وب ندارید.',403);
   try { return SmsWebBulk::status((int)$u['id'],(int)$p['id']); }
@@ -16208,13 +16238,13 @@ route('POST', '/api/mobile/error-log', function($p,$b,$u){
 }, false);
 
 route('POST', '/api/cron/delivery-queue/process', function($p,$b,$u){
-  _phase6_ensure_tables();
   $key = $p['key'] ?? $b['key'] ?? '';
   $expected = _phase6_setting('cron_key', getenv('CRON_KEY') ?: '');
-  if ($expected && !hash_equals((string)$expected,(string)$key)) Http::error('کلید کرون نامعتبر است',403);
+  if (!is_string($expected) || $expected==='' || !is_string($key) || !hash_equals($expected,$key)) Http::error('کلید کرون نامعتبر است',403);
+  // Queue processing must not wait for unrelated phase-six schema upgrades.
   $processed = class_exists('DeliveryQueue') ? DeliveryQueue::process((int)($b['limit'] ?? 50)) : ['ok'=>false,'error'=>'DeliveryQueue missing'];
   $dead = _phase6_delivery_sweep(100);
-  return ['ok'=>true,'processed'=>$processed,'dead_letters_moved'=>$dead];
+  return ['ok'=>!empty($processed['ok']),'processed'=>$processed,'dead_letters_moved'=>$dead];
 }, true);
 
 route('GET', '/api/admin/delivery-dead-letters', function($p,$b,$u){ _phase6_ensure_tables(); return Db::all("SELECT * FROM delivery_dead_letters ORDER BY id DESC LIMIT 300"); }, false, ADMIN);

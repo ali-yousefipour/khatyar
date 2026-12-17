@@ -33,6 +33,21 @@ assert(src.includes("SEND('POST','/sms/web/send'"));
 assert(src.includes("SEND('POST','/sms/send'"));
 assert(section.includes('sending.current'));
 assert(section.includes('smsWebResultText'));
+assert(section.includes('["queue","صف ارسال"]'));
+assert(section.includes('function SmsWebQueue({active})'));
+assert(section.includes('<Modal title="پیشرفت ارسال پیامک"'));
+assert(section.includes('db.smsWebProcess(id)'));
+assert(section.includes('db.smsWebCancel(row.operation_id)'));
+assert(section.includes('db.smsWebEdit(edit.operation_id'));
+assert(section.includes('row.pending===row.total&&!row.attempted'));
+assert(section.includes('status.cancelled'));
+const routes=fs.readFileSync(path.join(__dirname,'../lib/routes.php'),'utf8');
+for(const [method,suffix] of [['GET',''],['GET','/{id}/detail'],['PUT','/{id}'],['POST','/{id}/cancel'],['POST','/{id}/process']]){
+  const route=routes.indexOf("route('"+method+"', '/api/sms/web/operations"+suffix+"'");
+  assert(route>=0,'queue route '+suffix);
+  assert(routes.slice(route,route+280).includes('_can_send_sms($u)'),'queue access guard '+suffix);
+}
+
 assert(section.includes('normalizeSmsMobile'));
 assert(section.includes('previewKey===filterKey'));
 assert(section.includes('hidden={tab!==k}'));

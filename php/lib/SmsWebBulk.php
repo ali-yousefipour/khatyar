@@ -9,6 +9,7 @@ class SmsWebBulk
 {
     const CHANNEL = 'sms_web_bulk';
     const BATCH = 50;
+    const CANCELLED = 'cancelled_by_user';
 
     public static function normalise($value): ?string
     {
@@ -163,19 +164,134 @@ class SmsWebBulk
         catch (Throwable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $e; }
     }
 
+    private static function counts(array $rows): array
+    {
+        $result=['sent'=>0,'failed'=>0,'unknown'=>0,'cancelled'=>0,'pending'=>0,'processing'=>0,'queued'=>0,'total'=>0,'attempted'=>0];
+        foreach ($rows as $row) {
+            $n=(int)$row['n']; $result['total']+=$n;
+            $key=$row['state']==='failed' && ($row['error']??null)===self::CANCELLED ? 'cancelled' : $row['state'];
+            $result[$key]+=$n;
+        }
+        $result['queued']=$result['pending']+$result['processing'];
+        return $result;
+    }
+
+    private static function countRows(int $id): array
+    {
+        return Db::all("SELECT state,CASE WHEN error='cancelled_by_user' THEN error ELSE NULL END error,COUNT(*) n
+            FROM sms_web_recipients WHERE operation_id=? GROUP BY state,CASE WHEN error='cancelled_by_user' THEN error ELSE NULL END",[$id]);
+    }
+
     public static function status(int $uid,int $id): array
     {
         self::ensure();
         $op=Db::one("SELECT id,invalid_count FROM sms_web_operations WHERE id=? AND user_id=?",[$id,$uid]);
         if (!$op) throw new SmsWebBulkError('عملیات ارسال یافت نشد',404);
-        $result=['ok'=>true,'operation_id'=>$id,'invalid'=>(int)$op['invalid_count'],
-            'sent'=>0,'failed'=>0,'unknown'=>0,'queued'=>0,'total'=>0];
-        foreach (Db::all("SELECT state,COUNT(*) n FROM sms_web_recipients WHERE operation_id=? GROUP BY state",[$id]) as $row) {
-            $n=(int)$row['n']; $result['total']+=$n;
-            $key=in_array($row['state'],['pending','processing'],true)?'queued':$row['state'];
-            $result[$key]+=$n;
+        $counts=self::counts(self::countRows($id));
+        $counts['attempted']=(int)(Db::one("SELECT COALESCE(SUM(attempts),0) n FROM delivery_queue WHERE channel='sms_web_bulk' AND target_id=?",[$id])['n']??0);
+        $errors=Db::all("SELECT error,COUNT(*) n FROM sms_web_recipients WHERE operation_id=?
+            AND state IN ('failed','unknown') AND error IS NOT NULL AND error<>? GROUP BY error ORDER BY n DESC LIMIT 5",[$id,self::CANCELLED]);
+        return ['ok'=>true,'operation_id'=>$id,'invalid'=>(int)$op['invalid_count'],'errors'=>$errors]+$counts;
+    }
+
+    public static function listing(int $uid): array
+    {
+        self::ensure();
+        $ops=Db::all("SELECT o.id,o.body,o.created_at,o.invalid_count,
+            EXISTS(SELECT 1 FROM sms_web_recipients r WHERE r.operation_id=o.id AND r.state IN ('pending','processing')) active
+            FROM sms_web_operations o WHERE o.user_id=? ORDER BY active DESC,o.id DESC LIMIT 100",[$uid]);
+        if (!$ops) return ['ok'=>true,'items'=>[]];
+        $ids=array_column($ops,'id');
+        $marks=implode(',',array_fill(0,count($ids),'?'));
+        $grouped=[];
+        foreach (Db::all("SELECT operation_id,state,CASE WHEN error='cancelled_by_user' THEN error ELSE NULL END error,COUNT(*) n
+            FROM sms_web_recipients WHERE operation_id IN ($marks) GROUP BY operation_id,state,CASE WHEN error='cancelled_by_user' THEN error ELSE NULL END",$ids) as $row)
+            $grouped[$row['operation_id']][]=$row;
+        $attempts=array_column(Db::all("SELECT target_id,COALESCE(SUM(attempts),0) n FROM delivery_queue WHERE channel='sms_web_bulk'
+            AND target_id IN ($marks) GROUP BY target_id",$ids),'n','target_id');
+        $out=[];
+        foreach ($ops as $op) {
+            $id=(int)$op['id']; $counts=self::counts($grouped[$id]??[]); $counts['attempted']=(int)($attempts[$id]??0);
+            $out[]=['operation_id'=>$id,'body'=>$op['body'],'created_at'=>$op['created_at'],'invalid'=>(int)$op['invalid_count']]+$counts;
         }
-        return $result;
+        return ['ok'=>true,'items'=>$out];
+    }
+
+    public static function detail(int $uid,int $id): array
+    {
+        $status=self::status($uid,$id);
+        $op=Db::one("SELECT body FROM sms_web_operations WHERE id=? AND user_id=?",[$id,$uid]);
+        return $status+['body'=>$op['body'],'mobiles'=>array_column(Db::all("SELECT mobile FROM sms_web_recipients WHERE operation_id=? AND state='pending' ORDER BY mobile",[$id]),'mobile')];
+    }
+
+    // All mutations share the worker lock, so a pending batch cannot become
+    // processing while an edit/cancellation is committing.
+    private static function manage(int $uid,int $id,callable $fn): array
+    {
+        self::ensure();
+        $lock='khatyar:smsweb:dispatch'; $userLock='khatyar:smsweb:user:'.$uid;
+        if ((int)(Db::one('SELECT GET_LOCK(?,0) acquired',[$lock])['acquired']??0)!==1)
+            throw new SmsWebBulkError('یک بسته در حال پردازش است؛ چند ثانیه دیگر تلاش کنید',409);
+        $userLocked=false;
+        try {
+            $userLocked=(int)(Db::one('SELECT GET_LOCK(?,0) acquired',[$userLock])['acquired']??0)===1;
+            if (!$userLocked) throw new SmsWebBulkError('عملیات دیگری در حال ثبت است؛ دوباره تلاش کنید',409);
+            self::transaction(function() use($uid,$id,$fn){
+                $op=Db::one("SELECT * FROM sms_web_operations WHERE id=? AND user_id=? FOR UPDATE",[$id,$uid]);
+                if (!$op) throw new SmsWebBulkError('عملیات ارسال یافت نشد',404);
+                $fn($op,self::status($uid,$id));
+            });
+            return self::status($uid,$id);
+        } finally {
+            if ($userLocked) Db::one('SELECT RELEASE_LOCK(?) released',[$userLock]);
+            Db::one('SELECT RELEASE_LOCK(?) released',[$lock]);
+        }
+    }
+
+    public static function cancel(int $uid,int $id): array
+    {
+        return self::manage($uid,$id,function($op,$status) use($id){
+            if (!$status['pending']) return;
+            Db::run("UPDATE sms_web_recipients SET state='failed',error=? WHERE operation_id=? AND state='pending'",[self::CANCELLED,$id]);
+            Db::run("UPDATE delivery_queue SET status='cancelled',last_error=?,updated_at=NOW() WHERE channel='sms_web_bulk' AND target_id=? AND status='pending'",[self::CANCELLED,$id]);
+        });
+    }
+
+    public static function edit(int $uid,int $id,array $body): array
+    {
+        $message=is_string($body['message']??null)?trim($body['message']):'';
+        if ($message==='' || !mb_check_encoding($message,'UTF-8') || strlen($message)>65535)
+            throw new SmsWebBulkError('متن پیامک خالی یا نامعتبر است',400);
+        if (!is_array($body['mobiles']??null)) throw new SmsWebBulkError('فهرست شماره‌ها نامعتبر است',400);
+        $mobiles=[];
+        foreach ($body['mobiles'] as $value) {
+            $mobile=self::normalise($value);
+            if ($mobile===null) throw new SmsWebBulkError('شماره موبایل نامعتبر در فهرست وجود دارد',400);
+            $mobiles[$mobile]=$mobile;
+        }
+        if (!$mobiles) throw new SmsWebBulkError('حداقل یک شماره معتبر لازم است',400);
+        ksort($mobiles,SORT_STRING);
+        return self::manage($uid,$id,function($op,$status) use($uid,$id,$message,$mobiles){
+            if (!$status['pending'] || $status['pending']!==$status['total'] || $status['attempted'])
+                throw new SmsWebBulkError('ویرایش فقط پیش از شروع اولین بسته مجاز است؛ می‌توانید باقیمانده را لغو کنید',409);
+            if (count($mobiles)>$status['total'] && !self::quota($uid,count($mobiles)-$status['total'],true))
+                throw new SmsWebBulkError('سهمیه روزانه پیامک کافی نیست',400);
+            $existing=array_column(Db::all("SELECT mobile,driver_id FROM sms_web_recipients WHERE operation_id=?",[$id]),'driver_id','mobile');
+            $fingerprint=hash('sha256',json_encode([$message,array_values($mobiles)],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR));
+            if (Db::one("SELECT o.id FROM sms_web_operations o WHERE o.user_id=? AND o.id<>? AND o.fingerprint=?
+                AND EXISTS(SELECT 1 FROM sms_web_recipients r WHERE r.operation_id=o.id AND (r.state IN ('pending','processing') OR (o.created_at>=DATE_SUB(NOW(),INTERVAL 10 MINUTE) AND r.state='sent'))) LIMIT 1",[$uid,$id,$fingerprint]))
+                throw new SmsWebBulkError('عملیات مشابه قبلاً ثبت شده است',409);
+            Db::run("UPDATE sms_web_operations SET body=?,fingerprint=?,invalid_count=0 WHERE id=?",[$message,$fingerprint,$id]);
+            Db::run("DELETE FROM sms_web_recipients WHERE operation_id=?",[$id]);
+            Db::run("DELETE FROM delivery_queue WHERE channel='sms_web_bulk' AND target_id=? AND status='pending'",[$id]);
+            foreach (array_chunk(array_values($mobiles),self::BATCH) as $batch=>$items) {
+                $args=[];
+                foreach ($items as $mobile) foreach ([$id,$batch,$mobile,$existing[$mobile]??null] as $value) $args[]=$value;
+                Db::run('INSERT INTO sms_web_recipients(operation_id,batch_no,mobile,driver_id) VALUES '.implode(',',array_fill(0,count($items),'(?,?,?,?)')),$args);
+                Db::run("INSERT INTO delivery_queue(channel,target_type,target_id,to_value,title,status,attempts,max_attempts,next_attempt_at)
+                    VALUES('sms_web_bulk','sms_web_operation',?,?,?,'pending',0,3,NOW())",[$id,(string)$batch,'Web SMS']);
+            }
+        });
     }
 
     public static function submit(array $user,array $body): array
@@ -211,6 +327,7 @@ class SmsWebBulk
                 return self::status($uid,(int)$old['id'])+['duplicate'=>true];
             }
             $old=Db::one("SELECT o.id FROM sms_web_operations o WHERE o.user_id=? AND o.fingerprint=?
+                AND EXISTS(SELECT 1 FROM sms_web_recipients c WHERE c.operation_id=o.id AND (c.error IS NULL OR c.error<>'cancelled_by_user'))
                 AND (o.created_at>=DATE_SUB(NOW(),INTERVAL 10 MINUTE) OR EXISTS
                     (SELECT 1 FROM sms_web_recipients r WHERE r.operation_id=o.id AND r.state IN ('pending','processing')))
                 ORDER BY o.id DESC LIMIT 1",[$uid,$fingerprint]);
@@ -304,14 +421,15 @@ class SmsWebBulk
         });
     }
 
-    public static function processOne(): array
+    public static function processOne(?int $operationId=null): array
     {
+        self::ensure();
         $lock='khatyar:smsweb:dispatch';
         if ((int)(Db::one('SELECT GET_LOCK(?,0) acquired',[$lock])['acquired']??0)!==1)
             return ['ok'=>true,'skipped'=>'already_running'];
         try {
             $job=Db::one("SELECT * FROM delivery_queue WHERE channel='sms_web_bulk' AND status='processing'
-                AND updated_at<DATE_SUB(NOW(),INTERVAL 5 MINUTE) ORDER BY id LIMIT 1");
+                AND updated_at<DATE_SUB(NOW(),INTERVAL 5 MINUTE)".($operationId!==null?' AND target_id=?':'')." ORDER BY id LIMIT 1",$operationId!==null?[$operationId]:[]);
             if ($job) {
                 self::ensure();
                 $op=Db::one("SELECT * FROM sms_web_operations WHERE id=?",[(int)$job['target_id']]);
@@ -321,10 +439,10 @@ class SmsWebBulk
             // Allow one batch per cron invocation and at least five seconds
             // between web batches, even if admin and cron triggers overlap.
             if (Db::one("SELECT id FROM delivery_queue WHERE channel='sms_web_bulk'
-                AND ((status='processing') OR updated_at>=DATE_SUB(NOW(),INTERVAL 5 SECOND)) LIMIT 1"))
+                AND ((status='processing' AND (updated_at IS NULL OR updated_at>=DATE_SUB(NOW(),INTERVAL 5 MINUTE))) OR updated_at>=DATE_SUB(NOW(),INTERVAL 5 SECOND)) LIMIT 1"))
                 return ['ok'=>true,'skipped'=>'rate_limit'];
             $job=Db::one("SELECT * FROM delivery_queue WHERE channel='sms_web_bulk' AND status='pending'
-                AND attempts<max_attempts AND next_attempt_at<=NOW() ORDER BY id LIMIT 1");
+                AND attempts<max_attempts AND next_attempt_at<=NOW()".($operationId!==null?' AND target_id=?':'')." ORDER BY id LIMIT 1",$operationId!==null?[$operationId]:[]);
             if (!$job) return ['ok'=>true,'processed'=>0];
             self::ensure();
             $op=Db::one("SELECT * FROM sms_web_operations WHERE id=?",[(int)$job['target_id']]);

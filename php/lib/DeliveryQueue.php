@@ -56,12 +56,20 @@ class DeliveryQueue {
     try {
     self::ensure();
     $limit = max(1, min(200, (int)$limit));
+    $out = ['ok'=>true,'processed'=>0,'sent'=>0,'failed'=>0];
+    // Run the web worker before the potentially large legacy queue lookup.
+    // Report failures to cron without skipping unrelated delivery channels.
+    if (class_exists('SmsWebBulk')) {
+      try { $out['web_sms'] = SmsWebBulk::processOne(); }
+      catch (Throwable $e) {
+        error_log('sms_web_queue_worker_failed type='.get_class($e));
+        $out['web_sms']=['ok'=>false,'error'=>'web_sms_worker_failed'];
+        $out['ok']=false;
+      }
+    }
     $rows = Db::all("SELECT * FROM delivery_queue
       WHERE channel <> 'sms_web_bulk' AND status IN ('pending','failed') AND attempts < max_attempts AND (next_attempt_at IS NULL OR next_attempt_at<=NOW())
       ORDER BY id ASC LIMIT $limit");
-    $out = ['ok'=>true,'processed'=>0,'sent'=>0,'failed'=>0];
-    // Dedicated durable web batches share this cron, but never enter the legacy retry path.
-    if (class_exists('SmsWebBulk')) $out['web_sms'] = SmsWebBulk::processOne();
     foreach ($rows as $r) {
       $out['processed']++;
       Db::run("UPDATE delivery_queue SET status='processing', attempts=attempts+1, updated_at=NOW() WHERE id=?", [(int)$r['id']]);
