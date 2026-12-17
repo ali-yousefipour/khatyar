@@ -41,12 +41,21 @@ class SmsWebBulk
         if ($lines === [] || $ids === []) return [];
         $args = [];
         $where = [];
+        $from = 'drivers d';
         if ($lines !== null) {
+            // Drive the lookup from selected vehicles instead of evaluating two
+            // correlated EXISTS expressions for every driver in the registry.
+            // UNION removes duplicate associations before joining driver data.
             $marks = implode(',',array_fill(0,count($lines),'?'));
-            $where[] = "(EXISTS (SELECT 1 FROM vehicle_drivers vd JOIN vehicles v ON v.id=vd.vehicle_id
-                WHERE vd.driver_id=d.id AND v.line_id IN ($marks))
-                OR EXISTS (SELECT 1 FROM vehicles v WHERE v.line_id IN ($marks)
-                AND d.national_id=COALESCE(v.beneficiary_national_id,v.owner_national_id)))";
+            $from = "(
+                SELECT vd.driver_id AS id FROM vehicles v
+                JOIN vehicle_drivers vd ON vd.vehicle_id=v.id
+                WHERE v.line_id IN ($marks)
+                UNION
+                SELECT owner.id FROM vehicles v
+                JOIN drivers owner ON owner.national_id=COALESCE(v.beneficiary_national_id,v.owner_national_id)
+                WHERE v.line_id IN ($marks)
+            ) members JOIN drivers d ON d.id=members.id";
             $args = array_merge($lines,$lines);
         }
         if ($ids === null) {
@@ -56,7 +65,7 @@ class SmsWebBulk
             $args = array_merge($args,$ids);
         }
         $sql = "SELECT d.id, CONCAT(COALESCE(d.first_name,''),' ',COALESCE(d.last_name,'')) name, d.mobile
-            FROM drivers d WHERE ".implode(' AND ',$where).' ORDER BY d.last_name,d.id';
+            FROM $from WHERE ".implode(' AND ',$where).' ORDER BY d.last_name,d.id';
         return Db::all($sql,$args);
     }
 
