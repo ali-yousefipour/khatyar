@@ -437,7 +437,7 @@ class SmsWebBulk
             // Allow one batch per cron invocation and at least five seconds
             // between web batches, even if admin and cron triggers overlap.
             if (Db::one("SELECT id FROM delivery_queue WHERE channel='sms_web_bulk'
-                AND ((status='processing') OR updated_at>=DATE_SUB(NOW(),INTERVAL 5 SECOND)) LIMIT 1"))
+                AND ((status='processing' AND (updated_at IS NULL OR updated_at>=DATE_SUB(NOW(),INTERVAL 5 MINUTE))) OR updated_at>=DATE_SUB(NOW(),INTERVAL 5 SECOND)) LIMIT 1"))
                 return ['ok'=>true,'skipped'=>'rate_limit'];
             $job=Db::one("SELECT * FROM delivery_queue WHERE channel='sms_web_bulk' AND status='pending'
                 AND attempts<max_attempts AND next_attempt_at<=NOW()".($operationId!==null?' AND target_id=?':'')." ORDER BY id LIMIT 1",$operationId!==null?[$operationId]:[]);
