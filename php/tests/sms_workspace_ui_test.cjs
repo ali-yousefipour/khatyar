@@ -25,4 +25,11 @@ assert(section.includes('lineRequest.current'));
 assert(section.includes('contactQuery'));
 assert(css.includes('.sms-workspace .sms-method-panel[hidden]'));
 assert(css.includes('.sms-workspace .sms-actionbar'));
+const deploy=fs.readFileSync(path.join(__dirname,'../../.github/workflows/deploy-php.yml'),'utf8');
+for(const library of ['Sms.php','SmsWebBulk.php','DeliveryQueue.php']){
+  assert(deploy.includes('lib/'+library),'forced reconciliation: '+library);
+  assert(deploy.indexOf("'"+library+"' => '"+library+"'")<deploy.indexOf("'routes.php' => 'routes.php'")&&deploy.indexOf("'"+library+"' => '"+library+"'")>=0,'protected installer dependency: '+library);
+  assert(deploy.split('\n').some(l=>l.includes('for name in Media.php')&&l.includes(library)),'protected staging: '+library);
+  assert(deploy.split('\n').some(l=>l.includes('for name in Db.php Jwt.php Http.php')&&l.includes(library)),'installer checksum: '+library);
+}
 console.log('SMS workspace static regression contracts: PASS');
