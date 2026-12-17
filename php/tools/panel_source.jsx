@@ -322,6 +322,16 @@ const db = {
   smsDriversByLine: (lineId)=> GET('/sms/drivers-by-line?line_id='+lineId),
   smsWebLines: ()=> GET('/sms/web/lines'),
   smsWebStatus: id=>GET('/sms/web/operations/'+encodeURIComponent(id),{ttl:0}),
+  smsWebQueue: ()=>GET('/sms/web/operations',{ttl:0}),
+  smsWebDetail: id=>GET('/sms/web/operations/'+encodeURIComponent(id)+'/detail',{ttl:0}),
+  smsWebEdit: (id,body)=>SEND('PUT','/sms/web/operations/'+encodeURIComponent(id),body),
+  smsWebCancel: id=>SEND('POST','/sms/web/operations/'+encodeURIComponent(id)+'/cancel',{}),
+  smsWebProcess: async id=>{
+    const r=await _fetchWithAuth(API_BASE+'/sms/web/operations/'+encodeURIComponent(id)+'/process',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});
+    const v=await _readJsonResponse(r);
+    if(!r.ok||!v?.ok)throw new Error(v?.error||v?.message||'پردازش صف ناموفق بود');
+    return v;
+  },
   smsWebDrivers: (lineIds=[])=> GET('/sms/web/drivers?line_ids='+encodeURIComponent(lineIds.join(','))),
   smsSendMixed: (driver_ids,mobiles,message,idempotency_key)=> SEND('POST','/sms/web/send',{driver_ids,mobiles,message,idempotency_key}),
   lines: ()=> GET('/admin/lines'),
@@ -11287,32 +11297,85 @@ function smsWebKey(ref,driverIds,mobiles,message){
 function smsWebResultText(r){
   return "عملیات "+fa(r.operation_id)+" ثبت شد: "+fa(r.queued||0)+" در صف، "+fa(r.sent||0)+" ارسال موفق، "+fa(r.failed||0)+" ناموفق، "+fa(r.unknown||0)+" نامشخص"+(r.invalid?"، "+fa(r.invalid)+" شماره نامعتبر":"")+(r.duplicate?" (درخواست قبلاً ثبت شده است)":"")+".";
 }
-function SmsWebProgress({initial}){
-  const [status,setStatus]=useState(initial),[error,setError]=useState(""),[retry,setRetry]=useState(0);
+function SmsWebProgress({initial,onClose,onUpdate,autoStart=true}){
+  const [status,setStatus]=useState(initial),[error,setError]=useState(""),[retry,setRetry]=useState(0),[open,setOpen]=useState(true);
   const id=initial.operation_id;
+  const updateRef=useRef(onUpdate);updateRef.current=onUpdate;
   useEffect(()=>{
+    if(!open||!autoStart)return;
     let active=true,timer;
     setError("");
     const poll=async()=>{
       try{
-        const next=await db.smsWebStatus(id);
+        // Read authoritative status, then ask the owner-scoped worker to run
+        // one bounded batch if cron has not completed the campaign.
+        let next=await db.smsWebStatus(id);
         if(!active)return;
         if(!next?.ok||Number(next.operation_id)!==Number(id))throw new Error("وضعیت عملیات معتبر نیست");
-        setStatus(next);
-        if(Number(next.queued)>0)timer=setTimeout(poll,10000);
+        setStatus(next);updateRef.current?.(next);
+        if(Number(next.queued)>0){
+          next=await db.smsWebProcess(id);
+          if(!active)return;
+          if(!next?.ok||Number(next.operation_id)!==Number(id))throw new Error("وضعیت پردازش معتبر نیست");
+          setStatus(next);updateRef.current?.(next);
+          if(Number(next.queued)>0)timer=setTimeout(poll,10000);
+        }
       }catch(e){if(active)setError(e.message||"دریافت وضعیت ارسال ناموفق بود");}
     };
-    if(Number(initial.queued)>0||retry>0)timer=setTimeout(poll,retry>0?0:10000);
+    if(Number(status.queued)>0||retry>0)timer=setTimeout(poll,retry>0?0:1000);
     return()=>{active=false;clearTimeout(timer);};
-  },[id,retry]);
+  },[id,retry,open,autoStart]);
   const total=Number(status.total)||0,queued=Number(status.queued)||0;
   const percent=total>0?Math.max(0,Math.min(100,Math.floor((total-queued)*100/total))):0;
-  return <div role="status" aria-live="polite" style={{marginTop:14,padding:12,border:"1px solid var(--line)",borderRadius:10}}>
-    <strong>{queued>0?"در حال پردازش صف ارسال":"پردازش صف پایان یافت"} — {fa(percent)}٪</strong>
-    <progress max={100} value={percent} aria-label="درصد پردازش گیرندگان" style={{width:"100%",height:12,margin:"8px 0"}}/>
-    <div>{smsWebResultText(status)}</div>
-    <small className="muted">درصد، تعداد گیرندگان تعیین‌تکلیف‌شده است؛ ارسال موفق به معنی تحویل قطعی به گوشی نیست.</small>
-    {error&&<p role="alert">{error} <button type="button" className="btn g" onClick={()=>setRetry(n=>n+1)}>تازه‌سازی وضعیت</button></p>}
+  const close=()=>{setOpen(false);onClose?.();};
+  if(!open)return <button type="button" className="btn g" style={{marginTop:12}} onClick={()=>setOpen(true)}>مشاهده و ادامه وضعیت عملیات {fa(id)}</button>;
+  return <Modal title="پیشرفت ارسال پیامک" onClose={close} style={{maxWidth:520,width:"92vw"}}>
+    <div dir="rtl" role="status" aria-live="polite" style={{padding:16,textAlign:"center"}}>
+      <div style={{fontSize:38,fontWeight:800,color:"var(--brand,#087f5b)"}}>{fa(percent)}٪</div>
+      <strong>{queued>0?"در حال پردازش صف ارسال":"پردازش صف پایان یافت"}</strong>
+      <progress max={100} value={percent} aria-label="درصد پردازش گیرندگان" style={{width:"100%",height:18,margin:"16px 0",accentColor:"#087f5b"}}/>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:8,textAlign:"right"}}>
+        {[["کل گیرندگان",total],["در انتظار / پردازش",queued],["ارسال موفق",status.sent],["ناموفق",status.failed],["لغوشده",status.cancelled],["نامشخص",status.unknown]].map(([label,n])=><div key={label} style={{padding:10,border:"1px solid var(--line)",borderRadius:9}}>{label}: <b>{fa(n||0)}</b></div>)}
+      </div>
+      <div className="muted" style={{fontSize:12,marginTop:8}}>{smsWebResultText(status)}</div>
+      <p className="muted" style={{fontSize:12,lineHeight:1.9,marginTop:14}}>درصد بر اساس تعیین تکلیف گیرندگان است؛ ارسال موفق به معنی تحویل قطعی به گوشی نیست. بستن پنجره عملیات را لغو نمی‌کند.</p>
+      {error&&<p role="alert" className="workspace-inline-error">{error} <button type="button" className="btn g" onClick={()=>setRetry(n=>n+1)}>ادامه پردازش</button></p>}
+      <button type="button" className="btn p" onClick={close}>{queued>0?"بستن و مراجعه به صف ارسال":"بستن"}</button>
+    </div>
+  </Modal>;
+}
+function SmsWebQueue({active}){
+  const [items,setItems]=useState([]),[loading,setLoading]=useState(false),[error,setError]=useState(""),[edit,setEdit]=useState(null),[progress,setProgress]=useState(null),[busy,setBusy]=useState(false);
+  const serial=useRef(0);
+  const load=async()=>{const seq=++serial.current;setLoading(true);setError("");try{const r=await db.smsWebQueue();if(seq===serial.current)setItems(r.items||[]);}catch(e){if(seq===serial.current)setError(e.message||"دریافت صف ناموفق بود");}finally{if(seq===serial.current)setLoading(false);}};
+  useEffect(()=>{if(active)load();return()=>{serial.current++;};},[active]);
+  const change=async row=>{setBusy(true);setError("");try{const r=await db.smsWebDetail(row.operation_id);if(!r.pending||r.pending!==r.total||r.attempted)throw new Error("ارسال آغاز شده و ویرایش دیگر مجاز نیست");setEdit({...r,numbers:r.mobiles.join("\n")});}catch(e){setError(e.message);}finally{setBusy(false);}};
+  const save=async()=>{if(!edit||busy)return;setBusy(true);setError("");try{await db.smsWebEdit(edit.operation_id,{message:edit.body,mobiles:smsMobileTokens(edit.numbers)});setEdit(null);await load();}catch(e){setError(e.message);}finally{setBusy(false);}};
+  const cancel=async row=>{if(busy||!confirm("لغو "+fa(row.pending)+" گیرنده در انتظار؟ پیامک‌های ارسال‌شده قابل بازگشت نیستند."))return;setBusy(true);setError("");try{await db.smsWebCancel(row.operation_id);await load();}catch(e){setError(e.message);}finally{setBusy(false);}};
+  return <div dir="rtl">
+    <div className="row" style={{justifyContent:"space-between",flexWrap:"wrap",gap:8}}><div><h4>صف ارسال پیامک</h4><p className="muted">عملیات حساب شما؛ ویرایش متن و شماره‌ها فقط پیش از اولین تلاش ارسال و لغو برای گیرندگان در انتظار امکان‌پذیر است.</p></div><button type="button" className="btn g" disabled={loading||busy} onClick={load}>تازه‌سازی</button></div>
+    {error&&!edit&&<p role="alert" className="workspace-inline-error">{error}</p>}
+    {loading&&<p role="status">در حال دریافت صف…</p>}
+    {!loading&&!items.length&&<p className="muted">عملیاتی ثبت نشده است.</p>}
+    <div style={{display:"grid",gap:12}}>
+      {items.map(row=><article key={row.operation_id} style={{border:"1px solid var(--line)",borderRadius:12,padding:14}}>
+        <div className="row" style={{justifyContent:"space-between",gap:8,flexWrap:"wrap"}}><strong>عملیات {fa(row.operation_id)}</strong><span className="muted">{fa(row.created_at)}</span></div>
+        <p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{row.body}</p>
+        <p className="muted">کل: {fa(row.total)} | انتظار: {fa(row.pending)} | در حال پردازش: {fa(row.processing)} | موفق: {fa(row.sent)} | ناموفق: {fa(row.failed)} | لغو: {fa(row.cancelled)} | نامشخص: {fa(row.unknown)}</p>
+        <div className="row" style={{gap:8,flexWrap:"wrap"}}>
+          {!!row.queued&&<button type="button" className="btn p" disabled={busy} onClick={()=>setProgress(row)}>ادامه پردازش و نمایش درصد</button>}
+          {!!row.pending&&row.pending===row.total&&!row.attempted&&<button type="button" className="btn g" disabled={busy} onClick={()=>change(row)}>ویرایش</button>}
+          {!!row.pending&&<button type="button" className="btn g" disabled={busy} onClick={()=>cancel(row)}>لغو باقیمانده</button>}
+        </div>
+      </article>)}
+    </div>
+    {edit&&<Modal title={"ویرایش عملیات "+fa(edit.operation_id)} onClose={()=>{if(!busy){setEdit(null);setError("");}}} style={{maxWidth:600,width:"92vw"}}>
+      <label className="label">متن پیامک</label><textarea className="input" rows={4} value={edit.body} disabled={busy} onChange={e=>setEdit(p=>({...p,body:e.target.value}))}/>
+      <label className="label">شماره گیرندگان (هر شماره یک سطر)</label><textarea className="input" dir="ltr" rows={8} value={edit.numbers} disabled={busy} onChange={e=>setEdit(p=>({...p,numbers:e.target.value}))}/>
+      {error&&<p role="alert" className="workspace-inline-error">{error}</p>}
+      <div className="row" style={{gap:8,marginTop:12}}><button type="button" className="btn p" disabled={busy||!edit.body.trim()||!edit.numbers.trim()} onClick={save}>ذخیره تغییرات</button><button type="button" className="btn g" disabled={busy} onClick={()=>{setEdit(null);setError("");}}>انصراف</button></div>
+    </Modal>}
+    {progress&&active&&<SmsWebProgress key={progress.operation_id} initial={progress} onClose={()=>{setProgress(null);load();}} onUpdate={next=>setItems(prev=>prev.map(row=>row.operation_id===next.operation_id?{...row,...next}:row))}/>}
   </div>;
 }
 function SmsCustomList(){
@@ -11383,7 +11446,7 @@ function SmsCustomList(){
 }
 
 function SmsSend(){
-  const TABS=[["drivers","به رانندگان"],["custom","لیست دلخواه (تایپی/اکسل)"],["bill_bulk","آبونمان (گروهی)"],["taxi_lic","پروانهٔ تاکسیرانی"],["op_lic","پروانهٔ بهره‌برداری"],["inspection","معاینهٔ فنی"],["insurance","بیمهٔ شخص ثالث"]];
+  const TABS=[["drivers","به رانندگان"],["custom","لیست دلخواه (تایپی/اکسل)"],["bill_bulk","آبونمان (گروهی)"],["taxi_lic","پروانهٔ تاکسیرانی"],["op_lic","پروانهٔ بهره‌برداری"],["inspection","معاینهٔ فنی"],["insurance","بیمهٔ شخص ثالث"],["queue","صف ارسال"]];
   const [tab,setTab]=useState("drivers");
   const [visited,setVisited]=useState(["drivers"]);
   const activate=k=>{setVisited(prev=>prev.includes(k)?prev:[...prev,k]);setTab(k);};
@@ -11394,7 +11457,7 @@ function SmsSend(){
       {TABS.map(([k,t])=><button type="button" key={k} className={"tabbtn"+(tab===k?" on":"")} aria-pressed={tab===k} onClick={()=>activate(k)}>{t}</button>)}
     </div>
     {TABS.filter(([k])=>visited.includes(k)).map(([k,t])=><section key={k} hidden={tab!==k} className="sms-method-panel" aria-label={t}>
-      {k==="drivers"?<SmsDrivers/>:k==="custom"?<SmsCustomList/>:k==="bill_bulk"?<SmsBillBulk/>:<SmsExpiry type={k} title={t}/>}
+      {k==="drivers"?<SmsDrivers/>:k==="custom"?<SmsCustomList/>:k==="bill_bulk"?<SmsBillBulk/>:k==="queue"?<SmsWebQueue active={tab===k}/>:<SmsExpiry type={k} title={t}/>}
     </section>)}
   </div>);
 }
