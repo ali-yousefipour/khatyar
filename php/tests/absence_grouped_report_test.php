@@ -20,7 +20,7 @@ verifyAbsence(_absence_report_parse_role_ids('3,1,3')===[3,1],'multi-role filter
 verifyAbsence(_absence_report_parse_role_ids('')===[],'empty multi-role filter leaves all roles included');
 verifyAbsence(_absence_report_parse_role_ids('1,,2')===null&&_absence_report_parse_role_ids('-2,3')===null&&_absence_report_parse_role_ids(['1','2'])===null,'invalid multi-role filters are rejected');
 verifyAbsence(_absence_report_role_matches(3,0,[2,3])&&!_absence_report_role_matches(4,0,[2,3])&&!_absence_report_role_matches(3,4,[2,3]),'multi-role filter matches any selected role while legacy single-role filtering remains compatible');
-$day=static fn($date,$absent=1,$shift='روز')=>['jdate'=>$date,'absent'=>$absent,'effective_shift_title'=>$shift,'expected'=>'08:00','punches'=>[],'absence_shortage'=>'08:00'];
+$day=static fn($date,$absent=1,$shift='روز')=>['jdate'=>$date,'absent'=>$absent,'effective_shift_title'=>$shift,'expected'=>'08:00','shortage'=>'00:00','surplus'=>'00:00','worked'=>'00:00','late_in'=>'00:00','early_out'=>'00:00','punches'=>[],'absence_shortage'=>'08:00'];
 $rows=[
  ['user_id'=>1,'name'=>'=SUM(1+1)','role'=>'بازرس','attendance_details'=>[$day('1405/09/04'),$day('1405-09-04'),$day('1405/09/06',1,'شب'),$day('1405/09/07',0)]],
  ['user_id'=>2,'name'=>'=SUM(1+1)','attendance_details'=>[$day('1405/09/06')]],
@@ -48,16 +48,19 @@ try{
  verifyAbsence(str_contains($one,'001')&&str_contains($one,'=SUM(1+1)')&&!str_contains($one,'<f>')&&!str_contains($two,'<f>'),'identifiers and formula-like values are text');
  verifyAbsence(str_contains($one,'<v>2</v>')&&str_contains($one,'<v>3</v>'),'numeric statistics');
  verifyAbsence(str_contains($one,'rightToLeft="1"')&&str_contains($two,'rightToLeft="1"')&&str_contains($one,'autoFilter')&&str_contains($two,'autoFilter')&&str_contains($one,'state="frozen"'),'RTL, filters and freeze');
+ verifyAbsence(str_contains($one,'شیفت‌های مؤثر دوره')&&str_contains($one,'روز،شب')&&str_contains($two,'شیفت مؤثر کاربر')&&str_contains($two,'شرح دقیق ایراد تردد')&&str_contains($two,'موظفی روزانه'),'professional absence workbook includes user shifts and daily attendance context');
+ verifyAbsence(str_contains($two,'این روز در گزارش کارکرد به‌عنوان غیبت ثبت شده است')&&str_contains($two,'هیچ ورود یا خروجی برای این روز ثبت نشده است')&&str_contains($two,'کسری روزانه پس از تعدیلات ثبت‌شده'),'each absence row explains the recorded absence and adjusted daily deficit');
+ verifyAbsence(str_contains($one,'سازمان مدیریت و نظارت بر تاکسیرانی شهرداری مشهد')&&str_contains($two,'تاریخ و برنامهٔ شیفت')&&str_contains($two,'rightToLeft="1"'),'organizational headings and grouped detail headers');
  $zip->close();
 }finally{@unlink($path);}
 
 $findings=[
  ['user_id'=>1,'name'=>'هم‌نام','attendance_details'=>[
   $day('1405/09/01',1),
-  $day('1405/09/02',0)+['shift_mismatch'=>true,'shift_mismatch_details'=>['بیرون شیفت']],
-  array_replace($day('1405/09/03',0),['punches'=>[['in_full'=>'2026-11-24 08:00:00','out_full'=>null]],'duplicate_attendance'=>true]),
-  array_replace($day('1405/09/03',0),['punches'=>[['out_full'=>null]]]),
-  array_replace($day('1405/09/04',0),['punches'=>[['out_full'=>'2026-11-24 10:00:00'],['out_full'=>'2026-11-24 11:00:00']],'shift_segments'=>[['s'=>'08:00','e'=>'16:00']]])
+  array_replace($day('1405/09/02',0,'شیفت ۸ تا ۱۶'),['shortage'=>'03:00','worked'=>'05:00','shift_mismatch'=>true,'shift_mismatch_details'=>['جلسه خارج از پنجره‌های مجاز شیفت','کسری کار 03:00'],'shift_segments'=>[['s'=>'08:00','e'=>'16:00']]]),
+  array_replace($day('1405/09/03',0,'شیفت ۸ تا ۱۶'),['shortage'=>'02:00','worked'=>'06:00','punches'=>[['in_full'=>'2026-11-24 08:00:00','out_full'=>null]],'shift_segments'=>[['s'=>'08:00','e'=>'16:00']],'duplicate_attendance'=>true]),
+  array_replace($day('1405/09/03',0,'شیفت ۸ تا ۱۶'),['punches'=>[['out_full'=>null]]]),
+  array_replace($day('1405/09/04',0,'شیفت دوپاره'),['punches'=>[['in_full'=>'2026-11-24 08:00:00','out_full'=>'2026-11-24 10:00:00'],['in_full'=>'2026-11-24 10:00:00','out_full'=>'2026-11-24 11:00:00']],'shift_segments'=>[['s'=>'08:00','e'=>'16:00']]])
  ]],
  ['user_id'=>2,'name'=>'هم‌نام','attendance_details'=>[array_replace($day('1405/09/02',0),['punches'=>[['out_full'=>null]]])]]
 ];
@@ -73,6 +76,31 @@ $path=XlsxWriter::outputTwoSheets($a,$b,'incomplete.xlsx','خلاصه تردده
 try{
  $zip=new ZipArchive();verifyAbsence($zip->open($path)===true,'incomplete workbook opens');
  $one=$zip->getFromName('xl/worksheets/sheet1.xml');$two=$zip->getFromName('xl/worksheets/sheet2.xml');
- verifyAbsence(str_contains($one,'تعداد روزهای دارای ایراد')&&str_contains($two,'خروج ثبت نشده')&&str_contains($two,'تردد تکراری')&&str_contains($two,'عدم انطباق با شیفت')&&str_contains($two,'بیرون شیفت'),'incomplete workbook retains reasons and details');
+ verifyAbsence(str_contains($one,'روزهای دارای مغایرت')&&str_contains($two,'خروج ثبت نشده')&&str_contains($two,'تردد تکراری')&&str_contains($two,'عدم انطباق با شیفت')&&str_contains($two,'جلسه خارج از پنجره‌های مجاز شیفت'),'incomplete workbook retains reasons and details');
+ verifyAbsence(str_contains($two,'شرح دقیق ایراد تردد')&&str_contains($two,'شیفت ۸ تا ۱۶')&&str_contains($two,'بازهٔ کاری شیفت')&&str_contains($two,'تعداد جلسات'),'incomplete detail includes effective user shift and session context');
+ verifyAbsence(str_contains($two,'ورود جلسهٔ ۱ در ۱۴۰۵/۰۹/۲۵ ۰۸:۰۰ خروج ثبت نشده است')&&str_contains($two,'جزئیات همهٔ جلسات')&&str_contains($two,'در برابر ۱ بازهٔ تعریف‌شدهٔ شیفت'),'missing checkout and repeated attendance rows contain exact timestamps and supporting counts');
+ verifyAbsence(str_contains($two,'موظفی روزانه: ۰۸:۰۰')&&str_contains($two,'کسری ثبت‌شده: ۰۲:۰۰')&&str_contains($two,'مازاد حضور'),'incomplete explanations show expected work and actual daily balance');
+ $detailRowCount=0;foreach($report['groups'] as $group)$detailRowCount+=count($group['attendance_details']);
+ $allRowsHaveExplanation=true;
+ for($excelRow=6;$excelRow<6+$detailRowCount;$excelRow++){
+  if(!preg_match('/<c r="O'.$excelRow.'"[^>]*t="inlineStr"><is><t[^>]*>(.*?)<\/t><\/is><\/c>/s',$two,$cell)||trim(html_entity_decode($cell[1],ENT_QUOTES|ENT_XML1,'UTF-8'))===''){$allRowsHaveExplanation=false;break;}
+ }
+ verifyAbsence($allRowsHaveExplanation,'every incomplete attendance data row has a nonempty exact explanation cell');
+ $book=$zip->getFromName('xl/workbook.xml');
+ verifyAbsence(str_contains($book,'&apos;جزئیات مغایرت تردد&apos;!$1:$5'),'second sheet repeats grouped and column headers when printed');
+ $zip->close();
+}finally{@unlink($path);}
+
+$lateEarlyDays=[
+ array_replace($day('1405/09/10',0,'شیفت صبح'),['late_in'=>'00:20','shortage'=>'00:20','shift_mismatch'=>true,'shift_mismatch_details'=>['دیرکرد ورود فراتر از مهلت مجاز'],'punches'=>[['in_full'=>'2026-11-24 08:20:00','out_full'=>'2026-11-24 16:00:00']],'shift_segments'=>[['s'=>'08:00','e'=>'16:00']]]),
+ array_replace($day('1405/09/11',0,'شیفت صبح'),['early_out'=>'00:15','shortage'=>'00:15','shift_mismatch'=>true,'shift_mismatch_details'=>['تعجیل خروج فراتر از مهلت مجاز'],'punches'=>[['in_full'=>'2026-11-25 08:00:00','out_full'=>'2026-11-25 15:45:00']],'shift_segments'=>[['s'=>'08:00','e'=>'16:00']]]),
+];
+$lateEarlyReport=_absence_report_groups([['user_id'=>1,'name'=>'کاربر آزمون','attendance_details'=>$lateEarlyDays]],$people,array_replace($incompleteFilters,['include_late_early'=>true]));
+[$a,$b]=_absence_report_workbook($lateEarlyReport,'1405-09-01','1405-09-24',array_replace($incompleteFilters,['include_late_early'=>true]));
+$path=XlsxWriter::outputTwoSheets($a,$b,'late-early.xlsx','خلاصه ترددهای ناقص','جزئیات مغایرت تردد',true);
+try{
+ $zip=new ZipArchive();verifyAbsence($zip->open($path)===true,'late and early attendance workbook opens');
+ $two=$zip->getFromName('xl/worksheets/sheet2.xml');
+ verifyAbsence(str_contains($two,'تأخیر در ورود')&&str_contains($two,'تأخیر ورود ثبت‌شده: ۰۰:۲۰')&&str_contains($two,'تعجیل خروج ثبت‌شده: ۰۰:۱۵'),'late and early findings show their exact recorded durations');
  $zip->close();
 }finally{@unlink($path);}

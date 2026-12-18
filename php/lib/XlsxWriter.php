@@ -371,7 +371,8 @@ class XlsxWriter {
       $book=$z->getFromName('xl/workbook.xml');
       $book=str_replace('</sheets>','<sheet name="'.self::xmlEsc(mb_substr($secondName,0,31)).'" sheetId="2" r:id="rId2"/></sheets>',$book);
       if(strpos($book,'</definedNames>')!==false){
-        $secondPrint='<definedName name="_xlnm.Print_Titles" localSheetId="1">&apos;'.self::xmlEsc(str_replace("'","''",mb_substr($secondName,0,31))).'&apos;!$1:$4</definedName>';
+        $secondHeaderRow=($second->reportHeading?4:1)+($second->headerGroups?1:0);
+        $secondPrint='<definedName name="_xlnm.Print_Titles" localSheetId="1">&apos;'.self::xmlEsc(str_replace("'","''",mb_substr($secondName,0,31))).'&apos;!$1:$'.$secondHeaderRow.'</definedName>';
         $book=str_replace('</definedNames>',$secondPrint.'</definedNames>',$book);
       }
       $z->addFromString('xl/workbook.xml',$book);
