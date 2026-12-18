@@ -97,7 +97,7 @@ Db::$pdo->exec("INSERT INTO location_pings(id,user_id,lat,lng,captured_at,synced
   (2,1,36.2000,59.2000,'2026-12-18 09:59:00','2026-12-18 10:00:02'),
   (3,1,36.3000,59.3000,'2026-12-18 10:00:00','2026-12-18 10:00:03'),
   (4,2,36.4000,59.4000,'2026-12-18 10:00:00','2026-12-18 10:00:04')");
-Db::$pdo->exec('CREATE TEMPORARY TABLE test_digits(d TINYINT PRIMARY KEY) ENGINE=MEMORY');
+Db::$pdo->exec('CREATE TABLE test_digits(d TINYINT PRIMARY KEY) ENGINE=MEMORY');
 Db::$pdo->exec('INSERT INTO test_digits VALUES(0),(1),(2),(3),(4),(5),(6),(7),(8),(9)');
 Db::$pdo->exec("INSERT INTO location_pings(user_id,lat,lng,captured_at,synced_at)
   SELECT 100+FLOOR(n/1000),36.0,59.0,DATE_ADD('2026-01-01 00:00:00',INTERVAL n SECOND),NOW()
