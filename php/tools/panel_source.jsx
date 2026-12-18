@@ -8857,6 +8857,7 @@ function AttendanceDailyReport({initialUserId=null,initialName='',initialFrom=''
   const [personNameQuery,setPersonNameQuery]=useState("");
   const [personPickerOpen,setPersonPickerOpen]=useState(false);
   const [personActiveIndex,setPersonActiveIndex]=useState(-1);
+  const [filtersOpen,setFiltersOpen]=useState(true);
   // API گزارش تردد بازهٔ کامل را الزامی می‌کند؛ پیش‌فرض از ابتدای ماه تا امروز است.
   const attendanceDefaultRange=()=>{
     const [y,m,d]=todayJ();
@@ -8865,6 +8866,14 @@ function AttendanceDailyReport({initialUserId=null,initialName='',initialFrom=''
   const attendanceInitialRange=attendanceDefaultRange();
   const [from,setFrom]=useState(attendanceInitialRange.from);
   const [to,setTo]=useState(attendanceInitialRange.to);
+  const quickRange=mode=>{
+    const today=todayJ();let start=today;
+    if(mode==='month')start=[today[0],today[1],1];
+    else if(mode==='week')for(let i=0;i<6;i++)start=previousJalaliDay(start);
+    const format=parts=>String(parts[0])+'/'+String(parts[1]).padStart(2,'0')+'/'+String(parts[2]).padStart(2,'0');
+    return {from:format(start),to:format(today)};
+  };
+  const applyQuickRange=mode=>{const range=quickRange(mode);setFrom(range.from);setTo(range.to);};
   const [data,setData]=useState(null);
   const [busy,setBusy]=useState(false);
   const attendanceRequest=useRef(0);
@@ -8945,7 +8954,9 @@ function AttendanceDailyReport({initialUserId=null,initialName='',initialFrom=''
     // از رندر هم‌زمان هزاران option جلوگیری می‌شود؛ جست‌وجو همچنان کل فهرست را بررسی می‌کند.
     let result=nameQuery?users.filter(u=>{
       const fullName=normalizeSearch((u.first_name||"")+" "+(u.last_name||""));
-      return fullName.includes(nameQuery);
+      const personnelCode=normalizeSearch(u.pcode||u.personnel_code||"");
+      const userId=normalizeSearch(u.id||"");
+      return fullName.includes(nameQuery)||personnelCode.includes(nameQuery)||userId.includes(nameQuery);
     }):users.slice();
     const collator=new Intl.Collator("fa",{sensitivity:"base",numeric:false});
     return result.sort((a,b)=>{
@@ -9119,25 +9130,40 @@ function AttendanceDailyReport({initialUserId=null,initialName='',initialFrom=''
     <style>{`.attendance-report-page .attendance-report-heading{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:16px}.attendance-report-page .attendance-report-heading h3{margin:0}.attendance-report-page .attendance-report-hint{margin:5px 0 0;color:var(--muted);font-size:13px;line-height:1.8}.attendance-report-page .attendance-report-state{border:1px dashed var(--line);border-radius:14px;padding:28px 18px;text-align:center;background:var(--card,#fff);line-height:1.9}.attendance-report-page .attendance-report-state[role=alert]{border-style:solid;border-color:#e9b8b3;background:#fff5f3;color:#9f2820}.attendance-report-page .attendance-report-stats{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 12px}.attendance-report-page .attendance-report-stat{padding:9px 14px;border:1px solid var(--line);background:var(--card,#fff);border-radius:12px;min-width:125px}.attendance-report-page .attendance-report-stat span{display:block;font-size:11px;color:var(--muted)}.attendance-report-page .attendance-report-stat strong{display:block;margin-top:4px;font-size:15px;font-variant-numeric:tabular-nums}.attendance-report-page .attendance-report-table-scroll:focus-visible{outline:3px solid #0d7a5f;outline-offset:3px}@media(max-width:640px){.attendance-report-page .attendance-report-state{padding:22px 12px}.attendance-report-page .attendance-report-stat{flex:1 1 135px}}`}</style>
     {!detailOnly&&<>
     <div className="attendance-report-heading"><div><h3>گزارش تردد پرسنل</h3><p className="attendance-report-hint">بررسی تردد روزانه، جزئیات شیفت و خروجی اکسل در بازهٔ انتخابی</p></div></div>
-    <div className="card-p" style={{marginBottom:14}}>
-      <div className="row" style={{gap:10,flexWrap:"wrap",alignItems:"flex-end"}}>
-        <div style={{minWidth:280,flex:"1 1 280px"}}>
-          <label className="label" htmlFor="attendance-person-name-search">جستجوی نام پرسنل</label>
-          <div style={{position:"relative",marginBottom:8}}>
-            <input id="attendance-person-name-search" className="input" role="combobox" aria-autocomplete="list" aria-expanded={personPickerOpen} aria-controls={personPickerOpen?"attendance-person-suggestions":undefined} aria-activedescendant={personPickerOpen&&visibleUsers[personActiveIndex]?`attendance-person-option-${visibleUsers[personActiveIndex].id}`:undefined} autoComplete="off" value={personNameQuery} onFocus={()=>{setPersonActiveIndex(-1);setPersonPickerOpen(true);}} onBlur={e=>{if(!e.currentTarget.parentElement.contains(e.relatedTarget))setPersonPickerOpen(false);}} onKeyDown={handlePersonnelSearchKeyDown} onChange={e=>{setPersonNameQuery(e.target.value);setUid("");setData(null);setPersonActiveIndex(-1);setPersonPickerOpen(true);}} placeholder="نام یا نام خانوادگی را تایپ کنید"/>
-            {personPickerOpen&&<div id="attendance-person-suggestions" role="listbox" aria-label="نتایج جستجوی پرسنل" style={{position:"absolute",top:"calc(100% + 4px)",insetInline:0,zIndex:100510,maxHeight:280,overflowY:"auto",background:"var(--card,#fff)",border:"1px solid var(--line)",borderRadius:10,boxShadow:"0 10px 28px rgba(0,0,0,.16)",padding:4}}>
-              {usersLoading?<div className="muted" style={{padding:10}}>در حال دریافت فهرست نیروها…</div>:visibleUsers.length?visibleUsers.map((person,index)=><button id={`attendance-person-option-${person.id}`} key={person.id} type="button" role="option" aria-selected={index===personActiveIndex} onMouseEnter={()=>setPersonActiveIndex(index)} onPointerDown={e=>e.preventDefault()} onClick={()=>selectAttendancePerson(person)} style={{display:"flex",justifyContent:"space-between",alignItems:"center",width:"100%",gap:10,textAlign:"right",padding:"9px 10px",border:0,borderRadius:7,background:index===personActiveIndex?"var(--soft,#eef6f3)":"transparent",color:"inherit",cursor:"pointer"}}><span>{person.first_name} {person.last_name}</span><small style={{color:"var(--muted)",whiteSpace:"nowrap"}}>{person.pcode?`کد ${person.pcode}`:`شناسه ${person.id}`}</small></button>):<div className="muted" style={{padding:10}}>پرسنلی با این مشخصات پیدا نشد.</div>}
-            </div>}
-          </div>
-          <div style={{fontSize:11,color:"var(--muted)",marginTop:4}}>{usersLoading?"فهرست در حال بارگذاری است…":personNameQuery.trim()?"نتایج جست‌وجو: "+visibleUsers.length+" (حداکثر ۸۰ نتیجه)":users.length.toLocaleString("fa-IR")+" نیرو؛ فهرست بر اساس نام خانوادگی مرتب شده است."}</div>
-        </div>
-        <div><label className="label">از تاریخ</label><JDate value={from} onChange={setFrom} jalali/></div>
-        <div><label className="label">تا تاریخ</label><JDate value={to} onChange={setTo} jalali/></div>
-        <button className="btn p" type="button" onClick={()=>run()} disabled={busy||!uid}>{busy?"…":"🔍 مشاهده گزارش"}</button>
-        <button className="btn g" onClick={exportExcel} disabled={!data}>⤓ دانلود گزارش</button>
-        {data&&<button className="btn g" type="button" onClick={()=>{setDraftColumnIndexes(visibleColumnIndexes.slice());setColumnSettingsOpen(true);}}>⚙ تنظیم ستون‌ها</button>}
-      </div>
-    </div>
+     <section className="card-p attendance-report-filter-card" style={{marginBottom:14}} aria-label="جست‌وجو و فیلتر گزارش تردد">
+       <div className="attendance-report-filter-head">
+         <div><h4>جست‌وجو و بازهٔ گزارش</h4><p>یک پرسنل را انتخاب کنید و بازهٔ شمسی موردنظر را مشخص کنید.</p></div>
+         <button type="button" className="btn g" aria-expanded={filtersOpen} aria-controls="attendance-report-filter-fields" onClick={()=>setFiltersOpen(value=>!value)}>{filtersOpen?"جمع‌کردن فیلترها":"نمایش فیلترها"}</button>
+       </div>
+       {!filtersOpen?<div id="attendance-report-filter-fields" className="attendance-report-filter-summary" role="status"><span>پرسنل: {uid?(personNameQuery||"انتخاب‌شده"):"انتخاب نشده"}</span><span>بازه: {faPlain(from)} تا {faPlain(to)}</span></div>:<>
+         <div className="attendance-report-presets" role="group" aria-label="بازه‌های آمادهٔ گزارش">
+           {[['today','امروز'],['week','۷ روز اخیر'],['month','ماه جاری']].map(([mode,label])=>{const range=quickRange(mode);return <button key={mode} type="button" className="btn g" aria-pressed={from===range.from&&to===range.to} onClick={()=>applyQuickRange(mode)}>{label}</button>;})}
+         </div>
+         <div id="attendance-report-filter-fields" className="attendance-report-filters">
+           <div className="attendance-person-field">
+             <label className="label" htmlFor="attendance-person-name-search">نام یا کد پرسنلی</label>
+             <div style={{position:"relative",marginBottom:4}}>
+               <input id="attendance-person-name-search" className="input" role="combobox" aria-autocomplete="list" aria-expanded={personPickerOpen} aria-controls={personPickerOpen?"attendance-person-suggestions":undefined} aria-activedescendant={personPickerOpen&&visibleUsers[personActiveIndex]?`attendance-person-option-${visibleUsers[personActiveIndex].id}`:undefined} autoComplete="off" value={personNameQuery} onFocus={()=>{setPersonActiveIndex(-1);setPersonPickerOpen(true);}} onBlur={e=>{if(!e.currentTarget.parentElement.contains(e.relatedTarget))setPersonPickerOpen(false);}} onKeyDown={handlePersonnelSearchKeyDown} onChange={e=>{setPersonNameQuery(e.target.value);setUid("");setData(null);setPersonActiveIndex(-1);setPersonPickerOpen(true);}} placeholder="نام یا نام خانوادگی را تایپ کنید"/>
+               {personPickerOpen&&<div id="attendance-person-suggestions" role="listbox" aria-label="نتایج جستجوی پرسنل" style={{position:"absolute",top:"calc(100% + 4px)",insetInline:0,zIndex:100510,maxHeight:280,overflowY:"auto",background:"var(--card,#fff)",border:"1px solid var(--line)",borderRadius:10,boxShadow:"0 10px 28px rgba(0,0,0,.16)",padding:4}}>
+                 {usersLoading?<div className="muted" style={{padding:10}}>در حال دریافت فهرست نیروها…</div>:visibleUsers.length?visibleUsers.map((person,index)=><button id={`attendance-person-option-${person.id}`} key={person.id} type="button" role="option" aria-selected={index===personActiveIndex} onMouseEnter={()=>setPersonActiveIndex(index)} onPointerDown={e=>e.preventDefault()} onClick={()=>selectAttendancePerson(person)} style={{display:"flex",justifyContent:"space-between",alignItems:"center",width:"100%",gap:10,textAlign:"right",padding:"9px 10px",border:0,borderRadius:7,background:index===personActiveIndex?"var(--soft,#eef6f3)":"transparent",color:"inherit",cursor:"pointer"}}><span>{person.first_name} {person.last_name}</span><small style={{color:"var(--muted)",whiteSpace:"nowrap"}}>{person.pcode?`کد ${person.pcode}`:`شناسه ${person.id}`}</small></button>):<div className="muted" style={{padding:10}}>پرسنلی با این مشخصات پیدا نشد.</div>}
+               </div>}
+             </div>
+             <div className="attendance-report-filter-footnote">{usersLoading?"فهرست نیروها در حال بارگذاری است…":personNameQuery.trim()?"نتایج جست‌وجو: "+fa(visibleUsers.length)+" (حداکثر ۸۰ نتیجه)":fa(users.length)+" نیرو؛ جست‌وجو بر اساس نام خانوادگی مرتب شده است."}</div>
+           </div>
+           <div><label className="label">از تاریخ</label><JDate value={from} onChange={setFrom} jalali/></div>
+           <div><label className="label">تا تاریخ</label><JDate value={to} onChange={setTo} jalali/></div>
+         </div>
+         <div className="attendance-report-filter-actions">
+           <div className="attendance-report-filter-footnote">{uid?"پرسنل انتخاب شده است؛ بازه را بررسی و گزارش را اجرا کنید.":"برای مشاهدهٔ گزارش، ابتدا یک پرسنل را از فهرست انتخاب کنید."}</div>
+           <div className="row" style={{gap:8,flexWrap:"wrap"}}>
+             {(uid||personNameQuery.trim())&&<button type="button" className="btn g" onClick={()=>{setUid("");setPersonNameQuery("");setPersonPickerOpen(false);setData(null);setReportError("");}}>پاک‌کردن انتخاب</button>}
+             <button className="btn p" type="button" onClick={()=>run()} disabled={busy||!uid}>{busy?"در حال دریافت…":"مشاهدهٔ گزارش"}</button>
+             <button className="btn g" type="button" onClick={exportExcel} disabled={!data||busy}>خروجی اکسل</button>
+             {data&&<button className="btn g" type="button" onClick={()=>{setDraftColumnIndexes(visibleColumnIndexes.slice());setColumnSettingsOpen(true);}}>تنظیم ستون‌ها</button>}
+           </div>
+         </div>
+       </>}
+     </section>
     {busy&&<div className="attendance-report-state" role="status" aria-live="polite">در حال دریافت و آماده‌سازی گزارش تردد…</div>}
     {!busy&&reportError&&<div className="attendance-report-state" role="alert"><strong>دریافت گزارش انجام نشد.</strong><div>{reportError}</div><button type="button" className="btn p" onClick={()=>run()} style={{marginTop:10}}>تلاش دوباره</button></div>}
     {!busy&&!data&&!reportError&&<div className="attendance-report-state" role="status">برای مشاهدهٔ گزارش، نام یکی از نیروها را انتخاب کنید و بازهٔ تاریخ را مشخص کنید.</div>}
@@ -9956,9 +9982,21 @@ function WorkReviewReport(){
 function VehicleDutyReport(){
   const today=todayJ(),start=String(today[0])+'/'+String(today[1]).padStart(2,'0')+'/01',end=String(today[0])+'/'+String(today[1]).padStart(2,'0')+'/'+String(today[2]).padStart(2,'0');
   const [from,setFrom]=useState(start),[to,setTo]=useState(end),[data,setData]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[exporting,setExporting]=useState(false);
+  const [filtersOpen,setFiltersOpen]=useState(true),[search,setSearch]=useState('');
   const lock=useRef(false);
   const matches=data&&data.from.replace(/-/g,'/')===from&&data.to.replace(/-/g,'/')===to;
   const query=()=>new URLSearchParams({from,to}).toString();
+  const quickRange=mode=>{
+    const current=todayJ();let first=current;
+    if(mode==='month')first=[current[0],current[1],1];
+    else if(mode==='week')for(let i=0;i<6;i++)first=previousJalaliDay(first);
+    const format=parts=>String(parts[0])+'/'+String(parts[1]).padStart(2,'0')+'/'+String(parts[2]).padStart(2,'0');
+    return {from:format(first),to:format(current)};
+  };
+  const applyQuickRange=mode=>{const range=quickRange(mode);setFrom(range.from);setTo(range.to);};
+  const normalizeSearch=value=>String(value||'').normalize('NFKC').replace(/[يى]/g,'ی').replace(/ك/g,'ک').replace(/[۰-۹]/g,d=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))).replace(/\s+/g,' ').trim().toLocaleLowerCase('fa-IR');
+  const searchTerm=normalizeSearch(search);
+  const visibleRows=(data?.rows||[]).filter(row=>!searchTerm||normalizeSearch([row.name,row.role,row.user_id].join(' ')).includes(searchTerm));
   const load=async()=>{
     if(lock.current)return;
     if(!/^\d{4}\/\d{2}\/\d{2}$/.test(from)||!/^\d{4}\/\d{2}\/\d{2}$/.test(to)||from>to||to>end){setError('بازه تاریخ شمسی معتبر و غیرآینده انتخاب کنید.');setData(null);return;}
@@ -9979,25 +10017,35 @@ function VehicleDutyReport(){
     }catch(e){setError(e.message||'خطا در دانلود اکسل');}finally{lock.current=false;setExporting(false);if(op!=null)window.KhatyarLongOperation?.end(op);}
   };
   const cols=[['ordinary','روز عادی'],['fridays','جمعه'],['holidays','تعطیل غیرجمعه'],['days','جمع روز حضور']];
-  return <div className="admin-workspace-page">
-    <div className="card-p" style={{marginBottom:12}}>
-      <h3>گزارش محاسبه خودرویی و موتوری</h3>
-      <p className="muted">شامل گشت خودرویی، گشت موتوری، سربازرس، سربازرس ارشد و سایر نیروهای دارای تخصیص فعلی خودرو یا موتورسیکلت در ماشین‌آلات. هر تاریخ ورود ثبت‌شده یک روز حضور است؛ ورود بدون خروج نیز شمرده می‌شود. جمعه و تعطیل هم‌زمان تنها یک‌بار محاسبه می‌شود.</p>
-      <div className="row" style={{gap:12,flexWrap:'wrap',alignItems:'flex-end'}}>
-        <div><label className="label">از تاریخ</label><JDate value={from} onChange={setFrom} jalali/></div>
-        <div><label className="label">تا تاریخ</label><JDate value={to} onChange={setTo} jalali/></div>
-        <button type="button" className="btn p" onClick={load} disabled={busy||exporting}>{busy?'در حال محاسبه…':'محاسبه روزهای حضور'}</button>
-        <button type="button" className="btn g" onClick={download} disabled={!matches||busy||exporting||!data?.rows?.length}>{exporting?'در حال ساخت اکسل…':'دانلود اکسل'}</button>
-      </div>
-    </div>
+  return <div className="admin-workspace-page vehicle-duty-report">
+    <section className="card-p vehicle-duty-intro">
+      <div className="vehicle-duty-intro-head"><div><h3>گزارش محاسبه خودرویی و موتوری</h3><p>شامل گشت خودرویی، گشت موتوری، سربازرس، سربازرس ارشد و نیروهای دارای تخصیص فعلی خودرو یا موتورسیکلت. هر تاریخ ورود یک روز حضور است؛ ورود بدون خروج نیز شمرده می‌شود و جمعهٔ هم‌زمان با تعطیل فقط یک‌بار محاسبه می‌شود.</p></div><span className="vehicle-duty-context">گزارش بر پایهٔ بازهٔ شمسی</span></div>
+    </section>
+    <section className="card-p vehicle-duty-filter-panel" aria-label="جست‌وجو و فیلتر گزارش خودرویی و موتوری">
+      <div className="vehicle-duty-filter-head"><div><h4>جست‌وجو و فیلتر</h4><p>بازهٔ گزارش را انتخاب کنید؛ جست‌وجو نام و سمت را در ردیف‌های دریافت‌شده پیدا می‌کند.</p></div><button type="button" className="btn g" aria-expanded={filtersOpen} aria-controls="vehicle-duty-filter-fields" onClick={()=>setFiltersOpen(value=>!value)}>{filtersOpen?'جمع‌کردن فیلترها':'نمایش فیلترها'}</button></div>
+      {!filtersOpen?<div id="vehicle-duty-filter-fields" className="vehicle-duty-filter-summary" role="status"><span>بازه: {faPlain(from)} تا {faPlain(to)}</span><span>{searchTerm?'جست‌وجو: '+search.trim():'جست‌وجو: همهٔ ردیف‌ها'}</span></div>:<>
+        <div className="vehicle-duty-presets" role="group" aria-label="بازه‌های آمادهٔ گزارش">{[['today','امروز'],['week','۷ روز اخیر'],['month','ماه جاری']].map(([mode,label])=>{const range=quickRange(mode);return <button key={mode} type="button" className="btn g" aria-pressed={from===range.from&&to===range.to} disabled={busy||exporting} onClick={()=>applyQuickRange(mode)}>{label}</button>;})}</div>
+        <div id="vehicle-duty-filter-fields" className="vehicle-duty-filter-grid">
+          <div><label className="label">از تاریخ</label><JDate value={from} onChange={setFrom} jalali/></div>
+          <div><label className="label">تا تاریخ</label><JDate value={to} onChange={setTo} jalali/></div>
+          <div><label className="label" htmlFor="vehicle-duty-search">نام یا سمت</label><input id="vehicle-duty-search" type="search" className="input" value={search} onChange={event=>setSearch(event.target.value)} placeholder="جست‌وجو در نتایج گزارش" autoComplete="off"/></div>
+        </div>
+        <div className="vehicle-duty-filter-actions"><div className="vehicle-duty-filter-footnote">جست‌وجو فقط نمایش جدول را محدود می‌کند؛ فایل اکسل تمام نتیجه‌های بازه را شامل می‌شود.</div><div className="row">{search.trim()&&<button type="button" className="btn g" onClick={()=>setSearch('')}>پاک‌کردن جست‌وجو</button>}<button type="button" className="btn p" onClick={load} disabled={busy||exporting}>{busy?'در حال محاسبه…':'محاسبهٔ گزارش'}</button><button type="button" className="btn g" onClick={download} disabled={!matches||busy||exporting||!data?.rows?.length}>{exporting?'در حال ساخت اکسل…':'خروجی اکسل'}</button></div></div>
+      </>}
+    </section>
     {error&&<div className="card-p" role="alert" style={{color:'var(--danger)'}}>{error}</div>}
     {busy&&<div className="card-p" role="status">در حال دریافت روزهای حضور…</div>}
     {data&&!matches&&<p role="status" className="muted">برای بازه جدید، محاسبه را دوباره انجام دهید.</p>}
-    {matches&&<div className="card-p">
-      <div className="row" style={{gap:12,flexWrap:'wrap',marginBottom:12}}>{cols.map(([key,label])=><div key={key} style={{padding:12,border:'1px solid var(--line)',borderRadius:10,minWidth:110}}><small>{label}</small><div style={{fontWeight:800,color:'#0d7a5f'}}>{fa(data.totals[key])}</div></div>)}</div>
+    {matches&&<section className="card-p vehicle-duty-results">
+      <div className="vehicle-duty-summary" aria-label="جمع کل گزارش در بازهٔ انتخاب‌شده">{cols.map(([key,label])=><div key={key} className="vehicle-duty-stat"><span>{label} · کل بازه</span><strong>{fa(data.totals[key])}</strong></div>)}</div>
+      <p className="vehicle-duty-summary-note">جمع‌های بالا برای کل بازه هستند و با جست‌وجوی نام یا سمت تغییر نمی‌کنند.</p>
       {(data.unknown_role_count>0||data.rows.some(r=>r.missing_source))&&<p role="alert">بخشی از اطلاعات ماه‌های نهایی‌شده ناقص است؛ مجموع فقط داده‌های موجود را نشان می‌دهد.</p>}
-      {!data.rows.length?<p role="status">نیروی مشمول در این بازه یافت نشد.</p>:<div role="region" aria-label="جدول محاسبه خودرویی و موتوری" tabIndex={0} style={{overflow:'auto',maxHeight:'70vh'}}><table style={{width:'100%',minWidth:800,textAlign:'center'}}><thead><tr>{['ردیف','نام و نام خانوادگی','سمت',...cols.map(c=>c[1]),'وضعیت داده'].map(label=><th key={label} style={{position:'sticky',top:0,background:'#e8f3ed',color:'#164e3e',padding:10}}>{label}</th>)}</tr></thead><tbody>{data.rows.map((r,i)=><tr key={r.user_id+'|'+r.role} style={{background:i%2?'#f5faf7':undefined}}><td>{fa(i+1)}</td><td>{r.name}</td><td>{r.role}</td>{cols.map(([key])=><td key={key} style={{fontWeight:key==='days'?800:400}}>{fa(r[key])}</td>)}<td>{r.missing_source?'ناقص؛ حداقل ثبت‌شده':'کامل'}</td></tr>)}</tbody><tfoot><tr><th colSpan={3}>جمع داده‌های موجود</th>{cols.map(([key])=><th key={key}>{fa(data.totals[key])}</th>)}<td/></tr></tfoot></table></div>}
-    </div>}
+      <div className="vehicle-duty-results-head"><div><h4>نتایج افراد مشمول</h4><p role="status" aria-live="polite">نمایش {fa(visibleRows.length)} از {fa(data.rows.length)} ردیف</p></div></div>
+      {!data.rows.length?<p role="status" className="attendance-report-state">نیروی مشمول در این بازه یافت نشد.</p>:!visibleRows.length?<p role="status" className="attendance-report-state">برای عبارت جست‌وجوشده نتیجه‌ای در این بازه پیدا نشد.</p>:<>
+        <div className="vehicle-duty-desktop-results" role="region" aria-label="جدول محاسبه خودرویی و موتوری" tabIndex={0}><table className="vehicle-duty-table"><thead><tr>{['ردیف','نام و نام خانوادگی','سمت',...cols.map(c=>c[1]),'وضعیت داده'].map(label=><th key={label}>{label}</th>)}</tr></thead><tbody>{visibleRows.map((r,i)=><tr key={r.user_id+'|'+r.role}><td>{fa(i+1)}</td><td>{r.name}</td><td>{r.role}</td>{cols.map(([key])=><td key={key} style={{fontWeight:key==='days'?800:400}}>{fa(r[key])}</td>)}<td>{r.missing_source?'ناقص؛ حداقل ثبت‌شده':'کامل'}</td></tr>)}</tbody>{!searchTerm&&<tfoot><tr><th colSpan={3}>جمع کل بازه</th>{cols.map(([key])=><th key={key}>{fa(data.totals[key])}</th>)}<td/></tr></tfoot>}</table></div>
+        <div className="vehicle-duty-mobile-results" aria-label="نتایج محاسبه خودرویی و موتوری">{visibleRows.map((row,index)=><article key={row.user_id+'|'+row.role} className="vehicle-duty-person-card"><header><strong>{row.name||'نام ثبت نشده'}</strong><span>{fa(index+1)} از {fa(visibleRows.length)}</span></header><p>{row.role||'سمت ثبت نشده'}</p><dl>{cols.map(([key,label])=><div key={key}><dt>{label}</dt><dd>{fa(row[key])}</dd></div>)}<div><dt>وضعیت داده</dt><dd>{row.missing_source?'ناقص؛ حداقل ثبت‌شده':'کامل'}</dd></div></dl></article>)}</div>
+      </>}
+    </section>}
   </div>;
 }
 
@@ -10366,6 +10414,15 @@ function GroupedAbsenceReport({kind='absent'}={}) {
   const visibleRoles=roles.filter(item=>String(item.title||item.name||'').toLocaleLowerCase().includes(roleSearch.trim().toLocaleLowerCase()));
   const selectedRoleSummary=selectedRoles.length?(selectedRoles.length<=2?selectedRoles.map(item=>item.title||item.name||'بدون عنوان').join('، '):fa(selectedRoles.length)+' سمت انتخاب‌شده'):'همهٔ سمت‌ها';
   const activeFilterCount=[filters.zone_id,selectedRoleIds.length,filters.name.trim(),filters.personnel_code.trim(),filters.line.trim(),filters.location.trim(),filters.shift.trim(),filters.min_days,filters.max_days,filters.reason,filters.include_late_early==='1',filters.sort!=='desc',(filters.from!==defaultFrom||filters.to!==end)].filter(Boolean).length;
+  const collapsedFilterChips=[
+    ['بازه',dateText(filters.from)+' تا '+dateText(filters.to)],
+    ['منطقه',filters.zone_id?(zones.find(item=>String(item.id)===String(filters.zone_id))?.title||zones.find(item=>String(item.id)===String(filters.zone_id))?.name||filters.zone_id):null],
+    ['سمت',selectedRoleIds.length?selectedRoleSummary:null],
+    ['نام',filters.name.trim()],['کد پرسنلی',filters.personnel_code.trim()],['خط',filters.line.trim()],['ایستگاه',filters.location.trim()],['شیفت',filters.shift.trim()],
+    ['تعداد روز',filters.min_days!==''||filters.max_days!==''?((filters.min_days!==''?'از '+fa(filters.min_days):'')+(filters.min_days!==''&&filters.max_days!==''?'، ':'')+(filters.max_days!==''?'تا '+fa(filters.max_days):'')):null],
+    ['نوع نقص',filters.reason||null],['نمایش زمانی',filters.include_late_early==='1'?'تأخیر و تعجیل فعال':null],
+    ['ترتیب',filters.sort!=='desc'?'کمترین ابتدا':null]
+  ].filter(([,value])=>Boolean(value));
   const toggleRole=id=>update({role_ids:selectedRoleIds.includes(String(id))?selectedRoleIds.filter(value=>value!==String(id)):[...selectedRoleIds,String(id)]});
   const selectVisibleRoles=()=>update({role_ids:[...new Set([...selectedRoleIds,...visibleRoles.map(item=>String(item.id))])]});
   const clearFilters=()=>{clearPreparedDownload();setFilters({from:defaultFrom,to:end,zone_id:'',role_ids:[],name:'',personnel_code:'',line:'',location:'',shift:'',min_days:'',max_days:'',reason:'',include_late_early:'0',sort:'desc'});setExpanded({});setError('');setExportError('');setRoleSearch('');};
@@ -10427,7 +10484,7 @@ function GroupedAbsenceReport({kind='absent'}={}) {
       h('div',{className:'ag-box'},h('h3',null,title),h('p',{className:'muted'},incomplete?'جلسه باز، تردد تکراری یا مغایرت با شیفت؛ تأخیر ورود و تعجیل خروج فقط با فعال‌کردن گزینهٔ نمایش آن‌ها به گزارش افزوده می‌شوند. هر فرد یک ردیف و هر تاریخ قابل بررسی است. خطوط و ایستگاه‌ها، ارتباط فعلی دسترسی را نشان می‌دهند.':'غیبت روزهای کاری کامل‌شده براساس شیفت مؤثر و قوانین فعلی سامانه. هر فرد یک ردیف و هر روز غیبت قابل بررسی است. خطوط و ایستگاه‌ها، ارتباط فعلی دسترسی را نشان می‌دهند.'),
       h('div',{className:'ag-filter-head'},h('div',null,h('h3',null,'فیلتر و جست‌وجو'),h('p',null,activeFilterCount?fa(activeFilterCount)+' فیلتر فعال':'بدون فیلتر اضافی')),
         h('button',{type:'button',className:'btn g ag-filter-toggle','aria-expanded':filtersOpen,'aria-controls':'ag-filter-panel-'+kind,onClick:()=>setFiltersOpen(value=>!value)},filtersOpen?'جمع‌کردن فیلترها':'نمایش فیلترها')),
-      !filtersOpen?h('div',{className:'ag-filter-collapsed-summary',id:'ag-filter-panel-'+kind,role:'status'},h('span',null,'بازه: '+dateText(filters.from)+' تا '+dateText(filters.to)),h('span',null,'سمت‌ها: '+selectedRoleSummary),h('strong',null,activeFilterCount?fa(activeFilterCount)+' فیلتر فعال':'همهٔ پرسنل')):h(React.Fragment,{key:'filter-panel-'+kind},
+      !filtersOpen?h('div',{className:'ag-filter-collapsed-summary',id:'ag-filter-panel-'+kind,role:'status'},h('div',{className:'ag-filter-summary-chips','aria-label':'فیلترهای انتخاب‌شده'},collapsedFilterChips.map(([label,value])=>h('span',{key:label},label+' · '+value))),h('strong',null,activeFilterCount?fa(activeFilterCount)+' فیلتر فعال':'فیلتر اضافی ثبت نشده'),result&&!matches?h('small',null,'گزارش با انتخاب‌های قبلی است؛ برای اعمال تغییرها آن را دوباره تهیه کنید.'):null):h(React.Fragment,{key:'filter-panel-'+kind},
         h('div',{className:'ag-tools ag-range-shortcuts','aria-label':'بازه‌های آماده'},button(incomplete?'۷ روز تا امروز':'۷ روز کامل‌شده',()=>shortcut('week'),locked),button(incomplete?'ماه جاری تا امروز':'ماه جاری تا دیروز',()=>shortcut('month'),locked),button('ماه قبل',()=>shortcut('previous'),locked)),
         h('div',{className:'ag-filters','id':'ag-filter-panel-'+kind},
           h('section',{className:'ag-filter-group'},h('h4',null,'جست‌وجوی پرسنل'),h('div',{className:'ag-filter-grid'},textField('name','نام و نام خانوادگی'),textField('personnel_code','کد پرسنلی'))),
@@ -10463,8 +10520,111 @@ function GroupedAbsenceReport({kind='absent'}={}) {
 function AttendanceReport(props){
   const [tab,setTab]=useState('daily');
   const tabs=[['daily','گزارش تردد'],['work','بررسی کارکرد'],['incomplete','ترددهای ناقص'],['absent','گزارش‌گیری غایبین'],['vehicle','گزارش محاسبه خودرویی و موتوری']];
-  const tabCss=".attendance-report-tabs.tabbar{flex-wrap:wrap!important;overflow:visible!important;align-items:stretch!important}.attendance-report-tabs.tabbar>.tabbtn{flex:1 1 150px!important;min-width:0;white-space:normal!important;text-align:center;justify-content:center;line-height:1.65}@media(max-width:600px){.attendance-report-tabs.tabbar{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;padding:6px;gap:6px}.attendance-report-tabs.tabbar>.tabbtn{padding:8px 6px}}";
-  return <div><style>{tabCss}</style><div className="tabbar attendance-report-tabs" role="tablist" aria-label="بخش‌های گزارش تردد" style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:12}}>{tabs.map(([key,label])=><button key={key} type="button" role="tab" aria-selected={tab===key} className={'tabbtn'+(tab===key?' on':'')} onClick={()=>setTab(key)}>{label}</button>)}</div>{tab==='daily'?<AttendanceDailyReport {...props}/>:tab==='vehicle'?<VehicleDutyReport/>:tab==='work'?<WorkReviewReport/>:<GroupedAbsenceReport key={tab} kind={tab}/>}</div>;
+  const tabRefs=useRef({});
+  const tabId=key=>'attendance-report-tab-'+key;
+  const panelId=key=>'attendance-report-panel-'+key;
+  const selectTabByKeyboard=(event,index)=>{
+    let next=index;
+    if(event.key==='ArrowLeft')next=(index+1)%tabs.length;
+    else if(event.key==='ArrowRight')next=(index+tabs.length-1)%tabs.length;
+    else if(event.key==='Home')next=0;
+    else if(event.key==='End')next=tabs.length-1;
+    else return;
+    event.preventDefault();
+    const key=tabs[next][0];setTab(key);tabRefs.current[key]?.focus();
+  };
+  const renderTab=key=>key==='daily'?<AttendanceDailyReport {...props}/>:key==='vehicle'?<VehicleDutyReport/>:key==='work'?<WorkReviewReport/>:<GroupedAbsenceReport key={key} kind={key}/>;
+  const tabCss=`
+    .attendance-report-workspace{width:100%;min-width:0;direction:rtl}
+    .attendance-report-tabs.tabbar{display:grid!important;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px!important;align-items:stretch!important;margin:0 0 16px!important;padding:8px!important;overflow:visible!important;border:1px solid #d5e5dc;border-radius:16px;background:#f2f7f4;box-shadow:0 3px 12px rgba(17,67,51,.045)}
+    .attendance-report-tabs.tabbar>.tabbtn{position:relative;display:flex!important;align-items:center;justify-content:center;min-width:0;min-height:48px;padding:9px 12px!important;border:1px solid transparent;border-radius:11px;background:transparent;color:#365b4b;font-family:inherit;font-size:13px;font-weight:700;line-height:1.65;white-space:normal!important;text-align:center;transition:background .16s ease,border-color .16s ease,box-shadow .16s ease,color .16s ease}
+    .attendance-report-tabs.tabbar>.tabbtn:hover{background:#e8f2ec;color:#174b38}
+    .attendance-report-tabs.tabbar>.tabbtn.on{border-color:#c8ded1;background:#fff;color:#07583e;box-shadow:0 3px 10px rgba(10,79,56,.09)}
+    .attendance-report-tabs.tabbar>.tabbtn.on:after{position:absolute;inset-inline:18px;bottom:-1px;height:3px;border-radius:3px 3px 0 0;background:#087f5b;content:""}
+    .attendance-report-tabs.tabbar>.tabbtn:focus-visible,.attendance-report-workspace button:focus-visible,.attendance-report-workspace input:focus-visible,.attendance-report-workspace select:focus-visible{outline:3px solid rgba(8,127,91,.38);outline-offset:2px}
+    .attendance-report-tab-panel{min-width:0;outline:none}
+    .attendance-report-tab-panel[hidden]{display:none!important}
+    .attendance-report-workspace .attendance-report-filter-card,.attendance-report-workspace .vehicle-duty-filter-panel{margin:0 0 14px;padding:16px;border:1px solid #d9e7df;border-radius:16px;background:linear-gradient(180deg,#fff 0%,#fbfdfc 100%);box-shadow:0 4px 16px rgba(17,67,51,.055)}
+    .attendance-report-workspace .attendance-report-filter-head,.attendance-report-workspace .vehicle-duty-filter-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+    .attendance-report-workspace .attendance-report-filter-head h4,.attendance-report-workspace .vehicle-duty-filter-head h4{margin:0;color:#164b38;font-size:15px;line-height:1.7}
+    .attendance-report-workspace .attendance-report-filter-head p,.attendance-report-workspace .vehicle-duty-filter-head p{margin:3px 0 0;color:#687b73;font-size:11px;line-height:1.8}
+    .attendance-report-workspace .attendance-report-filter-head .btn,.attendance-report-workspace .vehicle-duty-filter-head .btn{min-height:38px;white-space:nowrap}
+    .attendance-report-workspace .attendance-report-presets,.attendance-report-workspace .vehicle-duty-presets{display:flex;align-items:center;flex-wrap:wrap;gap:7px;margin:0 0 12px}
+    .attendance-report-workspace .attendance-report-presets .btn,.attendance-report-workspace .vehicle-duty-presets .btn{min-height:35px;padding:6px 11px;font-size:11px}
+    .attendance-report-workspace .attendance-report-presets .btn[aria-pressed=true],.attendance-report-workspace .vehicle-duty-presets .btn[aria-pressed=true]{border-color:#a9d2bd;background:#e8f5ed;color:#07583e;box-shadow:inset 0 0 0 1px #b8ddc8}
+    .attendance-report-workspace .attendance-report-filters{display:grid;grid-template-columns:minmax(250px,1.7fr) repeat(2,minmax(145px,1fr));gap:12px;align-items:end}
+    .attendance-report-workspace .attendance-person-field,.attendance-report-workspace .attendance-report-filters>div{min-width:0}
+    .attendance-report-workspace .attendance-person-field .input,.attendance-report-workspace .attendance-report-filters .input{width:100%;min-width:0;min-height:42px;box-sizing:border-box}
+    .attendance-report-workspace .attendance-report-filter-actions,.attendance-report-workspace .vehicle-duty-filter-actions{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid #e7efea}
+    .attendance-report-workspace .attendance-report-filter-summary,.attendance-report-workspace .vehicle-duty-filter-summary{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 12px;border:1px dashed #c9ded1;border-radius:11px;background:#f7fbf8;color:#315b48;font-size:12px;line-height:1.8}
+    .attendance-report-workspace .attendance-report-filter-summary span,.attendance-report-workspace .vehicle-duty-filter-summary span{padding:4px 9px;border-radius:999px;background:#e9f3ed}
+    .attendance-report-workspace .attendance-report-filter-footnote,.attendance-report-workspace .vehicle-duty-filter-footnote{color:#687b73;font-size:11px;line-height:1.8}
+    .attendance-report-workspace .attendance-report-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin:0 0 12px}
+    .attendance-report-workspace .attendance-report-stat{min-width:0;padding:11px 13px;border-color:#dbe8e0;border-radius:12px;background:#fff;box-shadow:0 2px 8px rgba(17,67,51,.035)}
+    .attendance-report-workspace .attendance-report-stat strong{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+    .attendance-report-workspace .vehicle-duty-intro{margin:0 0 12px;padding:16px;border:1px solid #d9e7df;border-radius:16px;background:linear-gradient(135deg,#f3faf6,#fff 70%)}
+    .attendance-report-workspace .vehicle-duty-intro-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+    .attendance-report-workspace .vehicle-duty-intro h3{margin:0;color:#164b38;font-size:18px;line-height:1.7}
+    .attendance-report-workspace .vehicle-duty-intro p{margin:6px 0 0;color:#5d7168;font-size:12px;line-height:1.9}
+    .attendance-report-workspace .vehicle-duty-context{align-self:flex-start;padding:5px 10px;border:1px solid #d4e5da;border-radius:999px;background:#fff;color:#426353;font-size:10px;white-space:nowrap}
+    .attendance-report-workspace .vehicle-duty-filter-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:end}
+    .attendance-report-workspace .vehicle-duty-filter-grid>div{min-width:0}
+    .attendance-report-workspace .vehicle-duty-filter-grid .input{width:100%;min-width:0;min-height:42px;box-sizing:border-box}
+    .attendance-report-workspace .vehicle-duty-filter-actions .row{gap:8px;flex-wrap:wrap}
+    .attendance-report-workspace .vehicle-duty-summary{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:9px;margin-bottom:10px}
+    .attendance-report-workspace .vehicle-duty-stat{min-width:0;padding:12px;border:1px solid #dbe8e0;border-radius:12px;background:#fff;box-shadow:0 2px 8px rgba(17,67,51,.04)}
+    .attendance-report-workspace .vehicle-duty-stat span{display:block;color:#687b73;font-size:11px;line-height:1.7}
+    .attendance-report-workspace .vehicle-duty-stat strong{display:block;margin-top:5px;color:#087f5b;font-size:19px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+    .attendance-report-workspace .vehicle-duty-summary-note{margin:0 0 12px;color:#687b73;font-size:11px;line-height:1.8}
+    .attendance-report-workspace .vehicle-duty-results{min-width:0;padding:14px;border:1px solid #dbe8e0;border-radius:14px}
+    .attendance-report-workspace .vehicle-duty-results-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+    .attendance-report-workspace .vehicle-duty-results-head h4{margin:0;color:#164b38;font-size:14px}
+    .attendance-report-workspace .vehicle-duty-results-head p{margin:3px 0 0;color:#687b73;font-size:11px}
+    .attendance-report-workspace .vehicle-duty-desktop-results{max-height:min(70vh,760px);overflow:auto;border:1px solid #dbe8e0;border-radius:12px;overscroll-behavior:contain}
+    .attendance-report-workspace .vehicle-duty-table{width:100%;min-width:800px;border-collapse:separate;border-spacing:0;text-align:center;font-variant-numeric:tabular-nums}
+    .attendance-report-workspace .vehicle-duty-table th{position:sticky;top:0;z-index:2;padding:11px 9px;border-bottom:2px solid #178263;background:#e8f3ed;color:#164e3e;font-size:12px;line-height:1.75}
+    .attendance-report-workspace .vehicle-duty-table td{padding:10px 9px;border-bottom:1px solid #e3ebe6;line-height:1.7}
+    .attendance-report-workspace .vehicle-duty-table tbody tr:nth-child(even){background:#f6faf7}
+    .attendance-report-workspace .vehicle-duty-table tbody tr:hover{background:#edf7f0}
+    .attendance-report-workspace .vehicle-duty-table tfoot th{padding:10px;background:#f0f7f3;color:#164e3e}
+    .attendance-report-workspace .vehicle-duty-mobile-results{display:none}
+    .attendance-report-workspace .vehicle-duty-person-card{padding:12px;border:1px solid #dbe8e0;border-radius:12px;background:#fff;box-shadow:0 2px 8px rgba(17,67,51,.04)}
+    .attendance-report-workspace .vehicle-duty-person-card header{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;margin-bottom:8px}
+    .attendance-report-workspace .vehicle-duty-person-card header strong{min-width:0;overflow-wrap:anywhere;color:#164b38}
+    .attendance-report-workspace .vehicle-duty-person-card dl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:0}
+    .attendance-report-workspace .vehicle-duty-person-card dl>div{min-width:0;padding:8px;border-radius:9px;background:#f5f9f6}
+    .attendance-report-workspace .vehicle-duty-person-card dt{color:#687b73;font-size:10px}
+    .attendance-report-workspace .vehicle-duty-person-card dd{margin:3px 0 0;color:#244b39;font-weight:800;font-variant-numeric:tabular-nums}
+    .attendance-report-workspace .ag-report .ag-filter-head{align-items:center;padding-bottom:10px;border-bottom:1px solid #e7efea}
+    .attendance-report-workspace .ag-report .ag-filter-head h3{font-size:16px}
+    .attendance-report-workspace .ag-report .ag-filter-head p{font-size:11px}
+    .attendance-report-workspace .ag-report .ag-filter-group{padding:14px;border-color:#dbe8e0;border-radius:13px;background:#fbfdfc;box-shadow:0 2px 8px rgba(17,67,51,.035);overflow:visible}
+    .attendance-report-workspace .ag-report .ag-filter-group h4{display:flex;align-items:center;gap:8px;margin-bottom:12px;color:#164b38;font-size:12px}
+    .attendance-report-workspace .ag-report .ag-filter-grid{grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
+    .attendance-report-workspace .ag-report .ag-filter-grid .ag-field{gap:6px;font-size:11px;line-height:1.6}
+    .attendance-report-workspace .ag-report .ag-filter-grid .input{min-height:42px;padding-inline:11px;border-color:#d6e4dc;border-radius:10px;background:#fff}
+    .attendance-report-workspace .ag-report .ag-range-shortcuts{gap:7px;margin:0 0 12px}
+    .attendance-report-workspace .ag-report .ag-range-shortcuts button{min-height:36px;padding:6px 11px;border-color:#d4e4da;background:#fff;color:#315b48;font-size:11px}
+    .attendance-report-workspace .ag-report .ag-filter-actions{justify-content:flex-start;gap:8px;margin-top:12px}
+    .attendance-report-workspace .ag-report .ag-filter-actions button{min-height:42px;padding-inline:14px}
+    .attendance-report-workspace .ag-report .ag-filter-collapsed-summary{align-items:flex-start;gap:8px;margin-top:10px;padding:12px;border-color:#d5e5dc;border-radius:12px;background:#f7fbf8}
+    .attendance-report-workspace .ag-report .ag-filter-summary-chips{display:flex;flex:1 1 380px;flex-wrap:wrap;gap:6px;min-width:0}
+    .attendance-report-workspace .ag-report .ag-filter-summary-chips span{max-width:100%;padding:4px 9px;border:1px solid #dceae1;border-radius:999px;background:#fff;color:#315b48;font-size:10px;overflow-wrap:anywhere}
+    .attendance-report-workspace .ag-report .ag-stats{grid-template-columns:repeat(5,minmax(0,1fr));gap:9px}
+    .attendance-report-workspace .ag-report .ag-stat{padding:11px;border-color:#dbe8e0;border-radius:12px;background:#fff}
+    .attendance-report-workspace .ag-report .ag-stat strong{margin-top:5px;font-size:19px;font-variant-numeric:tabular-nums}
+    @media(max-width:1050px){.attendance-report-tabs.tabbar{grid-template-columns:repeat(3,minmax(0,1fr))}.attendance-report-workspace .vehicle-duty-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.attendance-report-workspace .ag-report .ag-stats{grid-template-columns:repeat(3,minmax(0,1fr))}}
+    @media(max-width:760px){.attendance-report-workspace .attendance-report-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.attendance-report-workspace .attendance-person-field{grid-column:1/-1}.attendance-report-workspace .vehicle-duty-filter-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.attendance-report-workspace .vehicle-duty-mobile-results{display:grid;gap:9px}.attendance-report-workspace .vehicle-duty-desktop-results{display:none}.attendance-report-workspace .ag-report .ag-filter-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+    @media(max-width:600px){.attendance-report-tabs.tabbar{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px!important;padding:6px!important;border-radius:13px}.attendance-report-tabs.tabbar>.tabbtn{min-height:44px;padding:8px 6px!important;font-size:11px;line-height:1.55}.attendance-report-workspace .attendance-report-filter-card,.attendance-report-workspace .vehicle-duty-filter-panel,.attendance-report-workspace .vehicle-duty-intro{padding:12px;border-radius:13px}.attendance-report-workspace .attendance-report-filters,.attendance-report-workspace .vehicle-duty-filter-grid,.attendance-report-workspace .ag-report .ag-filter-grid{grid-template-columns:minmax(0,1fr)}.attendance-report-workspace .attendance-person-field{grid-column:auto}.attendance-report-workspace .attendance-report-filter-actions,.attendance-report-workspace .vehicle-duty-filter-actions{align-items:stretch}.attendance-report-workspace .attendance-report-filter-actions>.row,.attendance-report-workspace .vehicle-duty-filter-actions>.row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}.attendance-report-workspace .attendance-report-filter-actions .btn,.attendance-report-workspace .vehicle-duty-filter-actions .btn{width:100%;min-width:0;white-space:normal}.attendance-report-workspace .attendance-report-filter-footnote,.attendance-report-workspace .vehicle-duty-filter-footnote{width:100%}.attendance-report-workspace .attendance-report-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.attendance-report-workspace .ag-report .ag-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.attendance-report-workspace .ag-report .ag-filter-actions button{flex:1 1 42%;min-width:130px}.attendance-report-workspace .ag-report .ag-filter-toggle{min-width:0}.attendance-report-workspace .vehicle-duty-results{padding:10px}}
+    @media(max-width:380px){.attendance-report-tabs.tabbar{grid-template-columns:repeat(2,minmax(0,1fr))}.attendance-report-tabs.tabbar>.tabbtn{font-size:10px;padding-inline:4px!important}.attendance-report-workspace .vehicle-duty-person-card dl{grid-template-columns:minmax(0,1fr)}}
+  `;
+  return <div className="attendance-report-workspace">
+    <style>{tabCss}</style>
+    <div className="tabbar attendance-report-tabs" role="tablist" aria-label="بخش‌های گزارش تردد">
+      {tabs.map(([key,label],index)=><button key={key} ref={element=>{tabRefs.current[key]=element;}} type="button" role="tab" id={tabId(key)} aria-controls={panelId(key)} aria-selected={tab===key} tabIndex={tab===key?0:-1} className={'tabbtn'+(tab===key?' on':'')} onClick={()=>setTab(key)} onKeyDown={event=>selectTabByKeyboard(event,index)}>{label}</button>)}
+    </div>
+    {tabs.map(([key])=><div key={key} id={panelId(key)} role="tabpanel" aria-labelledby={tabId(key)} tabIndex={0} hidden={tab!==key} className="attendance-report-tab-panel">{tab===key?renderTab(key):null}</div>)}
+  </div>;
 }
 
 function MonthlyMetricDetails({detail,onClose}){

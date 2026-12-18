@@ -14,7 +14,7 @@ assert(responsiveDetailEnd>responsiveDetailStart,'responsive attendance detail s
 const responsiveDetailCss=panelCss.slice(responsiveDetailStart,responsiveDetailEnd);
 for(const token of ['.attendance-detail-dialog{width:min(100%,calc(100vw - 12px))!important;max-width:min(100%,calc(100vw - 12px))!important;','.attendance-detail-dialog .attendance-punch-table tbody tr{display:grid;','.attendance-detail-dialog .attendance-punch-table tbody td:nth-child(4)::before{content:"دستگاه"}'])assert(responsiveDetailCss.includes(token),token);
 assert(panelHtml.includes('assets/panel.bundle.css?v=20261218.attendance-detail-wizard1'),'attendance detail CSS cache key is refreshed');
-assert(panelHtml.includes('assets/panel.bundle.js?v=20261218.absence-report-download-link1'),'new attendance report download link is not hidden by a stale cached bundle');
+assert(panelHtml.includes('assets/panel.bundle.js?v=20261218.attendance-reports-ui1'),'attendance report UI uses a refreshed panel bundle');
 assert(deployWorkflow.includes('app/assets/panel.bundle.js app/assets/panel.bundle.css app/assets/khatyar-emerald-system.css'),'attendance detail CSS is included in critical production reconciliation');
 assert(deployWorkflow.includes('for rel in app/landing.html app/panel.html app/assets/panel.bundle.js app/assets/panel.bundle.css'),'public deployment verification downloads and compares panel CSS');
 for(const code of [source,bundle]){
@@ -51,6 +51,25 @@ for(const code of [source,bundle]){
  const attendance=code.slice(attendanceStart,attendanceEnd);
  for(const token of ['detailOnly','detailDateMissing','closeOpenDay','attendance-detail-overlay','attendance-detail-dialog'])assert(attendance.includes(token),token);
  assert(attendance.includes('!detailOnly'),'detail-only mode omits generic attendance report controls');
+ assert(attendance.includes('filtersOpen'),'daily attendance filters can be collapsed');
+ assert(attendance.includes('personnelCode.includes(nameQuery)'),'daily personnel search matches personnel codes');
+ const vehicleStart=code.indexOf('function VehicleDutyReport('),vehicleEnd=code.indexOf('function AttendanceFindingsReport(',vehicleStart);
+ assert(vehicleStart>=0&&vehicleEnd>vehicleStart,'vehicle and motorcycle report component bounds');
+ const vehicle=code.slice(vehicleStart,vehicleEnd);
+ for(const token of ['visibleRows','vehicle-duty-mobile-results','vehicle-duty-desktop-results','vehicle-duty-filter-summary','vehicle-duty-filter-footnote','vehicle-duty-summary','data.totals','aria-expanded'])assert(vehicle.includes(token),token);
+ assert(vehicle.includes('visibleRows.map'),'vehicle search is applied to displayed results');
+ const reportStart=code.indexOf('function AttendanceReport(props)'),reportEnd=code.indexOf('function MonthlyMetricDetails(',reportStart);
+ assert(reportStart>=0&&reportEnd>reportStart,'attendance report tabs component bounds');
+ const reportTabs=code.slice(reportStart,reportEnd);
+ for(const token of ["'daily'","'incomplete'","'absent'","'vehicle'",'aria-selected','ArrowLeft','ArrowRight','attendance-report-workspace'])assert(reportTabs.includes(token),token);
+ if(code===source){
+   for(const token of ['گزارش تردد','ترددهای ناقص','گزارش‌گیری غایبین','گزارش محاسبه خودرویی و موتوری','role="tablist"','role="tabpanel"'])assert(reportTabs.includes(token),token);
+   assert(reportTabs.includes('hidden={tab!==key}'),'inactive report tabs are hidden accessibly');
+ }else{
+   assert(reportTabs.includes('role: "tablist"')&&reportTabs.includes('role: "tabpanel"'),'compiled report tabs retain accessible roles');
+   assert(reportTabs.includes('hidden: tab !== key'),'compiled inactive report tabs are hidden');
+ }
+ assert(reportTabs.includes('@media(max-width:600px)'),'attendance tabs and report filters have mobile layouts');
 }
 new vm.Script(bundle);
 console.log('PASS grouped absence component and bundle syntax and contracts');
