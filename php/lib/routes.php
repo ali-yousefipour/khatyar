@@ -10681,10 +10681,10 @@ route('GET', '/api/media', function($p,$b,$u){
 function _live_location_sql($shiftOnly){
   // Older deployments have captured_at/synced_at but no received_at column.
   // Select the latest captured location, not the last row ingested by the server:
-  // an older offline batch may arrive after a newer online location. The existing
-  // (user_id,captured_at) index supports a reverse top-one lookup. Resolve an equal-
-  // timestamp tie only within that newest timestamp, avoiding a filesort across the
-  // user's full ping history on every map refresh.
+  // an older offline batch may arrive after a newer online location. Compute the
+  // maximum capture time once per user with the composite index's loose index scan,
+  // then resolve timestamp ties only among rows at that time. A correlated ORDER BY
+  // was being planned as a full index scan/filesort on production's large ping table.
   // Build against the actual deployed schema; a missing optional telemetry column
   // must not turn the entire online map into HTTP 500.
   // One read for both schemas; keep optional columns compatible with old deployments.
@@ -10723,11 +10723,18 @@ function _live_location_sql($shiftOnly){
           TIMESTAMPDIFF(SECOND, $receiptTime, NOW()) AS secs_ago,
           $vpnOn AS vpn_on, $batteryLevel AS battery_level, $batteryCharging AS battery_charging, $ipCountry AS ip_country, $lastIp AS last_ip
    FROM users u
-   JOIN location_pings lp ON lp.id=(SELECT MAX(tie.id) FROM location_pings tie
-     WHERE tie.user_id=u.id AND tie.captured_at=(
-       SELECT latest.captured_at FROM location_pings latest
-       WHERE latest.user_id=u.id
-       ORDER BY latest.captured_at DESC LIMIT 1))
+   JOIN (
+     SELECT latest_time.user_id, MAX(tie.id) AS ping_id
+     FROM (
+       SELECT user_id, MAX(captured_at) AS captured_at
+       FROM location_pings
+       GROUP BY user_id
+     ) latest_time
+     JOIN location_pings tie
+       ON tie.user_id=latest_time.user_id AND tie.captured_at=latest_time.captured_at
+     GROUP BY latest_time.user_id
+   ) latest_ping ON latest_ping.user_id=u.id
+   JOIN location_pings lp ON lp.id=latest_ping.ping_id
    LEFT JOIN roles r ON r.id=u.role_id
    $netJoin
    $where";
