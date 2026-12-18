@@ -4982,6 +4982,22 @@ function _absence_report_role_matches(int $personRoleId,int $legacyRoleId,array 
   if($legacyRoleId>0&&$personRoleId!==$legacyRoleId)return false;
   return !$roleIds||in_array($personRoleId,$roleIds,true);
 }
+/** Limit live incomplete-report calculation to authorized users with a check-in in the selected range. */
+function _absence_report_candidate_user_scope(array $allowed,string $from,string $to): array {
+  if(!$allowed||$from===''||$to===''||strcmp($from,$to)>=0)return [];
+  $userIds=array_values(array_filter(array_map('intval',array_keys($allowed)),static fn($id)=>$id>0));
+  if(!$userIds)return [];
+  $candidates=[];
+  // Keep the indexed (user_id, check_in) lookup bounded for large organizations.
+  foreach(array_chunk($userIds,500) as $chunk){
+    $marks=implode(',',array_fill(0,count($chunk),'?'));
+    foreach(Db::all("SELECT DISTINCT user_id FROM staff_attendance WHERE user_id IN ($marks) AND check_in>=? AND check_in<?",array_merge($chunk,[$from,$to])) as $row){
+      $userId=(int)($row['user_id']??0);
+      if($userId>0&&isset($allowed[$userId]))$candidates[$userId]=true;
+    }
+  }
+  return $candidates;
+}
 function _absence_report_finding_reasons(array $day,bool $includeLateEarly): array {
   $punches=is_array($day['punches']??null)?$day['punches']:[];
   $segments=is_array($day['shift_segments']??null)?$day['shift_segments']:[];
@@ -5258,6 +5274,13 @@ route('GET', '/api/admin/shift-report/range', function($p,$b,$u){
     if($zoneId&&((int)$person['zone_id']!==$zoneId))continue;
     if(!_absence_report_role_matches((int)$person['role_id'],(int)$roleId,$roleIds))continue;
     $allowed[(int)$person['id']]=true;
+  }
+  // Live incomplete reports can only contain findings for days with attendance rows.
+  // Finalized snapshots remain authoritative, so only narrow a single live month.
+  if($incompleteGrouped&&$fy===$ty&&$fm===$tm&&!_final_work_month($fy,$fm)&&$allowed){
+    [$attendanceFrom]=_attendance_day_bounds($from);
+    [,$attendanceTo]=_attendance_day_bounds($to);
+    $allowed=_absence_report_candidate_user_scope($allowed,(string)$attendanceFrom,(string)$attendanceTo);
   }
   if (!$allowed) return $grouped?_absence_report_response([],[],$from,$to,$findingKind,$roleIds):['from'=>$from,'to'=>$to,'rows'=>[]];
   $employmentWindows=$includeAttendanceDetails?_work_employment_windows():[];
