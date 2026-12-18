@@ -103,7 +103,9 @@ Db::$pdo->exec("INSERT INTO location_pings(user_id,lat,lng,captured_at,synced_at
   SELECT 100+FLOOR(n/1000),36.0,59.0,DATE_ADD('2026-01-01 00:00:00',INTERVAL n SECOND),NOW()
   FROM (SELECT a.d+10*b.d+100*c.d+1000*d.d+10000*e.d AS n
     FROM test_digits a CROSS JOIN test_digits b CROSS JOIN test_digits c CROSS JOIN test_digits d CROSS JOIN test_digits e) synthetic_rows");
-Db::$pdo->exec('ANALYZE TABLE location_pings');
+$analyze=Db::$pdo->query('ANALYZE TABLE location_pings');
+$analyze->fetchAll(PDO::FETCH_ASSOC);
+$analyze->closeCursor();
 $liveSql=_live_location_sql(false);
 $liveRows=Db::all($liveSql);
 check(count($liveRows)===2,'live map returns only users with location points');
