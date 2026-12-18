@@ -1,8 +1,8 @@
 <?php
 $source=file_get_contents(__DIR__.'/../lib/routes.php');
-$start=strpos($source,'function _absence_report_candidate_user_scope(');
+$start=strpos($source,'function _absence_report_candidate_attendance(');
 $end=strpos($source,'function _absence_report_finding_reasons(',$start+1);
-if($start===false||$end===false)throw new RuntimeException('candidate scope helper is missing');
+if($start===false||$end===false)throw new RuntimeException('candidate attendance helper is missing');
 eval(substr($source,$start,$end-$start));
 
 class Db {
@@ -15,7 +15,7 @@ class Db {
     $found=[];
     foreach(self::$attendance as $row){
       $userId=(int)$row['user_id'];$checkIn=(string)$row['check_in'];
-      if(isset($ids[$userId])&&$checkIn>=$from&&$checkIn<$to)$found[$userId]=['user_id'=>$userId];
+      if(isset($ids[$userId])&&$checkIn>=$from&&$checkIn<$to)$found[]=$row;
     }
     return array_values($found);
   }
@@ -36,13 +36,14 @@ Db::$attendance=[
   ['user_id'=>1000,'check_in'=>'2026-12-10 23:59:59'],
   ['user_id'=>2000,'check_in'=>'2026-12-14 08:00:00'],
 ];
-$candidates=_absence_report_candidate_user_scope($allowed,'2026-12-11 00:00:00','2026-12-18 00:00:00');
-verifyCandidateScope(array_keys($candidates)===[1,501],'only authorized users with check-ins inside the half-open date range remain candidates');
+$attendance=_absence_report_candidate_attendance($allowed,'2026-12-11 00:00:00','2026-12-18 00:00:00');
+verifyCandidateScope(array_keys($attendance)===[1,501],'only authorized users with check-ins inside the half-open date range remain candidates');
+verifyCandidateScope(array_keys($attendance[1])===['2026-12-11','2026-12-12']&&count($attendance[1]['2026-12-11'])===1,'attendance rows are grouped by user and check-in date for direct reuse');
 verifyCandidateScope(count(Db::$calls)===3,'large authorized scopes are queried in bounded chunks');
 foreach(Db::$calls as $call){
-  verifyCandidateScope(str_contains($call['sql'],'user_id IN (')&&str_contains($call['sql'],'check_in>=? AND check_in<?'),'candidate lookup uses the indexed user and check-in range');
+  verifyCandidateScope(str_contains($call['sql'],'user_id IN (')&&str_contains($call['sql'],'check_in>=? AND check_in<?')&&str_contains($call['sql'],'ORDER BY user_id,check_in,id'),'candidate lookup batches indexed attendance rows in stable order');
   verifyCandidateScope(count($call['params'])<=502&&array_slice($call['params'],-2)===['2026-12-11 00:00:00','2026-12-18 00:00:00'],'query parameters stay bounded and preserve exact date boundaries');
 }
 $callsBefore=count(Db::$calls);
-verifyCandidateScope(_absence_report_candidate_user_scope([], '2026-12-11 00:00:00','2026-12-18 00:00:00')===[]&&count(Db::$calls)===$callsBefore,'empty authorized scope returns without querying attendance');
-verifyCandidateScope(_absence_report_candidate_user_scope($allowed,'2026-12-18 00:00:00','2026-12-11 00:00:00')===[]&&count(Db::$calls)===$callsBefore,'invalid range returns without querying attendance');
+verifyCandidateScope(_absence_report_candidate_attendance([], '2026-12-11 00:00:00','2026-12-18 00:00:00')===[]&&count(Db::$calls)===$callsBefore,'empty authorized scope returns without querying attendance');
+verifyCandidateScope(_absence_report_candidate_attendance($allowed,'2026-12-18 00:00:00','2026-12-11 00:00:00')===[]&&count(Db::$calls)===$callsBefore,'invalid range returns without querying attendance');

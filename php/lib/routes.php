@@ -4330,14 +4330,8 @@ function _work_employment_windows(): array {
 function _work_employment_contains(array $window,string $date): bool {
   return (empty($window['start'])||$date>=$window['start'])&&(empty($window['end'])||$date<=$window['end']);
 }
-function _shift_month_report($jy, $jm, $throughJdate=null, $onlyUserId=null, $fromJdate=null, $allowedUserIds=null, $organization=false, $includeAttendanceDetails=false) {
-  return WorkReportReadScope::run(static fn()=>_shift_month_report_impl($jy,$jm,$throughJdate,$onlyUserId,$fromJdate,$allowedUserIds,$organization,$includeAttendanceDetails));
-}
-function _shift_month_report_impl($jy, $jm, $throughJdate=null, $onlyUserId=null, $fromJdate=null, $allowedUserIds=null, $organization=false, $includeAttendanceDetails=false) {
-  // Restricted work review must not calculate every employee before applying filters.
-  if ($allowedUserIds !== null && !$allowedUserIds) return [];
-  // رکوردهای بازِ قدیمی باید قبل از گزارش مطابق سیاست Auto-Close بسته شوند؛
-  // وگرنه گزارش ماه‌های گذشته ممکن است یک جلسهٔ باز را صفر محاسبه کند.
+function _shift_report_close_stale_attendance($onlyUserId=null,$allowedUserIds=null): void {
+  // رکوردهای بازِ قدیمی باید پیش از گزارش مطابق سیاست Auto-Close بسته شوند.
   try {
     $pending = $onlyUserId !== null
       ? Db::all("SELECT DISTINCT user_id FROM staff_attendance WHERE user_id=? AND check_out IS NULL", [(int)$onlyUserId])
@@ -4347,6 +4341,15 @@ function _shift_month_report_impl($jy, $jm, $throughJdate=null, $onlyUserId=null
       _attendance_auto_close_stale((int)$or['user_id']);
     }
   } catch (Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
+}
+function _shift_month_report($jy, $jm, $throughJdate=null, $onlyUserId=null, $fromJdate=null, $allowedUserIds=null, $organization=false, $includeAttendanceDetails=false, ?array $preloadedAttendanceByUser=null, $staleAttendanceClosed=false) {
+  return WorkReportReadScope::run(static fn()=>_shift_month_report_impl($jy,$jm,$throughJdate,$onlyUserId,$fromJdate,$allowedUserIds,$organization,$includeAttendanceDetails,$preloadedAttendanceByUser,$staleAttendanceClosed));
+}
+function _shift_month_report_impl($jy, $jm, $throughJdate=null, $onlyUserId=null, $fromJdate=null, $allowedUserIds=null, $organization=false, $includeAttendanceDetails=false, ?array $preloadedAttendanceByUser=null, $staleAttendanceClosed=false) {
+  // Restricted work review must not calculate every employee before applying filters.
+  if ($allowedUserIds !== null && !$allowedUserIds) return [];
+  // A grouped-report request may close rows before preloading its bounded batch.
+  if(!$staleAttendanceClosed)_shift_report_close_stale_attendance($onlyUserId,$allowedUserIds);
   $jmStr = str_pad($jm, 2, '0', STR_PAD_LEFT);
   $prefix = "$jy-$jmStr-";
   // تعداد روزهای ماه شمسی: ۱..۶ ⇒۳۱، ۷..۱۱⇒۳۰، ۱۲⇒۲۹/۳۰
@@ -4482,7 +4485,9 @@ function _shift_month_report_impl($jy, $jm, $throughJdate=null, $onlyUserId=null
     $tot = ['friday_overtime'=>0,'worked'=>0,'in_shift'=>0,'expected'=>0,'overtime'=>0,'shortage'=>0,'night'=>0,'friday'=>0,'holiday'=>0,'late_in'=>0,'early_out'=>0,'surplus'=>0,'adjusted_ot'=>0,'present_days'=>0,'absent_min'=>0];
     if($organization&&$lastDay<$firstIncludedDay)$tot['gps_inactive_minutes']=$tot['internet_inactive_minutes']=0;
     $metricDetails=[];
-    $batchRows=$lastDay>=$firstIncludedDay?_work_report_attendance_batch($reportUid,$fromJdate,$prefix.str_pad($lastDay,2,'0',STR_PAD_LEFT)):[];
+    $batchRows=$lastDay>=$firstIncludedDay
+      ? ($preloadedAttendanceByUser!==null?($preloadedAttendanceByUser[$reportUid]??[]):_work_report_attendance_batch($reportUid,$fromJdate,$prefix.str_pad($lastDay,2,'0',STR_PAD_LEFT)))
+      : [];
     for ($d=$firstIncludedDay; $d<=$lastDay; $d++) {
       $jdate = $prefix.str_pad($d,2,'0',STR_PAD_LEFT);
       if(!_work_employment_contains($employment,$jdate))continue;
@@ -4982,21 +4987,22 @@ function _absence_report_role_matches(int $personRoleId,int $legacyRoleId,array 
   if($legacyRoleId>0&&$personRoleId!==$legacyRoleId)return false;
   return !$roleIds||in_array($personRoleId,$roleIds,true);
 }
-/** Limit live incomplete-report calculation to authorized users with a check-in in the selected range. */
-function _absence_report_candidate_user_scope(array $allowed,string $from,string $to): array {
+/** Batch-load only authorized attendance rows that can appear in a live incomplete report. */
+function _absence_report_candidate_attendance(array $allowed,string $from,string $to): array {
   if(!$allowed||$from===''||$to===''||strcmp($from,$to)>=0)return [];
   $userIds=array_values(array_filter(array_map('intval',array_keys($allowed)),static fn($id)=>$id>0));
   if(!$userIds)return [];
-  $candidates=[];
-  // Keep the indexed (user_id, check_in) lookup bounded for large organizations.
+  $attendance=[];
+  // Keep the indexed (user_id, check_in) lookup bounded and reuse its rows in the report calculation.
   foreach(array_chunk($userIds,500) as $chunk){
     $marks=implode(',',array_fill(0,count($chunk),'?'));
-    foreach(Db::all("SELECT DISTINCT user_id FROM staff_attendance WHERE user_id IN ($marks) AND check_in>=? AND check_in<?",array_merge($chunk,[$from,$to])) as $row){
+    foreach(Db::all("SELECT id,user_id,check_in,check_out,method,in_lat,in_lng,out_lat,out_lng,in_station,out_station FROM staff_attendance WHERE user_id IN ($marks) AND check_in>=? AND check_in<? ORDER BY user_id,check_in,id",array_merge($chunk,[$from,$to])) as $row){
       $userId=(int)($row['user_id']??0);
-      if($userId>0&&isset($allowed[$userId]))$candidates[$userId]=true;
+      $checkIn=(string)($row['check_in']??'');
+      if($userId>0&&isset($allowed[$userId])&&preg_match('/^\d{4}-\d{2}-\d{2}/',$checkIn))$attendance[$userId][substr($checkIn,0,10)][]=$row;
     }
   }
-  return $candidates;
+  return $attendance;
 }
 function _absence_report_finding_reasons(array $day,bool $includeLateEarly): array {
   $punches=is_array($day['punches']??null)?$day['punches']:[];
@@ -5275,12 +5281,16 @@ route('GET', '/api/admin/shift-report/range', function($p,$b,$u){
     if(!_absence_report_role_matches((int)$person['role_id'],(int)$roleId,$roleIds))continue;
     $allowed[(int)$person['id']]=true;
   }
+  $preloadedAttendanceByUser=null;$staleAttendanceClosed=false;
   // Live incomplete reports can only contain findings for days with attendance rows.
   // Finalized snapshots remain authoritative, so only narrow a single live month.
   if($incompleteGrouped&&$fy===$ty&&$fm===$tm&&!_final_work_month($fy,$fm)&&$allowed){
+    _shift_report_close_stale_attendance(null,$allowed);
+    $staleAttendanceClosed=true;
     [$attendanceFrom]=_attendance_day_bounds($from);
     [,$attendanceTo]=_attendance_day_bounds($to);
-    $allowed=_absence_report_candidate_user_scope($allowed,(string)$attendanceFrom,(string)$attendanceTo);
+    $preloadedAttendanceByUser=_absence_report_candidate_attendance($allowed,(string)$attendanceFrom,(string)$attendanceTo);
+    $allowed=array_fill_keys(array_map('intval',array_keys($preloadedAttendanceByUser)),true);
   }
   if (!$allowed) return $grouped?_absence_report_response([],[],$from,$to,$findingKind,$roleIds):['from'=>$from,'to'=>$to,'rows'=>[]];
   $employmentWindows=$includeAttendanceDetails?_work_employment_windows():[];
@@ -5304,7 +5314,7 @@ route('GET', '/api/admin/shift-report/range', function($p,$b,$u){
         unset($person);
       }
     }else{
-      $monthly=_shift_month_report($year,$month,$complete?null:$partTo,null,$complete?null:$partFrom,$allowed,false,$includeAttendanceDetails);
+      $monthly=_shift_month_report($year,$month,$complete?null:$partTo,null,$complete?null:$partFrom,$allowed,false,$includeAttendanceDetails,$preloadedAttendanceByUser,$staleAttendanceClosed);
       if($includeAttendanceDetails){
         foreach($monthly as &$person){
           $person['attendance_details']=array_values(array_filter($person['attendance_details']??[],static function($day)use($partFrom,$partTo){$date=ShiftCalc::normJdate($day['jdate']??$day['date']??'');return $date&&$date>=$partFrom&&$date<=$partTo;}));
