@@ -4,6 +4,8 @@ const vm=require('node:vm');
 const source=fs.readFileSync('php/tools/panel_source.jsx','utf8');
 const bundle=fs.readFileSync('php/app/assets/panel.bundle.js','utf8');
 const panelCss=fs.readFileSync('php/app/assets/panel.bundle.css','utf8');
+const panelHtml=fs.readFileSync('php/app/panel.html','utf8');
+const deployWorkflow=fs.readFileSync('.github/workflows/deploy-php.yml','utf8');
 const punchCardRule=panelCss.indexOf('.attendance-detail-dialog .attendance-punch-table tbody tr{display:grid;');
 const responsiveDetailStart=panelCss.lastIndexOf('@media(max-width:900px){',punchCardRule);
 assert(responsiveDetailStart>=0,'attendance details use card layout on narrow desktop and tablet viewports');
@@ -11,6 +13,9 @@ const responsiveDetailEnd=panelCss.indexOf('\n}',punchCardRule);
 assert(responsiveDetailEnd>responsiveDetailStart,'responsive attendance detail styles have a complete media block');
 const responsiveDetailCss=panelCss.slice(responsiveDetailStart,responsiveDetailEnd);
 for(const token of ['.attendance-detail-dialog{width:min(100%,calc(100vw - 12px))!important;max-width:min(100%,calc(100vw - 12px))!important;','.attendance-detail-dialog .attendance-punch-table tbody tr{display:grid;','.attendance-detail-dialog .attendance-punch-table tbody td:nth-child(4)::before{content:"دستگاه"}'])assert(responsiveDetailCss.includes(token),token);
+assert(panelHtml.includes('assets/panel.bundle.css?v=20261218.attendance-detail-wizard1'),'attendance detail CSS cache key is refreshed');
+assert(deployWorkflow.includes('app/assets/panel.bundle.js app/assets/panel.bundle.css app/assets/khatyar-emerald-system.css'),'attendance detail CSS is included in critical production reconciliation');
+assert(deployWorkflow.includes('for rel in app/landing.html app/panel.html app/assets/panel.bundle.js app/assets/panel.bundle.css'),'public deployment verification downloads and compares panel CSS');
 for(const code of [source,bundle]){
  const start=code.indexOf('function GroupedAbsenceReport(');
  const end=code.indexOf('function AttendanceReport(props)',start);
