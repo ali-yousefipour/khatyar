@@ -10,6 +10,7 @@ final class Db {
 }
 function check($ok,$message){if(!$ok)throw new RuntimeException($message);}
 function route($method,$path,$callback){$GLOBALS['handlers'][$path]=$callback;}
+function _req_setting($key,$default=null){return $default;}
 function _ensure_reports_index(){}
 function expiry_notification_settings($uid){return ['types'=>[]];}
 function expiry_alerts($u,$cfg=null){return [];}
@@ -33,7 +34,11 @@ $ddl=[
 "CREATE TABLE bills(id INT PRIMARY KEY,driver_id INT NULL,national_id VARCHAR(20) NULL,status VARCHAR(40) NULL)",
 "CREATE TABLE mission_visit_sessions(user_id INT,line_id INT,started_at DATETIME,status VARCHAR(40),validated INT)",
 "CREATE TABLE user_lines(user_id INT,line_id INT)",
-"CREATE TABLE subordinate_daily_reviews(reviewer_id INT,subject_user_id INT,review_date DATE)"
+"CREATE TABLE subordinate_daily_reviews(reviewer_id INT,subject_user_id INT,review_date DATE)",
+"CREATE TABLE users(id INT PRIMARY KEY,first_name VARCHAR(80),last_name VARCHAR(80),photo_path VARCHAR(255) NULL,photo MEDIUMTEXT NULL,role_id INT NULL)",
+"CREATE TABLE roles(id INT PRIMARY KEY,title VARCHAR(80),level INT)",
+"CREATE TABLE user_net_state(user_id INT PRIMARY KEY,ip_country VARCHAR(8) NULL,vpn_on TINYINT NULL,battery_level INT NULL,battery_charging TINYINT NULL,last_ip VARCHAR(45) NULL)",
+"CREATE TABLE location_pings(id BIGINT AUTO_INCREMENT PRIMARY KEY,user_id INT NOT NULL,lat DOUBLE NOT NULL,lng DOUBLE NOT NULL,captured_at DATETIME NOT NULL,synced_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,received_at DATETIME NULL,mocked TINYINT NOT NULL DEFAULT 0,via_gsm TINYINT NOT NULL DEFAULT 0,accuracy_m DOUBLE NULL,provider VARCHAR(20) NULL,KEY idx_ping(user_id,captured_at)) ENGINE=InnoDB"
 ];
 foreach($ddl as $sql)Db::$pdo->exec($sql);
 foreach([
@@ -62,6 +67,10 @@ foreach([
  $a=strpos($src,$start);$b=strpos($src,$end,$a);
  check($a!==false&&$b!==false&&$b>$a,'source extraction');eval(substr($src,$a,$b-$a));
 }
+$liveStart=strpos($src,'function _live_location_sql(');
+$liveEnd=strpos($src,"route('GET', '/api/locations/live'",$liveStart);
+check($liveStart!==false&&$liveEnd!==false&&$liveEnd>$liveStart,'live location source extraction');
+eval(substr($src,$liveStart,$liveEnd-$liveStart));
 $old="SELECT COUNT(*) n FROM reports r JOIN (SELECT rr.report_id,rr.to_user_id FROM report_routes rr JOIN (SELECT report_id,MAX(id) mx FROM report_routes GROUP BY report_id) lm ON lm.report_id=rr.report_id AND lm.mx=rr.id) lr ON lr.report_id=r.id WHERE lr.to_user_id=? AND r.deleted_at IS NULL AND NOT EXISTS(SELECT 1 FROM report_archives ra WHERE ra.report_id=r.id AND ra.user_id=?) AND NOT EXISTS(SELECT 1 FROM report_deletions rd WHERE rd.report_id=r.id AND rd.user_id=?)";
 foreach([7,8,99] as $uid){
  foreach([false,true] as $unread){
@@ -82,6 +91,29 @@ foreach([1,2] as $id){
 }
 $metrics=_v191_actual_metrics(['id'=>7]);
 check($metrics['counts']['expired_notice_percent']===2&&$metrics['counts']['subscription_debt_notice_percent']===1&&$metrics['raw']['notices']===3&&$metrics['raw']['visited_lines']===1&&$metrics['raw']['validated_lines']===2,'aggregate mission count parity');
+Db::$pdo->exec("INSERT INTO users VALUES(1,'A','One',NULL,NULL,NULL),(2,'B','Two',NULL,NULL,NULL)");
+Db::$pdo->exec("INSERT INTO location_pings(id,user_id,lat,lng,captured_at,synced_at) VALUES
+  (1,1,36.1000,59.1000,'2026-12-18 10:00:00','2026-12-18 10:00:01'),
+  (2,1,36.2000,59.2000,'2026-12-18 09:59:00','2026-12-18 10:00:02'),
+  (3,1,36.3000,59.3000,'2026-12-18 10:00:00','2026-12-18 10:00:03'),
+  (4,2,36.4000,59.4000,'2026-12-18 10:00:00','2026-12-18 10:00:04')");
+Db::$pdo->exec('CREATE TEMPORARY TABLE test_digits(d TINYINT PRIMARY KEY) ENGINE=MEMORY');
+Db::$pdo->exec('INSERT INTO test_digits VALUES(0),(1),(2),(3),(4),(5),(6),(7),(8),(9)');
+Db::$pdo->exec("INSERT INTO location_pings(user_id,lat,lng,captured_at,synced_at)
+  SELECT 100+FLOOR(n/1000),36.0,59.0,DATE_ADD('2026-01-01 00:00:00',INTERVAL n SECOND),NOW()
+  FROM (SELECT a.d+10*b.d+100*c.d+1000*d.d+10000*e.d AS n
+    FROM test_digits a CROSS JOIN test_digits b CROSS JOIN test_digits c CROSS JOIN test_digits d CROSS JOIN test_digits e) generated");
+Db::$pdo->exec('ANALYZE TABLE location_pings');
+$liveSql=_live_location_sql(false);
+$liveRows=Db::all($liveSql);
+check(count($liveRows)===2,'live map returns only users with location points');
+$liveByUser=[];foreach($liveRows as $row)$liveByUser[(int)$row['user_id']]=$row;
+check(abs((float)$liveByUser[1]['lat']-36.3)<0.00001,'latest captured time wins over a later-arriving offline point; ties choose the greatest id');
+check(abs((float)$liveByUser[2]['lat']-36.4)<0.00001,'latest point for each user');
+$livePlan=Db::$pdo->query('EXPLAIN '.$liveSql)->fetchAll(PDO::FETCH_ASSOC);
+check(!array_filter($livePlan,static fn($row)=>str_contains(strtoupper((string)($row['select_type']??'')),'SUBQUERY')),'live map must not repeat a dependent subquery per user');
+$looseScan=array_filter($livePlan,static fn($row)=>($row['table']??'')==='location_pings'&&str_contains((string)($row['Extra']??''),'Using index for group-by'));
+check(count($looseScan)>0,'live map must use the composite ping index for one maximum capture time per user: '.json_encode($livePlan));
 require_once __DIR__.'/../lib/OperationalQueryIndexes.php';
 check(OperationalQueryIndexes::hasPrefix([['user_id','created_at','id']],['user_id','created_at']),'existing prefix');
 check(!OperationalQueryIndexes::hasPrefix([['user_id',null,'created_at']],['user_id','created_at']),'prefix/partial index rejected');

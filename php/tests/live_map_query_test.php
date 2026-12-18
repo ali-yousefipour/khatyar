@@ -29,12 +29,11 @@ foreach([false,true] as $received){foreach([false,true] as $shift){foreach([fals
   Db::$telemetry=$telemetry;
   Db::$received=$received;Db::$metadataReads=0;$_GET=$shift?['shift_only'=>1]:[];$handler([],[],['id'=>1]);
   check(Db::$metadataReads===1,'Live map must read both schemas in one query');
-  check(!str_contains(Db::$sql,'GROUP BY'),'Live query must not group the full ping history');
-  check(str_contains(Db::$sql,'latest.user_id=u.id'),'Latest point lookup must be scoped to one user');
-  check(str_contains(Db::$sql,'ORDER BY latest.captured_at DESC LIMIT 1'),'Current ping should use an index-ordered top-one lookup by capture time');
-  check(str_contains(Db::$sql,'MAX(tie.id)')&&str_contains(Db::$sql,'tie.captured_at=('),'Equal capture timestamps must resolve deterministically only within the latest timestamp');
-  check(!str_contains(Db::$sql,'ORDER BY latest.captured_at DESC,latest.id'),'Timestamp tie-breaking must not force a filesort over the ping history');
-  check(!str_contains(Db::$sql,'MAX(last_ping.captured_at)'),'Live refresh must not aggregate a user\'s full ping history');
+  check(str_contains(Db::$sql,'SELECT user_id, MAX(captured_at) AS captured_at'),'Latest capture time must be aggregated once per user');
+  check(str_contains(Db::$sql,'GROUP BY user_id')&&str_contains(Db::$sql,'GROUP BY latest_time.user_id'),'Latest point aggregation must return one row per user');
+  check(str_contains(Db::$sql,'tie.user_id=latest_time.user_id AND tie.captured_at=latest_time.captured_at'),'Timestamp ties must be resolved only at each user\'s latest capture time');
+  check(str_contains(Db::$sql,'MAX(tie.id) AS ping_id'),'Equal capture timestamps must select the deterministically newest row');
+  check(!str_contains(Db::$sql,'ORDER BY latest.captured_at'),'Live refresh must not run a correlated per-user filesort');
   check(str_contains(Db::$sql,'lp.received_at')===$received,'Legacy databases must not reference absent received_at');
   check(str_contains(Db::$sql,'lp.synced_at,lp.captured_at'),'Server sync time must precede capture time');
   check(str_contains(Db::$sql,'INTERVAL 420 SECOND'),'Online window must follow the configured tracking cadence');
