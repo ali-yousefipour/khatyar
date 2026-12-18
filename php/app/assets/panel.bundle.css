@@ -1522,7 +1522,7 @@ table{font-size:13px}
 .attendance-detail-dialog .attendance-audit-item-head time{direction:rtl!important;text-align:right;white-space:normal}
 @media(max-width:900px){
  .attendance-detail-overlay{padding:6px!important;align-items:center!important}
- .attendance-detail-dialog{width:calc(100vw - 12px)!important;max-width:calc(100vw - 12px)!important;max-height:calc(100dvh - 12px)!important;border-radius:16px!important}
+ .attendance-detail-dialog{width:min(100%,calc(100vw - 12px))!important;max-width:min(100%,calc(100vw - 12px))!important;max-height:calc(100dvh - 12px)!important;border-radius:16px!important}
  .attendance-detail-dialog>div:first-child{padding:10px 12px!important;gap:8px!important}
  .attendance-detail-dialog>div:nth-child(2){padding:12px!important;overflow-x:hidden!important;overscroll-behavior:contain}
  .attendance-detail-dialog .attendance-punch-table{overflow:visible!important;border:0!important}

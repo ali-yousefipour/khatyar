@@ -10,7 +10,7 @@ assert(responsiveDetailStart>=0,'attendance details use card layout on narrow de
 const responsiveDetailEnd=panelCss.indexOf('\n}',punchCardRule);
 assert(responsiveDetailEnd>responsiveDetailStart,'responsive attendance detail styles have a complete media block');
 const responsiveDetailCss=panelCss.slice(responsiveDetailStart,responsiveDetailEnd);
-for(const token of ['.attendance-detail-dialog .attendance-punch-table tbody tr{display:grid;','.attendance-detail-dialog .attendance-punch-table tbody td:nth-child(4)::before{content:"دستگاه"}'])assert(responsiveDetailCss.includes(token),token);
+for(const token of ['.attendance-detail-dialog{width:min(100%,calc(100vw - 12px))!important;max-width:min(100%,calc(100vw - 12px))!important;','.attendance-detail-dialog .attendance-punch-table tbody tr{display:grid;','.attendance-detail-dialog .attendance-punch-table tbody td:nth-child(4)::before{content:"دستگاه"}'])assert(responsiveDetailCss.includes(token),token);
 for(const code of [source,bundle]){
  const start=code.indexOf('function GroupedAbsenceReport(');
  const end=code.indexOf('function AttendanceReport(props)',start);
