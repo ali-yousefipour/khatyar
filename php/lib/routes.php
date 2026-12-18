@@ -10682,9 +10682,9 @@ function _live_location_sql($shiftOnly){
   // Older deployments have captured_at/synced_at but no received_at column.
   // Select the latest captured location, not the last row ingested by the server:
   // an older offline batch may arrive after a newer online location. The existing
-  // (user_id,captured_at) index supports a reverse top-one lookup; InnoDB appends
-  // the primary key to secondary indexes, so timestamp ties are deterministic without
-  // scanning and aggregating a user's full ping history on every map refresh.
+  // (user_id,captured_at) index supports a reverse top-one lookup. Resolve an equal-
+  // timestamp tie only within that newest timestamp, avoiding a filesort across the
+  // user's full ping history on every map refresh.
   // Build against the actual deployed schema; a missing optional telemetry column
   // must not turn the entire online map into HTTP 500.
   // One read for both schemas; keep optional columns compatible with old deployments.
@@ -10723,9 +10723,11 @@ function _live_location_sql($shiftOnly){
           TIMESTAMPDIFF(SECOND, $receiptTime, NOW()) AS secs_ago,
           $vpnOn AS vpn_on, $batteryLevel AS battery_level, $batteryCharging AS battery_charging, $ipCountry AS ip_country, $lastIp AS last_ip
    FROM users u
-   JOIN location_pings lp ON lp.id=(SELECT latest.id FROM location_pings latest
-     WHERE latest.user_id=u.id
-     ORDER BY latest.captured_at DESC,latest.id DESC LIMIT 1)
+   JOIN location_pings lp ON lp.id=(SELECT MAX(tie.id) FROM location_pings tie
+     WHERE tie.user_id=u.id AND tie.captured_at=(
+       SELECT latest.captured_at FROM location_pings latest
+       WHERE latest.user_id=u.id
+       ORDER BY latest.captured_at DESC LIMIT 1))
    LEFT JOIN roles r ON r.id=u.role_id
    $netJoin
    $where";
