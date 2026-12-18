@@ -31,7 +31,8 @@ foreach([false,true] as $received){foreach([false,true] as $shift){foreach([fals
   check(Db::$metadataReads===1,'Live map must read both schemas in one query');
   check(!str_contains(Db::$sql,'GROUP BY'),'Live query must not group the full ping history');
   check(str_contains(Db::$sql,'last_ping.user_id=u.id'),'Latest point lookup must be scoped to one user');
-  check(str_contains(Db::$sql,'MAX(last_ping.id)'),'Current ping should use server insertion sequence without a per-user filesort');
+  check(str_contains(Db::$sql,'MAX(last_ping.captured_at)'),'Current ping should use the newest captured GPS time, not upload order');
+  check(str_contains(Db::$sql,'MAX(latest.id)')&&str_contains(Db::$sql,'latest.captured_at='),'Equal capture timestamps must resolve to one deterministic ping');
   check(!str_contains(Db::$sql,'ORDER BY'),'Live query should not sort all of a user\'s pings');
   check(str_contains(Db::$sql,'lp.received_at')===$received,'Legacy databases must not reference absent received_at');
   check(str_contains(Db::$sql,'lp.synced_at,lp.captured_at'),'Server sync time must precede capture time');
@@ -43,6 +44,9 @@ foreach([false,true] as $received){foreach([false,true] as $shift){foreach([fals
   check(str_contains(Db::$sql,'LEFT JOIN user_net_state')===$netTable,'Network state join must match deployed schema');
 }}}}
 echo "PASS live map query: legacy/current timestamp schema, per-user latest point, deterministic ties, shift isolation and response fields\n";
+
+$mapSchema=file_get_contents(__DIR__.'/../db/mysql_schema.sql');
+check($mapSchema!==false&&str_contains($mapSchema,'KEY idx_ping (user_id, captured_at)'),'Latest live location lookup must retain its composite user/capture-time index');
 
 // Presence must never aggregate the complete ping history for every refresh.
 $presenceMarker="route('GET', '/api/admin/presence', ";
