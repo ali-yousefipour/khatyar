@@ -5090,33 +5090,134 @@ function _absence_report_response(array $rows,array $allowed,string $from,string
 }
 function _absence_report_workbook(array $report,string $from,string $to,array $filters): array {
   $incomplete=($filters['kind']??'absent')==='incomplete';
-  $summary=new XlsxWriter(['ردیف','نام و نام خانوادگی','کد پرسنلی','سمت','منطقه','خط','محل خدمت',$incomplete?'تعداد روزهای دارای ایراد':'تعداد روزهای غیبت',$incomplete?'اولین مغایرت':'اولین غیبت',$incomplete?'آخرین مغایرت':'آخرین غیبت']);
-  $detail=new XlsxWriter(['ردیف','نام و نام خانوادگی','کد پرسنلی','سمت','منطقه','خط','محل خدمت',$incomplete?'تاریخ مغایرت':'تاریخ غیبت','شیفت مؤثر','بازه شیفت','موظفی','ورود / خروج','مورد گزارش‌شده',$incomplete?'جزئیات مغایرت':'کسری']);
+  $summary=new XlsxWriter(['ردیف','نام و نام خانوادگی','کد پرسنلی','سمت','منطقه','خط','محل خدمت','شیفت‌های مؤثر دوره',$incomplete?'روزهای دارای مغایرت':'روزهای غیبت',$incomplete?'اولین مغایرت':'اولین غیبت',$incomplete?'آخرین مغایرت':'آخرین غیبت']);
+  $detail=new XlsxWriter(['ردیف','نام و نام خانوادگی','کد پرسنلی','سمت','منطقه','خط','محل خدمت','تاریخ','شیفت مؤثر کاربر','بازهٔ کاری شیفت','موظفی روزانه','تعداد جلسات','جزئیات ورود و خروج','نوع مورد گزارش‌شده','شرح دقیق ایراد تردد','کسری کار / غیبت','مازاد حضور','کارکرد ثبت‌شده']);
+  $fa=static fn($value)=>strtr((string)$value,['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹']);
+  $formatDate=static function($value)use($fa){
+    $normalized=ShiftCalc::normJdate(str_replace('-','/',_app_en_digits((string)$value)));
+    return $normalized?$fa($normalized):($value!==''?$fa((string)$value):'—');
+  };
+  $formatClock=static function($value)use($fa){
+    $value=trim(_app_en_digits((string)$value));
+    if(preg_match('/^(\d{1,2}):(\d{1,2})$/',$value,$m))return $fa(sprintf('%02d:%02d',(int)$m[1],(int)$m[2]));
+    return $value!==''?$fa($value):'—';
+  };
+  $formatDuration=static function($value)use($fa){
+    $value=trim(_app_en_digits((string)$value));
+    if($value===''||$value==='—')return '—';
+    if(is_numeric($value))$minutes=max(0,(int)$value);
+    elseif(preg_match('/^(\d+):(\d{1,2})$/',$value,$m))$minutes=max(0,(int)$m[1]*60+(int)$m[2]);
+    else return $fa($value);
+    return $fa(sprintf('%02d:%02d',intdiv($minutes,60),$minutes%60));
+  };
+  $formatTimestamp=static function($value)use($fa){
+    $value=trim(_app_en_digits((string)$value));
+    $timestamp=$value!==''?strtotime($value):false;
+    if($timestamp===false)return 'زمان نامعتبر';
+    return $fa(_app_jdate_from_time(date('Y-m-d H:i:s',$timestamp)).' '.date('H:i',$timestamp));
+  };
+  $attendanceText=static function(array $punches)use($formatTimestamp,$fa){
+    if(!$punches)return 'هیچ ورود یا خروجی برای این روز ثبت نشده است';
+    $items=[];
+    foreach(array_values($punches) as $index=>$punch){
+      $in=!empty($punch['in_full'])?$formatTimestamp($punch['in_full']):'ورود ثبت نشده';
+      $out=!empty($punch['out_full'])?$formatTimestamp($punch['out_full']):'خروج ثبت نشده';
+      $items[]='جلسه '.$fa((string)($index+1)).': ورود '.$in.'؛ خروج '.$out;
+    }
+    return implode("\n",$items);
+  };
+  $segmentsText=static function(array $segments)use($formatClock,$fa){
+    if(!$segments)return 'بازهٔ ساعتی ثابت ثبت نشده است';
+    $items=[];
+    foreach(array_values($segments) as $index=>$segment){
+      $start=$formatClock($segment['s']??'');$end=$formatClock($segment['e']??'');
+      $items[]='بازهٔ '.$fa((string)($index+1)).': '.$start.' تا '.$end;
+    }
+    return implode("\n",$items);
+  };
+  $findingExplanation=static function(array $day,array $reasons,bool $incomplete,string $expected,string $shortage,string $surplus)use($attendanceText,$formatTimestamp,$formatDuration,$fa){
+    if(!$incomplete){
+      $punches=is_array($day['punches']??null)?array_values($day['punches']):[];
+      return 'این روز در گزارش کارکرد به‌عنوان غیبت ثبت شده است؛ ترددهای روزانه: '.$attendanceText($punches).'. موظفی: '.$expected.'؛ کسری روزانه پس از تعدیلات ثبت‌شده: '.$shortage.'.';
+    }
+    $punches=is_array($day['punches']??null)?array_values($day['punches']):[];
+    $punchCount=max(0,(int)($day['attendance_session_count']??count($punches)));
+    $segments=is_array($day['shift_segments']??null)?array_values($day['shift_segments']):[];
+    $parts=[];
+    if(in_array('خروج ثبت نشده',$reasons,true)){
+      foreach($punches as $index=>$punch)if(empty($punch['out_full'])){
+        $in=!empty($punch['in_full'])?'ورود جلسهٔ '.$fa((string)($index+1)).' در '.$formatTimestamp($punch['in_full']):'برای جلسهٔ '.$fa((string)($index+1));
+        $parts[]=$in.' خروج ثبت نشده است.';
+      }
+      if(!$parts)$parts[]='دادهٔ گزارش، خروج ثبت‌نشده را نشان می‌دهد اما جزئیات جلسه در دسترس نیست.';
+    }
+    if(in_array('تردد تکراری',$reasons,true)){
+      $entryCounts=[];
+      foreach($punches as $punch)if(!empty($punch['in_full'])){$entry=trim(_app_en_digits((string)$punch['in_full']));$entryCounts[$entry]=($entryCounts[$entry]??0)+1;}
+      $repeatedEntries=[];
+      foreach($entryCounts as $entry=>$count)if($count>1)$repeatedEntries[]=$formatTimestamp($entry).' ('.$fa((string)$count).' بار)';
+      $repeatedText=$repeatedEntries?' زمان ورود تکرارشده: '.implode('، ',$repeatedEntries).'.':'';
+      $parts[]='سامانه تردد تکراری را علامت‌گذاری کرده است: '.$fa((string)$punchCount).' جلسهٔ ثبت‌شده در برابر '.$fa((string)count($segments)).' بازهٔ تعریف‌شدهٔ شیفت.'.$repeatedText;
+    }
+    if(in_array('عدم انطباق با شیفت',$reasons,true)){
+      $details=is_array($day['shift_mismatch_details']??null)?array_values(array_filter(array_map('strval',$day['shift_mismatch_details']))):[];
+      $details=array_map($fa,$details);
+      $parts[]=$details?'علت ثبت‌شدهٔ عدم انطباق با شیفت: '.implode('؛ ',$details).'.':'عدم انطباق با شیفت ثبت شده، اما شرح علت در دادهٔ روزانه موجود نیست.';
+    }
+    if(in_array('تأخیر در ورود',$reasons,true))$parts[]='تأخیر ورود ثبت‌شده: '.$formatDuration($day['late_in']??0).'.';
+    if(in_array('تعجیل در خروج',$reasons,true))$parts[]='تعجیل خروج ثبت‌شده: '.$formatDuration($day['early_out']??0).'.';
+    if(!$parts)$parts[]='مورد گزارش‌شده در داده‌های روزانه شرح تفصیلی ندارد؛ زمان‌های ثبت‌شده: '.$attendanceText($punches).'.';
+    if(in_array('خروج ثبت نشده',$reasons,true)||in_array('تردد تکراری',$reasons,true))$parts[]='جزئیات همهٔ جلسات: '.$attendanceText($punches).'.';
+    $parts[]='موظفی روزانه: '.$expected.'؛ کسری ثبت‌شده: '.$shortage.'؛ مازاد حضور: '.$surplus.'.';
+    return implode(' ',$parts);
+  };
   $filterLabels=['name'=>'نام','personnel_code'=>'کد پرسنلی','line'=>'خط','location'=>'محل خدمت','shift'=>'شیفت','min_days'=>'حداقل روز','max_days'=>'حداکثر روز'];
   if($incomplete)$filterLabels['reason']='نوع نقص تردد';
   $descriptions=[];
-  foreach($filterLabels as $key=>$label)if((string)($filters[$key]??'')!=='')$descriptions[]=$label.': '.$filters[$key];
-  if($incomplete&&!empty($filters['include_late_early']))$descriptions[]='نمایش تأخیر ورود و تعجیل خروج: فعال';
-  foreach(['zone_id'=>'شناسه منطقه','role_id'=>'شناسه سمت'] as $key=>$label)if(!empty($_GET[$key]))$descriptions[]=$label.': '.(int)$_GET[$key];
-  if(!empty($filters['role_ids']))$descriptions[]='شناسه سمت‌های انتخاب‌شده: '.implode('،',array_map('intval',$filters['role_ids']));
-  $subtitle='بازه: '.str_replace('-','/',$from).' تا '.str_replace('-','/',$to).' | تهیه: '._app_jdate_from_time('now').' '.date('H:i');
-  $totals=($incomplete?'افراد دارای مغایرت: ':'افراد غائب: ').$report['stats']['people'].($incomplete?' | روزهای دارای ایراد: ':' | روزهای غیبت: ').$report['stats']['days'];
-  foreach([$summary,$detail] as $writer){
-    $writer->setProfessionalStyle();$writer->setFontName('Tahoma');$writer->setTextCol(2);
-    $writer->setReportHeading($incomplete?'خطیار | گزارش ترددهای ناقص':'خطیار | گزارش غائبین',$subtitle,$totals.' | '.implode('؛ ',$descriptions));
-    foreach([8,30,16,24,24,22,30,18,24,24,16,32,24,16] as $i=>$width)$writer->setColWidth($i,$width);
-  }
+  foreach($filterLabels as $key=>$label)if((string)($filters[$key]??'')!=='')$descriptions[]=$label.': '.$fa((string)$filters[$key]);
+  if($incomplete)$descriptions[]=!empty($filters['include_late_early'])?'نمایش تأخیر ورود و تعجیل خروج: فعال':'نمایش تأخیر ورود و تعجیل خروج: غیرفعال';
+  $zoneId=(int)($_GET['zone_id']??0);if($zoneId)$descriptions[]='شناسهٔ منطقه: '.$fa((string)$zoneId);
+  $roleId=(int)($_GET['role_id']??0);if($roleId)$descriptions[]='شناسهٔ سمت: '.$fa((string)$roleId);
+  if(!empty($filters['role_ids']))$descriptions[]='تعداد سمت‌های انتخاب‌شده: '.$fa((string)count($filters['role_ids']));
+  if(!$descriptions)$descriptions[]='فیلترهای اختصاصی: ندارد';
+  $organization='سازمان مدیریت و نظارت بر تاکسیرانی شهرداری مشهد';
+  $subtitle='بازهٔ گزارش: '.$formatDate($from).' تا '.$formatDate($to).' | زمان تهیه: '.$fa(_app_jdate_from_time('now').' '.date('H:i'));
+  $totals=($incomplete?'افراد دارای مغایرت: ':'افراد غائب: ').$fa((string)$report['stats']['people']).($incomplete?' | روزهای دارای ایراد: ':' | روزهای غیبت: ').$fa((string)$report['stats']['days']);
+  $heading=$organization.' | '.($incomplete?'گزارش ترددهای ناقص':'گزارش غایبین');
+  $summary->setProfessionalStyle();$summary->setFontName('Tahoma');$summary->setTextCol(2);$summary->setTextCol(5);
+  $summary->setReportHeading($heading,$subtitle,$totals.' | '.implode('؛ ',$descriptions));
+  $summary->setHeaderGroup(0,6,'مشخصات پرسنل');$summary->setHeaderGroup(7,10,'خلاصهٔ دوره');
+  foreach([7,24,14,18,16,12,22,30,19,16,16] as $i=>$width)$summary->setColWidth($i,$width);
+  $detail->setProfessionalStyle();$detail->setFontName('Tahoma');$detail->setTextCol(2);$detail->setTextCol(5);
+  $detail->setReportHeading($heading,$subtitle,$totals.' | '.implode('؛ ',$descriptions));
+  $detail->setHeaderGroup(0,6,'مشخصات پرسنل');$detail->setHeaderGroup(7,10,'تاریخ و برنامهٔ شیفت');$detail->setHeaderGroup(11,13,'ثبت تردد و نوع مغایرت');$detail->setHeaderGroup(14,17,'شرح و کارکرد روز');
+  foreach([7,22,14,18,16,12,22,14,18,24,13,12,54,30,58,14,14,14] as $i=>$width)$detail->setColWidth($i,$width);
   $n=0;$d=0;
   foreach($report['groups'] as $group){
     $common=[$group['name'],$group['personnel_code'],$group['role'],$group['zone_name'],$group['line'],$group['location']];
-    $summary->addRow(array_merge([++$n],$common,[$group['absence_days'],$group['first_absence'],$group['last_absence']]));
+    $shifts=[];
+    foreach($group['attendance_details'] as $shiftDay){$shiftName=trim((string)($shiftDay['effective_shift_title']??$group['shift']??''));$shifts[$shiftName!==''?$shiftName:'بدون شیفت مؤثر']=true;}
+    $summary->addRow(array_merge([++$n],$common,[implode('،',array_keys($shifts))?:'بدون شیفت مؤثر',(int)$group['absence_days'],$formatDate($group['first_absence']),$formatDate($group['last_absence'])]));
     foreach($group['attendance_details'] as $day){
-      $segments=[];foreach($day['shift_segments']??[] as $s)$segments[]=($s['s']??'').' تا '.($s['e']??'');
-      $punches=[];foreach($day['punches']??[] as $p)$punches[]=substr((string)($p['in_full']??''),11,5).' — '.(!empty($p['out_full'])?substr($p['out_full'],11,5):'خروج ثبت نشده');
-      $detail->addRow(array_merge([++$d],$common,[$day['jdate'],$day['effective_shift_title']??$group['shift'],implode(' | ',$segments),$day['expected']??'00:00',$punches?implode(' | ',$punches):'بدون تردد',$incomplete?implode(' | ',$day['finding_reasons']??[]):'غیبت روزانه',$incomplete?implode(' | ',array_merge(!empty($day['duplicate_attendance'])?['تعداد تردد: '.($day['attendance_session_count']??count($day['punches']??[]))]:[],array_map('strval',$day['shift_mismatch_details']??[]))):($day['absence_shortage']??$day['shortage']??'00:00')]));
+      $punches=is_array($day['punches']??null)?array_values($day['punches']):[];
+      $segments=is_array($day['shift_segments']??null)?array_values($day['shift_segments']):[];
+      $reasons=$incomplete?array_values(array_unique(array_map('strval',$day['finding_reasons']??[]))):['غیبت روزانه'];
+      $expected=$formatDuration($day['expected']??'00:00');
+      $shortage=$formatDuration($incomplete?($day['shortage']??'00:00'):($day['absence_shortage']??$day['shortage']??'00:00'));
+      $surplus=$formatDuration($day['surplus']??'00:00');
+      $worked=$formatDuration($day['worked']??'00:00');
+      $shiftName=trim((string)($day['effective_shift_title']??$group['shift']??''))?:'بدون شیفت مؤثر';
+      $reasonText=$reasons?implode('،',$reasons):'مورد نیازمند بررسی';
+      $explanation=$findingExplanation($day,$reasons,$incomplete,$expected,$shortage,$surplus);
+      $row=$detail->addRow(array_merge([++$d],$common,[
+        $formatDate($day['jdate']??$day['date']??''),$shiftName,$segmentsText($segments),$expected,
+        (int)($day['attendance_session_count']??count($punches)),$attendanceText($punches),$reasonText,$explanation,
+        $shortage,$surplus,$worked,
+      ]));
+      $detail->setRowHeight($row,min(120,30+12*max(0,(int)ceil(mb_strlen($explanation,'UTF-8')/90))));
     }
   }
-  $summary->addRow(['','جمع افراد: '.$n,'','','','','',$report['stats']['days'],'','']);
+  $summary->addRow(['','جمع افراد: '.$fa((string)$n),'','','','', '', '',(int)$report['stats']['days'],'','']);
   return [$summary,$detail];
 }
 function _absence_report_export(array $report,string $from,string $to,array $filters): void {
