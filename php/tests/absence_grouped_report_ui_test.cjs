@@ -14,7 +14,7 @@ assert(responsiveDetailEnd>responsiveDetailStart,'responsive attendance detail s
 const responsiveDetailCss=panelCss.slice(responsiveDetailStart,responsiveDetailEnd);
 for(const token of ['.attendance-detail-dialog{width:min(100%,calc(100vw - 12px))!important;max-width:min(100%,calc(100vw - 12px))!important;','.attendance-detail-dialog .attendance-punch-table tbody tr{display:grid;','.attendance-detail-dialog .attendance-punch-table tbody td:nth-child(4)::before{content:"دستگاه"}'])assert(responsiveDetailCss.includes(token),token);
 assert(panelHtml.includes('assets/panel.bundle.css?v=20261218.attendance-detail-wizard1'),'attendance detail CSS cache key is refreshed');
-assert(panelHtml.includes('assets/panel.bundle.js?v=20261218.attendance-reports-ui2'),'attendance report UI uses a refreshed panel bundle');
+assert(panelHtml.includes('assets/panel.bundle.js?v=20261218.attendance-reports-renderfix1'),'attendance report UI uses a refreshed panel bundle');
 assert(deployWorkflow.includes('app/assets/panel.bundle.js app/assets/panel.bundle.css app/assets/khatyar-emerald-system.css'),'attendance detail CSS is included in critical production reconciliation');
 assert(deployWorkflow.includes('for rel in app/landing.html app/panel.html app/assets/panel.bundle.js app/assets/panel.bundle.css'),'public deployment verification downloads and compares panel CSS');
 for(const code of [source,bundle]){
@@ -23,6 +23,9 @@ for(const code of [source,bundle]){
  assert(start>=0&&end>start);
  const component=code.slice(start,end);
  new vm.Script(component);
+ const dateTextDeclaration=component.search(/\b(?:const|let|var)\s+dateText\s*=/);
+ const collapsedFilterDeclaration=component.search(/\bconst\s+collapsedFilterChips\s*=/);
+ assert(dateTextDeclaration>=0&&collapsedFilterDeclaration>=0&&dateTextDeclaration<collapsedFilterDeclaration,'date formatter is initialized before collapsed filter chips render');
  for(const token of ["'absence_grouped'","'incomplete_grouped'","finding_reasons","aria-expanded","AttendanceDailyReport","initialDetailDate","result.stats","page_size","ag-mobile-results","ag-person-card","data-label","ag-person-detail-toggle","@media(max-width:900px)"]) {
    assert(component.replace(/\s+/g,'').includes(token.replace(/\s+/g,'')),token);
  }

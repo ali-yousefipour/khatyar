@@ -18598,6 +18598,7 @@ function GroupedAbsenceReport({ kind = 'absent' } = {}) {
     const selectedRoles = roles.filter(item => selectedRoleIds.includes(String(item.id)));
     const visibleRoles = roles.filter(item => String(item.title || item.name || '').toLocaleLowerCase().includes(roleSearch.trim().toLocaleLowerCase()));
     const selectedRoleSummary = selectedRoles.length ? (selectedRoles.length <= 2 ? selectedRoles.map(item => item.title || item.name || 'بدون عنوان').join('، ') : fa(selectedRoles.length) + ' سمت انتخاب‌شده') : 'همهٔ سمت‌ها';
+    const dateText = value => faPlain(String(value || '—'));
     const activeFilterCount = [filters.zone_id, selectedRoleIds.length, filters.name.trim(), filters.personnel_code.trim(), filters.line.trim(), filters.location.trim(), filters.shift.trim(), filters.min_days, filters.max_days, filters.reason, filters.include_late_early === '1', filters.sort !== 'desc', (filters.from !== defaultFrom || filters.to !== end)].filter(Boolean).length;
     const collapsedFilterChips = [
         ['بازه', dateText(filters.from) + ' تا ' + dateText(filters.to)],
@@ -18620,7 +18621,6 @@ function GroupedAbsenceReport({ kind = 'absent' } = {}) {
     } };
     const headers = ['ردیف', 'نام و نام خانوادگی', 'کد پرسنلی', 'سمت', 'منطقه', 'خطوط مرتبط', 'ایستگاه‌های مرتبط', dayLabel, incomplete ? 'اولین مغایرت' : 'اولین غیبت', incomplete ? 'آخرین مغایرت' : 'آخرین غیبت'];
     const dailyHeaders = ['تاریخ', 'شیفت مؤثر', 'موظفی', 'ورود / خروج', 'موارد گزارش‌شده'];
-    const dateText = value => faPlain(String(value || '—'));
     const fmtTime = value => value ? faPlain(String(value).slice(11, 16)) : 'ثبت نشده';
     const cells = values => values.map((value, i) => h('td', { key: i }, value));
     const dailyCells = values => values.map((value, i) => h('td', { key: i, 'data-label': dailyHeaders[i] }, value));
