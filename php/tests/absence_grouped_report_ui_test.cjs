@@ -14,7 +14,7 @@ assert(responsiveDetailEnd>responsiveDetailStart,'responsive attendance detail s
 const responsiveDetailCss=panelCss.slice(responsiveDetailStart,responsiveDetailEnd);
 for(const token of ['.attendance-detail-dialog{width:min(100%,calc(100vw - 12px))!important;max-width:min(100%,calc(100vw - 12px))!important;','.attendance-detail-dialog .attendance-punch-table tbody tr{display:grid;','.attendance-detail-dialog .attendance-punch-table tbody td:nth-child(4)::before{content:"دستگاه"}'])assert(responsiveDetailCss.includes(token),token);
 assert(panelHtml.includes('assets/panel.bundle.css?v=20261218.attendance-detail-wizard1'),'attendance detail CSS cache key is refreshed');
-assert(panelHtml.includes('assets/panel.bundle.js?v=20261218.attendance-reports-ui1'),'attendance report UI uses a refreshed panel bundle');
+assert(panelHtml.includes('assets/panel.bundle.js?v=20261218.attendance-reports-ui2'),'attendance report UI uses a refreshed panel bundle');
 assert(deployWorkflow.includes('app/assets/panel.bundle.js app/assets/panel.bundle.css app/assets/khatyar-emerald-system.css'),'attendance detail CSS is included in critical production reconciliation');
 assert(deployWorkflow.includes('for rel in app/landing.html app/panel.html app/assets/panel.bundle.js app/assets/panel.bundle.css'),'public deployment verification downloads and compares panel CSS');
 for(const code of [source,bundle]){
@@ -70,6 +70,7 @@ for(const code of [source,bundle]){
    assert(reportTabs.includes('hidden: tab !== key'),'compiled inactive report tabs are hidden');
  }
  assert(reportTabs.includes('@media(max-width:600px)'),'attendance tabs and report filters have mobile layouts');
+ for(const token of ['.attendance-report-workspace .attendance-report-filter-card,.attendance-report-workspace .vehicle-duty-filter-panel{display:block;','.attendance-report-workspace .vehicle-duty-intro{display:block;','.attendance-report-workspace .vehicle-duty-results{display:block;','flex-direction:row','white-space:nowrap'])assert(reportTabs.includes(token),token);
 }
 new vm.Script(bundle);
 console.log('PASS grouped absence component and bundle syntax and contracts');

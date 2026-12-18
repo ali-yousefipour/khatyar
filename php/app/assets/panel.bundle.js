@@ -18693,13 +18693,13 @@ function AttendanceReport(props) {
     .attendance-report-tabs.tabbar>.tabbtn:focus-visible,.attendance-report-workspace button:focus-visible,.attendance-report-workspace input:focus-visible,.attendance-report-workspace select:focus-visible{outline:3px solid rgba(8,127,91,.38);outline-offset:2px}
     .attendance-report-tab-panel{min-width:0;outline:none}
     .attendance-report-tab-panel[hidden]{display:none!important}
-    .attendance-report-workspace .attendance-report-filter-card,.attendance-report-workspace .vehicle-duty-filter-panel{margin:0 0 14px;padding:16px;border:1px solid #d9e7df;border-radius:16px;background:linear-gradient(180deg,#fff 0%,#fbfdfc 100%);box-shadow:0 4px 16px rgba(17,67,51,.055)}
+    .attendance-report-workspace .attendance-report-filter-card,.attendance-report-workspace .vehicle-duty-filter-panel{display:block;margin:0 0 14px;padding:16px;border:1px solid #d9e7df;border-radius:16px;background:linear-gradient(180deg,#fff 0%,#fbfdfc 100%);box-shadow:0 4px 16px rgba(17,67,51,.055)}
     .attendance-report-workspace .attendance-report-filter-head,.attendance-report-workspace .vehicle-duty-filter-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
     .attendance-report-workspace .attendance-report-filter-head h4,.attendance-report-workspace .vehicle-duty-filter-head h4{margin:0;color:#164b38;font-size:15px;line-height:1.7}
     .attendance-report-workspace .attendance-report-filter-head p,.attendance-report-workspace .vehicle-duty-filter-head p{margin:3px 0 0;color:#687b73;font-size:11px;line-height:1.8}
     .attendance-report-workspace .attendance-report-filter-head .btn,.attendance-report-workspace .vehicle-duty-filter-head .btn{min-height:38px;white-space:nowrap}
-    .attendance-report-workspace .attendance-report-presets,.attendance-report-workspace .vehicle-duty-presets{display:flex;align-items:center;flex-wrap:wrap;gap:7px;margin:0 0 12px}
-    .attendance-report-workspace .attendance-report-presets .btn,.attendance-report-workspace .vehicle-duty-presets .btn{min-height:35px;padding:6px 11px;font-size:11px}
+    .attendance-report-workspace .attendance-report-presets,.attendance-report-workspace .vehicle-duty-presets{display:flex;flex-direction:row;align-items:center;flex-wrap:wrap;gap:7px;width:100%;min-width:0;margin:0 0 12px}
+    .attendance-report-workspace .attendance-report-presets .btn,.attendance-report-workspace .vehicle-duty-presets .btn{flex:0 0 auto;min-height:35px;padding:6px 11px;font-size:11px;white-space:nowrap}
     .attendance-report-workspace .attendance-report-presets .btn[aria-pressed=true],.attendance-report-workspace .vehicle-duty-presets .btn[aria-pressed=true]{border-color:#a9d2bd;background:#e8f5ed;color:#07583e;box-shadow:inset 0 0 0 1px #b8ddc8}
     .attendance-report-workspace .attendance-report-filters{display:grid;grid-template-columns:minmax(250px,1.7fr) repeat(2,minmax(145px,1fr));gap:12px;align-items:end}
     .attendance-report-workspace .attendance-person-field,.attendance-report-workspace .attendance-report-filters>div{min-width:0}
@@ -18711,7 +18711,7 @@ function AttendanceReport(props) {
     .attendance-report-workspace .attendance-report-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin:0 0 12px}
     .attendance-report-workspace .attendance-report-stat{min-width:0;padding:11px 13px;border-color:#dbe8e0;border-radius:12px;background:#fff;box-shadow:0 2px 8px rgba(17,67,51,.035)}
     .attendance-report-workspace .attendance-report-stat strong{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-    .attendance-report-workspace .vehicle-duty-intro{margin:0 0 12px;padding:16px;border:1px solid #d9e7df;border-radius:16px;background:linear-gradient(135deg,#f3faf6,#fff 70%)}
+    .attendance-report-workspace .vehicle-duty-intro{display:block;margin:0 0 12px;padding:16px;border:1px solid #d9e7df;border-radius:16px;background:linear-gradient(135deg,#f3faf6,#fff 70%)}
     .attendance-report-workspace .vehicle-duty-intro-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
     .attendance-report-workspace .vehicle-duty-intro h3{margin:0;color:#164b38;font-size:18px;line-height:1.7}
     .attendance-report-workspace .vehicle-duty-intro p{margin:6px 0 0;color:#5d7168;font-size:12px;line-height:1.9}
@@ -18725,7 +18725,7 @@ function AttendanceReport(props) {
     .attendance-report-workspace .vehicle-duty-stat span{display:block;color:#687b73;font-size:11px;line-height:1.7}
     .attendance-report-workspace .vehicle-duty-stat strong{display:block;margin-top:5px;color:#087f5b;font-size:19px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
     .attendance-report-workspace .vehicle-duty-summary-note{margin:0 0 12px;color:#687b73;font-size:11px;line-height:1.8}
-    .attendance-report-workspace .vehicle-duty-results{min-width:0;padding:14px;border:1px solid #dbe8e0;border-radius:14px}
+    .attendance-report-workspace .vehicle-duty-results{display:block;min-width:0;padding:14px;border:1px solid #dbe8e0;border-radius:14px}
     .attendance-report-workspace .vehicle-duty-results-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px}
     .attendance-report-workspace .vehicle-duty-results-head h4{margin:0;color:#164b38;font-size:14px}
     .attendance-report-workspace .vehicle-duty-results-head p{margin:3px 0 0;color:#687b73;font-size:11px}
