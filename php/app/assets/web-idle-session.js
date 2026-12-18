@@ -2,7 +2,7 @@
 (function(win){
 'use strict';
 if(win.KhatyarWebIdle)return;
-const storage=win.localStorage, timeout=300000, importTimeout=3600000, operationTimeout=3600000, spacing=15000;
+const storage=win.localStorage, timeout=1800000, importTimeout=3600000, operationTimeout=3600000, spacing=15000;
 const token=()=>storage.getItem('token')||storage.getItem('access')||storage.getItem('access_token')||'';
 function claims(t){try{const b=t.split('.')[1].replace(/-/g,'+').replace(/_/g,'/');return JSON.parse(win.atob(b));}catch(_){return null;}}
 let lease='',last=0,lastSent=0,pending=false,dirty=false,flushTimer=null,expiryTimer=null,expired=false,activityTail=Promise.resolve();
@@ -25,7 +25,7 @@ function expire(){
   storage.removeItem('kh_idle_at_'+lease);storage.removeItem(importKey(lease));clearOperations(lease);
   for(const key of ['token','access','access_token','refresh','refresh_token','user'])storage.removeItem(key);
   try{win.fetch('/api/session/web-signout',{method:'POST',credentials:'same-origin',cache:'no-store',keepalive:true,headers:{Authorization:'Bearer '+t,'Content-Type':'application/json'},body:'{}'}).catch(()=>{});}catch(_){}
-  win.sessionStorage.setItem('kh_idle_message','نشست به علت پنج دقیقه عدم فعالیت منقضی شد؛ دوباره وارد شوید.');
+  win.sessionStorage.setItem('kh_idle_message','نشست به علت سی دقیقه عدم فعالیت منقضی شد؛ دوباره وارد شوید.');
   win.location.replace(win.location.pathname==='/app.html'||win.location.pathname==='/app'?'/app.html':'/panel.html');
 }
 function schedule(){
@@ -37,7 +37,7 @@ function sync(){
   if(next!==lease){
     if(lease&&!next&&storage.getItem('kh_web_idle_expired')==='1'){
       cancel();expired=true;lease='';
-      win.sessionStorage.setItem('kh_idle_message','نشست به علت پنج دقیقه عدم فعالیت منقضی شد؛ دوباره وارد شوید.');
+      win.sessionStorage.setItem('kh_idle_message','نشست به علت سی دقیقه عدم فعالیت منقضی شد؛ دوباره وارد شوید.');
       win.location.replace(win.location.pathname==='/app.html'||win.location.pathname==='/app'?'/app.html':'/panel.html');return;
     }
     if(lease){storage.removeItem('kh_idle_at_'+lease);storage.removeItem(importKey(lease));clearOperations(lease);}

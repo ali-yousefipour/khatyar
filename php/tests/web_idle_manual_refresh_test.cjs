@@ -28,7 +28,7 @@ function advance(ms){clock+=ms;for(const [id,v] of [...timers])if(v.at<=clock){t
  win.document.hidden=false;docListeners.keydown({isTrusted:true});await new Promise(r=>setImmediate(r));assert.equal(calls.length,1,'human activity sends update');
  advance(1000);docListeners.pointermove({isTrusted:true});assert.equal(calls.length,1,'input throttled');
  advance(14000);await new Promise(r=>setImmediate(r));assert.equal(calls.length,2,'trailing activity delivered');
- advance(286000);assert.equal(redirects.length,1,'five minutes of actual inactivity expires UI');
+ advance(1786000);assert.equal(redirects.length,1,'thirty minutes of actual inactivity expires UI');
  assert.equal(calls.at(-1)[0],'/api/session/web-signout');assert.equal(data.has('token'),false);
  assert.equal(data.get('kh_web_idle_expired'),'1');
  // Start a fresh session with a real login-time token, then a long import.
@@ -41,11 +41,11 @@ function advance(ms){clock+=ms;for(const [id,v] of [...timers])if(v.at<=clock){t
  assert.equal(redirects.length,redirectCount,'long real upload does not expire locally');
  assert.equal(calls.length,callCount,'no keepalive traffic during import');
  finish(true);assert.equal(data.has('kh_idle_import_'+id2),false);
- advance(299999);assert.equal(redirects.length,redirectCount);
- advance(1);assert.equal(redirects.length,redirectCount+1,'exact five minutes after confirmed completion');
+ advance(1799999);assert.equal(redirects.length,redirectCount);
+ advance(1);assert.equal(redirects.length,redirectCount+1,'exact thirty minutes after confirmed completion');
  const id3='c'.repeat(32);login(id3);
  const failure=win.KhatyarWebIdle.beginImport(3600000);
- advance(360000);failure(false);
+ advance(1800000);failure(false);
  assert.equal(redirects.length,redirectCount+2,'failed import does not renew session');
  const id4='d'.repeat(32);login(id4);
  const abandoned=win.KhatyarWebIdle.beginImport(7200000);
@@ -65,11 +65,11 @@ function advance(ms){clock+=ms;for(const [id,v] of [...timers])if(v.at<=clock){t
  finishOperation(true);assert.equal(Array.from(data.keys()).some(key=>key.startsWith('kh_idle_operation_'+id6+'_')),false);
  assert.equal(data.get('kh_idle_at_'+id6),String(clock),'successful operation resets the ordinary idle window');
  assert.ok(calls.some(([url,opt])=>url==='/api/session/web-operation-end'&&JSON.parse(opt.body).success===true),'successful completion releases server lease');
- const successfulCount=redirects.length;advance(299999);assert.equal(redirects.length,successfulCount);
- advance(1);assert.equal(redirects.length,successfulCount+1,'success returns to normal five-minute inactivity expiry');
+ const successfulCount=redirects.length;advance(1799999);assert.equal(redirects.length,successfulCount);
+ advance(1);assert.equal(redirects.length,successfulCount+1,'success returns to normal thirty-minute inactivity expiry');
  const id7='7'.repeat(32);login(id7);
  const failedOperation=await win.KhatyarWebIdle.beginOperation();
- advance(360000);failedOperation(false);advance(1);
+ advance(1800000);failedOperation(false);advance(1);
  assert.equal(redirects.length,successfulCount+2,'failed long operation does not renew inactivity time');
  const id8='8'.repeat(32);login(id8);
  const staleFinish=await win.KhatyarWebIdle.beginOperation();

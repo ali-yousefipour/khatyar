@@ -16,25 +16,26 @@ try{
  idleAssert(Jwt::verify($access,$secret)!==null&&Jwt::verify($refresh,$secret,true)!==null&&Jwt::verify($media,$secret)!==null,'Active lease applies to all web token types');
  $record=new ReflectionMethod(Jwt::class,'webIdleRecord');
  $now=time();
- idleAssert($record->invoke(null,$p,$secret,'check',$now+299),'Lease valid before five minutes');
- idleAssert(!$record->invoke(null,$p,$secret,'check',$now+300),'Lease expires exactly at 300 seconds');
+ idleAssert(Jwt::WEB_IDLE_SECONDS===1800,'Browser inactivity timeout is exactly 30 minutes');
+ idleAssert($record->invoke(null,$p,$secret,'check',$now+1799),'Lease valid before 30 minutes');
+ idleAssert(!$record->invoke(null,$p,$secret,'check',$now+1800),'Lease expires exactly at 1800 seconds');
  $before=file_get_contents($file);Jwt::verify($access,$secret);Jwt::verify($refresh,$secret,true);
  idleAssert(file_get_contents($file)===$before,'Passive read and renewal verification do not touch lease');
  idleAssert($record->invoke(null,$p,$secret,'touch',$now+120),'Explicit input extends lease');
- idleAssert(!$record->invoke(null,$p,$secret,'touch',$now+420),'Expired lease cannot be revived');
- idleAssert($record->invoke(null,$p,$secret,'check',$now+419),'Touch extends to next boundary');
+ idleAssert(!$record->invoke(null,$p,$secret,'touch',$now+1920),'Expired lease cannot be revived');
+ idleAssert($record->invoke(null,$p,$secret,'check',$now+1919),'Touch extends to next boundary');
  // An authorized import holds only the exact active browser lease, with no polling.
  idleAssert(Jwt::WEB_IMPORT_IDLE_SECONDS===3600,'Import session timeout is exactly 60 minutes');
  $job=str_repeat('b',32);
  idleAssert($record->invoke(null,$p,$secret,'import_begin',$now+121,null,$job,3600),'Full import starts inside valid lease');
- idleAssert($record->invoke(null,$p,$secret,'check',$now+600),'Long import survives five-minute idle expiry');
+ idleAssert($record->invoke(null,$p,$secret,'check',$now+1920),'Long import survives ordinary idle expiry');
  idleAssert(!$record->invoke(null,$p,$secret,'import_begin',$now+130,null,str_repeat('c',32),3600),'Concurrent import cannot extend active hold');
  idleAssert(!$record->invoke(null,$p,$secret,'import_finish',$now+600,null,str_repeat('c',32)),'Wrong operation cannot complete import');
  idleAssert($record->invoke(null,$p,$secret,'check',$now+3720),'Import remains valid at 59 minutes 59 seconds');
  idleAssert(!$record->invoke(null,$p,$secret,'check',$now+3721),'Import expires at exactly 60 minutes');
  idleAssert($record->invoke(null,$p,$secret,'import_finish',$now+3650,null,$job),'Matching completion renews normal window');
- idleAssert($record->invoke(null,$p,$secret,'check',$now+3949),'Five-minute window follows completion');
- idleAssert(!$record->invoke(null,$p,$secret,'check',$now+3950),'Idle expiry returns immediately to standard policy');
+ idleAssert($record->invoke(null,$p,$secret,'check',$now+5449),'30-minute window follows completion');
+ idleAssert(!$record->invoke(null,$p,$secret,'check',$now+5450),'Idle expiry returns immediately to standard policy');
  // Report/export operations use distinct, bounded, concurrent server leases.
  idleAssert(Jwt::WEB_OPERATION_IDLE_SECONDS===3600&&Jwt::WEB_OPERATION_MAX_ACTIVE===16,'Long-operation limits are bounded');
  $operation='o'.str_repeat('d',32);file_put_contents($file,json_encode(['id'=>$id,'at'=>$now]));
@@ -52,17 +53,17 @@ try{
  idleAssert($record->invoke(null,$p,$secret,'check',$now+3600),'Operation remains valid just before its 60-minute deadline');
  idleAssert(!$record->invoke(null,$p,$secret,'check',$now+3601),'Operation expires at its exact 60-minute deadline');
  file_put_contents($file,json_encode(['id'=>$id,'at'=>$now]));
- idleAssert(!$record->invoke(null,$p,$secret,'operation_begin',$now+300,null,$operation,3600),'An expired idle lease cannot start a report operation');
+ idleAssert(!$record->invoke(null,$p,$secret,'operation_begin',$now+1800,null,$operation,3600),'An expired idle lease cannot start a report operation');
  file_put_contents($file,json_encode(['id'=>$id,'at'=>$now]));
  idleAssert($record->invoke(null,$p,$secret,'operation_begin',$now+1,null,$operation,3600),'Successful operation starts');
  idleAssert($record->invoke(null,$p,$secret,'operation_finish',$now+3400,null,$operation),'Successful operation releases its hold');
- idleAssert($record->invoke(null,$p,$secret,'check',$now+3699),'Successful completion starts a fresh idle window');
- idleAssert(!$record->invoke(null,$p,$secret,'check',$now+3700),'Successful completion returns to five-minute idle expiry');
+ idleAssert($record->invoke(null,$p,$secret,'check',$now+5199),'Successful completion starts a fresh idle window');
+ idleAssert(!$record->invoke(null,$p,$secret,'check',$now+5200),'Successful completion returns to 30-minute idle expiry');
  file_put_contents($file,json_encode(['id'=>$id,'at'=>$now]));
  idleAssert($record->invoke(null,$p,$secret,'operation_begin',$now+1,null,$operation,3600),'Failed operation starts');
  idleAssert($record->invoke(null,$p,$secret,'operation_abort',$now+160,null,$operation),'Failed operation releases only its hold');
- idleAssert($record->invoke(null,$p,$secret,'check',$now+300),'Failed operation preserves activity recorded at explicit start');
- idleAssert(!$record->invoke(null,$p,$secret,'check',$now+301),'Failed operation does not renew inactivity time at completion');
+ idleAssert($record->invoke(null,$p,$secret,'check',$now+1800),'Failed operation preserves activity recorded at explicit start');
+ idleAssert(!$record->invoke(null,$p,$secret,'check',$now+1801),'Failed operation does not renew inactivity time at completion');
  $logoutNow=time();$logoutOperation='o'.str_repeat('8',32);file_put_contents($file,json_encode(['id'=>$id,'at'=>$logoutNow]));
  idleAssert($record->invoke(null,$p,$secret,'operation_begin',$logoutNow,null,$logoutOperation,3600),'Operation starts before logout');
  idleAssert(Jwt::webIdleEnd($p,$secret),'Explicit signout cancels active operation hold');
@@ -76,8 +77,8 @@ try{
  file_put_contents($file,json_encode(['id'=>$id,'at'=>$now]));
  idleAssert($record->invoke(null,$p,$secret,'import_begin',$now+1,null,$job,3600),'Chunk hold begins');
  idleAssert($record->invoke(null,$p,$secret,'import_abort',$now+160,null,$job),'Failed import releases hold');
- idleAssert(!$record->invoke(null,$p,$secret,'check',$now+300),'Failed import never resets inactivity clock');
- idleAssert(!$record->invoke(null,$p,$secret,'import_begin',$now+300,null,$job,3600),'Expired lease cannot start import');
+ idleAssert(!$record->invoke(null,$p,$secret,'check',$now+1800),'Failed import never resets inactivity clock');
+ idleAssert(!$record->invoke(null,$p,$secret,'import_begin',$now+1800,null,$job,3600),'Expired lease cannot start import');
  file_put_contents($file,json_encode(['id'=>$id,'at'=>$now]));
  $admin=['id'=>123,'device_id'=>$device,'web_idle'=>$id,'device_type'=>'web','is_admin'=>1];
  idleAssert(Jwt::webImportBegin(array_merge($admin,['is_admin'=>0]),$secret,3600)===null,'Non-admin cannot hold import lease');
@@ -87,7 +88,7 @@ try{
  idleAssert(Jwt::webIdleEnd($p,$secret),'Explicit signout cancels active import lease');
  idleAssert(!Jwt::webImportFinish($admin,$secret,$liveJob,true),'Late completion cannot resurrect logout');
  // Force expired record, then verify that actual entry points reject it.
- file_put_contents($file,json_encode(['id'=>$id,'at'=>time()-300]));
+ file_put_contents($file,json_encode(['id'=>$id,'at'=>time()-Jwt::WEB_IDLE_SECONDS]));
  idleAssert(Jwt::verify($access,$secret)===null&&Jwt::verify($refresh,$secret,true)===null&&Jwt::verify($media,$secret)===null,'Expired access, refresh and scoped media all rejected');
  idleAssert(!Jwt::webIdleTouch($p,$secret),'Expired activity rejected');
  $new=Jwt::webIdleStart(123,$device,$secret);
@@ -101,5 +102,7 @@ try{
  idleAssert($a!==false&&$b!==false&&!str_contains(substr($router,$a,$b-$a),'Db::'),'Session activity and operation paths do not use DB');
  idleAssert(str_contains($routes,"issueTokens((int)\$user['id'], \$deviceId, \$dt, \$payload['web_idle']??null)"),'Renewal preserves lease');
  idleAssert(substr_count($routes,"return runExcelImportWithIdleLease(\$u,Jwt::WEB_IMPORT_IDLE_SECONDS,")===2,'Both full and chunk importer use scoped lease');
- echo "PASS bounded import and report-operation leases, five-minute browser timeout, passive requests, expiry, renewal, signout and Android isolation\n";
+ $panel=file_get_contents(__DIR__.'/../app/panel.html');$app=file_get_contents(__DIR__.'/../app/app.html');
+ idleAssert(str_contains($panel,'web-idle-session.js?v=20261218.idle-timeout30m1')&&str_contains($app,'web-idle-session.js?v=20261218.idle-timeout30m1'),'Both web entry points refresh the shared session policy asset');
+ echo "PASS bounded import and report-operation leases, 30-minute browser timeout, passive requests, expiry, renewal, signout and Android isolation\n";
 }finally{if(is_file($file))unlink($file);}

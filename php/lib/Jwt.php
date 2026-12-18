@@ -1,6 +1,6 @@
 <?php
 class Jwt {
-  public const WEB_IDLE_SECONDS=300;
+  public const WEB_IDLE_SECONDS=1800;
   public const WEB_IMPORT_IDLE_SECONDS=3600;
   public const WEB_OPERATION_IDLE_SECONDS=3600;
   public const WEB_OPERATION_MAX_ACTIVE=16;
