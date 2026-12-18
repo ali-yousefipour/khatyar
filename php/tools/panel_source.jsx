@@ -10207,17 +10207,20 @@ function GroupedAbsenceReport({kind='absent'}={}) {
   const [zones,setZones]=useState([]),[roles,setRoles]=useState([]);
   const [result,setResult]=useState(null),[applied,setApplied]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const [exporting,setExporting]=useState(false),[exportError,setExportError]=useState('');
+  const [preparedDownload,setPreparedDownload]=useState(null);
   const [filtersOpen,setFiltersOpen]=useState(true),[roleSearch,setRoleSearch]=useState('');
   const [expanded,setExpanded]=useState({}),[detail,setDetail]=useState(null),[wizard,setWizard]=useState(null);
   const wizardPages=useRef(new Map()),wizardGeneration=useRef(0);
-  const serial=useRef(0),requestLock=useRef(false),exportLock=useRef(false),edited=useRef(false),alive=useRef(true);
+  const serial=useRef(0),requestLock=useRef(false),exportLock=useRef(false),edited=useRef(false),alive=useRef(true),preparedDownloadRef=useRef(null);
   const signature=JSON.stringify(filters),matches=!!result&&applied===signature;
   useEffect(()=>{
     alive.current=true;
     Promise.all([db.zones(),db.roles()]).then(([z,r])=>{if(alive.current){setZones(Array.isArray(z)?z:[]);setRoles(Array.isArray(r)?r:[]);}}).catch(()=>{if(alive.current)setError('دریافت فهرست مناطق و سمت‌ها ناموفق بود.');});
-    return()=>{alive.current=false;serial.current++;wizardGeneration.current++;};
+    return()=>{alive.current=false;serial.current++;wizardGeneration.current++;const prepared=preparedDownloadRef.current;if(prepared?.url)URL.revokeObjectURL(prepared.url);preparedDownloadRef.current=null;};
   },[]);
-  const update=patch=>{setFilters(old=>({...old,...patch}));setExpanded({});setError('');setExportError('');};
+  const clearPreparedDownload=()=>{const prepared=preparedDownloadRef.current;if(prepared?.url)URL.revokeObjectURL(prepared.url);preparedDownloadRef.current=null;setPreparedDownload(null);};
+  useEffect(()=>{clearPreparedDownload();setExportError('');},[kind]);
+  const update=patch=>{clearPreparedDownload();setFilters(old=>({...old,...patch}));setExpanded({});setError('');setExportError('');};
   const valid=()=>{
     if(!/^\d{4}\/\d{2}\/\d{2}$/.test(filters.from)||!/^\d{4}\/\d{2}\/\d{2}$/.test(filters.to)||filters.from>filters.to||filters.to>end)return incomplete?'بازه شمسی معتبر و حداکثر تا امروز انتخاب کنید.':'بازه شمسی معتبر و حداکثر تا دیروز انتخاب کنید.';
     const min=filters.min_days===''?0:Number(filters.min_days),max=filters.max_days===''?366:Number(filters.max_days);
@@ -10236,6 +10239,7 @@ function GroupedAbsenceReport({kind='absent'}={}) {
   const load=async(page=1)=>{
     if(requestLock.current||exportLock.current)return;
     const message=valid();if(message){setError(message);return;}
+    clearPreparedDownload();
     requestLock.current=true;const generation=++serial.current;
     setBusy(true);setError('');setExportError('');setExpanded({});setResult(null);setApplied('');
     try{
@@ -10247,6 +10251,7 @@ function GroupedAbsenceReport({kind='absent'}={}) {
   };
   const download=async()=>{
     if(!matches||requestLock.current||exportLock.current)return;
+    clearPreparedDownload();
     exportLock.current=true;setExporting(true);setExportError('');
     const op=window.KhatyarLongOperation&&window.KhatyarLongOperation.begin('در حال ساخت اکسل '+title,{stage:'ساخت فایل گزارش…',delay:0});
     try{
@@ -10254,9 +10259,9 @@ function GroupedAbsenceReport({kind='absent'}={}) {
       if(!response.ok){const d=await response.json().catch(()=>({}));throw Error(d.error||'ساخت اکسل ناموفق بود.');}
       const blob=await response.blob();
       if(new Uint8Array(await blob.slice(0,4).arrayBuffer()).join(',')!=='80,75,3,4')throw Error('فایل اکسل معتبر نیست.');
-      const url=URL.createObjectURL(blob),a=document.createElement('a');
-      a.href=url;a.download=(incomplete?'ترددهای_ناقص_':'گزارش_غائبین_')+filters.from.replace(/\//g,'-')+'_'+filters.to.replace(/\//g,'-')+'.xlsx';
-      document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+      if(!alive.current)return;
+      const prepared={url:URL.createObjectURL(blob),filename:(incomplete?'ترددهای_ناقص_':'گزارش_غائبین_')+filters.from.replace(/\//g,'-')+'_'+filters.to.replace(/\//g,'-')+'.xlsx'};
+      preparedDownloadRef.current=prepared;setPreparedDownload(prepared);
     }catch(e){if(alive.current)setExportError(e.message||'دانلود اکسل ناموفق بود.');}
     finally{exportLock.current=false;if(alive.current)setExporting(false);if(op!=null&&window.KhatyarLongOperation)window.KhatyarLongOperation.end(op);}
   };
@@ -10363,7 +10368,7 @@ function GroupedAbsenceReport({kind='absent'}={}) {
   const activeFilterCount=[filters.zone_id,selectedRoleIds.length,filters.name.trim(),filters.personnel_code.trim(),filters.line.trim(),filters.location.trim(),filters.shift.trim(),filters.min_days,filters.max_days,filters.reason,filters.include_late_early==='1',filters.sort!=='desc',(filters.from!==defaultFrom||filters.to!==end)].filter(Boolean).length;
   const toggleRole=id=>update({role_ids:selectedRoleIds.includes(String(id))?selectedRoleIds.filter(value=>value!==String(id)):[...selectedRoleIds,String(id)]});
   const selectVisibleRoles=()=>update({role_ids:[...new Set([...selectedRoleIds,...visibleRoles.map(item=>String(item.id))])]});
-  const clearFilters=()=>{setFilters({from:defaultFrom,to:end,zone_id:'',role_ids:[],name:'',personnel_code:'',line:'',location:'',shift:'',min_days:'',max_days:'',reason:'',include_late_early:'0',sort:'desc'});setExpanded({});setError('');setExportError('');setRoleSearch('');};
+  const clearFilters=()=>{clearPreparedDownload();setFilters({from:defaultFrom,to:end,zone_id:'',role_ids:[],name:'',personnel_code:'',line:'',location:'',shift:'',min_days:'',max_days:'',reason:'',include_late_early:'0',sort:'desc'});setExpanded({});setError('');setExportError('');setRoleSearch('');};
   const rolePicker=h('details',{className:'ag-role-picker'},
     h('summary',{className:'input ag-role-trigger','aria-label':'انتخاب یک یا چند سمت',onClick:e=>{if(locked)e.preventDefault();}},h('span',null,selectedRoleIds.length?fa(selectedRoleIds.length)+' سمت انتخاب شده':'همهٔ سمت‌ها'),h('span',{className:'ag-role-chevron','aria-hidden':true},'⌄')),
     h('div',{className:'ag-role-menu'},
@@ -10432,6 +10437,7 @@ function GroupedAbsenceReport({kind='absent'}={}) {
         h('div',{className:'ag-tools ag-filter-actions'},button('پاک‌کردن فیلترها',clearFilters,locked),button(busy?'در حال بررسی…':'تهیه گزارش',()=>load(1),locked,{className:'btn p'}),button(exporting?'در حال ساخت اکسل…':'↓ خروجی اکسل',download,locked||!matches))
       ),
     ),
+    preparedDownload?h('div',{className:'ag-tools ag-download-ready',role:'status'},h('span',null,'فایل اکسل آماده است؛ برای شروع دانلود، دکمهٔ زیر را بزنید.'),h('a',{className:'btn p',href:preparedDownload.url,download:preparedDownload.filename},'↓ دانلود فایل آماده')):null,
     error?h('div',{role:'alert',className:'ag-box'},error,' ',button('تلاش دوباره',()=>load(1),locked)):null,
     exportError?h('div',{role:'alert',className:'ag-box'},exportError):null,
     busy?h('div',{className:'ag-box',role:'status'},'در حال دریافت گزارش…',[1,2,3].map(i=>h('div',{key:i,className:'ag-skeleton','aria-hidden':true}))):null,

@@ -14,6 +14,7 @@ assert(responsiveDetailEnd>responsiveDetailStart,'responsive attendance detail s
 const responsiveDetailCss=panelCss.slice(responsiveDetailStart,responsiveDetailEnd);
 for(const token of ['.attendance-detail-dialog{width:min(100%,calc(100vw - 12px))!important;max-width:min(100%,calc(100vw - 12px))!important;','.attendance-detail-dialog .attendance-punch-table tbody tr{display:grid;','.attendance-detail-dialog .attendance-punch-table tbody td:nth-child(4)::before{content:"دستگاه"}'])assert(responsiveDetailCss.includes(token),token);
 assert(panelHtml.includes('assets/panel.bundle.css?v=20261218.attendance-detail-wizard1'),'attendance detail CSS cache key is refreshed');
+assert(panelHtml.includes('assets/panel.bundle.js?v=20261218.absence-report-download-link1'),'new attendance report download link is not hidden by a stale cached bundle');
 assert(deployWorkflow.includes('app/assets/panel.bundle.js app/assets/panel.bundle.css app/assets/khatyar-emerald-system.css'),'attendance detail CSS is included in critical production reconciliation');
 assert(deployWorkflow.includes('for rel in app/landing.html app/panel.html app/assets/panel.bundle.js app/assets/panel.bundle.css'),'public deployment verification downloads and compares panel CSS');
 for(const code of [source,bundle]){
@@ -27,6 +28,16 @@ for(const code of [source,bundle]){
  }
  for(const token of ['گام‌های پیشنهادی بررسی','پیشروی در فهرست روزهای دارای مغایرت','پیشروی در فهرست نقص‌های تردد','نمایش جمع‌بندی','به انتهای فهرست رسیدید','wizard.totalCases','aria-label'])assert(component.includes(token),token);
  for(const reason of ['خروج ثبت نشده','تردد تکراری','عدم انطباق با شیفت','تأخیر در ورود','تعجیل در خروج'])assert(new RegExp("'"+reason+"'\\s*:").test(component),`wizard guidance for ${reason}`);
+  const exportStart=component.search(/\bconst\s+download\s*=\s*async\s*\(\s*\)\s*=>/);
+  const exportEnd=component.indexOf('const shortcut',exportStart);
+  assert(exportStart>=0&&exportEnd>exportStart,'grouped report export handler bounds');
+  const exportHandler=component.slice(exportStart,exportEnd),compactComponent=component.replace(/\s+/g,'');
+  assert(exportHandler.includes('setPreparedDownload(prepared)'),'successful export remains available as a visible download link');
+  assert(!/\ba\s*\.\s*click\s*\(/.test(exportHandler),'file download waits for a real user click after async generation');
+  assert(compactComponent.includes('href:preparedDownload.url')&&compactComponent.includes('download:preparedDownload.filename'),'prepared XLSX is exposed through a browser-download anchor');
+  assert(component.includes('فایل اکسل آماده است؛ برای شروع دانلود، دکمهٔ زیر را بزنید.'),'ready state explains the follow-up download action');
+  assert(compactComponent.includes('clearPreparedDownload();setFilters(old=>({...old,...patch}))'),'filter changes invalidate a prepared export');
+  assert(compactComponent.includes('URL.revokeObjectURL(prepared.url)'),'prepared export object URL is released when replaced or unmounted');
  const wizardStart=component.search(/\b(?:const|var)\s+wizardItemsFor\s*=/),wizardEnd=component.search(/\b(?:const|var)\s+locked\s*=/);
  assert(wizardStart>=0&&wizardEnd>wizardStart,'guided wizard code bounds');
  const wizard=component.slice(wizardStart,wizardEnd);
