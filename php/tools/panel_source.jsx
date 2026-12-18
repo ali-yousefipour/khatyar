@@ -1866,13 +1866,36 @@ function Users(){
   const editBaselineRef=useRef(null);
   const [customDirty,setCustomDirty]=useState(false);
   const [saveMessage,setSaveMessage]=useState("");
+  const [employmentPeriodStatus,setEmploymentPeriodStatus]=useState({userId:null,status:"idle",error:""});
+  const employmentPeriodRequestSeq=useRef(0);
   const editableUserKeys=['first_name','last_name','email','role_id','zone_id','is_active','allow_android','allow_web','security_exempt','phone','national_code','marital_status','address','children_count','presence_required','seniority_start','can_send_sms','can_be_substitute','can_welfare','can_cultural','can_manage_temp_drivers','personnel_code','birth_date','rank_stars','employment_start_date','employment_end_date'];
   const draftSignature=user=>JSON.stringify(editableUserKeys.map(key=>user?.[key]??null));
   const editDirty=!!edit&&(draftSignature(edit)!==draftSignature(editBaselineRef.current)||!!pw||customDirty);
+  const employmentPeriodReady=!!edit&&Number(employmentPeriodStatus.userId)===Number(edit.id)&&employmentPeriodStatus.status==="ready";
+  const employmentStatusForEditor=edit&&Number(employmentPeriodStatus.userId)===Number(edit.id)?employmentPeriodStatus.status:"loading";
+  const loadEmploymentPeriod=async userId=>{
+    const id=Number(userId),request=++employmentPeriodRequestSeq.current;
+    setSaveMessage("");
+    setEmploymentPeriodStatus({userId:id,status:"loading",error:""});
+    try{
+      const period=await GET('/admin/users/'+id+'/employment-period',{ttl:0});
+      if(request!==employmentPeriodRequestSeq.current||Number(editBaselineRef.current?.id)!==id)return false;
+      if(!period||Number(period.id)!==id)throw new Error('اطلاعات تاریخ همکاری برای این کاربر دریافت نشد.');
+      const dates={seniority_start:period.seniority_start||'',employment_start_date:period.employment_start_date||'',employment_end_date:period.employment_end_date||''};
+      editBaselineRef.current={...editBaselineRef.current,...dates};
+      setEdit(current=>current&&Number(current.id)===id?{...current,...dates}:current);
+      setEmploymentPeriodStatus({userId:id,status:"ready",error:""});
+      return true;
+    }catch(error){
+      if(request!==employmentPeriodRequestSeq.current||Number(editBaselineRef.current?.id)!==id)return false;
+      setEmploymentPeriodStatus({userId:id,status:"error",error:error.message||'دریافت تاریخ‌های همکاری ناموفق بود.'});
+      return false;
+    }
+  };
   const closeUserEditor=()=>{
     if(savingUser)return;
     if(editDirty&&!confirm('تغییرات ذخیره‌نشده وجود دارد. از ویرایش کاربر خارج شوید؟'))return;
-    editBaselineRef.current=null;setCustomDirty(false);setSaveMessage("");setEdit(null);setPw("");
+    employmentPeriodRequestSeq.current++;editBaselineRef.current=null;setCustomDirty(false);setSaveMessage("");setEmploymentPeriodStatus({userId:null,status:"idle",error:""});setEdit(null);setPw("");
   };
   const [identityAudit,setIdentityAudit]=useState(null),[identityAuditQ,setIdentityAuditQ]=useState(""),[identityAuditBusy,setIdentityAuditBusy]=useState(false);
   const requestSeq=useRef(0);
@@ -1883,7 +1906,7 @@ function Users(){
   const rt=id=>roles.find(r=>r.id===id)?.title||""; const zn=id=>zones.find(z=>z.id===id)?.name||"—";
   const defaultStars=(role)=>{ const r=String(role||""); if(r.includes("سربازرس"))return 4; if(r.includes("بازرس"))return 2; if(r.includes("ناظر خط")||r.includes("اپراتور"))return 1; return 0; };
   const starsForUser=(u)=>{ const n=(u.rank_stars!==null&&u.rank_stars!==undefined&&u.rank_stars!=="")?Math.max(0,Math.min(5,+u.rank_stars||0)):defaultStars(u.role_title||rt(u.role_id)); return n?"★".repeat(n):"—"; };
-  const save=async (u,closeAfter=true)=>{if(savingUser)return;
+  const save=async (u,closeAfter=true)=>{if(savingUser)return;if(!employmentPeriodReady||Number(u?.id)!==Number(edit?.id)){setSaveMessage('برای حفظ اطلاعات همکاری، ابتدا دریافت تاریخ‌های کاربر را کامل کنید.');return;}
     if(String(u.national_code||"").trim()){
       const nationalCheck=offlineNationalIdWeb(u.national_code);
       if(!nationalCheck.valid){alert(nationalCheck.message);return;}
@@ -1988,7 +2011,7 @@ function Users(){
       <td><div className="users-device-tags">{u.android_bound&&<span title="دستگاه اندروید متصل">📱 اندروید</span>}{u.web_bound&&<span title="مرورگر وب متصل">🖥 وب</span>}{!u.android_bound&&!u.web_bound&&<span className="users-device-empty">—</span>}</div></td>
       <td><span className={"badge "+(u.is_active?"b-ok":"b-no")}>{u.is_active?"فعال":"غیرفعال"}</span></td>
       <td><div className="row users-row-actions" style={{gap:6,flexWrap:"wrap"}}>
-        <button className="btn g" onClick={()=>{setEditTab("profile");const newDraft={...u,seniority_loading:true,allow_android:u.allow_android==1,allow_web:u.allow_web==1,security_exempt:u.security_exempt==1,presence_required:u.presence_required==1,can_send_sms:u.can_send_sms==1,can_be_substitute:u.can_be_substitute==1,can_welfare:u.can_welfare==1,can_cultural:u.can_cultural==1,can_manage_temp_drivers:u.can_manage_temp_drivers==1,birth_iso:u.birth_date?isoFromJ(...String(u.birth_date).replace(/[\/.]/g,"-").split("-").map(Number)):""};editBaselineRef.current=newDraft;setCustomDirty(false);setSaveMessage("");setEdit(newDraft);setPw("");GET('/admin/users/'+u.id+'/employment-period').then(period=>{if(editBaselineRef.current&&Number(editBaselineRef.current.id)===Number(u.id))editBaselineRef.current={...editBaselineRef.current,employment_start_date:period.employment_start_date||'',employment_end_date:period.employment_end_date||''};setEdit(current=>current&&Number(current.id)===Number(u.id)?{...current,employment_start_date:period.employment_start_date||'',employment_end_date:period.employment_end_date||''}:current)}).catch(error=>{alert('دریافت تاریخ همکاری از سرور ناموفق بود: '+(error.message||error));});GET('/admin/seniority').then(result=>{const record=(result.rows||[]).find(row=>Number(row.id)===Number(u.id));setEdit(current=>current&&Number(current.id)===Number(u.id)?{...current,seniority_loading:false,seniority_days:record?.initialized?record.seniority_days:null}:current)}).catch(()=>setEdit(current=>current&&Number(current.id)===Number(u.id)?{...current,seniority_loading:false,seniority_days:null}:current));}}>ویرایش</button>
+        <button className="btn g" onClick={()=>{setEditTab("employment");const newDraft={...u,seniority_loading:true,allow_android:u.allow_android==1,allow_web:u.allow_web==1,security_exempt:u.security_exempt==1,presence_required:u.presence_required==1,can_send_sms:u.can_send_sms==1,can_be_substitute:u.can_be_substitute==1,can_welfare:u.can_welfare==1,can_cultural:u.can_cultural==1,can_manage_temp_drivers:u.can_manage_temp_drivers==1,birth_iso:u.birth_date?isoFromJ(...String(u.birth_date).replace(/[\/.]/g,"-").split("-").map(Number)):""};editBaselineRef.current=newDraft;setCustomDirty(false);setSaveMessage("");setEdit(newDraft);setPw("");void loadEmploymentPeriod(u.id);GET('/admin/seniority').then(result=>{const record=(result.rows||[]).find(row=>Number(row.id)===Number(u.id));setEdit(current=>current&&Number(current.id)===Number(u.id)?{...current,seniority_loading:false,seniority_days:record?.initialized?record.seniority_days:null}:current)}).catch(()=>setEdit(current=>current&&Number(current.id)===Number(u.id)?{...current,seniority_loading:false,seniority_days:null}:current));}}>ویرایش</button>
         <button className="btn g" onClick={()=>setLineModal(u)}>خطوط</button>
         <button className="btn g users-danger-action" onClick={()=>delUser(u)}>حذف</button></div></td></tr>)}</tbody></ResponsiveTable>
     {!users.length&&!usersLoading&&!usersError&&<div className="users-empty-state" role="status"><strong>کاربری با این فیلترها پیدا نشد</strong><span>عبارت جست‌وجو یا وضعیت و سمت انتخابی را تغییر دهید و دوباره فیلتر کنید.</span><button className="btn g" onClick={()=>{const cleared={q:"",role_id:"",zone_id:"",active:""};setF(cleared);reload(cleared);}}>پاک‌کردن فیلترها</button></div>}
@@ -2022,6 +2045,11 @@ function Users(){
           <small>{edit.username||"—"} · {edit.personnel_code||"کد پرسنلی ثبت نشده"} · {edit.role_title||rt(edit.role_id)||"سمت ثبت نشده"}</small>
         </div>
         <span className={"badge "+(edit.is_active?"b-ok":"b-no")}>{edit.is_active?"حساب فعال":"حساب غیرفعال"}</span>
+        <div className="users-edit-employment-overview" role="group" aria-label="خلاصهٔ تاریخ‌های همکاری">
+          <span><b>شروع همکاری</b><strong>{employmentStatusForEditor==="ready"?(edit.employment_start_date?faPlain(String(edit.employment_start_date).replace(/-/g,"/")):"ثبت نشده"):employmentStatusForEditor==="error"?"دریافت نشد":"در حال دریافت…"}</strong></span>
+          <span><b>پایان همکاری</b><strong>{employmentStatusForEditor==="ready"?(edit.employment_end_date?faPlain(String(edit.employment_end_date).replace(/-/g,"/")):"ثبت نشده"):employmentStatusForEditor==="error"?"دریافت نشد":"در حال دریافت…"}</strong></span>
+          {employmentStatusForEditor==="error"&&<><small role="alert">{employmentPeriodStatus.error||"دریافت اطلاعات همکاری ناموفق بود."}</small><button type="button" className="btn g" onClick={()=>loadEmploymentPeriod(edit.id)}>تلاش دوباره</button></>}
+        </div>
       </div>
       <div className="users-edit-navigation" aria-label="دسته‌بندی اطلاعات کاربر">
         <div className="users-edit-groups" role="group" aria-label="گروه‌های اطلاعات">
@@ -2089,12 +2117,16 @@ function Users(){
         {(edit.device_model||edit.android_version)&&<p className="muted" style={{fontSize:12}}>دستگاه: {edit.device_model||"—"} · {edit.android_version||""} · نسخه برنامه: {edit.app_version||"—"}</p>}
       </div>
       <div style={{display:editTab==="employment"?"block":"none"}}>
+        {employmentStatusForEditor==="loading"&&<p className="users-edit-load-state" role="status">در حال دریافت تاریخ‌های همکاری و سنوات…</p>}
+        {employmentStatusForEditor==="error"&&<div className="users-edit-load-error" role="alert"><span>اطلاعات تاریخ همکاری بارگذاری نشد؛ برای جلوگیری از پاک شدن ناخواستهٔ تاریخ‌ها، ذخیرهٔ فرم تا دریافت موفق غیرفعال است.</span><button type="button" className="btn g" onClick={()=>loadEmploymentPeriod(edit.id)}>دریافت دوباره</button></div>}
+        <fieldset className="users-employment-fields" disabled={!employmentPeriodReady}>
         <div className="row" style={{gap:12,flexWrap:"wrap"}}>
           <div style={{flex:1,minWidth:190}}><label>تاریخ شروع به کار</label><JDate jalali yearFrom={1350} yearTo={todayJ()[0]+2} value={edit.employment_start_date||""} onChange={v=>setEdit({...edit,employment_start_date:v})}/></div>
           <div style={{flex:1,minWidth:190}}><label>تاریخ شروع سنوات</label><JDate jalali yearFrom={1350} yearTo={todayJ()[0]+2} value={edit.seniority_start||""} onChange={v=>setEdit({...edit,seniority_start:v})}/></div>
           <div style={{flex:1,minWidth:190}}><label>تاریخ اتمام همکاری (اختیاری)</label><JDate jalali yearFrom={1350} yearTo={todayJ()[0]+5} value={edit.employment_end_date||""} onChange={v=>setEdit({...edit,employment_end_date:v})}/><button type="button" className="btn g" onClick={()=>setEdit({...edit,employment_end_date:""})}>حذف تاریخ اتمام</button></div>
-          <div style={{flex:1,minWidth:170}}><label>تعداد روز سنوات</label><input className="input" type="text" readOnly aria-label="تعداد روز سنوات (فقط نمایش)" value={edit.seniority_loading?"در حال دریافت…":edit.seniority_days==null?"ثبت نشده":fa(edit.seniority_days)} style={{background:"var(--surface,#f2f5f7)",cursor:"default",fontWeight:700}}/><small className="muted">اطلاعات از مدیریت سنوات دریافت می‌شود.</small></div>
         </div>
+        </fieldset>
+        <div className="users-edit-seniority-value"><label>تعداد روز سنوات</label><input className="input" type="text" readOnly aria-label="تعداد روز سنوات (فقط نمایش)" value={edit.seniority_loading?"در حال دریافت…":edit.seniority_days==null?"ثبت نشده":fa(edit.seniority_days)} style={{background:"var(--surface,#f2f5f7)",cursor:"default",fontWeight:700}}/><small className="muted">اطلاعات از مدیریت سنوات دریافت می‌شود.</small></div>
         <LeaveBalance userId={edit.id}/>
       </div>
       <div style={{display:editTab==="family"?"block":"none"}}>
@@ -2131,10 +2163,10 @@ function Users(){
       </>}
       </div>
       <div className="users-edit-footer">
-        <span className="muted" role="status">{savingUser?"در حال ذخیره اطلاعات کاربر…":editDirty?"تغییرات ذخیره‌نشده وجود دارد.":saveMessage||"اطلاعات اصلی و تکمیلی به‌صورت یکپارچه ذخیره می‌شوند."}</span>
+        <span className="muted" role="status">{savingUser?"در حال ذخیره اطلاعات کاربر…":employmentStatusForEditor==="loading"?"در حال دریافت اطلاعات همکاری…":employmentStatusForEditor==="error"?"برای حفظ تاریخ‌های همکاری، ابتدا دریافت دوباره را انجام دهید.":editDirty?"تغییرات ذخیره‌نشده وجود دارد.":saveMessage||"اطلاعات اصلی و تکمیلی به‌صورت یکپارچه ذخیره می‌شوند."}</span>
         <button className="btn g" type="button" disabled={savingUser} onClick={closeUserEditor}>انصراف</button>
-        <button className="btn g" type="button" disabled={savingUser||!editDirty} onClick={()=>save(edit,false)}>ذخیره تغییرات</button>
-        <button className="btn p" type="button" disabled={savingUser} onClick={()=>save(edit)}>{savingUser?"در حال ذخیره…":"ذخیره و بستن"}</button>
+        <button className="btn g" type="button" disabled={savingUser||!employmentPeriodReady||!editDirty} onClick={()=>save(edit,false)}>ذخیره تغییرات</button>
+        <button className="btn p" type="button" disabled={savingUser||!employmentPeriodReady} onClick={()=>save(edit)}>{savingUser?"در حال ذخیره…":"ذخیره و بستن"}</button>
       </div></Modal>}
     {identityAudit&&<Modal title="ممیزی ساختاری کاربران فعال و غیرفعال" onClose={()=>setIdentityAudit(null)} style={{width:"min(96vw,1100px)"}}>
       <p role="status">پیشرفت: {fa(identityAudit.scanned)} از {fa(identityAudit.total)} کاربر {identityAudit.done?"— تکمیل شد":"— در حال بررسی"}</p>
