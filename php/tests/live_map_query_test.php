@@ -30,10 +30,9 @@ foreach([false,true] as $received){foreach([false,true] as $shift){foreach([fals
   Db::$received=$received;Db::$metadataReads=0;$_GET=$shift?['shift_only'=>1]:[];$handler([],[],['id'=>1]);
   check(Db::$metadataReads===1,'Live map must read both schemas in one query');
   check(!str_contains(Db::$sql,'GROUP BY'),'Live query must not group the full ping history');
-  check(str_contains(Db::$sql,'last_ping.user_id=u.id'),'Latest point lookup must be scoped to one user');
-  check(str_contains(Db::$sql,'MAX(last_ping.captured_at)'),'Current ping should use the newest captured GPS time, not upload order');
-  check(str_contains(Db::$sql,'MAX(latest.id)')&&str_contains(Db::$sql,'latest.captured_at='),'Equal capture timestamps must resolve to one deterministic ping');
-  check(!str_contains(Db::$sql,'ORDER BY'),'Live query should not sort all of a user\'s pings');
+  check(str_contains(Db::$sql,'latest.user_id=u.id'),'Latest point lookup must be scoped to one user');
+  check(str_contains(Db::$sql,'ORDER BY latest.captured_at DESC,latest.id DESC LIMIT 1'),'Current ping should use an index-ordered top-one lookup by capture time with deterministic timestamp ties');
+  check(!str_contains(Db::$sql,'MAX(last_ping.captured_at)'),'Live refresh must not aggregate a user\'s full ping history');
   check(str_contains(Db::$sql,'lp.received_at')===$received,'Legacy databases must not reference absent received_at');
   check(str_contains(Db::$sql,'lp.synced_at,lp.captured_at'),'Server sync time must precede capture time');
   check(str_contains(Db::$sql,'INTERVAL 420 SECOND'),'Online window must follow the configured tracking cadence');
