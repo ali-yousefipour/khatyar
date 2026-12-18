@@ -3323,17 +3323,47 @@ function Users() {
     const editBaselineRef = useRef(null);
     const [customDirty, setCustomDirty] = useState(false);
     const [saveMessage, setSaveMessage] = useState("");
+    const [employmentPeriodStatus, setEmploymentPeriodStatus] = useState({ userId: null, status: "idle", error: "" });
+    const employmentPeriodRequestSeq = useRef(0);
     const editableUserKeys = ['first_name', 'last_name', 'email', 'role_id', 'zone_id', 'is_active', 'allow_android', 'allow_web', 'security_exempt', 'phone', 'national_code', 'marital_status', 'address', 'children_count', 'presence_required', 'seniority_start', 'can_send_sms', 'can_be_substitute', 'can_welfare', 'can_cultural', 'can_manage_temp_drivers', 'personnel_code', 'birth_date', 'rank_stars', 'employment_start_date', 'employment_end_date'];
     const draftSignature = user => JSON.stringify(editableUserKeys.map(key => { var _a; return (_a = user === null || user === void 0 ? void 0 : user[key]) !== null && _a !== void 0 ? _a : null; }));
     const editDirty = !!edit && (draftSignature(edit) !== draftSignature(editBaselineRef.current) || !!pw || customDirty);
+    const employmentPeriodReady = !!edit && Number(employmentPeriodStatus.userId) === Number(edit.id) && employmentPeriodStatus.status === "ready";
+    const employmentStatusForEditor = edit && Number(employmentPeriodStatus.userId) === Number(edit.id) ? employmentPeriodStatus.status : "loading";
+    const loadEmploymentPeriod = async (userId) => {
+        var _a, _b;
+        const id = Number(userId), request = ++employmentPeriodRequestSeq.current;
+        setSaveMessage("");
+        setEmploymentPeriodStatus({ userId: id, status: "loading", error: "" });
+        try {
+            const period = await GET('/admin/users/' + id + '/employment-period', { ttl: 0 });
+            if (request !== employmentPeriodRequestSeq.current || Number((_a = editBaselineRef.current) === null || _a === void 0 ? void 0 : _a.id) !== id)
+                return false;
+            if (!period || Number(period.id) !== id)
+                throw new Error('اطلاعات تاریخ همکاری برای این کاربر دریافت نشد.');
+            const dates = { seniority_start: period.seniority_start || '', employment_start_date: period.employment_start_date || '', employment_end_date: period.employment_end_date || '' };
+            editBaselineRef.current = { ...editBaselineRef.current, ...dates };
+            setEdit(current => current && Number(current.id) === id ? { ...current, ...dates } : current);
+            setEmploymentPeriodStatus({ userId: id, status: "ready", error: "" });
+            return true;
+        }
+        catch (error) {
+            if (request !== employmentPeriodRequestSeq.current || Number((_b = editBaselineRef.current) === null || _b === void 0 ? void 0 : _b.id) !== id)
+                return false;
+            setEmploymentPeriodStatus({ userId: id, status: "error", error: error.message || 'دریافت تاریخ‌های همکاری ناموفق بود.' });
+            return false;
+        }
+    };
     const closeUserEditor = () => {
         if (savingUser)
             return;
         if (editDirty && !confirm('تغییرات ذخیره‌نشده وجود دارد. از ویرایش کاربر خارج شوید؟'))
             return;
+        employmentPeriodRequestSeq.current++;
         editBaselineRef.current = null;
         setCustomDirty(false);
         setSaveMessage("");
+        setEmploymentPeriodStatus({ userId: null, status: "idle", error: "" });
         setEdit(null);
         setPw("");
     };
@@ -3367,6 +3397,10 @@ function Users() {
     const save = async (u, closeAfter = true) => {
         if (savingUser)
             return;
+        if (!employmentPeriodReady || Number(u === null || u === void 0 ? void 0 : u.id) !== Number(edit === null || edit === void 0 ? void 0 : edit.id)) {
+            setSaveMessage('برای حفظ اطلاعات همکاری، ابتدا دریافت تاریخ‌های کاربر را کامل کنید.');
+            return;
+        }
         if (String(u.national_code || "").trim()) {
             const nationalCheck = offlineNationalIdWeb(u.national_code);
             if (!nationalCheck.valid) {
@@ -3627,8 +3661,7 @@ function Users() {
                     React.createElement("span", { className: "badge " + (u.is_active ? "b-ok" : "b-no") }, u.is_active ? "فعال" : "غیرفعال")),
                 React.createElement("td", null,
                     React.createElement("div", { className: "row users-row-actions", style: { gap: 6, flexWrap: "wrap" } },
-                        React.createElement("button", { className: "btn g", onClick: () => { setEditTab("profile"); const newDraft = { ...u, seniority_loading: true, allow_android: u.allow_android == 1, allow_web: u.allow_web == 1, security_exempt: u.security_exempt == 1, presence_required: u.presence_required == 1, can_send_sms: u.can_send_sms == 1, can_be_substitute: u.can_be_substitute == 1, can_welfare: u.can_welfare == 1, can_cultural: u.can_cultural == 1, can_manage_temp_drivers: u.can_manage_temp_drivers == 1, birth_iso: u.birth_date ? isoFromJ(...String(u.birth_date).replace(/[\/.]/g, "-").split("-").map(Number)) : "" }; editBaselineRef.current = newDraft; setCustomDirty(false); setSaveMessage(""); setEdit(newDraft); setPw(""); GET('/admin/users/' + u.id + '/employment-period').then(period => { if (editBaselineRef.current && Number(editBaselineRef.current.id) === Number(u.id))
-                                editBaselineRef.current = { ...editBaselineRef.current, employment_start_date: period.employment_start_date || '', employment_end_date: period.employment_end_date || '' }; setEdit(current => current && Number(current.id) === Number(u.id) ? { ...current, employment_start_date: period.employment_start_date || '', employment_end_date: period.employment_end_date || '' } : current); }).catch(error => { alert('دریافت تاریخ همکاری از سرور ناموفق بود: ' + (error.message || error)); }); GET('/admin/seniority').then(result => { const record = (result.rows || []).find(row => Number(row.id) === Number(u.id)); setEdit(current => current && Number(current.id) === Number(u.id) ? { ...current, seniority_loading: false, seniority_days: (record === null || record === void 0 ? void 0 : record.initialized) ? record.seniority_days : null } : current); }).catch(() => setEdit(current => current && Number(current.id) === Number(u.id) ? { ...current, seniority_loading: false, seniority_days: null } : current)); } }, "\u0648\u06CC\u0631\u0627\u06CC\u0634"),
+                        React.createElement("button", { className: "btn g", onClick: () => { setEditTab("employment"); const newDraft = { ...u, seniority_loading: true, allow_android: u.allow_android == 1, allow_web: u.allow_web == 1, security_exempt: u.security_exempt == 1, presence_required: u.presence_required == 1, can_send_sms: u.can_send_sms == 1, can_be_substitute: u.can_be_substitute == 1, can_welfare: u.can_welfare == 1, can_cultural: u.can_cultural == 1, can_manage_temp_drivers: u.can_manage_temp_drivers == 1, birth_iso: u.birth_date ? isoFromJ(...String(u.birth_date).replace(/[\/.]/g, "-").split("-").map(Number)) : "" }; editBaselineRef.current = newDraft; setCustomDirty(false); setSaveMessage(""); setEdit(newDraft); setPw(""); void loadEmploymentPeriod(u.id); GET('/admin/seniority').then(result => { const record = (result.rows || []).find(row => Number(row.id) === Number(u.id)); setEdit(current => current && Number(current.id) === Number(u.id) ? { ...current, seniority_loading: false, seniority_days: (record === null || record === void 0 ? void 0 : record.initialized) ? record.seniority_days : null } : current); }).catch(() => setEdit(current => current && Number(current.id) === Number(u.id) ? { ...current, seniority_loading: false, seniority_days: null } : current)); } }, "\u0648\u06CC\u0631\u0627\u06CC\u0634"),
                         React.createElement("button", { className: "btn g", onClick: () => setLineModal(u) }, "\u062E\u0637\u0648\u0637"),
                         React.createElement("button", { className: "btn g users-danger-action", onClick: () => delUser(u) }, "\u062D\u0630\u0641"))))))),
         !users.length && !usersLoading && !usersError && React.createElement("div", { className: "users-empty-state", role: "status" },
@@ -3680,7 +3713,17 @@ function Users() {
                         edit.personnel_code || "کد پرسنلی ثبت نشده",
                         " \u00B7 ",
                         edit.role_title || rt(edit.role_id) || "سمت ثبت نشده")),
-                React.createElement("span", { className: "badge " + (edit.is_active ? "b-ok" : "b-no") }, edit.is_active ? "حساب فعال" : "حساب غیرفعال")),
+                React.createElement("span", { className: "badge " + (edit.is_active ? "b-ok" : "b-no") }, edit.is_active ? "حساب فعال" : "حساب غیرفعال"),
+                React.createElement("div", { className: "users-edit-employment-overview", role: "group", "aria-label": "\u062E\u0644\u0627\u0635\u0647\u0654 \u062A\u0627\u0631\u06CC\u062E\u200C\u0647\u0627\u06CC \u0647\u0645\u06A9\u0627\u0631\u06CC" },
+                    React.createElement("span", null,
+                        React.createElement("b", null, "\u0634\u0631\u0648\u0639 \u0647\u0645\u06A9\u0627\u0631\u06CC"),
+                        React.createElement("strong", null, employmentStatusForEditor === "ready" ? (edit.employment_start_date ? faPlain(String(edit.employment_start_date).replace(/-/g, "/")) : "ثبت نشده") : employmentStatusForEditor === "error" ? "دریافت نشد" : "در حال دریافت…")),
+                    React.createElement("span", null,
+                        React.createElement("b", null, "\u067E\u0627\u06CC\u0627\u0646 \u0647\u0645\u06A9\u0627\u0631\u06CC"),
+                        React.createElement("strong", null, employmentStatusForEditor === "ready" ? (edit.employment_end_date ? faPlain(String(edit.employment_end_date).replace(/-/g, "/")) : "ثبت نشده") : employmentStatusForEditor === "error" ? "دریافت نشد" : "در حال دریافت…")),
+                    employmentStatusForEditor === "error" && React.createElement(React.Fragment, null,
+                        React.createElement("small", { role: "alert" }, employmentPeriodStatus.error || "دریافت اطلاعات همکاری ناموفق بود."),
+                        React.createElement("button", { type: "button", className: "btn g", onClick: () => loadEmploymentPeriod(edit.id) }, "\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647")))),
             React.createElement("div", { className: "users-edit-navigation", "aria-label": "\u062F\u0633\u062A\u0647\u200C\u0628\u0646\u062F\u06CC \u0627\u0637\u0644\u0627\u0639\u0627\u062A \u06A9\u0627\u0631\u0628\u0631" },
                 React.createElement("div", { className: "users-edit-groups", role: "group", "aria-label": "\u06AF\u0631\u0648\u0647\u200C\u0647\u0627\u06CC \u0627\u0637\u0644\u0627\u0639\u0627\u062A" }, [
                     { key: "personal", label: "مشخصات فردی", first: "identity", tabs: ["profile", "identity", "contact", "family"] },
@@ -3770,21 +3813,26 @@ function Users() {
                             " \u00B7 \u0646\u0633\u062E\u0647 \u0628\u0631\u0646\u0627\u0645\u0647: ",
                             edit.app_version || "—")),
                     React.createElement("div", { style: { display: editTab === "employment" ? "block" : "none" } },
-                        React.createElement("div", { className: "row", style: { gap: 12, flexWrap: "wrap" } },
-                            React.createElement("div", { style: { flex: 1, minWidth: 190 } },
-                                React.createElement("label", null, "\u062A\u0627\u0631\u06CC\u062E \u0634\u0631\u0648\u0639 \u0628\u0647 \u06A9\u0627\u0631"),
-                                React.createElement(JDate, { jalali: true, yearFrom: 1350, yearTo: todayJ()[0] + 2, value: edit.employment_start_date || "", onChange: v => setEdit({ ...edit, employment_start_date: v }) })),
-                            React.createElement("div", { style: { flex: 1, minWidth: 190 } },
-                                React.createElement("label", null, "\u062A\u0627\u0631\u06CC\u062E \u0634\u0631\u0648\u0639 \u0633\u0646\u0648\u0627\u062A"),
-                                React.createElement(JDate, { jalali: true, yearFrom: 1350, yearTo: todayJ()[0] + 2, value: edit.seniority_start || "", onChange: v => setEdit({ ...edit, seniority_start: v }) })),
-                            React.createElement("div", { style: { flex: 1, minWidth: 190 } },
-                                React.createElement("label", null, "\u062A\u0627\u0631\u06CC\u062E \u0627\u062A\u0645\u0627\u0645 \u0647\u0645\u06A9\u0627\u0631\u06CC (\u0627\u062E\u062A\u06CC\u0627\u0631\u06CC)"),
-                                React.createElement(JDate, { jalali: true, yearFrom: 1350, yearTo: todayJ()[0] + 5, value: edit.employment_end_date || "", onChange: v => setEdit({ ...edit, employment_end_date: v }) }),
-                                React.createElement("button", { type: "button", className: "btn g", onClick: () => setEdit({ ...edit, employment_end_date: "" }) }, "\u062D\u0630\u0641 \u062A\u0627\u0631\u06CC\u062E \u0627\u062A\u0645\u0627\u0645")),
-                            React.createElement("div", { style: { flex: 1, minWidth: 170 } },
-                                React.createElement("label", null, "\u062A\u0639\u062F\u0627\u062F \u0631\u0648\u0632 \u0633\u0646\u0648\u0627\u062A"),
-                                React.createElement("input", { className: "input", type: "text", readOnly: true, "aria-label": "\u062A\u0639\u062F\u0627\u062F \u0631\u0648\u0632 \u0633\u0646\u0648\u0627\u062A (\u0641\u0642\u0637 \u0646\u0645\u0627\u06CC\u0634)", value: edit.seniority_loading ? "در حال دریافت…" : edit.seniority_days == null ? "ثبت نشده" : fa(edit.seniority_days), style: { background: "var(--surface,#f2f5f7)", cursor: "default", fontWeight: 700 } }),
-                                React.createElement("small", { className: "muted" }, "\u0627\u0637\u0644\u0627\u0639\u0627\u062A \u0627\u0632 \u0645\u062F\u06CC\u0631\u06CC\u062A \u0633\u0646\u0648\u0627\u062A \u062F\u0631\u06CC\u0627\u0641\u062A \u0645\u06CC\u200C\u0634\u0648\u062F."))),
+                        employmentStatusForEditor === "loading" && React.createElement("p", { className: "users-edit-load-state", role: "status" }, "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u062A\u0627\u0631\u06CC\u062E\u200C\u0647\u0627\u06CC \u0647\u0645\u06A9\u0627\u0631\u06CC \u0648 \u0633\u0646\u0648\u0627\u062A\u2026"),
+                        employmentStatusForEditor === "error" && React.createElement("div", { className: "users-edit-load-error", role: "alert" },
+                            React.createElement("span", null, "\u0627\u0637\u0644\u0627\u0639\u0627\u062A \u062A\u0627\u0631\u06CC\u062E \u0647\u0645\u06A9\u0627\u0631\u06CC \u0628\u0627\u0631\u06AF\u0630\u0627\u0631\u06CC \u0646\u0634\u062F\u061B \u0628\u0631\u0627\u06CC \u062C\u0644\u0648\u06AF\u06CC\u0631\u06CC \u0627\u0632 \u067E\u0627\u06A9 \u0634\u062F\u0646 \u0646\u0627\u062E\u0648\u0627\u0633\u062A\u0647\u0654 \u062A\u0627\u0631\u06CC\u062E\u200C\u0647\u0627\u060C \u0630\u062E\u06CC\u0631\u0647\u0654 \u0641\u0631\u0645 \u062A\u0627 \u062F\u0631\u06CC\u0627\u0641\u062A \u0645\u0648\u0641\u0642 \u063A\u06CC\u0631\u0641\u0639\u0627\u0644 \u0627\u0633\u062A."),
+                            React.createElement("button", { type: "button", className: "btn g", onClick: () => loadEmploymentPeriod(edit.id) }, "\u062F\u0631\u06CC\u0627\u0641\u062A \u062F\u0648\u0628\u0627\u0631\u0647")),
+                        React.createElement("fieldset", { className: "users-employment-fields", disabled: !employmentPeriodReady },
+                            React.createElement("div", { className: "row", style: { gap: 12, flexWrap: "wrap" } },
+                                React.createElement("div", { style: { flex: 1, minWidth: 190 } },
+                                    React.createElement("label", null, "\u062A\u0627\u0631\u06CC\u062E \u0634\u0631\u0648\u0639 \u0628\u0647 \u06A9\u0627\u0631"),
+                                    React.createElement(JDate, { jalali: true, yearFrom: 1350, yearTo: todayJ()[0] + 2, value: edit.employment_start_date || "", onChange: v => setEdit({ ...edit, employment_start_date: v }) })),
+                                React.createElement("div", { style: { flex: 1, minWidth: 190 } },
+                                    React.createElement("label", null, "\u062A\u0627\u0631\u06CC\u062E \u0634\u0631\u0648\u0639 \u0633\u0646\u0648\u0627\u062A"),
+                                    React.createElement(JDate, { jalali: true, yearFrom: 1350, yearTo: todayJ()[0] + 2, value: edit.seniority_start || "", onChange: v => setEdit({ ...edit, seniority_start: v }) })),
+                                React.createElement("div", { style: { flex: 1, minWidth: 190 } },
+                                    React.createElement("label", null, "\u062A\u0627\u0631\u06CC\u062E \u0627\u062A\u0645\u0627\u0645 \u0647\u0645\u06A9\u0627\u0631\u06CC (\u0627\u062E\u062A\u06CC\u0627\u0631\u06CC)"),
+                                    React.createElement(JDate, { jalali: true, yearFrom: 1350, yearTo: todayJ()[0] + 5, value: edit.employment_end_date || "", onChange: v => setEdit({ ...edit, employment_end_date: v }) }),
+                                    React.createElement("button", { type: "button", className: "btn g", onClick: () => setEdit({ ...edit, employment_end_date: "" }) }, "\u062D\u0630\u0641 \u062A\u0627\u0631\u06CC\u062E \u0627\u062A\u0645\u0627\u0645")))),
+                        React.createElement("div", { className: "users-edit-seniority-value" },
+                            React.createElement("label", null, "\u062A\u0639\u062F\u0627\u062F \u0631\u0648\u0632 \u0633\u0646\u0648\u0627\u062A"),
+                            React.createElement("input", { className: "input", type: "text", readOnly: true, "aria-label": "\u062A\u0639\u062F\u0627\u062F \u0631\u0648\u0632 \u0633\u0646\u0648\u0627\u062A (\u0641\u0642\u0637 \u0646\u0645\u0627\u06CC\u0634)", value: edit.seniority_loading ? "در حال دریافت…" : edit.seniority_days == null ? "ثبت نشده" : fa(edit.seniority_days), style: { background: "var(--surface,#f2f5f7)", cursor: "default", fontWeight: 700 } }),
+                            React.createElement("small", { className: "muted" }, "\u0627\u0637\u0644\u0627\u0639\u0627\u062A \u0627\u0632 \u0645\u062F\u06CC\u0631\u06CC\u062A \u0633\u0646\u0648\u0627\u062A \u062F\u0631\u06CC\u0627\u0641\u062A \u0645\u06CC\u200C\u0634\u0648\u062F.")),
                         React.createElement(LeaveBalance, { userId: edit.id })),
                     React.createElement("div", { style: { display: editTab === "family" ? "block" : "none" } },
                         React.createElement("div", { className: "row", style: { gap: 12, flexWrap: "wrap" } },
@@ -3843,10 +3891,10 @@ function Users() {
                         React.createElement("button", { className: "btn g", onClick: () => revoke(edit.id, 'android') }, "\u062D\u0630\u0641 \u062F\u0633\u062A\u06AF\u0627\u0647 \u0627\u0646\u062F\u0631\u0648\u06CC\u062F"),
                         React.createElement("button", { className: "btn g", onClick: () => revoke(edit.id, 'web') }, "\u062D\u0630\u0641 \u0646\u0634\u0633\u062A \u0648\u0628")))),
             React.createElement("div", { className: "users-edit-footer" },
-                React.createElement("span", { className: "muted", role: "status" }, savingUser ? "در حال ذخیره اطلاعات کاربر…" : editDirty ? "تغییرات ذخیره‌نشده وجود دارد." : saveMessage || "اطلاعات اصلی و تکمیلی به‌صورت یکپارچه ذخیره می‌شوند."),
+                React.createElement("span", { className: "muted", role: "status" }, savingUser ? "در حال ذخیره اطلاعات کاربر…" : employmentStatusForEditor === "loading" ? "در حال دریافت اطلاعات همکاری…" : employmentStatusForEditor === "error" ? "برای حفظ تاریخ‌های همکاری، ابتدا دریافت دوباره را انجام دهید." : editDirty ? "تغییرات ذخیره‌نشده وجود دارد." : saveMessage || "اطلاعات اصلی و تکمیلی به‌صورت یکپارچه ذخیره می‌شوند."),
                 React.createElement("button", { className: "btn g", type: "button", disabled: savingUser, onClick: closeUserEditor }, "\u0627\u0646\u0635\u0631\u0627\u0641"),
-                React.createElement("button", { className: "btn g", type: "button", disabled: savingUser || !editDirty, onClick: () => save(edit, false) }, "\u0630\u062E\u06CC\u0631\u0647 \u062A\u063A\u06CC\u06CC\u0631\u0627\u062A"),
-                React.createElement("button", { className: "btn p", type: "button", disabled: savingUser, onClick: () => save(edit) }, savingUser ? "در حال ذخیره…" : "ذخیره و بستن"))),
+                React.createElement("button", { className: "btn g", type: "button", disabled: savingUser || !employmentPeriodReady || !editDirty, onClick: () => save(edit, false) }, "\u0630\u062E\u06CC\u0631\u0647 \u062A\u063A\u06CC\u06CC\u0631\u0627\u062A"),
+                React.createElement("button", { className: "btn p", type: "button", disabled: savingUser || !employmentPeriodReady, onClick: () => save(edit) }, savingUser ? "در حال ذخیره…" : "ذخیره و بستن"))),
         identityAudit && React.createElement(Modal, { title: "\u0645\u0645\u06CC\u0632\u06CC \u0633\u0627\u062E\u062A\u0627\u0631\u06CC \u06A9\u0627\u0631\u0628\u0631\u0627\u0646 \u0641\u0639\u0627\u0644 \u0648 \u063A\u06CC\u0631\u0641\u0639\u0627\u0644", onClose: () => setIdentityAudit(null), style: { width: "min(96vw,1100px)" } },
             React.createElement("p", { role: "status" },
                 "\u067E\u06CC\u0634\u0631\u0641\u062A: ",

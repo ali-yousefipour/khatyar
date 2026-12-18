@@ -38,6 +38,16 @@ assert.match(modal,/value=\{faPlain\(edit\.phone\|\|""\)\}/,'phone input display
 assert.match(modal,/value=\{faPlain\(edit\.rank_stars\?\?""\)\}/,'rank input displays Persian digits');
 assert.match(modal,/value=\{faPlain\(edit\.children_count\?\?""\)\}/,'children input displays Persian digits');
 assert.match(modal,/users-edit-summary/);
+assert.match(modal,/users-edit-employment-overview/,'employment start and end dates are summarized in the always-visible user header');
+assert.match(modal,/employmentStatusForEditor==="loading"/,'employment loading state is explicit');
+assert.match(modal,/employmentStatusForEditor==="error"/,'employment read errors remain visible and retryable');
+assert.match(modal,/className="users-employment-fields" disabled=\{!employmentPeriodReady\}/,'employment inputs stay disabled until authoritative dates load');
+assert.match(modal,/disabled=\{savingUser\|\|!employmentPeriodReady\}/,'saving is blocked until employment dates are loaded');
+assert.match(modal,/onClick=\{\(\)=>loadEmploymentPeriod\(edit\.id\)\}/,'employment data can be retried without closing the editor');
+assert.match(source,/const loadEmploymentPeriod=async userId=>/,'employment period has a guarded loader');
+assert.match(source,/employmentPeriodRequestSeq\.current/,'stale employment responses cannot overwrite the selected user');
+assert.ok(source.includes("GET('/admin/users/'+id+'/employment-period',{ttl:0})"),'employment values bypass user-list cache');
+assert.match(source,/setEditTab\("employment"\)/,'the editor opens on cooperation dates');
 assert.match(modal,/users-edit-footer/);
 assert.match(modal,/closeUserEditor/);
 assert.match(modal,/save\(edit,false\)/);
