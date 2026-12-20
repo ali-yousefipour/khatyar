@@ -4481,55 +4481,34 @@ function _shift_month_report_impl($jy, $jm, $throughJdate=null, $onlyUserId=null
     // مرخصی تأییدشده باید از کسری همان روز کم شود؛ بازه‌های چندروزه
     // مطابق گزارش روزانه بین روزهای بازه تقسیم می‌شوند. مأموریت مستقل می‌ماند.
     $reqAgg = ['annual_min'=>0,'sick_min'=>0,'mission_min'=>0,'unpaid_min'=>0,'ot_req_min'=>0];
-    $approvedLeaveCoverageByJdate=[];
-    $seenApprovedLeaveRequests=[];
     $rqs=Db::all("SELECT type,unit,from_jdate,to_jdate,the_date,from_time,to_time,MAX(minutes) AS minutes
       FROM requests WHERE user_id=? AND status='approved' AND type IN('annual','sick','unpaid','mission','overtime')
       GROUP BY type,unit,from_jdate,to_jdate,the_date,from_time,to_time",[$a['user_id']]);
-    $normSummaryDate=static function($v){$v=trim(strtr(str_replace('/','-',(string)$v),['۰'=>'0','۱'=>'1','۲'=>'2','۳'=>'3','۴'=>'4','۵'=>'5','۶'=>'6','۷'=>'7','۸'=>'8','۹'=>'9','٠'=>'0','١'=>'1','٢'=>'2','٣'=>'3','٤'=>'4','٥'=>'5','٦'=>'6','٧'=>'7','٨'=>'8','٩'=>'9']));if(!preg_match('/^(\\d{4})-(\\d{1,2})-(\\d{1,2})$/',$v,$m))return null;return sprintf('%04d-%02d-%02d',(int)$m[1],(int)$m[2],(int)$m[3]);};
-    foreach($rqs as $rq){
-      $from=(($rq['unit']??'')==='hourly'?$normSummaryDate($rq['the_date']??''):null)?:$normSummaryDate($rq['from_jdate']??'')?:$normSummaryDate($rq['the_date']??'');
-      $to=(($rq['unit']??'')==='hourly'?$from:null)?:$normSummaryDate($rq['to_jdate']??'')?:$normSummaryDate($rq['the_date']??'')?:$from;
-      if(!$from||!$to||$to<$from)continue;
-      $signature=implode("\x1f",[(string)($rq['type']??''),(string)($rq['unit']??'daily'),$from,$to,trim((string)($rq['from_time']??'')),trim((string)($rq['to_time']??''))]);
-      if(isset($seenApprovedLeaveRequests[$signature]))continue;
-      $seenApprovedLeaveRequests[$signature]=true;
-      $fromTs=j_to_ts($from);$toTs=j_to_ts($to);
-      if($fromTs===false||$fromTs===null||$toTs===false||$toTs===null||$toTs<$fromTs)continue;
-      if(($rq['unit']??'')==='hourly'){
-        $mins=(int)($rq['minutes']??0);
-        if($mins<=0&&!empty($rq['from_time'])&&!empty($rq['to_time'])){[$fh,$fm]=array_map('intval',explode(':',(string)$rq['from_time']));[$th,$tm]=array_map('intval',explode(':',(string)$rq['to_time']));$mins=max(0,$th*60+$tm-$fh*60-$fm);}
-        $reqDays=[$from=>$mins];
-      }else{
-        $dayCount=max(1,(int)floor(($toTs-$fromTs)/86400)+1);$total=(int)($rq['minutes']??0);if($total<=0)$total=$dayCount*480;$base=intdiv($total,$dayCount);$rem=$total%$dayCount;$reqDays=[];
-        for($dts=$fromTs,$i=0;$dts<=$toTs;$dts+=86400,$i++){[$ry,$rm,$rd]=gregorian_to_jalali((int)date('Y',$dts),(int)date('n',$dts),(int)date('j',$dts));$reqDays[sprintf('%04d-%02d-%02d',$ry,$rm,$rd)]=$base+($i<$rem?1:0);}
-      }
-      foreach($reqDays as $reqDate=>$mins){
-        if(strpos($reqDate,$prefix)!==0||strcmp($reqDate,$fromJdate)<0||!_work_employment_contains($employment,$reqDate))continue;
-        if($throughJdate!==null&&strcmp($reqDate,$throughJdate)>0)continue;
-        if(in_array($rq['type'],['annual','sick','unpaid'],true)&&($rq['unit']??'daily')!=='hourly'){
-          $leaveShift=_active_user_shift_assignment($a['user_id'],$reqDate);
-          $leaveDay=($leaveShift['type']??'')==='advanced'?_shift_day_row($leaveShift['shift_id']??$leaveShift['id'],$reqDate):null;
-          $mins=_work_leave_daily_duty($leaveShift,$reqDate,$leaveDay);
+    // Include the following calendar date for overnight hourly leave, but
+    // never charge the next date's request minutes to this reporting period.
+    $lastActualDate=$prefix.str_pad($lastDay,2,'0',STR_PAD_LEFT);
+    $approvedRequestDays=$lastDay>=$firstIncludedDay
+      ?ShiftCalc::approvedRequestDays($rqs,$fromJdate,ShiftCalc::jdateAddDays($lastActualDate,1))
+      :[];
+    foreach($approvedRequestDays as $reqDate=>$types){
+      if($reqDate>$lastActualDate||!_work_employment_contains($employment,$reqDate))continue;
+      foreach($types as $type=>$request){
+        $mins=0;$dailyDuty=null;
+        foreach($request['coverage'] as $coverage){
+          if(in_array($type,['annual','sick','unpaid'],true)&&$coverage['unit']!=='hourly'){
+            if($dailyDuty===null){
+              $leaveShift=_active_user_shift_assignment($a['user_id'],$reqDate);
+              $leaveDay=($leaveShift['type']??'')==='advanced'?_shift_day_row($leaveShift['shift_id']??$leaveShift['id'],$reqDate):null;
+              $dailyDuty=_work_leave_daily_duty($leaveShift,$reqDate,$leaveDay);
+            }
+            $mins+=$dailyDuty;
+          }else $mins+=(int)$coverage['minutes'];
         }
-        if($rq['type']==='annual')$reqAgg['annual_min']+=$mins;
-        elseif($rq['type']==='sick')$reqAgg['sick_min']+=$mins;
-        elseif($rq['type']==='unpaid')$reqAgg['unpaid_min']+=$mins;
-        elseif($rq['type']==='mission')$reqAgg['mission_min']+=$mins;
-        elseif($rq['type']==='overtime')$reqAgg['ot_req_min']+=$mins;
-        if(in_array($rq['type'],['annual','sick','unpaid'],true))$approvedLeaveCoverageByJdate[$reqDate][]=[
-          'jdate'=>$reqDate,'unit'=>($rq['unit']??'daily')==='hourly'?'hourly':'daily','minutes'=>(int)$mins,
-          'from_time'=>$rq['from_time']??null,'to_time'=>$rq['to_time']??null
-        ];
+        $key=$type==='overtime'?'ot_req_min':$type.'_min';
+        $reqAgg[$key]+=$mins;
       }
     }
-    $leaveCoverageForDate=static function(string $jdate)use($approvedLeaveCoverageByJdate):array{
-      $requests=$approvedLeaveCoverageByJdate[$jdate]??[];
-      $next=ShiftCalc::jdateAddDays($jdate,1);
-      foreach($approvedLeaveCoverageByJdate[$next]??[] as $request)
-        if(($request['unit']??'')==='hourly')$requests[]=$request;
-      return $requests;
-    };
+    $leaveCoverageForDate=static fn(string $jdate)=>ShiftCalc::approvedLeaveRequestsForDate($approvedRequestDays,$jdate);
     // جلسات ثبت‌حضور کاربر در این ماه (بر اساس تاریخ میلادیِ متناظر با هر روز شمسی)
     $tot = ['friday_overtime'=>0,'worked'=>0,'in_shift'=>0,'expected'=>0,'overtime'=>0,'shortage'=>0,'night'=>0,'friday'=>0,'holiday'=>0,'late_in'=>0,'early_out'=>0,'surplus'=>0,'adjusted_ot'=>0,'present_days'=>0,'absent_min'=>0];
     if($organization&&$lastDay<$firstIncludedDay)$tot['gps_inactive_minutes']=$tot['internet_inactive_minutes']=0;
@@ -5691,57 +5670,14 @@ function _attendance_report_impl($userId,$fromJ,$toJ,$ownedByEntry=false){
   $holidaySet = array_flip(array_column(Db::all("SELECT jdate FROM holidays"),'jdate'));
   // درخواست‌های تأییدشدهٔ مرخصی/ماموریت باید مستقیماً در گزارش ۲۹ ستونه منعکس شوند.
   // تاریخ‌های قدیمی ممکن است با «/» یا «-» ذخیره شده باشند.
-  $approvedRequests=[];
-  $seenApprovedRequests=[];
-  try {
-    // درخواست‌های کاملاً تکراری قدیمی نباید در گزارش دو برابر شوند.
-    $reqRows=Db::all("SELECT type,unit,from_jdate,to_jdate,the_date,from_time,to_time,MAX(minutes) AS minutes
+  // If approved-request loading fails, returning an apparent absence is unsafe.
+  // Let the API report the read failure rather than silently discard approved leave.
+  $reqRows=Db::all("SELECT type,unit,from_jdate,to_jdate,the_date,from_time,to_time,MAX(minutes) AS minutes
       FROM requests
       WHERE user_id=? AND status='approved' AND type IN ('annual','sick','unpaid','mission')
       GROUP BY type,unit,from_jdate,to_jdate,the_date,from_time,to_time",[$userId]);
-    $normReqDate=function($v){
-      $v=trim(strtr(str_replace('/','-',(string)$v),['۰'=>'0','۱'=>'1','۲'=>'2','۳'=>'3','۴'=>'4','۵'=>'5','۶'=>'6','۷'=>'7','۸'=>'8','۹'=>'9','٠'=>'0','١'=>'1','٢'=>'2','٣'=>'3','٤'=>'4','٥'=>'5','٦'=>'6','٧'=>'7','٨'=>'8','٩'=>'9']));
-      if(!preg_match('/^(\\d{4})-(\\d{1,2})-(\\d{1,2})$/',$v,$m)) return null;
-      return sprintf('%04d-%02d-%02d',(int)$m[1],(int)$m[2],(int)$m[3]);
-    };
-    foreach($reqRows as $rr){
-      $rf=(($rr['unit']??'')==='hourly'?$normReqDate($rr['the_date']??''):null) ?: $normReqDate($rr['from_jdate']??'') ?: $normReqDate($rr['the_date']??'');
-      $rt=(($rr['unit']??'')==='hourly'?$rf:null) ?: $normReqDate($rr['to_jdate']??'') ?: $rf;
-      if(!$rf||!$rt||$rf>$rt) continue;
-      $signature=implode("\x1f",[(string)($rr['type']??''),(string)($rr['unit']??'daily'),$rf,$rt,trim((string)($rr['from_time']??'')),trim((string)($rr['to_time']??''))]);
-      if(isset($seenApprovedRequests[$signature]))continue;
-      $seenApprovedRequests[$signature]=true;
-      if($rr['unit']==='hourly'){
-        $mins=(int)($rr['minutes']??0);
-        if($mins<=0 && !empty($rr['from_time']) && !empty($rr['to_time'])){
-          [$fh,$fm]=array_map('intval',explode(':',(string)$rr['from_time']));
-          [$th,$tm]=array_map('intval',explode(':',(string)$rr['to_time']));
-          $mins=max(0,($th*60+$tm)-($fh*60+$fm));
-        }
-        if($mins>0){
-          $type=(string)$rr['type'];
-          if(!isset($approvedRequests[$rf][$type])||!is_array($approvedRequests[$rf][$type]))$approvedRequests[$rf][$type]=['minutes'=>0,'coverage'=>[]];
-          $approvedRequests[$rf][$type]['minutes']+=$mins;
-          $approvedRequests[$rf][$type]['coverage'][]=['jdate'=>$rf,'unit'=>'hourly','minutes'=>$mins,'from_time'=>$rr['from_time']??null,'to_time'=>$rr['to_time']??null];
-        }
-      } else {
-        $a=j_to_ts($rf); $z=j_to_ts($rt);
-        if($a===false||$a===null||$z===false||$z===null||$z<$a) continue;
-        $daysCount=max(1,(int)floor(($z-$a)/86400)+1);
-        $total=(int)($rr['minutes']??0); if($total<=0) $total=$daysCount*480;
-        $base=intdiv($total,$daysCount); $rem=$total%$daysCount; $idx=0;
-        for($dts=$a;$dts<=$z;$dts+=86400,$idx++){
-          [$ry,$rm,$rd]=gregorian_to_jalali((int)date('Y',$dts),(int)date('n',$dts),(int)date('j',$dts));
-          $rk=sprintf('%04d-%02d-%02d',$ry,$rm,$rd);
-          $minutesForDate=$base+($idx<$rem?1:0);
-          $type=(string)$rr['type'];
-          if(!isset($approvedRequests[$rk][$type])||!is_array($approvedRequests[$rk][$type]))$approvedRequests[$rk][$type]=['minutes'=>0,'coverage'=>[]];
-          $approvedRequests[$rk][$type]['minutes']+=$minutesForDate;
-          $approvedRequests[$rk][$type]['coverage'][]=['jdate'=>$rk,'unit'=>'daily','minutes'=>$minutesForDate];
-        }
-      }
-    }
-  } catch(Throwable $e) { error_log('attendance report approved requests: '.$e->getMessage()); }
+  $approvedRequests=ShiftCalc::approvedRequestDays($reqRows,
+    sprintf('%04d-%02d-%02d',$fy,$fm,$fd),ShiftCalc::jdateAddDays(sprintf('%04d-%02d-%02d',$ty,$tm,$td),1));
   $days=[];
   $batchRows=$ownedByEntry?_work_report_attendance_batch($userId,$fromJ,$toJ):null;
   for($ts=$fromTs; $ts<=$toTs; $ts+=86400){
@@ -5776,11 +5712,7 @@ function _attendance_report_impl($userId,$fromJ,$toJ,$ownedByEntry=false){
     if ($adj > 0) { $use = min($adj, (int)($w['surplus'] ?? 0)); $w['overtime'] = (int)($w['overtime'] ?? 0) + $use; $w['surplus'] = max(0, (int)($w['surplus'] ?? 0) - $use); $w['adjusted_ot'] = $use; }
     $rq=$approvedRequests[$jdateDash]??[];
     $annualLeave=(int)($rq['annual']['minutes']??0); $sickLeave=(int)($rq['sick']['minutes']??0); $unpaidLeave=(int)($rq['unpaid']['minutes']??0); $mission=(int)($rq['mission']['minutes']??0);
-    $leaveCoverageRequests=array_merge($rq['annual']['coverage']??[],$rq['sick']['coverage']??[],$rq['unpaid']['coverage']??[]);
-    $nextJdate=ShiftCalc::jdateAddDays($jdateDash,1);
-    foreach(['annual','sick','unpaid'] as $leaveType)
-      foreach($approvedRequests[$nextJdate][$leaveType]['coverage']??[] as $request)
-        if(($request['unit']??'')==='hourly')$leaveCoverageRequests[]=$request;
+    $leaveCoverageRequests=ShiftCalc::approvedLeaveRequestsForDate($approvedRequests,$jdateDash);
     $approvedExempt=ShiftCalc::approvedLeaveCoverageMinutes($shift,$jdateDash,$dr,$leaveCoverageRequests);
     if($approvedExempt>0) $w['shortage']=max(0,(int)($w['shortage']??0)-$approvedExempt);
     $hm=fn($m)=>sprintf('%02d:%02d',intdiv(max(0,(int)$m),60),max(0,(int)$m)%60);
@@ -7593,16 +7525,24 @@ route('POST', '/api/requests/{id}/decide', function($p,$b,$u){
 // عملکرد روزانهٔ خودِ کاربر — مدل فینتو، برای تب «عملکرد روزانه» در اپ و وب‌اپ
 route('GET', '/api/my/daily-performance', function($p,$b,$u){
   [$ty,$tm,$td]=array_slice(gregorian_to_jalali(date('Y'),date('m'),date('d')),0,3);
-  $jdate=preg_replace('/\//','-',trim((string)($_GET['date']??'')));
-  if(!preg_match('/^\d{4}-\d{2}-\d{2}$/',$jdate)) $jdate=sprintf('%04d-%02d-%02d',$ty,$tm,$td);
+  $jdate=ShiftCalc::normalizeRequestDate($_GET['date']??'')?:sprintf('%04d-%02d-%02d',$ty,$tm,$td);
   $shift=_active_user_shift_assignment($u['id'],$jdate);
   if(!$shift) return ['date'=>$jdate,'data'=>null,'message'=>'برای شما شیفت فعالی تعریف نشده است.'];
   $dayRow=null;
-  if(($shift['type']??'')==='advanced') $dayRow=Db::one("SELECT jdate,segments,is_off,day_config FROM shift_days WHERE shift_id=? AND jdate=? LIMIT 1",[(int)$shift['id'],$jdate]);
+  if(($shift['type']??'')==='advanced') $dayRow=_shift_day_row($shift['shift_id']??$shift['id'],$jdate);
   $cal=ShiftCalc::calendarDay($jdate);
   $rows=_attendance_rows_for_jdate($u['id'],$jdate,true);
   $sessions=array_map(fn($r)=>['in'=>strtotime($r['check_in']),'out'=>$r['check_out']?strtotime($r['check_out']):null,'clip_start'=>strtotime($r['_clip_start']??'1970-01-01 00:00:00'),'clip_end'=>strtotime($r['_clip_end']??'2999-01-01 00:00:00'),'gps_invalid'=>$r['_work_invalid']??$r['_gps_invalid']??[]],$rows);
   $w=ShiftCalc::dayWork($shift,$jdate,$dayRow,$sessions,ShiftCalc::effectiveHoliday($jdate));
+  $leaveRows=Db::all("SELECT type,unit,from_jdate,to_jdate,the_date,from_time,to_time,MAX(minutes) AS minutes
+    FROM requests WHERE user_id=? AND status='approved' AND type IN ('annual','sick','unpaid')
+    GROUP BY type,unit,from_jdate,to_jdate,the_date,from_time,to_time",[(int)$u['id']]);
+  $leaveDays=ShiftCalc::approvedRequestDays($leaveRows,$jdate,ShiftCalc::jdateAddDays($jdate,1));
+  $leaveRequests=ShiftCalc::approvedLeaveRequestsForDate($leaveDays,$jdate);
+  $approvedExempt=ShiftCalc::approvedLeaveCoverageMinutes($shift,$jdate,$dayRow,$leaveRequests);
+  $rawShortage=max(0,(int)($w['shortage']??0));
+  $w['approved_leave_credit_min']=min($rawShortage,$approvedExempt);
+  $w['shortage']=$rawShortage-$w['approved_leave_credit_min'];
   // بازه‌های نامعتبر را به‌صورت اجتماع بازه‌ها حساب کن؛ هم‌پوشانی جلسات/رویدادها نباید دوبار کسر شود.
   $gpsInvalidRanges=[];
   foreach($rows as $gpsRow) {
