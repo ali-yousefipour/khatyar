@@ -20,7 +20,14 @@ class ShiftCalc
     static function segmentLength($seg){$a=self::hm($seg['s']??null);$b=self::hm($seg['e']??null);if($a===null||$b===null)return 0;if($b<=$a)$b+=1440;return max(0,$b-$a);}
     static function segmentWindow($seg,$baseTs){$a=self::hm($seg['s']??null);$b=self::hm($seg['e']??null);if($a===null||$b===null)return null;if($b<=$a)$b+=1440;$day0=strtotime(date('Y-m-d 00:00:00',$baseTs));return[$day0+$a*60,$day0+$b*60];}
     static function rotationSegments($shift,$jdate){$adv=self::parseJson($shift['advanced']??null);$rot=$adv['rotation']??$adv;if(!is_array($rot))return[];$start=self::normJdate($rot['cycle_start_jdate']??$rot['start_jdate']??'');if(!$start)return[];$cycle=$rot['cycle']??null;if(!is_array($cycle)||!$cycle)$cycle=[['days'=>7,'segments'=>[['s'=>'07:00','e'=>'15:00','es'=>'06:30','ls'=>'07:30','ee'=>'14:30','le'=>'15:30']]],['days'=>7,'segments'=>[['s'=>'15:00','e'=>'23:00','es'=>'14:30','ls'=>'15:30','ee'=>'22:30','le'=>'23:30']]],['days'=>7,'segments'=>[['s'=>'23:00','e'=>'07:00','es'=>'22:30','ls'=>'23:30','ee'=>'06:30','le'=>'07:30']]]];$st=self::jdateToTs($start);$dt=self::jdateToTs($jdate);if($st===null||$dt===null||$dt<$st)return[];$diffDays=(int)floor(($dt-$st)/86400);$len=0;foreach($cycle as $c)$len+=max(1,(int)($c['days']??1));if($len<=0)return[];$pos=$diffDays%$len;$acc=0;foreach($cycle as $c){$d=max(1,(int)($c['days']??1));if($pos>=$acc&&$pos<$acc+$d)return is_array($c['segments']??null)?$c['segments']:[];$acc+=$d;}return[];}
-    static function daySegments($shift,$jdate,$dayRow=null){$type=$shift['type']??'simple';if($type==='advanced'){if(!$dayRow||!empty($dayRow['is_off']))return[];$segs=self::parseJson($dayRow['segments']??null);return is_array($segs)?$segs:[];}if($type==='floating')return[];if($type==='rotating')return self::rotationSegments($shift,$jdate);$weekly=self::parseJson($shift['weekly']??null);if(!is_array($weekly))return[];$wd=self::jweekday($jdate);$segs=$weekly[(string)$wd]??$weekly[$wd]??[];return is_array($segs)?$segs:[];}
+    static function daySegments($shift,$jdate,$dayRow=null){$type=$shift['type']??'simple';if($type==='advanced'){if(!$dayRow||!empty($dayRow['is_off']))return[];$segs=self::parseJson($dayRow['segments']??null);return is_array($segs)?$segs:[];}if($type==='floating')return[];if($type==='rotating')return self::rotationSegments($shift,$jdate);$weekly=self::parseJson($shift['weekly']??null);if(!is_array($weekly))return[];$wd=self::jweekday($jdate);$segs=$weekly[(string)$wd]??$weekly[$wd]??[];
+        // Match the weekly editor's supported legacy representations: a list,
+        // a day object with segments, or a single segment object.
+        if(!is_array($segs))return [];
+        if(isset($segs['segments'])&&is_array($segs['segments']))$segs=$segs['segments'];
+        elseif(array_key_exists('s',$segs)||array_key_exists('e',$segs))$segs=[$segs];
+        return array_values(array_filter($segs,static fn($segment)=>is_array($segment)&&isset($segment['s'],$segment['e'])));
+    }
     static function overlapMinutes($a1,$a2,$b1,$b2){if(!$a1||!$a2||!$b1||!$b2||$a2<=$a1||$b2<=$b1)return 0;return max(0,(int)floor((min($a2,$b2)-max($a1,$b1))/60));}
     static function nightMinutes($inTs,$outTs,$nightStart='22:00',$nightEnd='06:00'){if(!$inTs||!$outTs||$outTs<=$inTs)return 0;$ns=self::hm($nightStart?:'22:00');$ne=self::hm($nightEnd?:'06:00');if($ns===null)$ns=1320;if($ne===null)$ne=360;if($ne<=$ns)$ne+=1440;$total=0;$cursor=strtotime(date('Y-m-d 00:00:00',$inTs))-86400;$endDay=strtotime(date('Y-m-d 00:00:00',$outTs))+86400;for($d=$cursor;$d<=$endDay;$d+=86400)$total+=self::overlapMinutes($inTs,$outTs,$d+$ns*60,$d+$ne*60);return $total;}
     static function expectedMinutes($shift,$jdate,$dayRow=null){if(!empty($dayRow['composite_parts'])){ $sum=0;foreach($dayRow['composite_parts'] as $part)$sum+=self::expectedMinutes($part['shift'],$jdate,$part['day_row']);return $sum; }$cal=self::calendarDay($jdate);if(self::isFriday($jdate)||!empty($cal['is_official_holiday'])||!empty($cal['is_manual_holiday']))return 0;$cfg=self::parseJson($dayRow['day_config']??null);if(isset($cfg['duty_min'])&&$cfg['duty_min']!=='')return max(0,(int)$cfg['duty_min']);if(($shift['type']??'')==='floating')return(int)($shift['float_minutes']??0);$expected=0;foreach(self::daySegments($shift,$jdate,$dayRow) as $seg)$expected+=self::segmentLength($seg);return $expected;}
@@ -140,6 +147,7 @@ class ShiftCalc
             [$ty,$tm,$td]=gregorian_to_jalali((int)date('Y'),(int)date('n'),(int)date('j'));
             $todayJ=sprintf('%04d-%02d-%02d',$ty,$tm,$td);
         }
+        $windows=[];
         foreach ($sessions as $session) {
             if (empty($session['in'])) continue;
             $rawOut = !empty($session['out'])
@@ -147,13 +155,16 @@ class ShiftCalc
                 : ((self::normJdate($jdate)===$todayJ) ? $now : null);
             if (!$rawOut) continue;
             foreach (self::validSessionParts($session, $rawOut) as $part) {
-                [$in,$out] = $part;
-                if ($out <= $in) continue;
-                $worked += (int)floor(($out-$in)/60);
-                $night += self::nightMinutes($in,$out,$shift['night_start']??'22:00',$shift['night_end']??'06:00');
-                if ($inMin===null || $in<$inMin) $inMin=$in;
-                if ($outMax===null || $out>$outMax) $outMax=$out;
+                $windows[]=$part;
             }
+        }
+        // Count actual presence once, even if a duplicate/replayed punch or
+        // a correction creates overlapping sessions. Preserve real gaps.
+        foreach(self::mergeTimeWindows($windows) as [$in,$out]){
+            $worked += (int)floor(($out-$in)/60);
+            $night += self::nightMinutes($in,$out,$shift['night_start']??'22:00',$shift['night_end']??'06:00');
+            if ($inMin===null || $in<$inMin) $inMin=$in;
+            if ($outMax===null || $out>$outMax) $outMax=$out;
         }
         return [$worked,$night,$inMin,$outMax,$now,$todayJ];
     }

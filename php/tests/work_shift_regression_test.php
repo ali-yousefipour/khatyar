@@ -186,6 +186,46 @@ foreach ([['07:00:00',0,540],['06:30:00',30,510],['07:15:00',0,555]] as [$checko
 $fixed=['type'=>'advanced','daily_ot_cap'=>120];
 $slot=['segments'=>[['s'=>'07:30','e'=>'15:30']]];
 $session=static fn($in,$out)=>['in'=>strtotime($base.$in),'out'=>strtotime($base.$out)];
+/* Simple shift: user's exact 08–14 / 17–21 split schedule. */
+$weekday=ShiftCalc::jweekday($date);
+$simpleSegments=[['s'=>'08:00','e'=>'14:00'],['s'=>'17:00','e'=>'21:00']];
+$simple=['id'=>42,'shift_id'=>42,'type'=>'simple','title'=>'Split simple shift',
+  'weekly'=>json_encode((object)[$weekday=>$simpleSegments]),'daily_ot_cap'=>27,'night_calc'=>1];
+$simpleSessions=[$session('08:00','14:00'),$session('17:00','21:00')];
+foreach([$simple['weekly'],json_encode((object)[$weekday=>['segments'=>$simpleSegments]])] as $weeklyJson){
+  $definition=array_replace($simple,['weekly'=>$weeklyJson]);
+  $work=ShiftCalc::dayWork($definition,$date,null,$simpleSessions,false);
+  same('simple two-segment scheduled duty',600,$work['expected']);
+  same('simple two-segment actual presence',600,$work['worked']);
+  same('simple two-segment in-shift attendance',600,$work['in_shift']);
+  same('simple two-segment no shortage',0,$work['shortage']);
+  same('simple two-segment no surplus',0,$work['surplus']);
+  same('simple two-segment no overtime',0,$work['overtime']);
+}
+$single=array_replace($simple,['weekly'=>json_encode((object)[$weekday=>$simpleSegments[0]])]);
+same('legacy single-object simple shift',360,ShiftCalc::expectedMinutes($single,$date));
+$morning=ShiftCalc::dayWork($simple,$date,null,[$simpleSessions[0]],false);
+same('missing afternoon results in four-hour shortage',240,$morning['shortage']);
+same('missing afternoon does not reduce required duty',600,$morning['expected']);
+$continuous=ShiftCalc::dayWork($simple,$date,null,[$session('08:00','21:00')],false);
+same('continuous presence includes the real three-hour gap',780,$continuous['worked']);
+same('continuous presence credits only 10 scheduled hours',600,$continuous['in_shift']);
+same('continuous presence respects configured overtime cap',27,$continuous['overtime']);
+same('continuous presence surplus excludes overtime',153,$continuous['surplus']);
+$duplicate=ShiftCalc::dayWork($simple,$date,null,array_merge($simpleSessions,[$session('08:00','13:00'),$simpleSessions[1]]),false);
+same('overlapping or repeated punches do not inflate presence',600,$duplicate['worked']);
+same('overlapping or repeated punches do not create surplus',0,$duplicate['surplus']);
+same('overlapping or repeated punches do not create overtime',0,$duplicate['overtime']);
+$automatic=ShiftCalc::dayWork(['type'=>'auto','auto_expected_min'=>453,'auto_ot_cap_min'=>27],$date,null,[$session('06:00','21:00')],false);
+same('reported 07:33 duty is automatic policy',453,$automatic['expected']);
+same('reported seven-hour surplus matches 15-hour automatic attendance',420,$automatic['surplus']);
+$previousRows=Db::$byUser;$previousAuto=Db::$auto;$previousExplicit=Db::$explicit;
+Db::$byUser=[1=>[$simple]];Db::$auto=['from_jdate'=>null,'to_jdate'=>null];
+$selectedShift=_active_user_shift_assignment(1,$date);
+same('explicit simple assignment wins over automatic fallback','simple',$selectedShift['type']);
+same('effective simple assignment retains 600-minute duty',600,ShiftCalc::dayWork($selectedShift,$date,null,$simpleSessions,false)['expected']);
+Db::$byUser=$previousRows;Db::$auto=$previousAuto;Db::$explicit=$previousExplicit;
+
 foreach([['08:00','16:00',30],['07:00','15:00',30],['08:00','15:00',60],['07:30','15:30',0]] as [$in,$out,$want]){
   same('fixed shortage '.$in.'-'.$out,$want,ShiftCalc::dayWork($fixed,$date,$slot,[$session($in,$out)],false)['shortage']);
 }
