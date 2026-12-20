@@ -424,6 +424,13 @@ class ShiftCalc
         }
         return $best;
     }
+    // Fixed calendar days with explicit directional limits have one source of
+    // truth. Legacy days without limits and floating days keep the overall window.
+    private static function hasDirectionalTrafficLimits(array $segments): bool {
+        foreach($segments as $seg)foreach(['es','ls','ee','le'] as $key)
+            if(self::hm($seg[$key]??null)!==null)return true;
+        return false;
+    }
     // Calendar day policies use the existing segment JSON. Missing directional
     // limits on legacy days retain their previous overall-traffic-only behavior.
     static function calendarRegistration($shift,$jdate,$dayRow,int $ts,string $kind,?int $entryTs=null,bool $forceFixed=false): array {
@@ -443,9 +450,7 @@ class ShiftCalc
         $segments=self::daySegments($shift,$jdate,$dayRow);
         if(!$segments&&$forceFixed)return ['ok'=>false,'reason'=>'در این بخش از شیفت جایگزینی، نوبت فعالی تعریف نشده است.'];
         if(($cfg['type']??'')==='floating'||($shift['type']??'')==='floating'||!$segments)return $traffic;
-        $configured=false;
-        foreach($segments as $seg)foreach(['es','ls','ee','le'] as $key)
-            if(self::hm($seg[$key]??null)!==null)$configured=true;
+        $configured=self::hasDirectionalTrafficLimits($segments);
         if(!$configured&&!$forceFixed)return $traffic;
         $base=self::jdateToTs($jdate);
         $windows=[];$matched=[];
@@ -465,7 +470,10 @@ class ShiftCalc
             if($reference!==null&&$reference>=$entry[0]&&$reference<=$entry[1])$matched[]=$window;
         }
         $matchedEntry=!empty($matched);
-        if(empty($traffic['ok']))return $traffic+['matched_entry'=>$matchedEntry];
+        // A saved fixed calendar day must not intersect its directional
+        // windows with obsolete overall bounds, including on night shifts.
+        if((!$configured||($shift['type']??'')!=='advanced')&&empty($traffic['ok']))
+            return $traffic+['matched_entry'=>$matchedEntry];
         $allowed=$kind==='out'&&$matchedEntry?$matched:$windows;
         $labels=[];
         foreach($allowed as $window){
@@ -491,15 +499,19 @@ class ShiftCalc
         $cfg=self::parseJson($dayRow['day_config']??null);
         $minutes=(int)date('G',$ts)*60+(int)date('i',$ts);
         $traffic=self::checkTrafficWindow($dayRow,$ts);
-        if(empty($traffic['ok']))return $traffic;
-        if($type==='floating'||($type==='advanced'&&($cfg['type']??'')==='floating'))return ['ok'=>true];
+        $floating=$type==='floating'||($type==='advanced'&&($cfg['type']??'')==='floating');
+        if($floating)return $traffic;
         $segments=self::daySegments($shift,$jdate,$dayRow);
+        $directional=$type==='advanced'&&self::hasDirectionalTrafficLimits($segments);
+        if(!$directional&&empty($traffic['ok']))return $traffic;
         if(!$segments){
             if(!empty($shift['allow_offday']))return ['ok'=>true];
             return ['ok'=>false,'reason'=>'امروز برای شما شیفتی تعریف نشده است.'];
         }
         foreach($segments as $segment){
-            $window=self::segmentTrafficLimits($segment,$cfg);
+            $limitsCfg=$cfg;
+            if($directional&&self::hm($segment['es']??null)!==null)unset($limitsCfg['float_before']);
+            $window=self::segmentTrafficLimits($segment,$limitsCfg);
             if($window===null)continue;
             $entry=$kind==='in';
             $from=$entry?$window['entry_start_min']:$window['exit_start_min'];

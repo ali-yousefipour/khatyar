@@ -15079,7 +15079,8 @@ function ShiftDayModal({ day, jdate, onSave, onClose }) {
     const limitFields = (limits, setLimits) => React.createElement("div", { style: { display: "grid", gridTemplateColumns: "repeat(2,minmax(0,1fr))", gap: 8, marginTop: 8 } }, [["es", "ورود از"], ["ls", "ورود تا"], ["ee", "خروج از"], ["le", "خروج تا"]].map(([key, label]) => React.createElement(TimeField, { key: key, label: label, v: limits[key], on: value => setLimits(prev => ({ ...prev, [key]: value })) })));
     const save = () => {
         const cfg = { type, duty_min: duty_min === "" ? null : +duty_min, daily_ot: daily_ot === "" ? null : +daily_ot,
-            float_min: float_min === "" ? null : +float_min, traffic_start, traffic_end,
+            float_min: float_min === "" ? null : +float_min,
+            traffic_start: type === "floating" ? traffic_start : "", traffic_end: type === "floating" ? traffic_end : "",
             is_night, night_start, night_dur, ot_begin: ot_begin === "" ? null : +ot_begin,
             ot_middle: ot_middle === "" ? null : +ot_middle, ot_end: ot_end === "" ? null : +ot_end,
             late_ok: late_ok === "" ? null : +late_ok, early_ok: early_ok === "" ? null : +early_ok,
@@ -15109,7 +15110,7 @@ function ShiftDayModal({ day, jdate, onSave, onClose }) {
                 segs.push(mkSeg(s, e, limits));
             }
         }
-        if ((traffic_start || traffic_end) && (!validClock(traffic_start) || !validClock(traffic_end))) {
+        if (type === "floating" && (traffic_start || traffic_end) && (!validClock(traffic_start) || !validClock(traffic_end))) {
             setError("ابتدا و انتهای بازه کلی تردد باید هر دو معتبر باشند.");
             return;
         }
@@ -15171,8 +15172,9 @@ function ShiftDayModal({ day, jdate, onSave, onClose }) {
                     React.createElement(ShiftMinuteField, { label: "\u0627\u0636\u0627\u0641\u0647 \u06A9\u0627\u0631 \u062F\u0631 \u0645\u06CC\u0627\u0646\u0647 \u0634\u06CC\u0641\u062A", value: ot_middle, onChange: setOtMiddle }),
                     React.createElement(ShiftMinuteField, { label: "\u0627\u0636\u0627\u0641\u0647 \u06A9\u0627\u0631 \u0627\u0632 \u0627\u0646\u062A\u0647\u0627\u06CC \u0634\u06CC\u0641\u062A", value: ot_end, onChange: setOtEnd }),
                     React.createElement(ShiftMinuteField, { label: "\u0634\u0646\u0627\u0648\u0631\u06CC \u0642\u0628\u0644 \u0634\u06CC\u0641\u062A", value: float_before, onChange: setFloatBefore })),
-                React.createElement(ShiftModalTimeField, { label: "\u0634\u0631\u0648\u0639 \u0628\u0627\u0632\u0647 \u0645\u062C\u0627\u0632 \u062B\u0628\u062A \u062A\u0631\u062F\u062F", hint: "\u0632\u0648\u062F\u062A\u0631\u06CC\u0646 \u0632\u0645\u0627\u0646\u06CC \u06A9\u0647 \u062B\u0628\u062A \u062A\u0631\u062F\u062F \u067E\u0630\u06CC\u0631\u0641\u062A\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F", value: traffic_start, onChange: setTrafficStart }),
-                React.createElement(ShiftModalTimeField, { label: "\u067E\u0627\u06CC\u0627\u0646 \u0628\u0627\u0632\u0647 \u0645\u062C\u0627\u0632 \u062B\u0628\u062A \u062A\u0631\u062F\u062F", hint: "\u062F\u06CC\u0631\u062A\u0631\u06CC\u0646 \u0632\u0645\u0627\u0646\u06CC \u06A9\u0647 \u062B\u0628\u062A \u062A\u0631\u062F\u062F \u067E\u0630\u06CC\u0631\u0641\u062A\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F", value: traffic_end, onChange: setTrafficEnd }),
+                type === "floating" && React.createElement(React.Fragment, null,
+                    React.createElement(ShiftModalTimeField, { label: "\u0634\u0631\u0648\u0639 \u0628\u0627\u0632\u0647 \u0645\u062C\u0627\u0632 \u062B\u0628\u062A \u062A\u0631\u062F\u062F", hint: "\u0632\u0648\u062F\u062A\u0631\u06CC\u0646 \u0632\u0645\u0627\u0646\u06CC \u06A9\u0647 \u062B\u0628\u062A \u062A\u0631\u062F\u062F \u067E\u0630\u06CC\u0631\u0641\u062A\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F", value: traffic_start, onChange: setTrafficStart }),
+                    React.createElement(ShiftModalTimeField, { label: "\u067E\u0627\u06CC\u0627\u0646 \u0628\u0627\u0632\u0647 \u0645\u062C\u0627\u0632 \u062B\u0628\u062A \u062A\u0631\u062F\u062F", hint: "\u062F\u06CC\u0631\u062A\u0631\u06CC\u0646 \u0632\u0645\u0627\u0646\u06CC \u06A9\u0647 \u062B\u0628\u062A \u062A\u0631\u062F\u062F \u067E\u0630\u06CC\u0631\u0641\u062A\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F", value: traffic_end, onChange: setTrafficEnd })),
                 React.createElement(ShiftMinuteField, { label: "\u062A\u0627\u062E\u06CC\u0631 \u0645\u062C\u0627\u0632", value: late_ok, onChange: setLateOk }),
                 React.createElement(ShiftMinuteField, { label: "\u062A\u0639\u062C\u06CC\u0644 \u0645\u062C\u0627\u0632", value: early_ok, onChange: setEarlyOk }),
                 React.createElement("label", { className: "label", style: { marginTop: 10 } }, "\u0634\u0628 \u06A9\u0627\u0631\u06CC:"),
