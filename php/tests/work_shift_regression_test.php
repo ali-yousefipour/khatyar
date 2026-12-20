@@ -59,7 +59,34 @@ class Db {
   static $attendance=[];
   static $approvedRequests=[];
   static $failApprovedRequests=false;
+  static $liveStaff=[];
+  static $liveAttendance=[];
+  static $batchRequestReads=0;
   static function all($query,$params=[]){
+    if(str_contains($query,'FROM users u LEFT JOIN roles r ON r.id=u.role_id'))return self::$liveStaff;
+    if(str_contains($query,'FROM staff_attendance a')&&str_contains($query,'line_description'))return self::$liveAttendance;
+    if(str_contains($query,'FROM requests')&&str_contains($query,'user_id IN (')){
+      self::$batchRequestReads++;
+      $ids=array_slice($params,0,-8);
+      $types=str_contains($query,"'unpaid','mission'")?['annual','sick','unpaid','mission']:['annual','sick','unpaid'];
+      return array_values(array_filter(self::$approvedRequests,static fn($r)=>
+        in_array((int)($r['user_id']??0),$ids,true)&&($r['status']??'')==='approved'
+        &&in_array($r['type']??'',$types,true)));
+    }
+    // Model the legacy dashboard's SQL string comparisons: a slash date
+    // compares after an otherwise equal hyphen date.
+    if(str_contains($query,'SELECT DISTINCT user_id FROM requests')){
+      return array_values(array_filter(self::$approvedRequests,static fn($r)=>
+        ($r['status']??'')==='approved'&&in_array($r['type']??'',['annual','sick','mission'],true)
+        &&strcmp($r['from_jdate']??$r['the_date']??'',$params[0])<=0
+        &&strcmp($r['to_jdate']??$r['the_date']??$r['from_jdate']??'',$params[1])>=0));
+    }
+    if(str_contains($query,'SELECT DISTINCT user_id,from_jdate')){
+      return array_values(array_filter(self::$approvedRequests,static fn($r)=>
+        ($r['status']??'')==='approved'&&in_array($r['type']??'',['annual','sick','unpaid'],true)
+        &&strcmp(str_replace('/','-',$r['the_date']??$r['from_jdate']??''),$params[0])<=0
+        &&strcmp(str_replace('/','-',$r['to_jdate']??$r['the_date']??$r['from_jdate']??''),$params[1])>=0));
+    }
     if(str_contains($query,'FROM staff_attendance')){
       $batch=str_contains($query,'check_in>=? AND check_in<?');
       if($batch)[, $start,$end]=$params;else [, $end,$start]=$params;
@@ -500,3 +527,73 @@ same('night late despite later checkout',30,ShiftCalc::dayWork($fixed,$date,['se
 same('automatic duration only',0,ShiftCalc::dayWork(['type'=>'auto','auto_expected_min'=>480],$date,null,[$session('08:00','16:00')],false)['shortage']);
 same('floating duration only',0,ShiftCalc::dayWork(['type'=>'floating','float_minutes'=>480],$date,null,[$session('08:00','16:00')],false)['shortage']);
 same('holiday no shortage',0,ShiftCalc::dayWork($fixed,$date,$slot,[$session('08:00','09:00')],true)['shortage']);
+
+// Real dashboard and forecast handlers must share approved-request date semantics.
+$begin=strpos($source,'function _live_staff_dashboard(');
+$end=strpos($source,'// خلاصهٔ تجمیعی کارکرد برای داشبورد',$begin);
+eval(substr($source,$begin,$end-$begin));
+$begin=strpos($source,'function _work_forecast_fraction(');
+$end=strpos($source,'function _work_monthly_display_rows(',$begin);
+eval(substr($source,$begin,$end-$begin));
+$today=_app_jdate_from_time(date('Y-m-d H:i:s'));
+$staffIds=[1,2,3,4,5,6,7,8];
+Db::$liveStaff=array_map(static fn($id)=>['id'=>$id,'name'=>'Fixture '.$id,'role_title'=>'Fixture'],$staffIds);
+Db::$liveAttendance=[['user_id'=>6,'check_in'=>date('Y-m-d').' 08:00:00','check_out'=>null,
+  'method'=>'manual','line_code'=>'','line_description'=>'']];
+$todaySlash=str_replace('-','/',$today);
+$todayPersian=strtr($todaySlash,['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹']);
+Db::$approvedRequests=[
+  ['user_id'=>1,'status'=>'approved','type'=>'sick','unit'=>'daily','from_jdate'=>$todaySlash,'to_jdate'=>$todaySlash,'minutes'=>480],
+  ['user_id'=>2,'status'=>'approved','type'=>'sick','unit'=>'daily','the_date'=>$todayPersian,'minutes'=>480],
+  ['user_id'=>3,'status'=>'pending','type'=>'sick','unit'=>'daily','the_date'=>$today,'minutes'=>480],
+  ['user_id'=>4,'status'=>'approved','type'=>'unpaid','unit'=>'daily','the_date'=>$today,'minutes'=>480],
+  ['user_id'=>5,'status'=>'approved','type'=>'mission','unit'=>'hourly','the_date'=>$today,'from_time'=>'08:00','to_time'=>'10:00','minutes'=>120],
+  ['user_id'=>6,'status'=>'approved','type'=>'sick','unit'=>'daily','the_date'=>$today,'minutes'=>480],
+  ['user_id'=>7,'status'=>'approved','type'=>'sick','unit'=>'daily','the_date'=>ShiftCalc::jdateAddDays($today,1),'minutes'=>480],
+  ['user_id'=>8,'status'=>'approved','type'=>'sick','unit'=>'daily','from_jdate'=>str_replace('-','/',ShiftCalc::jdateAddDays($today,-1)),'to_jdate'=>$todayPersian,'minutes'=>960],
+  ['user_id'=>99,'status'=>'approved','type'=>'sick','unit'=>'daily','the_date'=>$today,'minutes'=>480],
+];
+$live=_live_staff_dashboard();
+same('live dashboard recognizes alternate-date approved sick leave', [1,2,4,5,8],array_column($live['leave_list'],'id'));
+same('live dashboard does not recognize pending or future leave for today', [3,7],array_column($live['absent_list'],'id'));
+same('live dashboard retains real attendance above leave status', [6],array_column($live['present_list'],'user_id'));
+same('dashboard uses bounded batch lookup rather than per-person queries',1,Db::$batchRequestReads);
+Db::$liveStaff=[];
+Db::$liveAttendance=[];
+Db::$approvedRequests=[];
+Db::$explicit=['id'=>4,'shift_id'=>4,'type'=>'advanced','from_jdate'=>null,'to_jdate'=>null,'title'=>'Fixture'];
+Db::$dayRow=['segments'=>[['s'=>'08:00','e'=>'16:00']]];
+Db::$attendance=[['id'=>90,'check_in'=>$base.'08:00:00','check_out'=>$base.'16:00:00']];
+$forecastPeriod=['today'=>$nextDate,'first'=>$date,'end'=>$nextDate,'forecast_start'=>$nextDate,'actual_end'=>$date];
+$forecastRows=[['user_id'=>1]];
+$normal=_work_forecast_rows($forecastRows,$forecastPeriod,true)[1];
+same('forecast test has full baseline of one completed shift',480,$normal['worked']);
+$nextPersian=strtr(str_replace('-','/',$nextDate),['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹']);
+Db::$approvedRequests=[['user_id'=>1,'status'=>'approved','type'=>'sick','unit'=>'daily','the_date'=>$nextPersian,'minutes'=>480]];
+$forecast=_work_forecast_rows($forecastRows,$forecastPeriod,true)[1];
+same('forecast recognizes full-day sick leave stored with Persian date',0,$forecast['worked']);
+same('forecast preserves expected duty',480,$forecast['expected']);
+same('forecast reports sick leave with effective shift duration',480,$forecast['sick_min']);
+Db::$approvedRequests=[['user_id'=>1,'status'=>'approved','type'=>'sick','unit'=>'hourly','the_date'=>$nextDate,
+  'from_time'=>'12:00','to_time'=>'14:00','minutes'=>120],
+  ['user_id'=>1,'status'=>'approved','type'=>'sick','unit'=>'hourly','the_date'=>$nextPersian,
+  'from_time'=>'۱۲:۰۰','to_time'=>'۱۴:۰۰','minutes'=>120]];
+$forecast=_work_forecast_rows($forecastRows,$forecastPeriod,true)[1];
+same('forecast duplicate normalized sick leave reduces predicted work once',360,$forecast['worked']);
+same('forecast duplicate normalized sick leave counted once',120,$forecast['sick_min']);
+Db::$approvedRequests=[['user_id'=>1,'status'=>'approved','type'=>'sick','unit'=>'hourly','the_date'=>$nextDate,
+  'from_time'=>'17:00','to_time'=>'19:00','minutes'=>120]];
+$forecast=_work_forecast_rows($forecastRows,$forecastPeriod,true)[1];
+same('forecast hourly leave outside scheduled shift does not reduce anticipated presence',480,$forecast['worked']);
+Db::$approvedRequests[0]['status']='rejected';
+$forecast=_work_forecast_rows($forecastRows,$forecastPeriod,true)[1];
+same('forecast rejected sick leave does not reduce anticipated presence',480,$forecast['worked']);
+
+Db::$dayRow=['segments'=>[['s'=>'23:00','e'=>'07:00']]];
+Db::$attendance=[['id'=>90,'check_in'=>$base.'23:00:00','check_out'=>$nextBase.'07:00:00']];
+Db::$approvedRequests=[['user_id'=>1,'status'=>'approved','type'=>'sick','unit'=>'hourly',
+  'the_date'=>ShiftCalc::jdateAddDays($nextDate,1),'from_time'=>'05:00','to_time'=>'07:00','minutes'=>120]];
+$forecast=_work_forecast_rows($forecastRows,$forecastPeriod,true)[1];
+same('forecast recognizes after-midnight sick leave past its report boundary',360,$forecast['worked']);
+same('next-date sick leave does not inflate visible request consumption',0,$forecast['sick_min']);
+Db::$approvedRequests=[];

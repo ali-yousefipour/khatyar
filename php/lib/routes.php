@@ -6109,6 +6109,42 @@ function _work_operator_month_rotation(int $uid,array $period): string {
     return !$unknown&&count($profiles)===1?(string)array_key_first($profiles):'';
   });
 }
+/** Bounded, user-scoped leave lookup for dashboard and forecast consumers.
+ * SQL selects candidate ranges and legacy spellings; only the shared PHP
+ * projection determines whether a request actually applies to a given date.
+ */
+function _work_approved_request_days_by_user(array $userIds,string $first,string $last,bool $includeMission=false): array {
+  $userIds=array_values(array_unique(array_filter(array_map('intval',$userIds),static fn($id)=>$id>0)));
+  if(!$userIds||$first>$last)return [];
+  $types=$includeMission?"'annual','sick','unpaid','mission'":"'annual','sick','unpaid'";
+  $from="NULLIF(REPLACE(TRIM(from_jdate),'/','-'),'')";
+  $to="NULLIF(REPLACE(TRIM(to_jdate),'/','-'),'')";
+  $date="NULLIF(REPLACE(TRIM(the_date),'/','-'),'')";
+  $start="(CASE WHEN unit='hourly' THEN COALESCE($date,$from) ELSE COALESCE($from,$date) END)";
+  $end="(CASE WHEN unit='hourly' THEN $start ELSE COALESCE($to,$start) END)";
+  // Unpadded or non-ASCII digits do not sort lexically as canonical Jalali
+  // dates. Include those candidates, then normalize and bound them in PHP.
+  $legacy=[];
+  foreach(['from_jdate','to_jdate','the_date'] as $field)
+    $legacy[]="(NULLIF(TRIM($field),'') IS NOT NULL AND TRIM($field) NOT REGEXP '^[0-9]{4}[-/][0-9]{2}[-/][0-9]{2}$')";
+  $legacySql=implode(' OR ',$legacy);
+  $byUser=[];
+  foreach(array_chunk($userIds,500) as $chunk){
+    $marks=implode(',',array_fill(0,count($chunk),'?'));
+    $requests=Db::all("SELECT user_id,type,unit,from_jdate,to_jdate,the_date,from_time,to_time,MAX(minutes) AS minutes
+      FROM requests WHERE user_id IN ($marks) AND status='approved' AND type IN ($types)
+      AND (($start<=? AND $end>=?) OR $start BETWEEN ? AND ? OR $date BETWEEN ? AND ? OR $from BETWEEN ? AND ? OR $legacySql)
+      GROUP BY user_id,type,unit,from_jdate,to_jdate,the_date,from_time,to_time",
+      array_merge($chunk,[$last,$first,$first,$last,$first,$last,$first,$last]));
+    $grouped=[];
+    foreach($requests as $request){
+      $uid=(int)($request['user_id']??0);
+      if(in_array($uid,$chunk,true))$grouped[$uid][]=$request;
+    }
+    foreach($grouped as $uid=>$items)$byUser[$uid]=ShiftCalc::approvedRequestDays($items,$first,$last);
+  }
+  return $byUser;
+}
 function _work_forecast_rows($rows,array $period,bool $forecastRequested,bool $includeSurplus=false): array {
   $forecastByUser=[];
   _work_progress_tick(56,'آماده‌سازی پیش‌بینی');
@@ -6121,32 +6157,27 @@ function _work_forecast_rows($rows,array $period,bool $forecastRequested,bool $i
       $monthStartTs=ShiftCalc::jdateToTs($firstJ);
       $todayTs=ShiftCalc::jdateToTs($period['forecast_start']);
       $monthEndTs=ShiftCalc::jdateToTs($endJ);
-      // Exclude approved leave dates from the historical average denominator per employee.
-      $approved=Db::all("SELECT DISTINCT user_id,from_jdate,to_jdate,the_date,type,unit,minutes,from_time,to_time FROM requests WHERE status='approved' AND type IN ('annual','sick','unpaid') AND ((from_jdate IS NOT NULL AND REPLACE(from_jdate,'/','-') <= ? AND REPLACE(COALESCE(NULLIF(to_jdate,''),from_jdate),'/','-') >= ?) OR (REPLACE(the_date,'/','-') BETWEEN ? AND ?))",[$endJ,$firstJ,$firstJ,$endJ]);
+      // Use the same date normalization and deduplication as actual work reports.
+      // Include next-day hourly requests for overnight shifts at month end.
+      $requestDaysByUser=_work_approved_request_days_by_user(array_column($rows,'user_id'),
+        $firstJ,ShiftCalc::jdateAddDays($endJ,1));
       $leaveByUser=[];
-      foreach($approved as $leave){
-        $hourly=($leave['unit']??'daily')==='hourly';
-        $from=ShiftCalc::normJdate($leave['from_jdate']??'')?:ShiftCalc::normJdate($leave['the_date']??'');
-        $to=ShiftCalc::normJdate($leave['to_jdate']??'')?:ShiftCalc::normJdate($leave['the_date']??'')?:$from;
-        if($hourly){$from=ShiftCalc::normJdate($leave['the_date']??'')?:$from;$to=$from;}
-        if(!$from||!$to||$to<$from)continue;
-        $uid=(int)$leave['user_id'];
-        for($ts=max($monthStartTs,ShiftCalc::jdateToTs($from));$ts<=min($monthEndTs,ShiftCalc::jdateToTs($to));$ts+=86400){
-          [$y,$m,$d]=gregorian_to_jalali((int)date('Y',$ts),(int)date('n',$ts),(int)date('j',$ts));
-          $key=sprintf('%04d-%02d-%02d',$y,$m,$d);
-          $minutes=$hourly?max(0,(int)($leave['minutes']??0)):0;
-          if($hourly&&$minutes===0){$a=ShiftCalc::hm($leave['from_time']??'');$b=ShiftCalc::hm($leave['to_time']??'');$minutes=$a!==null&&$b!==null?max(0,$b-$a):0;}
-          $old=$leaveByUser[$uid][$key]??['full'=>false,'minutes'=>0,'full_type'=>null,'by_type'=>[]];
-          if(!$hourly)$old['full_type']=$old['full_type']??$leave['type'];
-          else $old['by_type'][$leave['type']]=($old['by_type'][$leave['type']]??0)+$minutes;
-          $old['full']=$old['full']||!$hourly;
-          $old['minutes']=min(1440,$old['minutes']+$minutes);
-          $leaveByUser[$uid][$key]=$old;
+      foreach($requestDaysByUser as $uid=>$dates)foreach($dates as $key=>$types){
+        $day=['full'=>false,'minutes'=>0,'full_type'=>null,'by_type'=>[]];
+        foreach($types as $type=>$request)foreach($request['coverage'] as $coverage){
+          if($coverage['unit']!=='hourly'){
+            $day['full']=true;$day['full_type']=$day['full_type']??$type;
+          }else{
+            $minutes=max(0,(int)$coverage['minutes']);
+            $day['by_type'][$type]=($day['by_type'][$type]??0)+$minutes;
+            $day['minutes']=min(1440,$day['minutes']+$minutes);
+          }
         }
+        $leaveByUser[$uid][$key]=$day;
       }
       $forecastDone=0;$actualEnd=$period['actual_end'];
       foreach($rows as $r){
-        WorkReportReadScope::run(static function()use($r,&$forecastByUser,$employmentWindows,$leaveByUser,$monthStartTs,$todayTs,$monthEndTs,$firstJ,$endJ,$todayJ,$actualEnd,$includeSurplus,&$forecastDone,$rows){
+        WorkReportReadScope::run(static function()use($r,&$forecastByUser,$employmentWindows,$leaveByUser,$requestDaysByUser,$monthStartTs,$todayTs,$monthEndTs,$firstJ,$endJ,$todayJ,$actualEnd,$includeSurplus,&$forecastDone,$rows){
         _work_progress_tick(56+(int)floor(23*$forecastDone/max(1,count($rows))),'محاسبه پیش‌بینی', $forecastDone++,count($rows));
         $uid=(int)($r['user_id']??0);
         if($uid<=0)return;
@@ -6206,7 +6237,14 @@ function _work_forecast_rows($rows,array $period,bool $forecastRequested,bool $i
             $leaveTotals[$type.'_min']+=$credited;$leaveMinutes+=$credited;$remaining-=$credited;
           }
           $baseline=$expected?:($workedDays?max(1,$priorWorked/$workedDays):1);
-          $fraction=_work_forecast_fraction($baseline,$leave['minutes']);
+          // Raw approved duration is still reported separately, but only
+          // overlap with the actual scheduled duty reduces predicted work.
+          $coverage=$leave['minutes'];
+          if($expected>0){
+            $requests=empty($requestDaysByUser[$uid])?[]:ShiftCalc::approvedLeaveRequestsForDate($requestDaysByUser[$uid],$j);
+            $coverage=$requests?ShiftCalc::approvedLeaveCoverageMinutes($dayShift,$j,$dr,$requests):0;
+          }
+          $fraction=_work_forecast_fraction($baseline,$coverage);
           if(ShiftCalc::isFriday($j)){$v=($fridaySamples?$priorFriday/$fridaySamples:0)*$fraction;$futureFriday+=$v;$futureWorked+=$v;if($fraction>0)$futureFridayCount++;}
           elseif(ShiftCalc::effectiveHoliday($j)){$v=($holidaySamples?$priorHoliday/$holidaySamples:0)*$fraction;$futureHoliday+=$v;$futureWorked+=$v;if($fraction>0)$futureHolidayCount++;}
           elseif(($dayShift['type']??'')==='auto'||$expected>0){
@@ -8672,11 +8710,11 @@ function _live_staff_dashboard(){
   $byUser=[];
   foreach($att as $a){ if(!isset($byUser[(int)$a['user_id']])) $byUser[(int)$a['user_id']]=$a; }
 
-  $leaves = Db::all("SELECT DISTINCT user_id FROM requests
-    WHERE status='approved' AND type IN ('annual','sick','mission')
-      AND COALESCE(NULLIF(from_jdate,''),NULLIF(the_date,''))<=?
-      AND COALESCE(NULLIF(to_jdate,''),NULLIF(the_date,''),NULLIF(from_jdate,''))>=?",[$jdate,$jdate]);
-  $leaveSet=[]; foreach($leaves as $l) $leaveSet[(int)$l['user_id']]=true;
+  // Keep the dashboard lightweight: one bounded batch per 500 active staff,
+  // not a separate monthly calculation per person. Preserve present precedence.
+  $requestDays=_work_approved_request_days_by_user(array_column($staff,'id'),$jdate,$jdate,true);
+  $leaveSet=[];
+  foreach($requestDays as $uid=>$dates)if(!empty($dates[$jdate]))$leaveSet[$uid]=true;
 
   $present=[]; $leave=[]; $absent=[];
   foreach($staff as $st){
