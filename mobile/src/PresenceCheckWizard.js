@@ -16,26 +16,6 @@ import {presenceRemainingMs} from './presenceDeadlineClock';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import {markLocalPresenceCompleted} from './presenceLocalSchedule';
 import {useAuth} from './auth';
-import * as LocalAuthentication from 'expo-local-authentication';
-
-// Android selects the enrolled biometric modality. Never access fingerprint data.
-async function authenticatePresenceStart(A, isCurrent=()=>true, onPrompt=()=>{}){
- const [hardware,types]=await Promise.all([A.hasHardwareAsync(),A.supportedAuthenticationTypesAsync()]);
- if(!isCurrent())return 'stale';
- if(!hardware||!types.includes(A.AuthenticationType.FINGERPRINT))return 'unsupported';
- const enrolled=await A.isEnrolledAsync();
- if(!isCurrent())return 'stale';
- if(!enrolled)return 'not_enrolled';
- onPrompt();
- const result=await A.authenticateAsync({
-   promptMessage:'برای شروع صحت‌سنجی حضور، اثر انگشت خود را اسکن کنید',
-   cancelLabel:'انصراف',
-   disableDeviceFallback:true,
-   biometricsSecurityLevel:'strong'
- });
- return result.success?'authenticated':result.error==='not_enrolled'?'not_enrolled':'retry';
-}
-
 export default function PresenceCheckWizard(){
  const navigation=useNavigation();
  const isFocused=useIsFocused();
@@ -57,7 +37,6 @@ export default function PresenceCheckWizard(){
  const[secs,setSecs]=useState(Math.max(0,Math.ceil(presenceRemainingMs(requestId,deadlineMs)/1000)));
  const[sending,setSending]=useState(false);
  const[error,setError]=useState('');
- const[authenticating,setAuthenticating]=useState(false);
  const[expired,setExpired]=useState(false);
  const[queued,setQueued]=useState(false);
  const[needsReview,setNeedsReview]=useState(false);
@@ -70,33 +49,14 @@ export default function PresenceCheckWizard(){
  const layoutReported=useRef(false);
  const terminalRef=useRef(false);
  const startBusyRef=useRef(false);
- const promptRef=useRef(false);
- const mountedRef=useRef(false);
- const startContextRef=useRef(null);
- const startIdentity=String(user?.id||'')+':'+requestId;
- startContextRef.current={identity:startIdentity,step,isFocused};
- useEffect(()=>{mountedRef.current=true;return()=>{mountedRef.current=false;if(promptRef.current)LocalAuthentication.cancelAuthenticate().catch(()=>{});};},[]);
- useEffect(()=>{if(step==='expired'&&promptRef.current)LocalAuthentication.cancelAuthenticate().catch(()=>{});},[step]);
-
- async function startPresence(){
+ // The regular app lock remains independent. Starting a live presence
+ // challenge must not require another biometric scan.
+ function startPresence(){
    if(startBusyRef.current||step!=='intro'||terminalRef.current||!isFocused||presenceRemainingMs(requestId,deadlineMs)<=0)return;
    if(ownerUserId>0&&ownerUserId!==Number(user?.id||0))return;
-   const isCurrent=()=>mountedRef.current&&!terminalRef.current&&startContextRef.current?.identity===startIdentity&&startContextRef.current?.step==='intro'&&startContextRef.current?.isFocused&&presenceRemainingMs(requestId,deadlineMs)>0;
    startBusyRef.current=true;
-   setAuthenticating(true);
    setError('');
-   try{
-     const result=await authenticatePresenceStart(LocalAuthentication,isCurrent,()=>{promptRef.current=true;});
-     if(!isCurrent())return;
-     if(result==='authenticated'||result==='unsupported'||result==='not_enrolled')setStep('selfie');
-     else setError('احراز هویت انجام نشد. برای شروع دوباره تلاش کنید.');
-   }catch(_){
-     if(isCurrent())setError('احراز هویت دستگاه در دسترس نیست. دوباره تلاش کنید.');
-   }finally{
-     promptRef.current=false;
-     startBusyRef.current=false;
-     if(mountedRef.current)setAuthenticating(false);
-   }
+   setStep('selfie');
  }
 
  useEffect(()=>{
@@ -246,8 +206,8 @@ export default function PresenceCheckWizard(){
        <Text style={s.title}>آماده انجام صحت‌سنجی هستید؟</Text>
        <Text style={s.timer} accessibilityRole="timer">{timeFa}</Text>
        {!!error&&<Text style={s.error}>{error}</Text>}
-       <TouchableOpacity style={[s.btn,authenticating&&{opacity:0.6}]} activeOpacity={0.85} accessibilityRole="button" accessibilityState={{disabled:authenticating,busy:authenticating}} disabled={authenticating} onPress={startPresence}>
-         <Text style={s.btnTxt}>{authenticating?'در حال احراز هویت…':'شروع صحت‌سنجی'}</Text>
+       <TouchableOpacity style={s.btn} activeOpacity={0.85} accessibilityRole="button" onPress={startPresence}>
+         <Text style={s.btnTxt}>شروع صحت‌سنجی</Text>
        </TouchableOpacity>
      </>}
      {step==='submitting'&&<>

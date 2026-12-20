@@ -14,13 +14,32 @@ import PayrollAccessSlip from '../components/PayrollAccessSlip';
 
 const amount = (value, maximumFractionDigits = 0) => value === null || value === undefined || value === '' ? '—' : Number(value).toLocaleString('fa-IR', { maximumFractionDigits });
 const integerMoneyFields = new Set([
-  'friday_amount', 'holiday_amount', 'overtime_amount', 'gross',
-  'insurance', 'tax', 'net', 'night_amount', 'bonus', 'severance', 'employer_insurance',
+  'daily_wage', 'seniority_wage', 'job_wage', 'monthly_wage', 'marriage', 'child_allowance',
+  'friday_amount', 'holiday_amount', 'night_amount', 'shift_amount', 'overtime_amount',
+  'housing', 'food', 'housing_food', 'other', 'gross', 'advance', 'insurance', 'tax',
+  'net', 'bonus', 'severance', 'employer_insurance',
 ]);
 const hiddenDetailFields = new Set(['employer_total', 'row', 'row_number', 'row_no', 'radif', 'ردیف']);
 const normalizeLabel = value => String(value || '').replace(/[\u200c\s_\-]/g, '').trim().toLowerCase();
-const detailGroup = (field, label) => { const key = normalizeLabel(`${field} ${label}`); if (/نام|کدملی|شماره|سمت|ردیف|تاهل|فرزند|پرسنلی|حساب/.test(key) && !/حق|مبلغ/.test(key)) return 'هویتی و شغلی'; if (/بیمه|مالیات|کسور|وام|مساعده|کسر/.test(key)) return 'کسورات'; if (/روز|ساعت|غیبت|مرخصی|اضافه|شبکاری|نوبت|جمعهکاری|تعطیلکاری|کارکرد/.test(key) && !/مبلغ|حق|ریال/.test(key)) return 'کارکرد و زمان'; return 'حقوق و مزایا'; };
-const detailGroups = ['هویتی و شغلی','کارکرد و زمان','حقوق و مزایا','کسورات'];
+// Classify the actual Payroll::FIELDS identifiers before using display labels.
+const deductionFields = new Set(['advance', 'insurance', 'tax']);
+const employeeIdentityFields = new Set(['first_name','last_name','personnel_code','national_code','account','role','married','children']);
+const attendanceFields = new Set(['days','leave_days','absence_days','sick_days','effective_days','friday_hours','holiday_hours','night_hours','shift_percent','overtime_hours']);
+const detailGroup = (field, label) => {
+  const name = String(field || '').trim().toLowerCase();
+  const key = normalizeLabel(label);
+  if (name === 'employer_insurance' || name === 'employer_total' || /بیمهسهمکارفرما|کلمبلغنیرویانسانی/.test(key)) return 'هزینه‌های کارفرما';
+  if (deductionFields.has(name)) return 'کسورات';
+  if (employeeIdentityFields.has(name)) return 'هویتی و شغلی';
+  if (attendanceFields.has(name)) return 'کارکرد و زمان';
+  if (integerMoneyFields.has(name)) return 'حقوق و مزایا';
+  // Compatibility for older label-only rows.
+  if (/نام|کدملی|شماره|سمت|ردیف|تاهل|فرزند|پرسنلی|حساب/.test(key) && !/حق|مبلغ/.test(key)) return 'هویتی و شغلی';
+  if (/بیمه|مالیات|کسور|وام|مساعده|کسر/.test(key)) return 'کسورات';
+  if (/روز|ساعت|غیبت|مرخصی|اضافه|شبکاری|نوبت|جمعهکاری|تعطیلکاری|کارکرد/.test(key) && !/مبلغ|حق|ریال/.test(key)) return 'کارکرد و زمان';
+  return 'حقوق و مزایا';
+};
+const detailGroups = ['هویتی و شغلی','کارکرد و زمان','حقوق و مزایا','کسورات','هزینه‌های کارفرما'];
 const moneyText = value => {
   if (value === null || value === undefined || value === '') return '—';
   const normalized = String(value).trim()
@@ -209,7 +228,7 @@ export default function CompanyPayrollHistory() {
                 <View style={styles.detailSectionHeader}><Text style={styles.detailSectionTitle}>{group}</Text><Text style={styles.detailSectionCount}>{faNum(items.length)} مورد</Text></View>
                 <View style={styles.detailsGrid}>{items.map(({field,label,index})=><View style={[styles.detailCell,{width:detailColumns===3?'31.8%':detailColumns===2?'48.5%':'100%'}]} key={String(field)+index}>
                   <Text allowFontScaling style={styles.detailTitle}>{label}</Text>
-                  <Text allowFontScaling style={styles.detailValue}>{index<7?faNum(String(detail.row.data?.[field]??'—')):integerMoneyFields.has(field)||(/شب.?کاری/.test(String(label))&&/مبلغ/.test(String(label)))?moneyText(detail.row.data?.[field]):amount(detail.row.data?.[field],6)}</Text>
+                  <Text allowFontScaling style={styles.detailValue}>{employeeIdentityFields.has(field)?faNum(String(detail.row.data?.[field]??'—')):integerMoneyFields.has(field)||(/شب.?کاری/.test(String(label))&&/مبلغ/.test(String(label)))?moneyText(detail.row.data?.[field]):amount(detail.row.data?.[field],6)}</Text>
                 </View>)}</View>
               </View>;
             })}

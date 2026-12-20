@@ -61,6 +61,7 @@ export default function PayrollAccessSlip({ slip, width }) {
     return fallback;
   };
   const integerMoneyControls = new Set([
+    'مساعده/سایرکسورات', 'advance',
     'مبلغجمعهکاری', 'جمعهکاری', 'fridayamount',
     'مبلغتعطیلکاری', 'تعطیلکاری', 'holidayamount',
     'مبلغاضافهکار', 'اضافهکار', 'overtimeamount',
@@ -92,6 +93,10 @@ export default function PayrollAccessSlip({ slip, width }) {
   });
   return <View style={{ width, height: h, backgroundColor: '#fff', overflow: 'hidden' }}>
     {layout.controls.map((control, index) => {
+      // The legacy Access layout binds "previous month shortage" to the SAME
+      // source as advance/other deductions. No independent previous-month
+      // deduction exists in Payroll::FIELDS. Do not display it twice.
+      if (['کسریماهقبل', 'کسریماهقبلLabel'].includes(normalized(control.Name))) return null;
       if (control.kind === 'Rectangle') return <View key={index} style={[pos(control), { borderWidth: Math.max(.5, scale * 15), borderColor: '#222' }]} />;
       if (control.kind === 'Line') return <View key={index} style={[pos(control), { backgroundColor: '#333', width: Math.max(1, Number(control.Width || 15) * scale) }]} />;
       if (control.kind === 'Image') return layout.logo ? <Image key={index} resizeMode="contain" source={{ uri: layout.logo.startsWith('data:') ? layout.logo : 'data:image/png;base64,' + layout.logo }} style={pos(control)} /> : null;

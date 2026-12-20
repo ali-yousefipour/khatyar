@@ -54,7 +54,10 @@ function harness() {
 (async () => {
   const test = harness();
   const row = { id: 8, period_jy: 1405, period_jm: 6, employee_name: 'پرسنل آزمایشی', net: '1000000', role_title: 'اپراتور' };
-  test.respond(async endpoint => endpoint.includes('/8') ? { row: { ...row, data: { net: '1000000', overtime_hours: '8.5' }, warnings: [] }, fields: ['net', 'overtime_hours'], labels: ['خالص پرداختی', 'اضافه کار'] } : { rows: [row], summary: { count: 1, total_net: '1000000' }, page_size: 50 });
+  const payrollDetail={ row: { ...row, data: { net:'1000000',overtime_hours:'8.5',advance:'20000.49',insurance:'10000',tax:'5000',employer_insurance:'23000' }, warnings: [] },
+    fields:['net','overtime_hours','advance','insurance','tax','employer_insurance'],
+    labels:['خالص پرداختی','اضافه کار','مساعده/سایر کسورات','بیمه تامین اجتماعی','مالیات','بیمه سهم کارفرما'] };
+  test.respond(async endpoint => endpoint.includes('/8') ? payrollDetail : { rows: [row], summary: { count: 1, total_net: '1000000' }, page_size: 50 });
   test.render(); await settle(); let tree = test.render();
   assert.equal(test.calls[0][0], '/my/payroll?year=&month=&page=1');
   assert.equal(test.calls[0][1].noStore, true, 'payroll must not persist in shared offline cache');
@@ -69,6 +72,15 @@ function harness() {
   await button(tree, 'جزئیات حقوق و کسورات').props.onPress(); tree = test.render();
   assert.match(text(tree), /خالص پرداختی/); assert.equal(test.calls[2][0], '/my/payroll/8');
   assert.equal(nodes(tree, node => node.type === 'Modal')[0].props.visible, true);
+  // The fake faNum is String, so accept ASCII or Persian count.
+  const group=nodes(tree,node=>node.type==='View'&&Array.isArray(node.props?.children)&&node.props.children.some(child=>child?.type==='View'&&/^کسورات[3۳] مورد$/.test(text(child))));
+  assert.equal(group.length,1,'exactly three employee deduction fields');
+  assert.match(text(group[0]),/مساعده\/سایر کسورات/);
+  assert.match(text(group[0]),/بیمه تامین اجتماعی/);
+  assert.match(text(group[0]),/مالیات/);
+  assert.doesNotMatch(text(group[0]),/بیمه سهم کارفرما/);
+  assert.match(text(group[0]),/۲۰٬۰۰۰/,'advance rendered as whole rials');
+  assert.match(text(tree),/هزینه‌های کارفرما[\s\S]*بیمه سهم کارفرما/,'employer insurance is displayed separately');
   nodes(tree, node => node.type === 'TouchableOpacity' && node.props?.accessibilityLabel === 'بستن جزئیات')[0].props.onPress(); tree = test.render();
   assert.equal(nodes(tree, node => node.type === 'Modal')[0].props.visible, false);
   // Open the printable A5 preview and verify that the separate readable section
