@@ -11,7 +11,7 @@ function ensureSourceFiles(config) {
     const dir = path.join(root, 'app', 'src', 'main', 'java', ...PKG.split('.'));
     fs.mkdirSync(dir, { recursive: true });
     const srcRoot = path.join(cfg.modRequest.projectRoot, 'plugins', 'khatyar-radio-native');
-    for (const name of ['KhatyarRadioPackage.java', 'KhatyarRadioModule.java', 'KhatyarRadioService.java', 'OutgoingRadioRecorder.java', 'RadioSfxPlayer.java', 'PresenceAlarmService.java']) {
+    for (const name of ['KhatyarRadioPackage.java', 'KhatyarRadioModule.java', 'KhatyarRadioService.java', 'OutgoingRadioRecorder.java', 'RadioSfxPlayer.java', 'PresenceAlarmService.java', 'SmartPresenceEngine.java', 'SmartPresenceMonitorService.java']) {
       const source = path.join(srcRoot, name);
       const target = path.join(dir, name);
       if (!fs.existsSync(source)) throw new Error(`Missing KhatYar radio native source: ${source}`);
@@ -50,6 +50,10 @@ function withManifest(config) {
       if(existing)existing.$=Object.assign({},existing.$,item.$);else app.service.push(item);
       const alarm='ir.mashhad.taxicontrol.radio.PresenceAlarmService';
       if(!app.service.some(x=>x.$?.['android:name']===alarm))app.service.push({$:{'android:name':alarm,'android:exported':'false','android:foregroundServiceType':'mediaPlayback','android:stopWithTask':'false'}});
+      const smart=PKG+'.SmartPresenceMonitorService';
+      if(!app.service.some(x=>x.$?.['android:name']===smart))app.service.push({$:{'android:name':smart,'android:exported':'false','android:foregroundServiceType':'location','android:stopWithTask':'false'}});
+      app.receiver=app.receiver||[];const wake=smart+'$WakeReceiver';
+      if(!app.receiver.some(x=>x.$?.['android:name']===wake))app.receiver.push({$:{'android:name':wake,'android:exported':'false'}});
     }
     return cfg;
   });

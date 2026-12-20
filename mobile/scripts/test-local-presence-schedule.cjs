@@ -65,6 +65,15 @@ function harness(segments){
   assert.equal(backendResult.items.length,6,'PHP ShiftCalc s/e segments must schedule all six checks');
   assert.ok(backendResult.items.every(x=>x.request_id.startsWith('local_7_')),
     'Every generated request must use the server-verifiable user/session prefix');
+  const smart=harness([{start:'07:00',end:'15:00'}]);
+  const smartResult=await smart.ensureLocalRandomSchedule(7,open,3,6,true);
+  assert.equal(smartResult.items.length,6,'smart retains fallback slots');
+  assert.equal(smart.notifications.length,0,'native monitor alone owns smart alerts');
+  const smartRepeat=await smart.ensureLocalRandomSchedule(7,open,3,6,true);
+  assert.deepEqual(Array.from(smartRepeat.items,v=>v.request_id),Array.from(smartResult.items,v=>v.request_id));
+  assert.equal(smart.notifications.length,0);
+  const smartNone=harness();
+  assert.equal((await smartNone.ensureLocalRandomSchedule(9,open,3,6,true)).items.length,0,'risk-only plan with unknown duty');
   const none=harness();
   assert.equal(await none.ensureLocalRandomSchedule(9,open,3),null,'missing shift must not fabricate an eight-hour duty');
   console.log('PASS local random presence: 6 alerts, duty window, split shifts, no duplicate, unknown shift safe');

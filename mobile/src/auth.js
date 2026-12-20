@@ -6,6 +6,7 @@ import*as SecureStore from'expo-secure-store';
 import{request,loginRequest,requestLoginOtp,verifyLoginOtp,getAppLoginConfig,requestAppLoginOtp,verifyAppLoginOtp,setTokens,loadTokens,clearTokens,clearUserScopedApiCache,flushQueuedRequests,onSessionRevoked,loadMobileBootstrap}from'./api';
 import{getDeviceId,getDeviceModel,setSecurityExempt,isSecurityExempt}from'./device';
 import{startTracking,stopTracking}from'./location';
+import{stopSmartPresence}from'./smartPresence';
 import{startTelemetry,stopTelemetry,sendTelemetry}from'./telemetry';
 import{startVpnMonitor,stopVpnMonitor}from'./vpnMonitor';
 import{startHealthMonitor,stopHealthMonitor,flushHealthQueue}from'./healthMonitor';
@@ -18,7 +19,7 @@ import{clearSearchCache}from'./linecache';
 import { invalidateAppItems } from './appItemPermissions';
 import{clearSchoolServiceCache}from'./schoolServiceCache';
 import {registerBackgroundQueue,unregisterBackgroundQueue} from './backgroundQueue';
-async function resetAccountCaches(userId){await clearUserScopedApiCache();await clearAppConfigCache();await clearAccessCache();await clearSchoolServiceCache();if(userId)await invalidateAppItems(userId);}
+async function resetAccountCaches(userId){await stopSmartPresence();await clearUserScopedApiCache();await clearAppConfigCache();await clearAccessCache();await clearSchoolServiceCache();if(userId)await invalidateAppItems(userId);}
 
 const AuthCtx=createContext(null);export const useAuth=()=>useContext(AuthCtx);
 function roleStars(user={}){const role=String(user.role??user.role_name??user.role_title??user.position??user.position_name??user.job_title??user.job??user.post??user.title??user.rank_name??user.degree??user.semat??'').trim();if(!role)return 0;if(role.includes('سربازرس'))return 4;if(role.includes('بازرس'))return 2;if(role.includes('سرپرست خط')||role.includes('ناظر خط')||role.includes('اپراتور')||role.includes('مسئول خط'))return 1;return 0;}
@@ -43,6 +44,7 @@ else {setSecurityExempt(false);setOfflineSession(true);}}}}catch{}finally{setLoa
     (async()=>{
       try{stopTelemetry();stopVpnMonitor();stopHealthMonitor();stopNotifyPolling()}catch{}
       try{await stopTracking()}catch{}
+  await stopSmartPresence().catch(()=>{});
       const previousUser = await readVerifiedUser().catch(()=>null);
       await clearTokens().catch(()=>{});await clearAppConfigCache();
       await clearVerifiedUser().catch(()=>{});
@@ -121,6 +123,7 @@ async function appLoginOtpVerify(username,code){const device_id=await getDeviceI
   try{await request('/auth/logout',{method:'POST',queueIfOffline:false,forceNetwork:true,timeoutMs:7000,noStore:true})}catch(e){if(e?.status===403 && /خروج از حساب کاربری|سقف مجاز|سقف خروج/.test(String(e?.message||'')))throw e;console.warn('Remote logout unavailable; clearing local session:',e?.message||e)}
   try{sendTelemetry('session_end');stopTelemetry();stopVpnMonitor();stopHealthMonitor();stopNotifyPolling()}catch{}
   try{await stopTracking()}catch{}
+  await stopSmartPresence().catch(()=>{});
   setSecurityExempt(false);
   try{await clearTokens()}finally{
     await clearAppConfigCache();

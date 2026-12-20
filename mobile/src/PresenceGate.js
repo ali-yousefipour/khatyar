@@ -1,4 +1,5 @@
 import {presenceDeadline} from './presencePresentation';
+import {syncSmartPresence,stopSmartPresence,supportsSmartPresence,acknowledgeSmartPresence} from './smartPresence';
 import {presenceRemainingMs,clearPresenceClock} from './presenceDeadlineClock';
 import {onPresenceWizardState} from './presenceWizardLifecycle';
 import React,{useState,useEffect,useRef}from'react';
@@ -69,6 +70,7 @@ export default function PresenceGate({navigationRef}){
      if(previousUserId>0){
        stopPresenceAlarm({dismissNotifications:true}).catch(()=>{});
        suspendLocalRandomSchedule(previousUserId).catch(()=>{});
+       stopSmartPresence(previousUserId).catch(()=>{});
        clearFixedPresenceNotifications(previousUserId).catch(()=>{});
      }
    }
@@ -78,9 +80,11 @@ export default function PresenceGate({navigationRef}){
    const active=dueRef.current;
    if(!active||String(active.requestId||'')!==requestId)return;
    if(state==='ready'){
+     if(active.smart)acknowledgeSmartPresence(userId,requestId,false);
      wizardReadyRef.current=true;
      stopPresenceAlarm({dismissNotifications:true}).catch(()=>{});
    } else if(state==='completed'||state==='expired'){
+     if(active.smart)acknowledgeSmartPresence(userId,requestId,true);
      wizardReadyRef.current=false;
      openedRef.current=false;
      setDueStable(null);
@@ -91,7 +95,7 @@ export default function PresenceGate({navigationRef}){
      if(Date.now()<Number(active.deadlineMs))
        startPresenceAlarm(active.deadlineMs).catch(()=>{});
    }
- }),[]);
+ }),[userId]);
 
  // زمان‌بندی عادی فقط وقتی ویزارد باز نیست polling می‌شود.
  // وجود یک ویزارد باز نباید با پاسخ موقت/ناقص تنظیمات باعث unmount شدن آن شود.
@@ -113,9 +117,25 @@ export default function PresenceGate({navigationRef}){
      await openNotificationRef.current?.(item);
      if(!alive||dueRef.current)return;
     }
-    if(!cfg?.enabled||cfg?.assigned===false){setDueStable(null);return;}
+    if(!cfg?.enabled||cfg?.assigned===false){if(cfg)await stopSmartPresence(userId,true);setDueStable(null);return;}
     const now=tehranNow(),win=Math.max(1,Number(cfg.window_minutes||1));
 
+    // Native smart monitor owns the quota, incident timers and alerts; JS only presents a due challenge.
+    if(cfg.smart_enabled&&supportsSmartPresence()){
+      const state=await syncSmartPresence(userId,cfg);
+      const item=state?.active;
+      if(!alive||dueRef.current||!item?.request_id)return;
+      const requestId=String(item.request_id),at=Number(item.ts)*1000,itemWin=Math.max(3,Number(item.window_minutes)||3);
+      if(Date.now()<at||Date.now()>=at+itemWin*60000)return;
+      const key=scopedKey('presence_random_done:'+requestId),expiredKey=scopedKey('presence_random_expired:'+requestId);
+      if(await AsyncStorage.getItem(key)||await AsyncStorage.getItem(expiredKey)||completedForUser(await localPresenceCompletions(userId),requestId)){
+        acknowledgeSmartPresence(userId,requestId,true);return;
+      }
+      if(alive&&!dueRef.current)setDueStable({slot:String(item.slot),windowMinutes:itemWin,deadlineMs:at+itemWin*60000,day:now.day,key,expiredKey,immediate:false,random:true,smart:true,smartReason:Number(item.reason||0),requestId});
+      return;
+    }
+    await syncSmartPresence(userId,cfg); // stop prior smart service when switching mode
+    if(!alive||dueRef.current)return;
     // حالت تصادفی: زمان‌بندی از ورود محلی ساخته و مستقل از اتصال شبکه ذخیره می‌شود.
     if(cfg.random_enabled){
       const open=await localAttendanceSession(userId);
@@ -189,6 +209,8 @@ export default function PresenceGate({navigationRef}){
    const requestId=String(data.request_id||`${now.day}_${sl}`);
    const random=!!(data.random===true||data.random==='true'||data.random===1||data.random==='1');
    if(!immediate){
+     // Stale Expo random notifications must not consume duplicate quota in native smart mode.
+     if(random&&cfg.smart_enabled&&supportsSmartPresence())return;
      const session=await localAttendanceSession(userId);
      if(!session)return; // No active work session: ignore stale scheduled alerts.
      if(random){
@@ -283,6 +305,7 @@ export default function PresenceGate({navigationRef}){
     immediate:!!due.immediate,
     requestId:due.requestId||'',
     random:!!due.random,
+    smartReason:due.smartReason||0,
     ownerUserId:userId
    });
   }catch(e){
