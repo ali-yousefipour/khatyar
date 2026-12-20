@@ -15,6 +15,10 @@ vm.createContext(context);vm.runInContext(source+'\nthis.api={getAppConfig,clear
  now+=61000;offline=false;
  await Promise.all([context.api.getAppConfig(),context.api.getAppConfig()]);assert.equal(requests,3,'stale config refresh is single flight');
  assert.equal(validator,tag);assert.equal(JSON.parse(store.get('app_config_v1'))._local_checked_at,now);
+ context.api.applyBootstrapConfig({image_quality:20,config_revision:Math.floor((now-100000)/1000)});
+ assert.equal((await context.api.getAppConfig()).image_quality,55,'older bootstrap cannot replace verified configuration');
+ context.api.applyBootstrapConfig({image_quality:55,config_revision:Math.floor(now/1000)});
+ await context.api.getAppConfig(true);assert.equal(validator,tag,'unchanged bootstrap retains ETag');
  await context.api.clearAppConfigCache();assert.equal(store.has('app_config_v1'),false);
  console.log('PASS AUD-G-02 config TTL, last-known offline fallback, refresh cooldown, single flight');
 })().catch(e=>{console.error(e);process.exitCode=1});

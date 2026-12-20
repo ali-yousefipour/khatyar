@@ -66,5 +66,12 @@ export function clearAppConfigCache(){
   writes=writes.then(()=>AsyncStorage.removeItem(KEY)).catch(()=>{});return writes;
 }
 export function applyBootstrapConfig(value){
-  if(validConfig(value))adopt(value,observedAt(value)||Date.now());
+  if(!validConfig(value))return;
+  const at=observedAt(value)||Date.now();
+  if(mem&&at<memAt)return;
+  // A bootstrap may overlap a direct validation. Retain the validator only
+  // if the effective configuration is unchanged (observation time is not policy).
+  const withoutObservation=c=>{const {config_revision,...policy}=c;return JSON.stringify(policy);};
+  const tag=mem&&withoutObservation(mem)===withoutObservation(value)?memTag:'';
+  adopt(value,at,tag);
 }
