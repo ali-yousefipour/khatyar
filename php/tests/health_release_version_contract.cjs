@@ -23,3 +23,7 @@ assert.deepEqual(assetBuild,build,'root and assets build metadata copies must ma
 assert.ok(sw.includes("const CACHE = '"+build.cache+"'"),'service worker cache must match the web build metadata');
 assert.ok(sw.includes('?sw='+build.build),'offline app shell must use the current web build identifier');
 console.log('PASS website release metadata, production health and Android artifact version '+mobile);
+
+const routesForUpdate=fs.readFileSync('php/lib/routes.php','utf8');
+assert.match(routesForUpdate,/const PUBLISHED_APP_VERSION = '\d+\.\d+\.\d+'/,'published APK fallback is distinct from candidate metadata');
+assert.ok(routesForUpdate.includes("$get('app_latest_version', PUBLISHED_APP_VERSION)"),'private candidate cannot automatically become a public update');
