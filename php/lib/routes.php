@@ -9,7 +9,7 @@ const ADMIN = 3; // سطح ۳ و بالاتر = مدیریتی
 const SITE_VERSION = '2.0.45';   // نسخهٔ سایت — همیشه با نسخهٔ اپ و نام فایل پروژه یکی است
 const APP_VERSION = '2.0.45'; // نسخهٔ اپ اندروید — با هر تغییر افزایش می‌یابد
 // Public update fallback must only advance after a signed APK is published.
-const PUBLISHED_APP_VERSION = '2.0.42';
+const PUBLISHED_APP_VERSION = '2.0.45';
 
 
 /* Phase 7.8 — زمان واقعی ثبت کلاینت برای عملیات آفلاین/آنلاین */
