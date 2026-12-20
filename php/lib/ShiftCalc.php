@@ -401,6 +401,62 @@ class ShiftCalc
             'exit_from'=>$format($exitStart),'exit_until'=>$format($exitEnd)
         ];
     }
+    // Read-only schedule projection. Use the same policy and date anchoring as
+    // calendarRegistration; never invent directional restrictions for a legacy
+    // calendar day or a floating day that only uses an overall traffic window.
+    static function scheduleTrafficDetails(array $shift,string $jdate,$dayRow=null,bool $forceFixed=false): array {
+        if(!empty($dayRow['composite_parts'])){
+            $segments=[];
+            foreach($dayRow['composite_parts'] as $part){
+                $detail=self::scheduleTrafficDetails($part['shift'],$jdate,$part['day_row'],true);
+                foreach($detail['segments'] as $segment){
+                    $segment['request_id']=$part['request_id']??null;
+                    $segment['absent_user_id']=$part['absent_user_id']??null;
+                    $segments[]=$segment;
+                }
+            }
+            return ['segments'=>$segments,'traffic_policy'=>['mode'=>'composite','shift_type'=>'advanced']];
+        }
+        $cfg=self::parseJson($dayRow['day_config']??null);
+        $type=$shift['type']??'simple';
+        $floating=$type==='floating'||($type==='advanced'&&($cfg['type']??'')==='floating');
+        $segments=self::daySegments($shift,$jdate,$dayRow);
+        $configured=self::hasDirectionalTrafficLimits($segments);
+        $directional=!$floating&&$segments&&($forceFixed||$type!=='advanced'||$configured);
+        $normalize=static fn(int $n):int=>(($n%1440)+1440)%1440;
+        $clock=static fn(int $n):string=>sprintf('%02d:%02d',intdiv($n,60),$n%60);
+        $overallStart=self::hm($cfg['traffic_start']??null);$overallEnd=self::hm($cfg['traffic_end']??null);
+        $hasOverall=$overallStart!==null&&$overallEnd!==null;
+        $policy=['mode'=>$directional?'directional':($hasOverall?'overall':'unrestricted'),
+                 'shift_type'=>$floating?'floating':$type];
+        // Advanced directional policies supersede the obsolete overall bounds.
+        if($hasOverall&&(!$directional||$type!=='advanced')){
+            $policy['from']=$clock($normalize($overallStart));$policy['until']=$clock($normalize($overallEnd));
+        }
+        $base=self::jdateToTs($jdate);$midnight=$base===null?null:strtotime(date('Y-m-d 00:00:00',$base));
+        $out=[];
+        foreach($segments as $segment){
+            if(!is_array($segment))continue;
+            $segment['traffic_mode']=$policy['mode'];
+            if($directional){
+                $limitsCfg=$cfg;
+                if(($type==='advanced'||$forceFixed)&&self::hm($segment['es']??null)!==null)unset($limitsCfg['float_before']);
+                $limits=self::segmentTrafficLimits($segment,$limitsCfg);
+                $work=$base===null?null:self::segmentWindow($segment,$base);
+                if($limits&&$work){
+                    $entry=self::datedTrafficWindow($work[0],$limits['entry_start_min'],$limits['entry_end_min']);
+                    $exit=self::datedTrafficWindow($work[1],$limits['exit_start_min'],$limits['exit_end_min']);
+                    foreach(['entry_from'=>[$limits['entry_from'],$entry[0]],'entry_until'=>[$limits['entry_until'],$entry[1]],
+                             'exit_from'=>[$limits['exit_from'],$exit[0]],'exit_until'=>[$limits['exit_until'],$exit[1]]] as $key=>$value){
+                        $segment['allowed_'.$key]=$value[0];
+                        $segment['allowed_'.$key.'_day_offset']=(int)floor((strtotime(date('Y-m-d 00:00:00',$value[1]))-$midnight)/86400);
+                    }
+                }
+            }
+            $out[]=$segment;
+        }
+        return ['segments'=>$out,'traffic_policy'=>$policy];
+    }
     // Registration time limits are entered at minute precision and include the final minute.
     static function minuteInThreshold($mins,$start,$end){if($start===null||$end===null)return false;if($end<$start)return $mins>=$start||$mins<=$end;return $mins>=$start&&$mins<=$end;}
     static function minuteInWindow($mins,$start,$end){if($start===null||$end===null)return false;if($end<$start)return $mins>=$start||$mins<=$end;return $mins>=$start&&$mins<=$end;}

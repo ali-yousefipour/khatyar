@@ -468,21 +468,13 @@ final class LeaveSubstituteCoverage {
         $row=$context['days'][$sid][$date]??null;
         $config=ShiftCalc::parseJson($row['day_config']??null);
         if(($config['type']??'')==='floating')return null;
-        $segments=ShiftCalc::daySegments($shift,$date,$row);
+        $traffic=ShiftCalc::scheduleTrafficDetails($shift,$date,$row,true);
+        $segments=$traffic['segments'];
         $allowed=$context['checkin_lines'][$userId]??[];
         $minutes=0;
-        foreach($segments as &$segment){
-            $minutes+=ShiftCalc::segmentLength($segment);
-            $limits=ShiftCalc::segmentTrafficLimits($segment,$config);
-            if($limits){
-                $segment['allowed_entry_from']=$limits['entry_from'];
-                $segment['allowed_entry_until']=$limits['entry_until'];
-                $segment['allowed_exit_from']=$limits['exit_from'];
-                $segment['allowed_exit_until']=$limits['exit_until'];
-            }
-        }unset($segment);
+        foreach($segments as $segment)$minutes+=ShiftCalc::segmentLength($segment);
         return ['id'=>$sid,'title'=>trim((string)($shift['title']??$shift['shift_title']??$shift['type']??'')),
-            'type'=>(string)($shift['type']??''),'segments'=>array_values($segments),
+            'type'=>(string)($shift['type']??''),'segments'=>array_values($segments),'traffic_policy'=>$traffic['traffic_policy'],
             'minutes'=>($shift['type']??'')==='floating'?null:$minutes,
             'planned_minutes'=>($shift['type']??'')==='floating'?null:$minutes,
             'duty_minutes'=>$segments?ShiftCalc::expectedMinutes($shift,$date,$row):null,
