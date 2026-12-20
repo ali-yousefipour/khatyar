@@ -1,4 +1,5 @@
 <?php
+date_default_timezone_set('Asia/Tehran');
 // Execute real start/accept callbacks with transactional failure injection.
 class Http { static function error($message,$code=400){throw new RuntimeException($message,$code);} }
 function _ensure_attendance_phase1_schema(){}
@@ -14,7 +15,7 @@ class Tx {
     function rollBack(){[Db::$handover,Db::$source,Db::$created]=$this->snapshot;$this->active=false;}
 }
 class Db {
-    static $tx,$handover,$source,$created=[],$allowed=[7],$myOpen=false,$fail='',$inactive=0,$queries=[];
+    static $tx,$handover,$source,$created=[],$allowed=[7],$myOpen=false,$fail='',$inactive=0,$queries=[],$traffic=[];
     static function pdo(){return self::$tx??=new Tx;}
     static function one($sql,$p=[]){
         self::$queries[]=$sql;
@@ -42,12 +43,22 @@ class Db {
     static function reset(){
         self::$handover=['id'=>5,'token'=>str_repeat('a',48),'from_user_id'=>1,'to_user_id'=>null,'line_id'=>7,'attendance_id'=>8,'status'=>'pending','valid_now'=>1];
         self::$source=['id'=>8,'user_id'=>1,'line_id'=>7,'check_in'=>'2026-12-05 08:00:00','check_out'=>null];
-        self::$created=[];self::$allowed=[7];self::$myOpen=false;self::$fail='';self::$inactive=0;self::$queries=[];
+        self::$created=[];self::$allowed=[7];self::$myOpen=false;self::$fail='';self::$inactive=0;self::$queries=[];self::$traffic=[];
     }
 }
 $handlers=[];
 function route($method,$path,$callback){$GLOBALS['handlers'][$path]=$callback;}
 $source=file_get_contents(__DIR__.'/../lib/routes.php');
+// Exercise the actual attendance-window guard, not a bypassing mock.
+$start=strpos($source,'function gregorian_to_jalali(');
+$end=strpos($source,'function j_to_ts(',$start);
+eval(substr($source,$start,$end-$start));
+require_once __DIR__.'/../lib/ShiftCalc.php';
+function _active_user_shift_assignment($uid,$date){return isset(Db::$traffic[$uid])?['id'=>$uid,'type'=>'advanced']:null;}
+function _shift_day_row($id,$date){return Db::$traffic[$id]??null;}
+$start=strpos($source,'function _attendance_calendar_traffic_result(');
+$end=strpos($source,'// Durable receipts',$start);
+eval(substr($source,$start,$end-$start));
 $a=strpos($source,"route('POST', '/api/my/shift-handover/start'");$b=strpos($source,"route('GET', '/api/my/work-timer'",$a);eval(substr($source,$a,$b-$a));
 function accept($body=[],$uid=2){return $GLOBALS['handlers']['/api/my/shift-handover/accept']([],array_merge(['token'=>'SHIFT_HANDOVER:'.str_repeat('a',48),'lat'=>36.3,'lng'=>59.6],$body),['id'=>$uid]);}
 function expectCode($fn,$code){try{$fn();}catch(RuntimeException $e){if($e->getCode()===$code)return;throw $e;}throw new RuntimeException('Expected rejection '.$code);}
@@ -67,8 +78,20 @@ foreach(['expired','closed','wrong-line','inactive','already-open','used'] as $c
     if($case==='used'){Db::$handover['status']='accepted';Db::$handover['to_user_id']=3;}
     expectCode(fn()=>accept(),$code);if(Db::$created||Db::pdo()->inTransaction())throw new RuntimeException('Rejected case mutated state: '.$case);
 }
+Db::reset();
+Db::$traffic[2]=['segments'=>[['s'=>'13:00','e'=>'17:00','es'=>'12:30','ls'=>'13:30','ee'=>'16:30','le'=>'17:30']]];
+expectCode(fn()=>accept(),422);
+if(Db::$source['check_out']!==null||Db::$created||Db::$handover['status']!=='pending'||Db::pdo()->inTransaction())throw new RuntimeException('Handover persisted despite rejected recipient window');
+Db::reset();
+Db::$traffic[1]=['segments'=>[['s'=>'08:00','e'=>'13:00','es'=>'07:30','ls'=>'08:30','ee'=>'12:30','le'=>'13:30']]];
+expectCode(fn()=>accept(),422);
+if(Db::$source['check_out']!==null||Db::$created||Db::$handover['status']!=='pending'||Db::pdo()->inTransaction())throw new RuntimeException('Handover persisted despite rejected source window');
+Db::reset();
+Db::$traffic[1]=['segments'=>[['s'=>'08:00','e'=>'12:00','es'=>'07:30','ls'=>'08:30','ee'=>'11:30','le'=>'12:30']]];
+Db::$traffic[2]=['segments'=>[['s'=>'12:00','e'=>'17:00','es'=>'11:30','ls'=>'12:30','ee'=>'16:30','le'=>'17:30']]];
+if(accept()['checkin_id']!==42)throw new RuntimeException('Valid handover windows rejected');
 Db::reset();expectCode(fn()=>accept([],1),422);expectCode(fn()=>accept(['token'=>'invalid']),422);
 $start=$handlers['/api/my/shift-handover/start'];$r=$start([],['ttl_min'=>99],['id'=>1]);
 if(strlen($r['token'])!==48||$r['qr']!=='SHIFT_HANDOVER:'.$r['token']||$r['expires_min']!==15||$r['attendance_id']!==8)throw new RuntimeException('Start QR contract');
 Db::$source['check_out']='2026-12-05 10:00:00';expectCode(fn()=>$start([],[],['id'=>1]),400);
-echo "PASS real handover callbacks: atomic pair, timestamp continuity, replay, rollback, expired/closed/unauthorized/self/inactive/open guards and QR contract\n";
+echo "PASS real handover callbacks: atomic pair, timestamp continuity, replay, rollback, expired/closed/unauthorized/self/inactive/open guards, both participants' calendar windows and QR contract\n";

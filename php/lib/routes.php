@@ -3064,15 +3064,44 @@ route('GET', '/api/my/checkin-config', function($p,$b,$u){
   return ['lines'=>$lines, 'open'=>$open];
 });
 
-function _attendance_checkin_traffic($userId,$eventAt){
+function _attendance_calendar_traffic_result($userId,$date,$timestamp,$kind,$entryTs=null){
+  $shift=_active_user_shift_assignment($userId,$date);
+  if(!$shift||($shift['type']??'')!=='advanced')return ['ok'=>true];
+  $dayRow=_shift_day_row($shift['shift_id']??$shift['id'],$date);
+  return ShiftCalc::calendarRegistration($shift,$date,$dayRow,$timestamp,$kind,$entryTs);
+}
+function _attendance_checkin_traffic($userId,$eventAt,bool $asException=false){
   $timestamp=strtotime($eventAt);
   [$year,$month,$day]=gregorian_to_jalali((int)date('Y',$timestamp),(int)date('n',$timestamp),(int)date('j',$timestamp));
   $date=sprintf('%04d-%02d-%02d',$year,$month,$day);
-  $shift=_active_user_shift_assignment($userId,$date);
-  if(!$shift||($shift['type']??'')!=='advanced')return;
-  $dayRow=_shift_day_row($shift['shift_id']??$shift['id'],$date);
-  $result=ShiftCalc::checkTrafficWindow($dayRow,$timestamp);
-  if(empty($result['ok']))Http::error($result['reason'],422);
+  $result=_attendance_calendar_traffic_result($userId,$date,$timestamp,'in');
+  if(!empty($result['ok']))return;
+  // A midnight-crossing entry can belong to an adjacent day's segment,
+  // but never use a generic unrestricted day to bypass a configured policy.
+  foreach([-1,1] as $offset){
+    $adjacent=_attendance_calendar_traffic_result($userId,ShiftCalc::jdateAddDays($date,$offset),$timestamp,'in');
+    if(!empty($adjacent['ok'])&&!empty($adjacent['matched_entry']))return;
+  }
+  if($asException)throw new RuntimeException($result['reason'],422);
+  Http::error($result['reason'],422);
+}
+function _attendance_checkout_traffic($userId,$eventAt,$checkIn,bool $asException=false){
+  $timestamp=strtotime($eventAt);$entryTs=strtotime($checkIn);
+  [$year,$month,$day]=gregorian_to_jalali((int)date('Y',$entryTs),(int)date('n',$entryTs),(int)date('j',$entryTs));
+  $date=sprintf('%04d-%02d-%02d',$year,$month,$day);
+  $result=_attendance_calendar_traffic_result($userId,$date,$timestamp,'out',$entryTs);
+  // If the original entry occurred after midnight, resolve the actual
+  // preceding shift using its dated entry window.
+  if(empty($result['matched_entry'])){
+    foreach([-1,1] as $offset){
+      $adjacent=_attendance_calendar_traffic_result($userId,ShiftCalc::jdateAddDays($date,$offset),$timestamp,'out',$entryTs);
+      if(!empty($adjacent['matched_entry'])){$result=$adjacent;break;}
+    }
+  }
+  if(empty($result['ok'])){
+    if($asException)throw new RuntimeException($result['reason'],422);
+    Http::error($result['reason'],422);
+  }
 }
 // Durable receipts make an ACK lost after a committed attendance action safe to retry.
 // No schema modification runs in this HTTP path; deploy the matching migration first.
@@ -3423,6 +3452,7 @@ route('POST', '/api/my/checkout', function($p,$b,$u){
   $outStation = $outFence['name'] ?? _station_name_at($lat, $lng, $lineIds);
   $now = $eventAt;
   if (strtotime($now) <= strtotime($open['check_in'])) $now = date('Y-m-d H:i:s', strtotime($open['check_in']) + 60);
+  _attendance_checkout_traffic((int)$u['id'],$now,$open['check_in']);
   $outLineCode = $outLineId ? (Db::one("SELECT code FROM `lines` WHERE id=?",[$outLineId])['code'] ?? null) : null;
   $checkoutReply=['ok'=>true,'attendance_id'=>(int)$open['id'],'check_out'=>$now,'checkout_line_id'=>$outLineId ?: null,'checkout_line_code'=>$outLineCode,'checkout_station'=>$outStation];
   $pdo=Db::pdo();$pdo->beginTransaction();
@@ -3518,6 +3548,8 @@ route('POST', '/api/my/shift-handover/accept', function($p,$b,$u){
   $station = _station_name_at($lat,$lng,$checkinLineIds);
   $eventAt=(string)Db::one('SELECT NOW() AS event_at')['event_at'];
   if(strtotime($eventAt)<strtotime($source['check_in']))Http::error('زمان حضور تحویل‌دهنده معتبر نیست.',409);
+  _attendance_checkin_traffic((int)$u['id'],$eventAt);
+  _attendance_checkout_traffic((int)$source['user_id'],$eventAt,$source['check_in']);
   $closed=Db::run("UPDATE staff_attendance SET check_out=?, out_lat=?, out_lng=?, out_station=?, handover_id=? WHERE id=? AND check_out IS NULL", [$eventAt,$lat,$lng,$station,$h['id'],$h['attendance_id']]);
   if($closed->rowCount()!==1)Http::error('حضور تحویل‌دهنده تغییر کرده است؛ دوباره بررسی کنید.',409);
   $newId = Db::insert("INSERT INTO staff_attendance(user_id,line_id,method,check_in,in_lat,in_lng,in_station,handover_id) VALUES(?,?,?,?,?,?,'تحویل شیفت',?)", [$u['id'],$handoverLineId,'handover_qr',$eventAt,$lat,$lng,$h['id']]);
@@ -3819,6 +3851,18 @@ route('POST', '/api/admin/shifts/{id}/days', function($p,$b,$u){
   if (!is_array($days)||!is_array($deleted)) Http::error('داده نامعتبر', 400);
   foreach (array_merge(array_column($days,'jdate'),$deleted) as $date) {
     if(!is_string($date)||!preg_match('/^1[34]\d{2}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/',$date))Http::error('تاریخ شیفت نامعتبر است',422);
+  }
+  // Validate directional clocks before writing any date, including bulk copies.
+  foreach($days as $d){
+    if(!is_array($d)||(isset($d['segments'])&&!is_array($d['segments'])))Http::error('قطعه شیفت نامعتبر است',422);
+    foreach(($d['segments']??[]) as $segment){
+      if(!is_array($segment))Http::error('قطعه شیفت نامعتبر است',422);
+      foreach(['es','ls','ee','le'] as $key){
+        $value=$segment[$key]??null;
+        if($value!==null&&$value!==''&&(!is_string($value)||!preg_match('/^(?:[0-3]?\d|4[0-7]):[0-5]\d(?::[0-5]\d)?$/D',$value)))
+          Http::error('ساعت بازه ورود یا خروج نامعتبر است',422);
+      }
+    }
   }
   $pdo=Db::pdo();$pdo->beginTransaction();
   try {
@@ -16590,6 +16634,8 @@ function _phase7p4_offline_checkin($b,$u,$uuid,$it){
   $clientTime = _phase7p4_client_time($b['client_time'] ?? $it['queued_at'] ?? null);
   $open = Db::one("SELECT id FROM staff_attendance WHERE user_id=? AND check_out IS NULL ORDER BY id DESC LIMIT 1", [$u['id']]);
   if ($open) return ['ok'=>true,'already_open'=>true,'attendance_id'=>(int)$open['id'],'kind'=>'checkin'];
+  // Reject only this batch item; the legacy offline envelope must remain intact.
+  _attendance_checkin_traffic((int)$u['id'],$clientTime,true);
   $station = $method === 'wifi' ? null : (($st['name'] ?? null) ?: _station_name_at($lat,$lng,$lineIds));
   $id = Db::insert("INSERT INTO staff_attendance(user_id,line_id,method,check_in,in_lat,in_lng,in_station,client_uuid,offline_synced,client_check_in) VALUES(?,?,?,?,?,?,?,?,1,?)",
     [$u['id'],$lineId,$method,$clientTime,$lat,$lng,$station,$uuid,$clientTime]);
@@ -16604,6 +16650,7 @@ function _phase7p4_offline_checkout($b,$u,$uuid,$it){
   if (!$open) throw new Exception('برای خروج آفلاین، ورود بازی در سرور وجود ندارد');
   $station = _station_name_at($lat,$lng,user_line_ids($u));
   if (strtotime($clientTime) <= strtotime($open['check_in'])) $clientTime = date('Y-m-d H:i:s', strtotime($open['check_in']) + 60);
+  _attendance_checkout_traffic((int)$u['id'],$clientTime,$open['check_in'],true);
   Db::run("UPDATE staff_attendance SET check_out=?, out_lat=?, out_lng=?, out_station=?, offline_synced=1, client_check_out=? WHERE id=?", [$clientTime,$lat,$lng,$station,$clientTime,$open['id']]);
   try { _notify_attendance_action('checkout',(int)$u['id'],$open['line_id']??null,$open['method']??'gps',$station,$clientTime); } catch (\Throwable $e) { error_log('offline attendance checkout alert failed: '.$e->getMessage()); }
   return ['ok'=>true,'attendance_id'=>(int)$open['id'],'kind'=>'checkout','offline_synced'=>true,'check_out'=>$clientTime];

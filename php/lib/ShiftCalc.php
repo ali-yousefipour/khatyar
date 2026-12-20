@@ -411,6 +411,70 @@ class ShiftCalc
         if($start!==null&&$end!==null&&!self::minuteInWindow($minutes,$start,$end))return ['ok'=>false,'reason'=>'ثبت تردد خارج از بازه مجاز تقویمی است.'];
         return ['ok'=>true];
     }
+    // Anchor a clock window to the scheduled start/end nearest that window.
+    // The full final minute is inclusive; midnight is resolved to the real date.
+    private static function datedTrafficWindow(int $anchor,int $from,int $until): array {
+        $base=strtotime(date('Y-m-d 00:00:00',$anchor));
+        $length=(($until-$from+1440)%1440)*60+59;
+        $best=null;$distance=PHP_INT_MAX;
+        foreach([0,-1,1] as $day){
+            $a=$base+$day*86400+$from*60;$b=$a+$length;
+            $d=max(0,$a-$anchor,$anchor-$b);
+            if($d<$distance){$best=[$a,$b];$distance=$d;}
+        }
+        return $best;
+    }
+    // Calendar day policies use the existing segment JSON. Missing directional
+    // limits on legacy days retain their previous overall-traffic-only behavior.
+    static function calendarRegistration($shift,$jdate,$dayRow,int $ts,string $kind,?int $entryTs=null,bool $forceFixed=false): array {
+        if(!empty($dayRow['composite_parts'])){
+            $matched=[];$results=[];
+            foreach($dayRow['composite_parts'] as $part){
+                $result=self::calendarRegistration($part['shift'],$jdate,$part['day_row'],$ts,$kind,$entryTs,true);
+                $results[]=$result;
+                if(!empty($result['matched_entry']))$matched[]=$result;
+            }
+            $candidates=$matched?:$results;
+            foreach($candidates as $result)if(!empty($result['ok']))return $result;
+            return ['ok'=>false,'matched_entry'=>!empty($matched),'reason'=>'زمان ثبت تردد با هیچ‌یک از نوبت‌های معتبر جایگزینی مطابقت ندارد.'];
+        }
+        $traffic=self::checkTrafficWindow($dayRow,$ts);
+        $cfg=self::parseJson($dayRow['day_config']??null);
+        $segments=self::daySegments($shift,$jdate,$dayRow);
+        if(!$segments&&$forceFixed)return ['ok'=>false,'reason'=>'در این بخش از شیفت جایگزینی، نوبت فعالی تعریف نشده است.'];
+        if(($cfg['type']??'')==='floating'||($shift['type']??'')==='floating'||!$segments)return $traffic;
+        $configured=false;
+        foreach($segments as $seg)foreach(['es','ls','ee','le'] as $key)
+            if(self::hm($seg[$key]??null)!==null)$configured=true;
+        if(!$configured&&!$forceFixed)return $traffic;
+        $base=self::jdateToTs($jdate);
+        $windows=[];$matched=[];
+        foreach($segments as $seg){
+            $work=self::segmentWindow($seg,$base);
+            $limitsCfg=$cfg;
+            // A manually set earliest entry is authoritative, not extended by
+            // the older automatic float-before adjustment.
+            if(self::hm($seg['es']??null)!==null)unset($limitsCfg['float_before']);
+            $limits=self::segmentTrafficLimits($seg,$limitsCfg);
+            if(!$work||!$limits)continue;
+            $entry=self::datedTrafficWindow($work[0],$limits['entry_start_min'],$limits['entry_end_min']);
+            $exit=self::datedTrafficWindow($work[1],$limits['exit_start_min'],$limits['exit_end_min']);
+            $window=['entry'=>$entry,'exit'=>$exit,'limits'=>$limits];
+            $windows[]=$window;
+            $reference=$kind==='in'?$ts:$entryTs;
+            if($reference!==null&&$reference>=$entry[0]&&$reference<=$entry[1])$matched[]=$window;
+        }
+        $matchedEntry=!empty($matched);
+        if(empty($traffic['ok']))return $traffic+['matched_entry'=>$matchedEntry];
+        $allowed=$kind==='out'&&$matchedEntry?$matched:$windows;
+        $labels=[];
+        foreach($allowed as $window){
+            $entry=$kind==='in';$range=$entry?$window['entry']:$window['exit'];$limits=$window['limits'];
+            $labels[]=($entry?$limits['entry_from']:$limits['exit_from']).' تا '.($entry?$limits['entry_until']:$limits['exit_until']);
+            if($ts>=$range[0]&&$ts<=$range[1])return ['ok'=>true,'matched_entry'=>$matchedEntry];
+        }
+        return ['ok'=>false,'matched_entry'=>$matchedEntry,'reason'=>'ثبت '.($kind==='in'?'ورود':'خروج').' خارج از بازهٔ مجاز شیفت است.'.($labels?' بازه مجاز: '.implode('، ',array_unique($labels)):'')];
+    }
     static function checkThreshold($shift,$jdate,$dayRow,$ts,$kind){
         if(!empty($dayRow['composite_parts'])){
             foreach($dayRow['composite_parts'] as $part){
