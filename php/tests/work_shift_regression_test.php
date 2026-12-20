@@ -141,6 +141,15 @@ rejectsTraffic('calendar checkout too early',fn()=>_attendance_checkout_traffic(
 rejectsTraffic('calendar checkout too late',fn()=>_attendance_checkout_traffic(1,$base.'14:31:00',$base.'08:00:00'));
 rejectsTraffic('first session cannot use second checkout window',fn()=>_attendance_checkout_traffic(1,$base.'21:00:00',$base.'08:00:00'));
 same('second session uses own checkout window',null,_attendance_checkout_traffic(1,$base.'21:00:00',$base.'17:00:00'));
+rejectsTraffic('batch entry throws a per-item error',fn()=>_attendance_checkin_traffic(1,$base.'09:00:00',true));
+rejectsTraffic('batch checkout throws a per-item error',fn()=>_attendance_checkout_traffic(1,$base.'14:31:00',$base.'08:00:00',true));
+$composite=['composite_parts'=>[
+  ['shift'=>['type'=>'advanced'],'day_row'=>['segments'=>[$segment]]],
+  ['shift'=>['type'=>'advanced'],'day_row'=>['segments'=>[['s'=>'17:00','e'=>'21:00']]]]
+]];
+same('composite legacy part cannot bypass another segment restriction',false,ShiftCalc::calendarRegistration($shift,$date,$composite,strtotime($base.'11:00'),'in')['ok']);
+same('composite legacy second part retains legitimate entry',true,ShiftCalc::calendarRegistration($shift,$date,$composite,strtotime($base.'17:00'),'in')['ok']);
+same('composite exit cannot use wrong part',false,ShiftCalc::calendarRegistration($shift,$date,$composite,strtotime($base.'21:00'),'out',strtotime($base.'08:00'))['ok']);
 Db::$dayRow=['segments'=>[$segment],'day_config'=>['traffic_start'=>'08:00','traffic_end'=>'14:00']];
 rejectsTraffic('overall traffic window also limits entry',fn()=>_attendance_checkin_traffic(1,$base.'07:45:00'));
 rejectsTraffic('overall traffic window also limits checkout',fn()=>_attendance_checkout_traffic(1,$base.'14:15:00',$base.'08:00:00'));
@@ -170,6 +179,18 @@ same('checkout route invokes calendar guard before write',true,
   strpos(substr($source,$checkinEnd,$checkoutEnd-$checkinEnd),'_attendance_checkout_traffic((int)$u[\'id\'],$now,$open[\'check_in\'])')<
   strpos(substr($source,$checkinEnd,$checkoutEnd-$checkinEnd),'UPDATE staff_attendance SET check_out'));
 
+$handoverStart=strpos($source,"route('POST', '/api/my/shift-handover/accept'");
+$handoverEnd=strpos($source,"route('GET', '/api/my/work-timer'",$handoverStart);
+$handover=substr($source,$handoverStart,$handoverEnd-$handoverStart);
+same('handover validates both participants before writes',true,
+  str_contains($handover,'_attendance_checkin_traffic((int)$u[\'id\'],$eventAt)')&&
+  str_contains($handover,'_attendance_checkout_traffic((int)$source[\'user_id\'],$eventAt,$source[\'check_in\'])'));
+$offlineStart=strpos($source,'function _phase7p4_offline_checkin(');
+$offlineEnd=strpos($source,'function _phase7p4_offline_locations(',$offlineStart);
+$offline=substr($source,$offlineStart,$offlineEnd-$offlineStart);
+same('legacy offline batch enforces both windows without aborting envelope',true,
+  str_contains($offline,'_attendance_checkin_traffic((int)$u[\'id\'],$clientTime,true)')&&
+  str_contains($offline,'_attendance_checkout_traffic((int)$u[\'id\'],$clientTime,$open[\'check_in\'],true)'));
 foreach(['routes.php','../app/api/daily-performance-gps-separate.php','../app/api/admin-attendance-report.php'] as $file){
   $code=file_get_contents(__DIR__.'/../lib/'.$file);
   same('no implicit fallback in '.$file,0,preg_match('/_active_user_shift_assignment\([^;\n]+\)\s*\?:\s*_auto_shift_for_user/',$code));

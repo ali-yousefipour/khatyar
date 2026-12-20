@@ -426,11 +426,11 @@ class ShiftCalc
     }
     // Calendar day policies use the existing segment JSON. Missing directional
     // limits on legacy days retain their previous overall-traffic-only behavior.
-    static function calendarRegistration($shift,$jdate,$dayRow,int $ts,string $kind,?int $entryTs=null): array {
+    static function calendarRegistration($shift,$jdate,$dayRow,int $ts,string $kind,?int $entryTs=null,bool $forceFixed=false): array {
         if(!empty($dayRow['composite_parts'])){
             $matched=[];$results=[];
             foreach($dayRow['composite_parts'] as $part){
-                $result=self::calendarRegistration($part['shift'],$jdate,$part['day_row'],$ts,$kind,$entryTs);
+                $result=self::calendarRegistration($part['shift'],$jdate,$part['day_row'],$ts,$kind,$entryTs,true);
                 $results[]=$result;
                 if(!empty($result['matched_entry']))$matched[]=$result;
             }
@@ -445,7 +445,7 @@ class ShiftCalc
         $configured=false;
         foreach($segments as $seg)foreach(['es','ls','ee','le'] as $key)
             if(self::hm($seg[$key]??null)!==null)$configured=true;
-        if(!$configured)return $traffic;
+        if(!$configured&&!$forceFixed)return $traffic;
         $base=self::jdateToTs($jdate);
         $windows=[];$matched=[];
         foreach($segments as $seg){
