@@ -110,7 +110,7 @@ same('approved cover overrides smart baseline',17,_active_user_shift_assignment(
 Db::$substitute=false;Db::$byUser=[];
 class Http {static function error($message,$status){throw new RuntimeException($message,$status);}}
 function _shift_day_row($shiftId,$date){return Db::$dayRow;}
-$start=strpos($source,'function _attendance_checkin_traffic(');
+$start=strpos($source,'function _attendance_calendar_traffic_result(');
 $end=strpos($source,'// ثبت ورود',$start);
 eval(substr($source,$start,$end-$start));
 Db::$explicit=['id'=>4,'shift_id'=>4,'type'=>'advanced','from_jdate'=>null,'to_jdate'=>null];
@@ -122,11 +122,54 @@ try{
 same('actual check-in accepts inside window',null,_attendance_checkin_traffic(1,$base.'10:00'));
 Db::$dayRow=['day_config'=>[]];
 same('check-in without configured window unchanged',null,_attendance_checkin_traffic(1,$base.'20:00'));
+function rejectsTraffic($label,callable $call){
+  try{$call();throw new RuntimeException('Unexpected acceptance');}
+  catch(RuntimeException $e){same($label,422,$e->getCode());}
+}
+$segment=['s'=>'08:00','e'=>'14:00','es'=>'07:30','ls'=>'08:30','ee'=>'13:45','le'=>'14:30'];
+$second=['s'=>'17:00','e'=>'21:00','es'=>'16:30','ls'=>'17:15','ee'=>'20:45','le'=>'21:30'];
+Db::$dayRow=['segments'=>[$segment,$second],'day_config'=>['type'=>'simple','float_before'=>120]];
+same('calendar entry first minute inclusive',null,_attendance_checkin_traffic(1,$base.'07:30:00'));
+same('calendar entry last minute inclusive',null,_attendance_checkin_traffic(1,$base.'08:30:59'));
+rejectsTraffic('calendar entry before explicit earliest (float does not extend it)',fn()=>_attendance_checkin_traffic(1,$base.'07:29:59'));
+rejectsTraffic('calendar entry after first window',fn()=>_attendance_checkin_traffic(1,$base.'08:31:00'));
+same('calendar second entry allowed',null,_attendance_checkin_traffic(1,$base.'16:45:00'));
+rejectsTraffic('calendar entry between split shifts rejected',fn()=>_attendance_checkin_traffic(1,$base.'15:00:00'));
+same('calendar checkout at first exact minute',null,_attendance_checkout_traffic(1,$base.'13:45:00',$base.'08:00:00'));
+same('calendar checkout last minute inclusive',null,_attendance_checkout_traffic(1,$base.'14:30:59',$base.'08:00:00'));
+rejectsTraffic('calendar checkout too early',fn()=>_attendance_checkout_traffic(1,$base.'13:44:59',$base.'08:00:00'));
+rejectsTraffic('calendar checkout too late',fn()=>_attendance_checkout_traffic(1,$base.'14:31:00',$base.'08:00:00'));
+rejectsTraffic('first session cannot use second checkout window',fn()=>_attendance_checkout_traffic(1,$base.'21:00:00',$base.'08:00:00'));
+same('second session uses own checkout window',null,_attendance_checkout_traffic(1,$base.'21:00:00',$base.'17:00:00'));
+Db::$dayRow=['segments'=>[$segment],'day_config'=>['traffic_start'=>'08:00','traffic_end'=>'14:00']];
+rejectsTraffic('overall traffic window also limits entry',fn()=>_attendance_checkin_traffic(1,$base.'07:45:00'));
+rejectsTraffic('overall traffic window also limits checkout',fn()=>_attendance_checkout_traffic(1,$base.'14:15:00',$base.'08:00:00'));
+$night=['s'=>'23:00','e'=>'07:00','es'=>'22:30','ls'=>'00:30','ee'=>'06:30','le'=>'07:30'];
+Db::$dayRow=['segments'=>[$night]];
+$nextBase=date('Y-m-d ',strtotime($base.'+1 day'));
+same('night entry before midnight',null,_attendance_checkin_traffic(1,$base.'23:15:00'));
+same('night entry after midnight is anchored to previous day',null,_attendance_checkin_traffic(1,$nextBase.'00:15:00'));
+same('night checkout following date',null,_attendance_checkout_traffic(1,$nextBase.'07:00:00',$base.'23:15:00'));
+same('night checkout after late entry next day',null,_attendance_checkout_traffic(1,$nextBase.'07:00:00',$nextBase.'00:15:00'));
+rejectsTraffic('night checkout too late next day',fn()=>_attendance_checkout_traffic(1,$nextBase.'07:31:00',$base.'23:15:00'));
+rejectsTraffic('night checkout cannot use same clock two days later',fn()=>_attendance_checkout_traffic(1,date('Y-m-d H:i:s',strtotime($nextBase.'07:00:00 +1 day')),$base.'23:15:00'));
+Db::$dayRow=['segments'=>[],'day_config'=>['type'=>'floating','traffic_start'=>'09:00','traffic_end'=>'17:00']];
+same('floating checkout inside overall traffic window',null,_attendance_checkout_traffic(1,$base.'17:00:59',$base.'10:00:00'));
+rejectsTraffic('floating checkout outside overall traffic window',fn()=>_attendance_checkout_traffic(1,$base.'17:01:00',$base.'10:00:00'));
+Db::$dayRow=['segments'=>[['s'=>'09:00','e'=>'17:00']]];
+same('legacy calendar without directional fields remains unrestricted',null,_attendance_checkin_traffic(1,$base.'20:00'));
+same('legacy checkout without directional fields remains unrestricted',null,_attendance_checkout_traffic(1,$base.'20:00',$base.'10:00'));
+
 Db::$explicit=null;Db::$auto=null;
 same('unassigned raw presence is not blocked',null,_attendance_checkin_traffic(1,$base.'20:00'));
 $checkinStart=strpos($source,"route('POST', '/api/my/checkin',");
 $checkinEnd=strpos($source,"route('POST', '/api/my/checkout',",$checkinStart);
 same('check-in route invokes calendar guard',true,str_contains(substr($source,$checkinStart,$checkinEnd-$checkinStart),'_attendance_checkin_traffic((int)$u[\'id\'],$eventAt)'));
+$checkoutEnd=strpos($source,"// تحویل شیفت",$checkinEnd);
+same('checkout route invokes calendar guard before write',true,
+  strpos(substr($source,$checkinEnd,$checkoutEnd-$checkinEnd),'_attendance_checkout_traffic((int)$u[\'id\'],$now,$open[\'check_in\'])')<
+  strpos(substr($source,$checkinEnd,$checkoutEnd-$checkinEnd),'UPDATE staff_attendance SET check_out'));
+
 foreach(['routes.php','../app/api/daily-performance-gps-separate.php','../app/api/admin-attendance-report.php'] as $file){
   $code=file_get_contents(__DIR__.'/../lib/'.$file);
   same('no implicit fallback in '.$file,0,preg_match('/_active_user_shift_assignment\([^;\n]+\)\s*\?:\s*_auto_shift_for_user/',$code));

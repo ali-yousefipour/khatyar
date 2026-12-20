@@ -8422,14 +8422,24 @@ function ShiftDayModal({day, jdate, onSave, onClose}){
   const [early_ok,setEarlyOk]=useState(init.early_ok!=null?init.early_ok:"");
   // شناوری قبل شیفت (دقیقه) — فقط شناور
   const [float_before,setFloatBefore]=useState(init.float_before!=null?init.float_before:"");
-  // قسمت اول روز
+  // Keep the stored segments authoritative, including legacy days without day_config.
+  const stored=Array.isArray(day?.segments)?day.segments:[];
+  const first=init.p1_on===false?{}:(stored[0]||{});
+  const second=stored[init.p1_on===false?0:1]||{};
+  const normalizeClock=t=>{const m=String(t||"").match(/^(\d{1,2}):([0-5]\d)(?::[0-5]\d)?$/);return m&&+m[1]<=23?m[1].padStart(2,"0")+":"+m[2]:String(t||"");};
   const [p1,setP1]=useState(init.p1_on!==false);
-  const [p1s,setP1s]=useState(init.p1_start||"07:00");
-  const [p1e,setP1e]=useState(init.p1_end||"14:33");
-  // قسمت دوم روز
-  const [p2,setP2]=useState(!!init.p2_on);
-  const [p2s,setP2s]=useState(init.p2_start||"");
-  const [p2e,setP2e]=useState(init.p2_end||"");
+  const [p1s,setP1s]=useState(normalizeClock(first.s||init.p1_start||"07:00"));
+  const [p1e,setP1e]=useState(normalizeClock(first.e||init.p1_end||"14:33"));
+  const [p2,setP2]=useState(init.p2_on!==undefined?!!init.p2_on:stored.length>1);
+  const [p2s,setP2s]=useState(normalizeClock(second.s||init.p2_start||""));
+  const [p2e,setP2e]=useState(normalizeClock(second.e||init.p2_end||""));
+  const readLimits=seg=>Object.fromEntries(["es","ls","ee","le"].map(key=>[key,normalizeClock(seg[key])]));
+  const [p1limits,setP1Limits]=useState(()=>readLimits(first));
+  const [p2limits,setP2Limits]=useState(()=>readLimits(second));
+  const [error,setError]=useState("");
+  const limitFields=(limits,setLimits)=><div style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:8,marginTop:8}}>
+    {[["es","ورود از"],["ls","ورود تا"],["ee","خروج از"],["le","خروج تا"]].map(([key,label])=><TimeField key={key} label={label} v={limits[key]} on={value=>setLimits(prev=>({...prev,[key]:value}))}/>)}
+  </div>;
 
   const save=()=>{
     const cfg={ type, duty_min:duty_min===""?null:+duty_min, daily_ot:daily_ot===""?null:+daily_ot,
@@ -8444,16 +8454,24 @@ function ShiftDayModal({day, jdate, onSave, onClose}){
     // segments به فرمت آبجکت برای محاسبهٔ آستانهٔ ورود/خروج (سازگار با ShiftCalc سرور)
     // با اعمال تاخیر مجاز (late_ok) و تعجیل مجاز (early_ok)
     const addMin=(t,d)=>{ if(!t)return t; const[h,m]=t.split(":").map(Number); let x=h*60+m+d; x=((x%1440)+1440)%1440; return String(Math.floor(x/60)).padStart(2,"0")+":"+String(x%60).padStart(2,"0"); };
-    const lo=late_ok===""?0:+late_ok, eo=early_ok===""?0:+early_ok;
-    const mkSeg=(s,e)=>({ s, e,
-      es: addMin(s,-eo),     // ورود از: تعجیل مجاز قبل از شروع
-      ls: addMin(s, lo),     // ورود تا: تاخیر مجاز بعد از شروع
-      ee: addMin(e,-eo),     // خروج از: تعجیل مجاز قبل از پایان
-      le: addMin(e, lo) });  // خروج تا: تاخیر مجاز بعد از پایان
+    const lo=late_ok===""?60:+late_ok, eo=early_ok===""?60:+early_ok;
+    const validClock=t=>typeof t==="string"&&/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(t);
+    const mkSeg=(s,e,limits)=>({s,e,
+      es:limits.es||addMin(s,-eo), ls:limits.ls||addMin(s,lo),
+      ee:limits.ee||addMin(e,-eo), le:limits.le||addMin(e,lo)});
     const segs=[];
+    setError("");
     if(type==="simple"){
-      if(p1&&p1s&&p1e)segs.push(mkSeg(p1s,p1e));
-      if(p2&&p2s&&p2e)segs.push(mkSeg(p2s,p2e));
+      for(const [active,s,e,limits] of [[p1,p1s,p1e,p1limits],[p2,p2s,p2e,p2limits]]){
+        if(!active)continue;
+        if(!validClock(s)||!validClock(e)||Object.values(limits).some(t=>t&&!validClock(t))){
+          setError("ساعت‌های شروع، پایان و بازه‌های ورود و خروج را به‌درستی وارد کنید.");return;
+        }
+        segs.push(mkSeg(s,e,limits));
+      }
+    }
+    if((traffic_start||traffic_end)&&(!validClock(traffic_start)||!validClock(traffic_end))){
+      setError("ابتدا و انتهای بازه کلی تردد باید هر دو معتبر باشند.");return;
     }
     onSave({jdate, day_config:cfg, segments:segs, is_off:false});
   };
@@ -8474,6 +8492,25 @@ function ShiftDayModal({day, jdate, onSave, onClose}){
       {type==="floating"&&<ShiftMinuteField label="زمان شناوری" hint="مدت زمانی که کاربر می‌تواند دیرتر از شروع شیفت بیاید" value={float_min} onChange={setFloatMin}/>}
       <ShiftMinuteField label="مدت زمان موظفی روزانه" hint="مجموع دقایقی که کاربر باید کار کند" value={duty_min} onChange={setDuty}/>
       <ShiftMinuteField label="سقف اضافه کاری روزانه" value={daily_ot} onChange={setDailyOt}/>
+
+
+      {type==="simple"&&<>
+        <div style={{borderTop:"1px solid var(--line)",margin:"14px 0",paddingTop:12}}>
+          <label className="row" style={{gap:8,marginBottom:10}}><input type="checkbox" checked={p1} onChange={e=>setP1(e.target.checked)}/><b>قسمت اول روز</b></label>
+          {p1&&<><div className="row" style={{gap:10}}>
+            <div style={{flex:1}}><label className="label">زمان شروع</label><ShiftClockInput value={p1s} onChange={setP1s}/></div>
+            <div style={{flex:1}}><label className="label">زمان پایان</label><ShiftClockInput value={p1e} onChange={setP1e}/></div>
+          </div>{limitFields(p1limits,setP1Limits)}</>}
+        </div>
+        <div style={{borderTop:"1px solid var(--line)",margin:"14px 0",paddingTop:12}}>
+          <label className="row" style={{gap:8,marginBottom:10}}><input type="checkbox" checked={p2} onChange={e=>setP2(e.target.checked)}/><b>قسمت دوم روز</b></label>
+          {p2&&<><div className="row" style={{gap:10}}>
+            <div style={{flex:1}}><label className="label">زمان شروع</label><ShiftClockInput value={p2s} onChange={setP2s}/></div>
+            <div style={{flex:1}}><label className="label">زمان پایان</label><ShiftClockInput value={p2e} onChange={setP2e}/></div>
+          </div>{limitFields(p2limits,setP2Limits)}</>}
+        </div>
+        <p className="muted" style={{fontSize:12}}>ساعت‌های خالی با تاخیر و تعجیل مجاز (پیش‌فرض یک ساعت) تکمیل می‌شوند. بازه خروج شیفت شب در روز بعد اعمال می‌شود.</p>
+      </>}
 
       <div className="row" style={{justifyContent:"space-between",alignItems:"center",margin:"14px 0 10px",borderTop:"1px solid var(--line)",paddingTop:12}}>
         <b style={{color:"var(--brand)"}}>تنظیمات پیشرفته</b>
@@ -8499,25 +8536,9 @@ function ShiftDayModal({day, jdate, onSave, onClose}){
           <div style={{marginBottom:12}}><label className="label">مدت زمان شب کاری</label><ShiftClockInput value={night_dur} onChange={setNightDur}/></div>
         </>}
 
-        {type==="simple"&&<>
-        <div style={{borderTop:"1px solid var(--line)",margin:"14px 0",paddingTop:12}}>
-          <label className="row" style={{gap:8,marginBottom:10}}><input type="checkbox" checked={p1} onChange={e=>setP1(e.target.checked)}/><b>قسمت اول روز</b></label>
-          {p1&&<div className="row" style={{gap:10}}>
-            <div style={{flex:1}}><label className="label">زمان شروع</label><ShiftClockInput value={p1s} onChange={setP1s}/></div>
-            <div style={{flex:1}}><label className="label">زمان پایان</label><ShiftClockInput value={p1e} onChange={setP1e}/></div>
-          </div>}
-        </div>
-        <div style={{borderTop:"1px solid var(--line)",paddingTop:12}}>
-          <label className="row" style={{gap:8,marginBottom:10}}><input type="checkbox" checked={p2} onChange={e=>setP2(e.target.checked)}/><b>قسمت دوم روز</b></label>
-          {p2&&<div className="row" style={{gap:10}}>
-            <div style={{flex:1}}><label className="label">زمان شروع</label><ShiftClockInput value={p2s} onChange={setP2s}/></div>
-            <div style={{flex:1}}><label className="label">زمان پایان</label><ShiftClockInput value={p2e} onChange={setP2e}/></div>
-          </div>}
-        </div>
-
-        </>}
       </div>}
 
+      {error&&<p role="alert" style={{color:"var(--danger,#b91c1c)",fontSize:12}}>{error}</p>}
       <button className="btn p" style={{width:"100%",marginTop:16}} onClick={save}>ثبت</button>
     </div>
   </div>);
