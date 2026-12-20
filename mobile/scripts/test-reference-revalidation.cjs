@@ -1,0 +1,21 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+const src=fs.readFileSync(path.join(__dirname,'../src/api.js'),'utf8');
+const read=src.slice(src.indexOf('const referenceTtls'),src.indexOf('export async function cachedReadSnapshot'));
+let now=1700000000000, userCacheEpoch=0,user={id:1,role_id:2},calls=0,mode='200',headers;
+const tag='"'+'a'.repeat(64)+'"',newTag='"'+'b'.repeat(64)+'"';
+const data={items:[{id:1,name:'A'}]},store=new Map();
+const ctx={Date:{now:()=>now},get userCacheEpoch(){return userCacheEpoch},readVerifiedUser:async()=>user,AsyncStorage:{getItem:async k=>store.get(k),setItem:async(k,v)=>store.set(k,v),getAllKeys:async()=>[...store.keys()],multiRemove:async keys=>keys.forEach(k=>store.delete(k))},pendingCacheWrites:new Set(),readSingleFlight:(_,work)=>work(),requestImpl:async(p,opts)=>{calls++;headers=opts.headers;assert.equal(opts.returnValidator,true);if(mode==='401')throw Object.assign(Error('unauthorized'),{status:401});if(mode==='304')return {notModified:true,etag:tag};if(mode==='bad304')return {notModified:true,etag:newTag};return {data:mode==='new'?{items:[{id:2}]}:data,etag:mode==='new'?newTag:tag};}};
+vm.createContext(ctx);vm.runInContext(read+'\nthis.read=referenceRead;this.clear=clearReferenceReads;',ctx);
+(async()=>{
+ const p='/inventory/item-types';
+ assert.deepEqual(await ctx.read(p,{}),data);assert.equal(headers,null);
+ assert.deepEqual(await ctx.read(p,{}),data);assert.equal(calls,1);
+ now+=900001;mode='304';assert.deepEqual(await ctx.read(p,{}),data);assert.equal(headers['If-None-Match'],tag);assert.equal(calls,2);
+ now+=900001;mode='bad304';await assert.rejects(ctx.read(p,{}),{status:502});
+ mode='401';await assert.rejects(ctx.read(p,{}),{status:401});
+ mode='new';assert.deepEqual(await ctx.read(p,{}),{items:[{id:2}]});
+ user={id:2,role_id:2};userCacheEpoch++;mode='200';assert.deepEqual(await ctx.read(p,{}),data);assert.equal(headers,null);
+ await ctx.clear();assert.deepEqual(await ctx.read(p,{}),data);
+ console.log('PASS reference ETag: object inventory, TTL, 304, changes, denial, account isolation and invalidation');
+})().catch(e=>{console.error(e);process.exitCode=1;});
