@@ -1,3 +1,4 @@
+import { noteSmartPresenceActivity } from './smartPresence';
 import React,{useState,useEffect,useRef,useCallback}from'react';
 import { View, StyleSheet, AppState, Vibration, PanResponder, DeviceEventEmitter, Image, Modal } from 'react-native';
 import { Text, TextInput, TouchableOpacity } from './components/AppText';
@@ -41,11 +42,11 @@ export default function AppLock({children}){
  const bg=useRef(null),lastInteraction=useRef(Date.now()),active=useRef(AppState.currentState!=='background'),cfgRef=useRef(null),lockedRef=useRef(false);
  // Native presentation layers must yield to the existing lock without changing its policy.
  React.useLayoutEffect(()=>{DeviceEventEmitter.emit('khatyar.appLock.visibilityChanged',locked);},[locked]);
- const recordActivity=useCallback(()=>{if(!lockedRef.current)lastInteraction.current=Date.now();},[]);
+ const recordActivity=useCallback(()=>{if(!lockedRef.current){lastInteraction.current=Date.now();noteSmartPresenceActivity(user?.id);}},[user?.id]);
  const load=useCallback(async()=>{const c=await getLockConfig();const secret=await getLockSecret();cfgRef.current=c;setCfg(c);setSecretReady(!!secret);if(c.enabled&&secret){lockedRef.current=true;setLocked(true)}},[]);
  useEffect(()=>{load()},[load]);
  useEffect(()=>{const changed=DeviceEventEmitter.addListener('khatyar.appLock.configChanged',async c=>{const next={...DEFAULT_CFG,...c};next.timeoutSeconds=lockTimeoutSeconds(next);cfgRef.current=next;setCfg(next);setSecretReady(!!(await getLockSecret()));lastInteraction.current=Date.now()});const activity=DeviceEventEmitter.addListener('khatyar.appLock.activity',recordActivity);const lock=DeviceEventEmitter.addListener('khatyar.appLock.lockNow',()=>{setManualLock(true);lockedRef.current=true;setLocked(true)});const sub=AppState.addEventListener('change',st=>{if(global.__APPLOCK_SUPPRESS__)return;const now=Date.now();if(st!=='active'){if(active.current)bg.current=now;active.current=false;return}active.current=true;if(cfgRef.current?.enabled&&bg.current&&now-bg.current>=lockTimeoutSeconds(cfgRef.current)*1000){lockedRef.current=true;setManualLock(false);setLocked(true)}bg.current=null;lastInteraction.current=now});const timer=setInterval(()=>{if(active.current&&!lockedRef.current&&cfgRef.current?.enabled&&Date.now()-lastInteraction.current>=lockTimeoutSeconds(cfgRef.current)*1000){lockedRef.current=true;setManualLock(false);setLocked(true)}},1000);return()=>{changed.remove();activity.remove();lock.remove();sub.remove();clearInterval(timer)}},[recordActivity]);
- const unlock=async()=>{await clearFailures();lockedRef.current=false;lastInteraction.current=Date.now();setLocked(false);setManualLock(false)};
+ const unlock=async()=>{await clearFailures();lockedRef.current=false;lastInteraction.current=Date.now();noteSmartPresenceActivity(user?.id);setLocked(false);setManualLock(false)};
  if(!cfg||loading)return null;
  if(!user)return<>{children}</>;
  if(!cfg.enabled||!secretReady)return<AppLockSetupScreen onConfigured={()=>{lastInteraction.current=Date.now();lockedRef.current=false;setLocked(false)}}/>;

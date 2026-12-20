@@ -23,7 +23,18 @@ assert.match(app,/Date\.now\(\)-lastInteraction\.current>=lockTimeoutSeconds\(cf
 assert.match(app,/next\.timeoutSeconds=lockTimeoutSeconds\(next\)/,'Runtime updates must normalize duration');
 assert.match(app,/configWrite=configWrite\.catch\(\(\)=>\{\}\)\.then\(async\(\)=>/,'Changes to lock timeout are serialized');
 assert.match(settings,/await setLockConfig\(c\);setCfg\(c\)/,'UI confirms a lock change only after storage succeeds');
-assert.match(app,/const recordActivity=useCallback\(\(\)=>\{if\(!lockedRef\.current\)lastInteraction\.current=Date\.now\(\);\},\[\]\)/,'Activity must update unlocked timer');
+// Execute the actual callback instead of requiring the pre-smart exact source shape.
+const activitySource=app.split('const recordActivity=')[1]?.split(';\n')[0];
+assert.ok(activitySource,'App lock activity callback must be present');
+let reports=[],stamp=1000;
+const activityCtx=vm.createContext({lockedRef:{current:false},lastInteraction:{current:0},user:{id:7},useCallback:fn=>fn,noteSmartPresenceActivity:id=>reports.push(id),Date:{now:()=>stamp}});
+vm.runInContext('this.activity='+activitySource+';',activityCtx);
+activityCtx.activity();
+assert.equal(activityCtx.lastInteraction.current,1000,'Activity must update unlocked timer');
+assert.deepEqual(reports,[7],'Unlocked interaction must report activity to smart presence');
+activityCtx.lockedRef.current=true;stamp=2000;activityCtx.activity();
+assert.equal(activityCtx.lastInteraction.current,1000,'Locked interaction must not reset inactivity');
+assert.deepEqual(reports,[7],'Locked interaction must not reset smart inactivity');
 const root=fs.readFileSync(path.join(__dirname,'../App.js'),'utf8');
 assert.match(root,/DeviceEventEmitter\.emit\('khatyar\.appLock\.activity'\)/,'Navigation must report activity to app lock');
 assert.match(app,/DeviceEventEmitter\.addListener\('khatyar\.appLock\.activity',recordActivity\)/,'App lock must listen to navigation activity');

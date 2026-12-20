@@ -878,7 +878,10 @@ route('GET', '/api/my/presence-config', function($p,$b,$u){
     'alarm' => !isset($cfg['alarm']) ? true : !empty($cfg['alarm']), // صدای آلارم هنگام صحت‌سنجی
     'audience' => $cfg['audience'] ?? 'all_required', // all_required | shift_only
     'server_push' => !isset($cfg['server_push']) ? true : !empty($cfg['server_push']),
-    'random_enabled' => !empty($cfg['random_enabled']),
+    // Older Android builds retain local random fallback in smart mode.
+    'random_enabled' => !empty($cfg['random_enabled']) || !empty($cfg['smart_enabled']),
+    'smart_enabled' => !empty($cfg['smart_enabled']),
+    'smart_idle_minutes' => max(10,min(180,(int)($cfg['smart_idle_minutes']??30))),
     'checks_per_shift' => _presence_checks_per_shift($cfg,(int)($u['role_id']??0)),
     'immediate_requests' => $immediate,
   ];
@@ -1073,7 +1076,7 @@ route('POST', '/api/my/presence-check', function($p,$b,$u){
   $policyRow=Db::one("SELECT value FROM app_settings WHERE `key`='presence_check'");
   $policy=$policyRow?json_decode((string)$policyRow['value'],true):[];
   if(!is_array($policy))$policy=[];
-  $shiftQuota=array_key_exists('default_count',$policy)||array_key_exists('role_counts',$policy);
+  $shiftQuota=array_key_exists('default_count',$policy)||array_key_exists('role_counts',$policy)||!empty($policy['smart_enabled']);
   $checkCount=_presence_checks_per_shift($policy,(int)($u['role_id']??0));
   if(!empty($b['random'])){
     $flag=Db::one('SELECT presence_required FROM users WHERE id=?',[(int)$u['id']]);
@@ -1202,7 +1205,7 @@ route('GET', '/api/cron/presence-alert', function($p,$b,$u){
   $cfg = $cfgRow ? json_decode($cfgRow['value'], true) : [];
   if (empty($cfg['enabled']) || (isset($cfg['server_push']) && empty($cfg['server_push']))) return ['ok'=>true,'sent'=>0,'reason'=>'disabled'];
   $now = time(); $today = date('Y-m-d'); $sent = 0; $win = max(1,(int)($cfg['window_minutes'] ?? 1));
-  if(empty($cfg['random_enabled'])) foreach (($cfg['slots'] ?? []) as $sl) {
+  if(empty($cfg['random_enabled'])&&empty($cfg['smart_enabled'])) foreach (($cfg['slots'] ?? []) as $sl) {
     if (!preg_match('/^\d{2}:\d{2}$/', $sl)) continue;
     $slotTs = strtotime($today.' '.$sl.':00');
     if ($now < $slotTs || $now > $slotTs + 70) continue; // فقط همان حوالی شروع بازه، جلوگیری از ارسال تکراری
@@ -1370,7 +1373,7 @@ route('GET', '/api/admin/presence-violations', function($p,$b,$u){
   $out=[]; $now=time();
 
   // No centrally issued random times exist. Do not fabricate missed checks.
-  if(!empty($cfg['random_enabled'])) return [];
+  if(!empty($cfg['random_enabled'])||!empty($cfg['smart_enabled'])) return [];
 
   $slots = $cfg['slots'] ?? []; if (!$slots) return [];
   $aud = $cfg['audience'] ?? 'all_required';
@@ -14131,6 +14134,9 @@ route('PUT', '/api/admin/settings', function($p,$b,$u){
     if(!is_array($b['presence_check']))Http::error('تنظیمات صحت‌سنجی معتبر نیست.',422);
     $presence=$b['presence_check'];
     if(array_key_exists('bot_notifications',$presence)&&!is_bool($presence['bot_notifications']))Http::error('وضعیت ارسال اعلان صحت‌سنجی به ربات‌ها معتبر نیست.',422);
+    if(array_key_exists('smart_enabled',$presence)&&!is_bool($presence['smart_enabled']))Http::error('وضعیت صحت‌سنجی هوشمند معتبر نیست.',422);
+    if(array_key_exists('smart_idle_minutes',$presence)&&(!is_int($presence['smart_idle_minutes'])||$presence['smart_idle_minutes']<10||$presence['smart_idle_minutes']>180))Http::error('مدت عدم فعالیت باید عدد صحیح بین ۱۰ تا ۱۸۰ دقیقه باشد.',422);
+    if(!empty($presence['smart_enabled'])&&!empty($presence['random_enabled']))Http::error('حالت هوشمند و تصادفی را هم‌زمان انتخاب نکنید.',422);
     $counts=$presence['role_counts']??[];
     if(!is_array($counts))Http::error('تعداد صحت‌سنجی سمت‌ها معتبر نیست.',422);
     foreach($counts as $role=>$count){

@@ -44,7 +44,7 @@ export async function cachedPresencePolicy(userId) {
   try { const p=JSON.parse(await AsyncStorage.getItem(MODE_KEY)||'null'); return Number(p?.user_id)===Number(userId)?p:null; } catch { return null; }
 }
 export async function storePresencePolicy(userId,config) {
-  const policy={user_id:Number(userId),day:policyDay(),saved_at:Date.now(),enabled:!!config.enabled,required:!!config.required,assigned:config.assigned===undefined?!!config.required:!!config.assigned,random_enabled:!!config.random_enabled,checks_per_shift:Number.isInteger(config.checks_per_shift)?Math.max(0,Math.min(24,config.checks_per_shift)):MAX_RANDOM_PER_SESSION,slots:Array.isArray(config.slots)?config.slots:[],window_minutes:Number(config.window_minutes||3),alarm:config.alarm!==false,immediate_requests:[]};
+  const policy={user_id:Number(userId),day:policyDay(),saved_at:Date.now(),enabled:!!config.enabled,required:!!config.required,assigned:config.assigned===undefined?!!config.required:!!config.assigned,random_enabled:!!config.random_enabled||!!config.smart_enabled,smart_enabled:!!config.smart_enabled,smart_idle_minutes:Math.max(10,Math.min(180,Number(config.smart_idle_minutes)||30)),checks_per_shift:Number.isInteger(config.checks_per_shift)?Math.max(0,Math.min(24,config.checks_per_shift)):MAX_RANDOM_PER_SESSION,slots:Array.isArray(config.slots)?config.slots:[],window_minutes:Number(config.window_minutes||3),alarm:config.alarm!==false,immediate_requests:[]};
   await AsyncStorage.setItem(MODE_KEY,JSON.stringify(policy));
   await scheduleFixedAlerts(policy).catch(()=>{});
   return policy;
@@ -152,7 +152,7 @@ async function cachedDutyWindow(open){
 }
 
 async function installLocalAlerts(schedule) {
-  if(!schedule?.items?.length)return;
+  if(schedule?.smart_mode||!schedule?.items?.length)return;
   await ensurePresenceChannel();
   const now=Date.now();
   for(const item of schedule.items) {
@@ -167,7 +167,7 @@ async function installLocalAlerts(schedule) {
     }catch{}
   }
 }
-export async function ensureLocalRandomSchedule(userId,open,windowMinutes=DEFAULT_WINDOW_MINUTES,checksPerShift=MAX_RANDOM_PER_SESSION) {
+export async function ensureLocalRandomSchedule(userId,open,windowMinutes=DEFAULT_WINDOW_MINUTES,checksPerShift=MAX_RANDOM_PER_SESSION,smartMode=false) {
   if(!open?.start||!Number.isFinite(open.start))return null;
   const targetCount=Number.isInteger(checksPerShift)?Math.max(0,Math.min(24,checksPerShift)):MAX_RANDOM_PER_SESSION;
   let existing=null;
@@ -175,13 +175,15 @@ export async function ensureLocalRandomSchedule(userId,open,windowMinutes=DEFAUL
   // The clock-in epoch (not the temporary/server database ID) survives offline sync.
   const id=String(Math.floor(open.start/1000));
   const sameSession=Number(existing?.user_id)===Number(userId)&&existing?.attendance_id===id;
-  if(sameSession&&Array.isArray(existing?.items)&&(existing.target_count??MAX_RANDOM_PER_SESSION)===targetCount&&existing.notification_channel_version===4){
+  if(sameSession&&Array.isArray(existing?.items)&&(existing.target_count??MAX_RANDOM_PER_SESSION)===targetCount&&existing.notification_channel_version===4&&!(smartMode&&targetCount>0&&existing.items.length===0)){
     const nextWindow=Math.min(10,Math.max(3,Number(windowMinutes)||DEFAULT_WINDOW_MINUTES));
-    if(!existing.suspended&&existing.notification_channel_version===4&&existing.items.every(item=>item.window_minutes===nextWindow)){
+    if(!existing.suspended&&!!existing.smart_mode===!!smartMode&&existing.notification_channel_version===4&&existing.items.every(item=>item.window_minutes===nextWindow)&&(!smartMode||targetCount===0||existing.items.length)){
       if(existing.items.some(item=>!item.notification_id&&item.ts*1000>Date.now()+1000)){await installLocalAlerts(existing);await AsyncStorage.setItem(PRESENCE_LOCAL_SCHEDULE_KEY,JSON.stringify(existing));}
       return existing;
     }
-    for(const item of existing.items)item.window_minutes=nextWindow;
+    // Switching mode cancels Expo alarms: Android native owns smart alerts.
+    existing.smart_mode=!!smartMode;
+    for(const item of existing.items)if(item.ts*1000>Date.now())item.window_minutes=nextWindow;
     // Refresh pending notifications when the channel or policy window changes.
     for(const item of existing.items)if(item.notification_id){await Notifications.cancelScheduledNotificationAsync(item.notification_id).catch(()=>{});delete item.notification_id;}
     await installLocalAlerts(existing);
@@ -199,11 +201,11 @@ export async function ensureLocalRandomSchedule(userId,open,windowMinutes=DEFAUL
     validEnd?[{start:open.start,end:dutyEnd}]:null
   );
   // Never fabricate an eight-hour shift when duty data are unavailable.
-  if(!intervals)return null;
+  if(!intervals&&!smartMode)return null;
   const window=Math.min(10,Math.max(3,Number(windowMinutes)||DEFAULT_WINDOW_MINUTES));
   const margin=Math.max(60000,window*60000);
   const earliest=Math.max(open.start+margin,Date.now()+30000);
-  const available=intervals.map(x=>({start:Math.max(x.start,earliest),end:x.end-margin}))
+  const available=(intervals||[]).map(x=>({start:Math.max(x.start,earliest),end:x.end-margin}))
     .filter(x=>x.end>x.start);
   const span=available.reduce((total,x)=>total+x.end-x.start,0);
   const remaining=Math.max(0,targetCount-past.length);
@@ -222,7 +224,7 @@ export async function ensureLocalRandomSchedule(userId,open,windowMinutes=DEFAUL
     const ts=Math.floor(at/1000);
     items.push({ts,slot:new Date(at).toLocaleTimeString('en-GB',{timeZone:'Asia/Tehran',hour:'2-digit',minute:'2-digit'}),request_id:'local_'+Number(userId)+'_'+id+'_'+ts,window_minutes:window});
   }
-  const schedule={user_id:Number(userId),attendance_id:id,target_count:targetCount,start:open.start,shift_end_ms:Math.max(...intervals.map(x=>x.end)),items,created_at:Date.now(),notification_channel_version:4};
+  const schedule={user_id:Number(userId),attendance_id:id,target_count:targetCount,start:open.start,shift_end_ms:intervals?.length?Math.max(...intervals.map(x=>x.end)):0,items,created_at:Date.now(),notification_channel_version:4,smart_mode:!!smartMode};
   await installLocalAlerts(schedule);
   await AsyncStorage.setItem(PRESENCE_LOCAL_SCHEDULE_KEY,JSON.stringify(schedule));
   return schedule;

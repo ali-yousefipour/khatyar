@@ -204,6 +204,7 @@ export default function PresenceCheckWizard(){
      {step==='intro'&&<>
        <MaterialCommunityIcons name="camera-account" size={54} color="#075f51" style={s.icon} />
        <Text style={s.title}>آماده انجام صحت‌سنجی هستید؟</Text>
+       {!!Number(p.smartReason)&&<Text style={s.body}>{[Number(p.smartReason)&1?'خاموش بودن GPS بیش از ۱۰ دقیقه؛ لطفاً موقعیت‌یابی را روشن کنید.':'',Number(p.smartReason)&2?'خروج طولانی از محدوده خطوط مجاز.':'',Number(p.smartReason)&4?'عدم فعالیت طولانی در برنامه.':''].filter(Boolean).join(' ')}</Text>}
        <Text style={s.timer} accessibilityRole="timer">{timeFa}</Text>
        {!!error&&<Text style={s.error}>{error}</Text>}
        <TouchableOpacity style={s.btn} activeOpacity={0.85} accessibilityRole="button" onPress={startPresence}>

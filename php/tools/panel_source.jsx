@@ -7286,11 +7286,11 @@ function RolesManager(){
 
 // تنظیمات صحت‌سنجی حضور
 function PresenceSettings(){
-  const [cfg,setCfg]=useState({enabled:false,slots:[],window_minutes:1,grace_minutes:15,alarm:true,audience:'all_required',server_push:true,bot_notifications:true,random_enabled:false,default_count:6,role_counts:{}});
+  const [cfg,setCfg]=useState({enabled:false,slots:[],window_minutes:1,grace_minutes:15,alarm:true,audience:'all_required',server_push:true,bot_notifications:true,random_enabled:false,smart_enabled:false,smart_idle_minutes:30,default_count:6,role_counts:{}});
   const [nt,setNt]=useState(""); const [saved,setSaved]=useState(false);
   const [roles,setRoles]=useState([]),[error,setError]=useState(""),[saving,setSaving]=useState(false);
   useEffect(()=>{db.roles().then(rs=>setRoles(rs||[])).catch(()=>setError("دریافت سمت‌ها ناموفق بود؛ صفحه را دوباره بارگذاری کنید."));},[]);
-  useEffect(()=>{ db.settings().then(s=>{ if(s.presence_check) setCfg({enabled:!!s.presence_check.enabled,slots:s.presence_check.slots||[],window_minutes:s.presence_check.window_minutes||1,grace_minutes:s.presence_check.grace_minutes||15,alarm:s.presence_check.alarm!==false,audience:s.presence_check.audience||'all_required',server_push:s.presence_check.server_push!==false,bot_notifications:s.presence_check.bot_notifications!==false,random_enabled:!!s.presence_check.random_enabled,default_count:s.presence_check.default_count??6,role_counts:s.presence_check.role_counts||{}}); }).catch(()=>{}); },[]);
+  useEffect(()=>{ db.settings().then(s=>{ if(s.presence_check) setCfg({enabled:!!s.presence_check.enabled,slots:s.presence_check.slots||[],window_minutes:s.presence_check.window_minutes||1,grace_minutes:s.presence_check.grace_minutes||15,alarm:s.presence_check.alarm!==false,audience:s.presence_check.audience||'all_required',server_push:s.presence_check.server_push!==false,bot_notifications:s.presence_check.bot_notifications!==false,random_enabled:!s.presence_check.smart_enabled&&!!s.presence_check.random_enabled,smart_enabled:!!s.presence_check.smart_enabled,smart_idle_minutes:s.presence_check.smart_idle_minutes??30,default_count:s.presence_check.default_count??6,role_counts:s.presence_check.role_counts||{}}); }).catch(()=>{}); },[]);
   const addSlot=()=>{ if(!/^\d{2}:\d{2}$/.test(nt)){alert("ساعت را به شکل HH:MM وارد کنید، مثل 08:30");return;} if(cfg.slots.includes(nt))return; setCfg({...cfg,slots:[...cfg.slots,nt].sort()}); setNt(""); setSaved(false); };
   const delSlot=(s)=>{ setCfg({...cfg,slots:cfg.slots.filter(x=>x!==s)}); setSaved(false); };
   const save=async()=>{if(saving)return;setSaving(true);setError("");try{await db.saveSettings({presence_check:cfg});setSaved(true);}catch(e){setError(e.message||"ذخیره تنظیمات ناموفق بود.");}finally{setSaving(false);}};
@@ -7298,22 +7298,26 @@ function PresenceSettings(){
     <label className="row" style={{gap:8,marginBottom:8}}><input type="checkbox" checked={cfg.bot_notifications!==false} onChange={e=>{setCfg({...cfg,bot_notifications:e.target.checked});setSaved(false);}}/><b>ارسال اعلان صحت‌سنجی به ربات‌ها</b></label>
     <p className="muted" style={{fontSize:12,marginBottom:12}}>ارسال به ربات‌های فعال و حساب‌های متصل، مطابق تنظیمات هر ربات انجام می‌شود. خاموش‌کردن این گزینه، اعلان اندروید یا ثبت درخواست صحت‌سنجی را غیرفعال نمی‌کند.</p>
     <label className="row" style={{gap:8,marginBottom:12}}><input type="checkbox" checked={cfg.enabled} onChange={e=>{setCfg({...cfg,enabled:e.target.checked});setSaved(false);}}/><b>فعال‌سازی صحت‌سنجی حضور</b></label>
-    <p style={{fontSize:13,color:"var(--muted)",marginBottom:10}}>{cfg.random_enabled?'نوبت‌های صحت‌سنجی با تعداد تعیین‌شده برای سمت فرد، در زمان‌های تصادفی داخل شیفت کاری او پخش می‌شوند.':'در هر بازهٔ ساعتی تعریف‌شده، برای کاربرانِ «مشمول صحت‌سنجی» پنجره‌ای در اپ باز می‌شود تا سلفی و عکس خودروهای خط ارسال کنند.'}</p>
-    <label className="row" style={{gap:8,marginBottom:12}}>
-      <input type="checkbox" checked={!!cfg.random_enabled} onChange={e=>{setCfg({...cfg,random_enabled:e.target.checked});setSaved(false);}}/>
-      <b>🎲 زمان‌بندی تصادفی صحت‌سنجی</b>
-    </label>
-    <p style={{fontSize:12.5,color:"var(--muted)",marginBottom:12}}>در حالت تصادفی، ساعت‌های دستی استفاده نمی‌شوند. تغییر تعداد، نوبت‌های آیندهٔ شیفت جاری را بازتنظیم می‌کند؛ نوبت‌های گذشته حفظ می‌شوند. اگر زمان کافی تا پایان شیفت نمانده باشد، فقط نوبت‌های قابل اجرا ساخته می‌شوند.</p>
+    <label className="label" htmlFor="presence-mode">روش صحت‌سنجی</label>
+    <select id="presence-mode" className="input" style={{maxWidth:360}} value={cfg.smart_enabled?'smart':cfg.random_enabled?'random':'fixed'} onChange={e=>{setCfg({...cfg,smart_enabled:e.target.value==='smart',random_enabled:e.target.value==='random'});setSaved(false);}}>
+      <option value="fixed">ساعت‌های ثابت</option><option value="random">تصادفی در شیفت</option><option value="smart">صحت‌سنجی هوشمند</option>
+    </select>
+    {cfg.smart_enabled?<div style={{margin:"12px 0",padding:12,border:"1px solid var(--border)",borderRadius:12}}>
+      <p className="muted" style={{fontSize:12}}>از ثبت ورود تا خروج، گوشی بدون اینترنت پایش می‌کند. خروج پیوسته از محدودهٔ خطوط مجاز یا خاموش بودن GPS به مدت ۱۰ دقیقه، یک نوبت از سهمیه را فعال می‌کند. نوبت‌های باقی‌مانده در زمان‌های تصادفی اجرا می‌شوند.</p>
+      <label className="label" htmlFor="presence-idle-minutes">مدت عدم فعالیت در نرم‌افزار (دقیقه)</label>
+      <input id="presence-idle-minutes" className="input" type="number" min="10" max="180" step="1" value={cfg.smart_idle_minutes} style={{maxWidth:100}} onChange={e=>{setCfg({...cfg,smart_idle_minutes:Math.max(10,Math.min(180,Math.trunc(Number(e.target.value)||30)))});setSaved(false);}}/>
+      <p className="muted" style={{fontSize:12}}>نیازمند نسخه جدید اندروید و مجوز موقعیت و اعلان؛ تنظیمات جدید پس از اتصال گوشی دریافت می‌شود.</p>
+    </div>:cfg.random_enabled?<p className="muted" style={{fontSize:12}}>نوبت‌ها به تعداد تعیین‌شده در زمان‌های تصادفی شیفت اجرا می‌شوند.</p>:null}
     <fieldset style={{minWidth:0,marginBottom:16,padding:12,border:"1px solid var(--border)",borderRadius:12}}>
-      <legend>تعداد صحت‌سنجی تصادفی در هر شیفت، به تفکیک سمت</legend>
+      <legend>تعداد صحت‌سنجی خودکار در هر شیفت، به تفکیک سمت</legend>
       <label className="label" htmlFor="presence-default-count">تعداد پیش‌فرض برای سمت‌های بدون تنظیم اختصاصی</label>
       <input id="presence-default-count" className="input" type="number" min="0" max="24" step="1" style={{maxWidth:100}} value={cfg.default_count} onChange={e=>{setCfg({...cfg,default_count:Math.max(0,Math.min(24,Math.trunc(Number(e.target.value)||0)))});setSaved(false);}}/>
-      <p className="muted" style={{fontSize:12}}>از صفر تا ۲۴ نوبت؛ صفر یعنی بدون صحت‌سنجی خودکار. درخواست فوری مدیر جدا از این تعداد است. این تعداد در حالت تصادفی و برای کاربران مشمول اعمال می‌شود.</p>
+      <p className="muted" style={{fontSize:12}}>از صفر تا ۲۴ نوبت؛ صفر یعنی بدون صحت‌سنجی خودکار. درخواست فوری مدیر جدا از این تعداد است. این تعداد در حالت تصادفی و هوشمند و برای کاربران مشمول اعمال می‌شود.</p>
       <div style={{overflowX:"auto"}}><table><thead><tr><th scope="col">سمت</th><th scope="col">تعداد در شیفت</th><th scope="col">تنظیم</th></tr></thead><tbody>
         {roles.map(role=><tr key={role.id}><th scope="row">{role.title}</th><td><input className="input" type="number" min="0" max="24" step="1" aria-label={"تعداد صحت‌سنجی در شیفت برای "+role.title} style={{maxWidth:100}} value={cfg.role_counts[role.id]??cfg.default_count} onChange={e=>{setCfg({...cfg,role_counts:{...cfg.role_counts,[role.id]:Math.max(0,Math.min(24,Math.trunc(Number(e.target.value)||0)))}});setSaved(false);}}/></td><td>{cfg.role_counts[role.id]===undefined?<span className="muted">پیش‌فرض</span>:<button className="btn g" onClick={()=>{const counts={...cfg.role_counts};delete counts[role.id];setCfg({...cfg,role_counts:counts});setSaved(false);}}>بازگشت به پیش‌فرض</button>}</td></tr>)}
       </tbody></table></div>
     </fieldset>
-    {!cfg.random_enabled&&<>
+    {!cfg.random_enabled&&!cfg.smart_enabled&&<>
       <div className="label">بازه‌های ساعتی روزانه:</div>
       <div className="chiprow" style={{margin:"8px 0"}}>{cfg.slots.length?cfg.slots.map(s=><span key={s} className="chip">{s} <b onClick={()=>delSlot(s)}>×</b></span>):<span className="muted" style={{fontSize:12}}>هنوز بازه‌ای تعریف نشده.</span>}</div>
       <div className="row" style={{gap:8,marginBottom:12}}>

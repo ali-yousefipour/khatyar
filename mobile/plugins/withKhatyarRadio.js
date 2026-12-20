@@ -11,7 +11,7 @@ function ensureSourceFiles(config) {
     const dir = path.join(root, 'app', 'src', 'main', 'java', ...PKG.split('.'));
     fs.mkdirSync(dir, { recursive: true });
     const srcRoot = path.join(cfg.modRequest.projectRoot, 'plugins', 'khatyar-radio-native');
-    for (const name of ['KhatyarRadioPackage.java', 'KhatyarRadioModule.java', 'KhatyarRadioService.java', 'OutgoingRadioRecorder.java', 'RadioSfxPlayer.java', 'PresenceAlarmService.java']) {
+    for (const name of ['KhatyarRadioPackage.java', 'KhatyarRadioModule.java', 'KhatyarRadioService.java', 'OutgoingRadioRecorder.java', 'RadioSfxPlayer.java', 'PresenceAlarmService.java', 'SmartPresenceEngine.java', 'SmartPresenceMonitorService.java']) {
       const source = path.join(srcRoot, name);
       const target = path.join(dir, name);
       if (!fs.existsSync(source)) throw new Error(`Missing KhatYar radio native source: ${source}`);
@@ -39,7 +39,7 @@ function withManifest(config) {
   return withAndroidManifest(config, cfg => {
     const manifest = cfg.modResults.manifest;
     manifest['uses-permission'] = manifest['uses-permission'] || [];
-    for (const name of ['android.permission.FOREGROUND_SERVICE','android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK','android.permission.FOREGROUND_SERVICE_MICROPHONE','android.permission.RECORD_AUDIO','android.permission.MODIFY_AUDIO_SETTINGS','android.permission.WAKE_LOCK','android.permission.POST_NOTIFICATIONS']) {
+    for (const name of ['android.permission.FOREGROUND_SERVICE','android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK','android.permission.FOREGROUND_SERVICE_MICROPHONE','android.permission.RECORD_AUDIO','android.permission.MODIFY_AUDIO_SETTINGS','android.permission.WAKE_LOCK','android.permission.POST_NOTIFICATIONS','android.permission.RECEIVE_BOOT_COMPLETED']) {
       if (!manifest['uses-permission'].some(x => x.$ && x.$['android:name'] === name)) manifest['uses-permission'].push({ $:{'android:name':name} });
     }
     const app = manifest.application && manifest.application[0];
@@ -50,6 +50,10 @@ function withManifest(config) {
       if(existing)existing.$=Object.assign({},existing.$,item.$);else app.service.push(item);
       const alarm='ir.mashhad.taxicontrol.radio.PresenceAlarmService';
       if(!app.service.some(x=>x.$?.['android:name']===alarm))app.service.push({$:{'android:name':alarm,'android:exported':'false','android:foregroundServiceType':'mediaPlayback','android:stopWithTask':'false'}});
+      const smart=PKG+'.SmartPresenceMonitorService';
+      if(!app.service.some(x=>x.$?.['android:name']===smart))app.service.push({$:{'android:name':smart,'android:exported':'false','android:foregroundServiceType':'location','android:stopWithTask':'false'}});
+      app.receiver=app.receiver||[];const wake=smart+'$WakeReceiver';
+      if(!app.receiver.some(x=>x.$?.['android:name']===wake))app.receiver.push({$:{'android:name':wake,'android:exported':'false'},'intent-filter':[{action:[{$:{'android:name':'android.intent.action.BOOT_COMPLETED'}}]}]});
     }
     return cfg;
   });

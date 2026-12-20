@@ -1,6 +1,14 @@
 name: Android Native Debug APK Build
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'mobile/plugins/khatyar-radio-native/SmartPresence*.java'
+      - 'mobile/plugins/khatyar-radio-native/KhatyarRadioModule.java'
+      - 'mobile/plugins/withKhatyarRadio.js'
+      - 'mobile/src/smartPresence.js'
+      - 'mobile/scripts/test-smart-presence.cjs'
   push:
     branches: [main]
     paths:
@@ -65,6 +73,8 @@ jobs:
       - name: Test presence contracts before native build
         working-directory: mobile
         run: |
+          node scripts/test-smart-presence.cjs
+          node scripts/test-local-presence-schedule.cjs
           node scripts/test-presence-alarm.cjs
           node scripts/test-presence-camera.js
           node scripts/test-presence-system-camera.cjs

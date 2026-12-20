@@ -28,6 +28,7 @@ import ActivityIndicator from '../components/PulseLoadingIndicator';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import {ensureLocalRandomSchedule, clearLocalRandomSchedule, currentPresencePolicy, localPresenceCompletions, localAttendanceSession, PRESENCE_LOCAL_SCHEDULE_KEY} from '../presenceLocalSchedule';
+import {syncSmartPresence,stopSmartPresence,supportsSmartPresence} from '../smartPresence';
 import {getProvisionalManual, provisionalOpen, reconcileProvisionalManual, markManualOrdinaryCheckout} from '../manualAttendance';
 import NetInfo from '@react-native-community/netinfo';
 import WifiManager from 'react-native-wifi-reborn';
@@ -154,7 +155,7 @@ function CheckInCore({ viewportHeight }) {
   const LOCAL_WORKED_KEY = 'attendance_local_worked_v1';
   const REMEMBER_SOUND = 'remember.mp3';
   const REMEMBER_CHANNEL_ID = 'attendance_8h_reminder_v1';
-  const persistLocalOpen = async (value) => { try { if (value) await AsyncStorage.setItem(LOCAL_OPEN_KEY, JSON.stringify({...value,owner_user_id:Number(user?.id||0)})); else await AsyncStorage.removeItem(LOCAL_OPEN_KEY); } catch {} };
+  const persistLocalOpen = async (value) => { try { const uid=Number(user?.id||0);if (value) {await AsyncStorage.setItem(LOCAL_OPEN_KEY, JSON.stringify({...value,owner_user_id:uid}));syncSmartPresence(uid).catch(()=>{});} else {await AsyncStorage.removeItem(LOCAL_OPEN_KEY);await stopSmartPresence(uid);} } catch {} };
   const readLocalOpen = async () => {
     try {
       const manual=await getProvisionalManual(user?.id);
@@ -1085,7 +1086,7 @@ function CheckInCore({ viewportHeight }) {
         const shiftKey='/my/shift-schedule?scope=current-month';
         if(!(await cachedValue(shiftKey)))await request(shiftKey,{timeoutMs:8000}).catch(()=>null);
         const local=await localAttendanceSession(uid);
-        if(local)await ensureLocalRandomSchedule(uid,local,policy.window_minutes,policy.checks_per_shift);
+        if(local){if(policy.smart_enabled&&supportsSmartPresence())await syncSmartPresence(uid,policy);else await ensureLocalRandomSchedule(uid,local,policy.window_minutes,policy.checks_per_shift);}
       }).catch(error=>console.warn('presence local schedule:',error?.message||error));
       if (appCfg?.gps_work_required && !isSecurityExempt()) {
         Alert.alert(

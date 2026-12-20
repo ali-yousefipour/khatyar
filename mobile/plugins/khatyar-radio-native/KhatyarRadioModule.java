@@ -26,6 +26,11 @@ public final class KhatyarRadioModule extends ReactContextBaseJavaModule {
   @NonNull @Override public String getName(){return "KhatyarRadio";}
   @ReactMethod public void startPresenceAlarm(double deadlineMs,Promise promise){try{PresenceAlarmService.start(context,(long)deadlineMs);promise.resolve(true);}catch(Exception error){promise.resolve(false);}}
   @ReactMethod public void stopPresenceAlarm(){PresenceAlarmService.stop(context);}
+  @ReactMethod public void configureSmartPresence(String payload,Promise promise){context.runOnUiQueueThread(()->{try{promise.resolve(SmartPresenceMonitorService.configure(context,payload));}catch(Exception e){promise.reject("SMART_PRESENCE",e);}});}
+  @ReactMethod public void readSmartPresence(double user,Promise promise){context.runOnUiQueueThread(()->{try{promise.resolve(SmartPresenceMonitorService.get(context,(long)user));}catch(Exception e){promise.reject("SMART_PRESENCE",e);}});}
+  @ReactMethod public void stopSmartPresence(double user,Promise promise){context.runOnUiQueueThread(()->{try{promise.resolve(SmartPresenceMonitorService.stop(context,(long)user));}catch(Exception e){promise.reject("SMART_PRESENCE",e);}});}
+  @ReactMethod public void smartPresenceActivity(double user){context.runOnUiQueueThread(()->SmartPresenceMonitorService.activity(context,(long)user));}
+  @ReactMethod public void acknowledgeSmartPresence(double user,String request,boolean finished){context.runOnUiQueueThread(()->SmartPresenceMonitorService.acknowledge(context,(long)user,request,finished));}
   private void emit(String name,WritableMap data){try{context.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter.class).emit(name,data);}catch(Throwable ignored){}}
   public static void emitPhysicalPtt(String action,String source){try{ReactApplicationContext c=sharedContext;if(c==null)return;WritableMap map=Arguments.createMap();map.putString("source",source);map.putBoolean("down","down".equals(action));map.putDouble("timestamp",System.currentTimeMillis());c.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter.class).emit(EVENT_PTT,map);}catch(Throwable ignored){}}
   @ReactMethod public void addListener(String eventName){}

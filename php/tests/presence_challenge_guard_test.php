@@ -56,4 +56,11 @@ rejectChallenge(static fn()=>PresenceChallengeGuard::validate($expiredRandom,19,
   'Random challenge older than 24-hour safety horizon');
 $legacy=[...$random,'request_id'=>'local_'.$started.'_'.$challenge];
 checkChallenge(PresenceChallengeGuard::validate($legacy,19,$now,$policy,$noNotice,$session)['kind']==='random','Legacy local ID cannot lose session check');
+$smart=[...$policy,'random_enabled'=>false,'smart_enabled'=>true];
+checkChallenge(PresenceChallengeGuard::validate($random,19,$now,$smart,$noNotice,$session)['kind']==='random','Smart local challenges share random session quota and offline validation');
+$smartLongSession=static fn($uid,$start)=>$uid===19&&$start===$expiredStart?['id'=>56,'check_in'=>date('Y-m-d H:i:s',$start),'check_out'=>null]:null;
+checkChallenge(PresenceChallengeGuard::validate($expiredRandom,19,$now,$smart,$noNotice,$smartLongSession)['kind']==='random','Smart follows real open attendance beyond the planned shift, up to supported maximum auto-close period');
+rejectChallenge(static fn()=>PresenceChallengeGuard::validate($fixed,19,$now,$smart,$noNotice,$session),'smart disables fixed server schedule');
+rejectChallenge(static fn()=>PresenceChallengeGuard::validate($random,20,$now,$smart,$noNotice,$session),'smart account ownership');
+rejectChallenge(static fn()=>PresenceChallengeGuard::validate($random,19,$now,$smart,$noNotice,$closed),'smart after checkout');
 echo "PASS authoritative presence guard: fixed deadline, immediate IDOR, random identity/session and offline compatibility\n";
