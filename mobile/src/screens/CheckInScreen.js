@@ -1677,20 +1677,6 @@ function shiftLimitTimeFa(value,dayOffset){
   }
   return shiftTimeFa(time)+(offset>0?' (روز بعد)':offset<0?' (روز قبل)':'');
 }
-function ShiftTrafficLimits({interval}){
-  if(['overall','unrestricted'].includes(interval.trafficMode))return null;
-  return <View style={s.shiftTrafficGrid}>
-    {interval.limits.map(([label,value,offset])=><View key={label} style={s.shiftTrafficCell}>
-      <Text style={s.shiftTrafficLabel}>{label}</Text>
-      <Text style={s.shiftTrafficValue}>{shiftLimitTimeFa(value,offset)}</Text>
-    </View>)}
-  </View>;
-}
-function ShiftOverallTraffic({policy}){
-  if(policy?.from&&policy?.until)return <View style={s.shiftTrafficOverall}><Text style={s.shiftTrafficLabel}>بازه کلی مجاز ثبت تردد</Text><Text style={s.shiftTrafficValue}>{shiftTimeFa(policy.from)} تا {shiftTimeFa(policy.until)}</Text></View>;
-  if(policy?.mode==='unrestricted')return <Text style={s.shiftDetailEmpty}>بازه ثابت مجاز ثبت ورود و خروج برای این روز تعریف نشده است.</Text>;
-  return null;
-}
 function shiftJalaliFa(value){
   if(!value)return '—';
   const v=String(value).replace(/\//g,'-');
@@ -1858,6 +1844,20 @@ function CheckInShiftTab(){
     {busy&&data?<ActivityIndicator size={42} message="در حال بروزرسانی…"/>:null}
     <TouchableOpacity style={[s.readBtn,{marginTop:12}]} onPress={loadSchedule} disabled={busy}><Text style={s.readBtnTxt}>{busy?'در حال بروزرسانی…':'بروزرسانی شیفت کاری'}</Text></TouchableOpacity>
   </ScrollView>;
+}
+function ShiftTrafficLimits({interval}){
+  if(['overall','unrestricted'].includes(interval.trafficMode))return null;
+  return <View style={s.shiftTrafficGrid}>
+    {interval.limits.map(([label,value,offset])=><View key={label} style={s.shiftTrafficCell}>
+      <Text style={s.shiftTrafficLabel}>{label}</Text>
+      <Text style={s.shiftTrafficValue}>{shiftLimitTimeFa(value,offset)}</Text>
+    </View>)}
+  </View>;
+}
+function ShiftOverallTraffic({policy}){
+  if(policy?.from&&policy?.until)return <View style={s.shiftTrafficOverall}><Text style={s.shiftTrafficLabel}>بازه کلی مجاز ثبت تردد</Text><Text style={s.shiftTrafficValue}>{shiftTimeFa(policy.from)} تا {shiftTimeFa(policy.until)}</Text></View>;
+  if(policy?.mode==='unrestricted')return <Text style={s.shiftDetailEmpty}>بازه ثابت مجاز ثبت ورود و خروج برای این روز تعریف نشده است.</Text>;
+  return null;
 }
 function SlideButton({ mode, onComplete, disabled }) {
   const x = useRef(new Animated.Value(0)).current;   // مقدار مثبت = میزان پیشروی

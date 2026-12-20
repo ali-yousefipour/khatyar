@@ -6,7 +6,8 @@ const assert=require('node:assert/strict');const fs=require('node:fs');const vm=
 const screen=fs.readFileSync(path.join(__dirname,'../src/screens/CheckInScreen.js'),'utf8');
 const performance=screen.slice(screen.indexOf('function CheckInPerformanceTab(){'),screen.indexOf('function jalali_to_gregorian_client('));
 const details=screen.slice(screen.indexOf('function shiftTimeFa('),screen.indexOf('function shiftJalaliFa('));
-const input=performance+'\n'+details+'\nthis.componentTests={CheckInPerformanceTab,shiftIntervals,shiftLimitTimeFa,ShiftTrafficLimits};';
+const trafficComponents=screen.slice(screen.indexOf('function ShiftTrafficLimits('),screen.indexOf('function SlideButton('));
+const input=performance+'\n'+details+'\n'+trafficComponents+'\nthis.componentTests={CheckInPerformanceTab,shiftIntervals,shiftLimitTimeFa,ShiftTrafficLimits};';
 const compiled=require('@babel/core').transformSync(input,{
   configFile:false,babelrc:false,plugins:[require.resolve('@babel/plugin-transform-react-jsx')]
 }).code;
