@@ -8279,11 +8279,11 @@ function ShiftEdit({shift,onClose}){
 // ویرایشگر هفتگی شیفت ساده (۷ روز، هر روز یک یا دو قطعه با آستانه)
 
 const simpleWeeklyV2Css = `
-.simple-weekly-v2{direction:rtl;margin-top:16px}.simple-weekly-v2 .sw-header{background:linear-gradient(105deg,#075548,#097e6b);color:#fff;border-radius:15px;padding:18px;display:flex;justify-content:space-between;gap:14px;align-items:center;flex-wrap:wrap}.simple-weekly-v2 h3{margin:0 0 5px;font-size:19px;color:#fff}.simple-weekly-v2 .sw-header p{margin:0;color:#e1f5ef;font-size:12px}.simple-weekly-v2 .sw-count{border:1px solid #ffffff55;border-radius:12px;padding:9px 12px;font-size:12px}.simple-weekly-v2 .sw-toolbar{display:flex;gap:9px;flex-wrap:wrap;align-items:center;padding:14px 0}.simple-weekly-v2 .sw-toolbar button,.simple-weekly-v2 .sw-actions button{background:#fff;border:1px solid #b7d6ca;border-radius:9px;color:#106756;padding:8px 11px;min-height:35px;font:750 12px Vazirmatn,Tahoma;cursor:pointer}.simple-weekly-v2 button:disabled{opacity:.48;cursor:not-allowed}.simple-weekly-v2 button:focus-visible{outline:3px solid #32ae91;outline-offset:2px}.simple-weekly-v2 .sw-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:start}.simple-weekly-v2 .sw-card{border:1px solid #d5e6dc;border-radius:14px;background:#f2faf5;min-width:0;overflow:hidden}.simple-weekly-v2 .sw-card.off{background:#fff9f8;border-color:#ead4d0}.simple-weekly-v2 .sw-card.expanded{box-shadow:0 0 0 2px #0b856c}.simple-weekly-v2 .sw-card-head{padding:14px;display:flex;justify-content:space-between;align-items:center;gap:8px}.simple-weekly-v2 .sw-card-head strong{color:#173f39;font-size:16px}.simple-weekly-v2 .sw-chip{font-size:11px;background:#d7f1e3;color:#12644c;border-radius:8px;padding:5px 8px}.simple-weekly-v2 .off .sw-chip{background:#fde9e6;color:#ac3833}.simple-weekly-v2 .sw-preview{display:grid;gap:7px;padding:0 14px 13px;min-height:47px}.simple-weekly-v2 .sw-time{display:flex;align-items:center;justify-content:space-between;background:#fff;border:1px solid #dbe8df;border-radius:9px;padding:8px 10px;gap:8px}.simple-weekly-v2 .sw-time span{font-size:11px;color:#55756e}.simple-weekly-v2 .sw-time strong{font-size:14px;color:#0e6354;white-space:nowrap;direction:ltr;unicode-bidi:isolate}.simple-weekly-v2 .sw-empty{color:#87625b;font-size:12px;padding:12px 0}.simple-weekly-v2 .sw-actions{border-top:1px solid #deebe3;padding:11px 14px;display:flex;flex-wrap:wrap;gap:6px}.simple-weekly-v2 .sw-actions .primary{flex:1;background:#0c7966;color:#fff;border-color:#0c7966}.simple-weekly-v2 .sw-editor{padding:14px;background:#fff;border-top:1px solid #dbe8e0}.simple-weekly-v2 .sw-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.simple-weekly-v2 .sw-fields .tf{min-width:0}.simple-weekly-v2 .sw-segment{border:1px solid #e1ebe6;border-radius:10px;padding:10px;margin-bottom:10px}.simple-weekly-v2 .sw-segment-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;font-size:12px}.simple-weekly-v2 .sw-note{font-size:11px;color:#5d7870;line-height:1.9}.simple-weekly-v2 .sw-toolbar .selected{background:#0c7966;color:#fff}.simple-weekly-v2 .sw-card-head input{accent-color:#0b856c;width:18px;height:18px}@media(max-width:1050px){.simple-weekly-v2 .sw-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:620px){.simple-weekly-v2 .sw-grid{grid-template-columns:1fr}.simple-weekly-v2 .sw-header{padding:15px}}@media(max-width:355px){.simple-weekly-v2 .sw-fields{grid-template-columns:1fr}}
+.simple-weekly-v2{direction:rtl;margin-top:16px}.simple-weekly-v2 .sw-header{background:linear-gradient(105deg,#075548,#097e6b);color:#fff;border-radius:15px;padding:18px;display:flex;justify-content:space-between;gap:14px;align-items:center;flex-wrap:wrap}.simple-weekly-v2 .sw-header h3{margin:0 0 5px;font-size:19px;color:#fff}.simple-weekly-v2 .sw-header p{margin:0;color:#e1f5ef;font-size:12px}.simple-weekly-v2 .sw-count{border:1px solid #ffffff55;border-radius:12px;padding:9px 12px;font-size:12px}.simple-weekly-v2 .sw-toolbar{display:flex;gap:9px;flex-wrap:wrap;align-items:center;padding:14px 0}.simple-weekly-v2 .sw-toolbar button,.simple-weekly-v2 .sw-actions button{background:#fff;border:1px solid #b7d6ca;border-radius:9px;color:#106756;padding:8px 11px;min-height:35px;font:750 12px Vazirmatn,Tahoma;cursor:pointer}.simple-weekly-v2 button:disabled{opacity:.48;cursor:not-allowed}.simple-weekly-v2 button:focus-visible{outline:3px solid #32ae91;outline-offset:2px}.simple-weekly-v2 .sw-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:start}.simple-weekly-v2 .sw-card{border:1px solid #d5e6dc;border-radius:14px;background:#f2faf5;min-width:0;overflow:hidden}.simple-weekly-v2 .sw-card.off{background:#fff9f8;border-color:#ead4d0}.simple-weekly-v2 .sw-card.expanded{box-shadow:0 0 0 2px #0b856c}.simple-weekly-v2 .sw-card-head{padding:14px;display:flex;justify-content:space-between;align-items:center;gap:8px}.simple-weekly-v2 .sw-card-head strong{color:#173f39;font-size:16px}.simple-weekly-v2 .sw-chip{font-size:11px;background:#d7f1e3;color:#12644c;border-radius:8px;padding:5px 8px}.simple-weekly-v2 .off .sw-chip{background:#fde9e6;color:#ac3833}.simple-weekly-v2 .sw-preview{display:grid;gap:7px;padding:0 14px 13px;min-height:47px}.simple-weekly-v2 .sw-time{display:flex;align-items:center;justify-content:space-between;background:#fff;border:1px solid #dbe8df;border-radius:9px;padding:8px 10px;gap:8px}.simple-weekly-v2 .sw-time span{font-size:11px;color:#55756e}.simple-weekly-v2 .sw-time strong{font-size:14px;color:#0e6354;white-space:nowrap;direction:ltr;unicode-bidi:isolate}.simple-weekly-v2 .sw-empty{color:#87625b;font-size:12px;padding:12px 0}.simple-weekly-v2 .sw-actions{border-top:1px solid #deebe3;padding:11px 14px;display:flex;flex-wrap:wrap;gap:6px}.simple-weekly-v2 .sw-actions .primary{flex:1;background:#0c7966;color:#fff;border-color:#0c7966}.simple-weekly-v2 .sw-day-dialog{width:min(680px,calc(100vw - 32px));max-width:680px;max-height:min(90dvh,780px);display:flex;flex-direction:column;padding:0;overflow:hidden;border-radius:18px}.simple-weekly-v2 .sw-day-dialog .dashboard-dialog-head{align-items:center;margin:0;padding:16px 20px;border-bottom:1px solid #dbe8e0;flex-shrink:0}.simple-weekly-v2 .sw-day-dialog .dashboard-dialog-head h3{font-size:17px;color:#214a38}.simple-weekly-v2 .sw-dialog-body{min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:16px 20px;scrollbar-gutter:stable}.simple-weekly-v2 .sw-dialog-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:14px 20px;border-top:1px solid #dbe8e0;background:#f7fbf9;flex-shrink:0}.simple-weekly-v2 .sw-dialog-footer .btn{min-height:40px}.simple-weekly-v2 .sw-dialog-buttons{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.simple-weekly-v2 .sw-day-dialog .sw-segment{background:#f9fcfa;padding:14px}.simple-weekly-v2 .sw-dialog-empty{padding:18px 12px;text-align:center;background:#f4f8f6;border:1px dashed #c8dcd1;border-radius:12px;color:#55756e}.simple-weekly-v2 .sw-dialog-add{width:100%;margin-top:4px;min-height:40px}.simple-weekly-v2 .sw-dialog-body .tf-i{width:100%;max-width:none}.simple-weekly-v2 .sw-dialog-body .shift-clock-hint{white-space:nowrap}@media(max-width:520px){.simple-weekly-v2 .sw-day-dialog{width:calc(100vw - 24px);max-width:calc(100vw - 24px);max-height:92dvh;border-radius:14px}.simple-weekly-v2 .sw-day-dialog .dashboard-dialog-head,.simple-weekly-v2 .sw-dialog-body,.simple-weekly-v2 .sw-dialog-footer{padding:12px}.simple-weekly-v2 .sw-dialog-footer .sw-dialog-buttons{width:100%}.simple-weekly-v2 .sw-dialog-buttons .btn{flex:1}.simple-weekly-v2 .sw-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.simple-weekly-v2 .sw-dialog-body .shift-clock-hint{display:none}}.simple-weekly-v2 .sw-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.simple-weekly-v2 .sw-fields .tf{min-width:0}.simple-weekly-v2 .sw-segment{border:1px solid #e1ebe6;border-radius:10px;padding:10px;margin-bottom:10px}.simple-weekly-v2 .sw-segment-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;font-size:12px}.simple-weekly-v2 .sw-note{font-size:11px;color:#5d7870;line-height:1.9}.simple-weekly-v2 .sw-toolbar .selected{background:#0c7966;color:#fff}.simple-weekly-v2 .sw-card-head input{accent-color:#0b856c;width:18px;height:18px}@media(max-width:1050px){.simple-weekly-v2 .sw-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:620px){.simple-weekly-v2 .sw-grid{grid-template-columns:1fr}.simple-weekly-v2 .sw-header{padding:15px}}@media(max-width:355px){.simple-weekly-v2 .sw-fields{grid-template-columns:1fr}}
 `;
 function SimpleWeekly({s,set}){
  const weekly=s.weekly&&typeof s.weekly==="object"&&!Array.isArray(s.weekly)?s.weekly:{};
- const [expanded,setExpanded]=useState(null);
+ const [editor,setEditor]=useState(null);
  const [bulk,setBulk]=useState(false);
  const [selected,setSelected]=useState([]);
  const [clip,setClip]=useState(null);
@@ -8297,14 +8297,18 @@ function SimpleWeekly({s,set}){
    return [];
  };
  const setDay=(d,segs)=>set({weekly:{...weekly,[d]:segs}});
- const addSeg=d=>{const segments=daySegments(d);if(segments.length>=2)return alert("حداکثر دو قطعه در روز");setDay(d,[...segments,emptySeg()]);setExpanded(d);};
- const updSeg=(d,i,k,value)=>{const segments=daySegments(d).map(x=>({...x}));if(!segments[i])return;segments[i]={...segments[i],[k]:value};setDay(d,segments);};
- const delSeg=(d,i)=>setDay(d,daySegments(d).filter((_,index)=>index!==i));
+ // Keep modal changes local until explicitly applied; closing never modifies the weekly plan.
+ const openEditor=(d,segs=daySegments(d))=>setEditor({day:d,segments:segs.map(x=>({...x}))});
+ const closeEditor=()=>setEditor(null);
+ const addSeg=()=>setEditor(prev=>prev&&prev.segments.length<2?{...prev,segments:[...prev.segments,emptySeg()]}:prev);
+ const updSeg=(i,k,value)=>setEditor(prev=>prev?{...prev,segments:prev.segments.map((seg,index)=>index===i?{...seg,[k]:value}:seg)}:prev);
+ const delSeg=i=>setEditor(prev=>prev?{...prev,segments:prev.segments.filter((_,index)=>index!==i)}:prev);
+ const applyEditor=()=>{if(!editor)return;setDay(editor.day,editor.segments.map(x=>({...x})));closeEditor();};
  const copyDay=d=>{const payload=JSON.stringify(daySegments(d));setClip(payload);window._shiftClip=payload;};
  const pasteDay=d=>{
    const value=clip||window._shiftClip;
    if(!value)return alert("ابتدا روز مبدأ را کپی کنید");
-   try{const seg=JSON.parse(value);if(!Array.isArray(seg)||seg.length>2||seg.some(x=>!x||typeof x!=="object"||Array.isArray(x)))throw Error("invalid");setDay(d,seg.map(x=>({...x})));setExpanded(d);}catch(_){alert("محتوای شیفت کپی‌شده معتبر نیست.");}
+   try{const seg=JSON.parse(value);if(!Array.isArray(seg)||seg.length>2||seg.some(x=>!x||typeof x!=="object"||Array.isArray(x)))throw Error("invalid");openEditor(d,seg);}catch(_){alert("محتوای شیفت کپی‌شده معتبر نیست.");}
  };
  const toggle=d=>setSelected(prev=>prev.includes(d)?prev.filter(x=>x!==d):[...prev,d]);
  const applyBulk=erase=>{
@@ -8329,25 +8333,35 @@ function SimpleWeekly({s,set}){
     <button type="button" onClick={()=>setSelected([])}>لغو انتخاب</button></>}
   </div>
   <div className="sw-grid">{WD.map((name,d)=>{
-   const segments=daySegments(d),has=segments.length>0,open=expanded===d;
+   const segments=daySegments(d),has=segments.length>0,open=editor?.day===d;
    return <article key={d} className={"sw-card "+(has?"":"off")+(open?" expanded":"")}>
     <div className="sw-card-head"><strong>{name}</strong><span className="sw-chip">{has?"دارای شیفت":"تعطیل / بدون شیفت"}</span>
       {bulk&&<input type="checkbox" checked={selected.includes(d)} onChange={()=>toggle(d)} aria-label={"انتخاب "+name}/>}
     </div>
     <div className="sw-preview">{has?segments.map((seg,i)=><div className="sw-time" key={i}><span>قطعه {fa(i+1)}</span><strong>{faPlain(seg.s||"--:--")} – {faPlain(seg.e||"--:--")}</strong></div>):<div className="sw-empty">ساعت کاری تعریف نشده است.</div>}</div>
-    <div className="sw-actions"><button type="button" className="primary" aria-expanded={open} onClick={()=>setExpanded(open?null:d)}>{open?"بستن تنظیمات":"✎ ویرایش ساعت‌ها"}</button>
+    <div className="sw-actions"><button type="button" className="primary" aria-haspopup="dialog" aria-expanded={open} onClick={()=>openEditor(d)}>ویرایش ساعت‌ها</button>
       <button type="button" disabled={!has} onClick={()=>copyDay(d)}>کپی</button><button type="button" disabled={!(clip||window._shiftClip)} onClick={()=>pasteDay(d)}>پیست</button></div>
-    {open&&<div className="sw-editor">
-     {segments.map((seg,i)=><div key={i} className="sw-segment"><div className="sw-segment-header"><strong>قطعه {fa(i+1)}</strong><button type="button" className="btn g" onClick={()=>delSeg(d,i)}>حذف قطعه</button></div>
-       <div className="sw-fields"><TimeField label="شروع شیفت" v={seg.s} on={v=>updSeg(d,i,"s",v)}/><TimeField label="پایان شیفت" v={seg.e} on={v=>updSeg(d,i,"e",v)}/>
-       <TimeField label="ورود از" v={seg.es} on={v=>updSeg(d,i,"es",v)}/><TimeField label="ورود تا" v={seg.ls} on={v=>updSeg(d,i,"ls",v)}/>
-       <TimeField label="خروج از" v={seg.ee} on={v=>updSeg(d,i,"ee",v)}/><TimeField label="خروج تا" v={seg.le} on={v=>updSeg(d,i,"le",v)}/></div>
-     </div>)}
-     {segments.length<2&&<button type="button" className="btn g" onClick={()=>addSeg(d)}>+ افزودن قطعه {fa(segments.length+1)}</button>}
-     <p className="sw-note">شیفت شبانه: برای مثال شروع ۲۲:۰۰ و پایان ۰۶:۰۰.</p>
-    </div>}
    </article>;
   })}</div>
+  {editor&&<Modal title={"ویرایش شیفت "+WD[editor.day]} onClose={closeEditor} className="sw-day-dialog">
+    <div className="sw-dialog-body">
+      {editor.segments.length===0&&<div className="sw-dialog-empty">برای این روز شیفتی تعریف نشده است.</div>}
+      {editor.segments.map((seg,i)=><div key={i} className="sw-segment">
+        <div className="sw-segment-header"><strong>نوبت {fa(i+1)}</strong><button type="button" className="btn g" aria-label={"حذف نوبت "+fa(i+1)} onClick={()=>delSeg(i)}>حذف نوبت</button></div>
+        <div className="sw-fields">
+          <TimeField label="شروع شیفت" v={seg.s} on={v=>updSeg(i,"s",v)}/><TimeField label="پایان شیفت" v={seg.e} on={v=>updSeg(i,"e",v)}/>
+          <TimeField label="ورود از" v={seg.es} on={v=>updSeg(i,"es",v)}/><TimeField label="ورود تا" v={seg.ls} on={v=>updSeg(i,"ls",v)}/>
+          <TimeField label="خروج از" v={seg.ee} on={v=>updSeg(i,"ee",v)}/><TimeField label="خروج تا" v={seg.le} on={v=>updSeg(i,"le",v)}/>
+        </div>
+      </div>)}
+      {editor.segments.length<2&&<button type="button" className="btn g sw-dialog-add" onClick={addSeg}>+ افزودن نوبت {fa(editor.segments.length+1)}</button>}
+      <p className="sw-note">برای شیفت شبانه، ساعت پایان را در روز بعد وارد کنید؛ مانند ۲۲:۰۰ تا ۰۶:۰۰.</p>
+    </div>
+    <div className="sw-dialog-footer">
+      <span className="sw-note">تغییرات پس از ذخیره تنظیمات شیفت در سرور ثبت می‌شوند.</span>
+      <div className="sw-dialog-buttons"><button type="button" className="btn g" onClick={closeEditor}>انصراف</button><button type="button" className="btn p" onClick={applyEditor}>اعمال تغییرات روز</button></div>
+    </div>
+  </Modal>}
   <p className="sw-note">برای ثبت نهایی ساعت‌ها و تنظیمات، دکمه «ذخیره تنظیمات شیفت» را در بالای همین صفحه بزنید.</p>
  </section>;
 }
