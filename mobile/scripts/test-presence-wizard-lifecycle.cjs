@@ -49,23 +49,23 @@ assert.match(patch,/putExtra\("presence_deadline", deadlineMs\)/,'notification c
 console.log('PASS presence wizard lifecycle: immediate alert, readiness handshake, stable deadline, native expiry and inline camera');
 
 assert.match(wizard,/onPress=\{startPresence\}/);
-assert.match(wizard,/if\(!isCurrent\(\)\)return;/,'late auth must not launch the camera');
-assert.match(wizard,/startBusyRef\.current\|\|step!=='intro'/,'duplicate presses must not start another prompt');
+assert.doesNotMatch(wizard,/expo-local-authentication|authenticateAsync|احراز هویت|اثر انگشت/,'no biometric requirement in presence wizard');
+assert.match(wizard,/startBusyRef\.current\|\|step!=='intro'/,'duplicate presses are ignored');
 assert.match(rear,/onFix\?\.\(\{lat,lng,accuracy\}\)/,'GPS fix is retained before geocoding');
 assert.match(wizard,/gps_accuracy_m:/,'accuracy accompanies the original submission');
-const authenticate=new Function(wizard.slice(wizard.indexOf('async function authenticatePresenceStart'),wizard.indexOf('export default function PresenceCheckWizard'))+';return authenticatePresenceStart;')();
-(async()=>{
- let prompts=0;
- const A={AuthenticationType:{FINGERPRINT:1},hasHardwareAsync:async()=>true,supportedAuthenticationTypesAsync:async()=>[1],isEnrolledAsync:async()=>true,authenticateAsync:async options=>{prompts++;assert.equal(options.disableDeviceFallback,true);assert.equal(options.biometricsSecurityLevel,'strong');return {success:true};}};
- assert.equal(await authenticate({...A,hasHardwareAsync:async()=>false}),'unsupported');
- assert.equal(await authenticate({...A,supportedAuthenticationTypesAsync:async()=>[2]}),'unsupported');
- assert.equal(await authenticate({...A,isEnrolledAsync:async()=>false}),'not_enrolled');
- assert.equal(await authenticate(A,()=>false),'stale');
- assert.equal(prompts,0);
- assert.equal(await authenticate(A),'authenticated');
- assert.equal(prompts,1);
- for(const error of ['user_cancel','authentication_failed','lockout','system_cancel']){
-   assert.equal(await authenticate({...A,authenticateAsync:async()=>({success:false,error})}),'retry');
- }
- console.log('PASS presence biometric start, unsupported devices, cancellation, lockout and stale challenge');
-})().catch(e=>{console.error(e);process.exitCode=1;});
+const startSource=wizard.slice(wizard.indexOf(' function startPresence(){'),wizard.indexOf('\n useEffect(()=>{\n   getAppConfig'));
+function runStart(overrides={}){
+ const changes=[];
+ const env={startBusyRef:{current:false},step:'intro',terminalRef:{current:false},
+   isFocused:true,requestId:'rnd_1_1000000000',deadlineMs:1000,presenceRemainingMs:()=>1000,
+   ownerUserId:1,user:{id:1},setError:value=>changes.push(['error',value]),setStep:value=>changes.push(['step',value]),...overrides};
+ const start=new Function(...Object.keys(env),startSource+';return startPresence;')(...Object.values(env));
+ start();start();
+ return changes;
+}
+assert.deepEqual(runStart(),[['error',''],['step','selfie']]);
+for(const overrides of [{step:'selfie'},{isFocused:false},{terminalRef:{current:true}},
+ {presenceRemainingMs:()=>0},{ownerUserId:2},{startBusyRef:{current:true}}]){
+ assert.deepEqual(runStart(overrides),[],'expired, stale, unauthorized or duplicate challenges cannot launch camera');
+}
+console.log('PASS direct presence start without biometric prompt; preserves focus, deadline, account and duplicate guards');
