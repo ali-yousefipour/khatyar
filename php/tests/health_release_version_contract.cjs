@@ -27,3 +27,5 @@ console.log('PASS website release metadata, production health and Android artifa
 const routesForUpdate=fs.readFileSync('php/lib/routes.php','utf8');
 assert.match(routesForUpdate,/const PUBLISHED_APP_VERSION = '\d+\.\d+\.\d+'/,'published APK fallback is distinct from candidate metadata');
 assert.ok(routesForUpdate.includes("$get('app_latest_version', PUBLISHED_APP_VERSION)"),'private candidate cannot automatically become a public update');
+
+assert.ok(index.includes("'title' => 'به‌روزرسانی نسخهٔ '.strtr($siteV,"),'Persian release title is derived from the current site version');
