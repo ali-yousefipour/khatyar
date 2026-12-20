@@ -68,6 +68,79 @@ class ShiftCalc
         }
         return $merged;
     }
+    // Legacy requests can contain Persian/Arabic digits, unpadded dates or
+    // slashes. Normalize them once for every attendance-report consumer.
+    static function normalizeRequestDate($value): ?string {
+        $date=self::normJdate(strtr((string)$value,['۰'=>'0','۱'=>'1','۲'=>'2','۳'=>'3','۴'=>'4','۵'=>'5','۶'=>'6','۷'=>'7','۸'=>'8','۹'=>'9','٠'=>'0','١'=>'1','٢'=>'2','٣'=>'3','٤'=>'4','٥'=>'5','٦'=>'6','٧'=>'7','٨'=>'8','٩'=>'9']));
+        if(!$date)return null;
+        [$year,$month,$day]=array_map('intval',explode('-',$date));
+        if($month<1||$month>12||$day<1||$day>self::jMonthDays($year,$month))return null;
+        return $date;
+    }
+    // Project already-approved, user-scoped requests onto a bounded range.
+    // Keep recorded request minutes separate from the actual duty credit.
+    static function approvedRequestDays(array $rows,string $first,string $last): array {
+        $first=self::normalizeRequestDate($first);$last=self::normalizeRequestDate($last);
+        if(!$first||!$last||$last<$first)return [];
+        $firstTs=self::jdateToTs($first);$lastTs=self::jdateToTs($last);
+        $unique=[];$days=[];
+        $clock=static function($value){
+            $value=trim(strtr((string)$value,['۰'=>'0','۱'=>'1','۲'=>'2','۳'=>'3','۴'=>'4','۵'=>'5','۶'=>'6','۷'=>'7','۸'=>'8','۹'=>'9','٠'=>'0','١'=>'1','٢'=>'2','٣'=>'3','٤'=>'4','٥'=>'5','٦'=>'6','٧'=>'7','٨'=>'8','٩'=>'9']));
+            if(!preg_match('/^([0-9]{1,2}):([0-5][0-9])(?::[0-5][0-9])?$/D',$value,$m)||(int)$m[1]>47)return null;
+            return sprintf('%02d:%02d',(int)$m[1],(int)$m[2]);
+        };
+        foreach($rows as $row){
+            if(!is_array($row)||isset($row['status'])&&$row['status']!=='approved')continue;
+            $type=$row['type']??'';
+            if(!in_array($type,['annual','sick','unpaid','mission','overtime'],true))continue;
+            $hourly=($row['unit']??'')==='hourly';
+            $from=($hourly?self::normalizeRequestDate($row['the_date']??null):null)
+                ?:self::normalizeRequestDate($row['from_jdate']??null)
+                ?:self::normalizeRequestDate($row['the_date']??null);
+            $to=$hourly?$from:(self::normalizeRequestDate($row['to_jdate']??null)?:$from);
+            if(!$from||!$to||$to<$from||$to<$first||$from>$last)continue;
+            $fromTime=$hourly?$clock($row['from_time']??null):null;
+            $toTime=$hourly?$clock($row['to_time']??null):null;
+            $minutes=max(0,(int)($row['minutes']??0));
+            if($hourly&&$minutes===0&&$fromTime!==null&&$toTime!==null)
+                $minutes=max(0,self::hm($toTime)-self::hm($fromTime));
+            $unit=$hourly?'hourly':'daily';
+            $key=implode("\x1f",[$type,$unit,$from,$to,$fromTime??'',$toTime??'']);
+            // Identical legacy rows with different date spelling are one request.
+            if(isset($unique[$key])&&$unique[$key]['minutes']>=$minutes)continue;
+            $unique[$key]=compact('type','unit','from','to','fromTime','toTime','minutes');
+        }
+        foreach($unique as $request){
+            $fromTs=self::jdateToTs($request['from']);$toTs=self::jdateToTs($request['to']);
+            if($request['unit']==='hourly'&&$request['minutes']<=0)continue;
+            $dayCount=max(1,(int)round(($toTs-$fromTs)/86400)+1);
+            $total=$request['minutes'];
+            if($request['unit']==='daily'&&$total<=0)$total=$dayCount*480;
+            $base=intdiv($total,$dayCount);$remainder=$total%$dayCount;
+            for($ts=max($firstTs,$fromTs);$ts<=min($lastTs,$toTs);$ts=strtotime('+1 day',$ts)){
+                [$y,$m,$d]=gregorian_to_jalali((int)date('Y',$ts),(int)date('n',$ts),(int)date('j',$ts));
+                $date=sprintf('%04d-%02d-%02d',$y,$m,$d);
+                $minutes=$base+((int)round(($ts-$fromTs)/86400)<$remainder?1:0);
+                $type=$request['type'];
+                if(!isset($days[$date][$type]))$days[$date][$type]=['minutes'=>0,'coverage'=>[]];
+                $days[$date][$type]['minutes']+=$minutes;
+                $days[$date][$type]['coverage'][]=['jdate'=>$date,'unit'=>$request['unit'],'minutes'=>$minutes,
+                    'from_time'=>$request['fromTime'],'to_time'=>$request['toTime']];
+            }
+        }
+        return $days;
+    }
+    static function approvedLeaveRequestsForDate(array $days,string $date): array {
+        $requests=[];$next=self::jdateAddDays($date,1);
+        foreach(['annual','sick','unpaid'] as $type){
+            foreach($days[$date][$type]['coverage']??[] as $request)$requests[]=$request;
+            // A shift is owned by its entry date: after-midnight hourly leave
+            // can cover the previous shift's duty, including month boundaries.
+            foreach($days[$next][$type]['coverage']??[] as $request)
+                if(($request['unit']??'')==='hourly')$requests[]=$request;
+        }
+        return $requests;
+    }
     /** Credit approved leave only against scheduled duty; raw leave duration remains a separate report metric. */
     static function approvedLeaveCoverageMinutes($shift,$jdate,$dayRow,array $requests): int {
         $expected=self::leaveExpectedMinutes($shift,$jdate,$dayRow);

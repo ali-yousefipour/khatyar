@@ -8,15 +8,14 @@
  */
 route('GET', '/api/my/daily-performance', function($p,$b,$u){
   [$ty,$tm,$td]=array_slice(gregorian_to_jalali(date('Y'),date('m'),date('d')),0,3);
-  $jdate=preg_replace('/\//','-',trim((string)($_GET['date']??'')));
-  if(!preg_match('/^\d{4}-\d{2}-\d{2}$/',$jdate)) $jdate=sprintf('%04d-%02d-%02d',$ty,$tm,$td);
+  $jdate=ShiftCalc::normalizeRequestDate($_GET['date']??'')?:sprintf('%04d-%02d-%02d',$ty,$tm,$td);
 
   $shift=_active_user_shift_assignment($u['id'],$jdate);
   if(!$shift) return ['date'=>$jdate,'data'=>null,'message'=>'برای شما شیفت فعالی تعریف نشده است.'];
 
   $dayRow=null;
   if(($shift['type']??'')==='advanced') {
-    $dayRow=Db::one("SELECT jdate,segments,is_off,day_config FROM shift_days WHERE shift_id=? AND jdate=? LIMIT 1",[(int)$shift['id'],$jdate]);
+    $dayRow=_shift_day_row($shift['shift_id']??$shift['id'],$jdate);
   }
 
   $cal=ShiftCalc::calendarDay($jdate);
@@ -32,6 +31,15 @@ route('GET', '/api/my/daily-performance', function($p,$b,$u){
     'gps_invalid'=>$r['_gps_invalid']??[]
   ],$rows);
   $w=ShiftCalc::dayWork($shift,$jdate,$dayRow,$sessions,ShiftCalc::effectiveHoliday($jdate));
+  $leaveRows=Db::all("SELECT type,unit,from_jdate,to_jdate,the_date,from_time,to_time,MAX(minutes) AS minutes
+    FROM requests WHERE user_id=? AND status='approved' AND type IN ('annual','sick','unpaid')
+    GROUP BY type,unit,from_jdate,to_jdate,the_date,from_time,to_time",[(int)$u['id']]);
+  $leaveDays=ShiftCalc::approvedRequestDays($leaveRows,$jdate,ShiftCalc::jdateAddDays($jdate,1));
+  $leaveRequests=ShiftCalc::approvedLeaveRequestsForDate($leaveDays,$jdate);
+  $approvedExempt=ShiftCalc::approvedLeaveCoverageMinutes($shift,$jdate,$dayRow,$leaveRequests);
+  $rawShortage=max(0,(int)($w['shortage']??0));
+  $w['approved_leave_credit_min']=min($rawShortage,$approvedExempt);
+  $w['shortage']=$rawShortage-$w['approved_leave_credit_min'];
 
   // جمع بازه‌های نامعتبر را بدون هم‌پوشانی حساب کن تا جریمه دو بار شمرده نشود.
   $invalidRanges=[];

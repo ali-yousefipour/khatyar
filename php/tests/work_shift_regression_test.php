@@ -57,20 +57,34 @@ class Db {
   static $dayRow=null;
   static $auto=['from_jdate'=>'1404-01-01','to_jdate'=>'1404-01-31'];
   static $attendance=[];
+  static $approvedRequests=[];
+  static $failApprovedRequests=false;
   static function all($query,$params=[]){
     if(str_contains($query,'FROM staff_attendance')){
-      [, $end, $start]=$params;
+      $batch=str_contains($query,'check_in>=? AND check_in<?');
+      if($batch)[, $start,$end]=$params;else [, $end,$start]=$params;
       return array_values(array_filter(self::$attendance,static fn($row)=>
-        $row['check_in']<$end && (str_contains($query,'check_in >= ?')
+        $row['check_in']<$end && ($batch||str_contains($query,'check_in >= ?')
           ? $row['check_in']>=$start : $row['check_out']>$start)));
     }
-    if(str_contains($query,'FROM requests')||str_contains($query,'FROM user_activity')||str_contains($query,'FROM internet_work_waivers'))return [];
+    if(str_contains($query,'FROM user_shifts us JOIN users uu'))return [['user_id'=>1,'shift_id'=>4,'name'=>'Fixture','role'=>'Fixture']];
+    if(str_contains($query,'JOIN requests rq ON rq.id=sa.request_id'))return [];
+    if(str_contains($query,'FROM shift_days'))return self::$dayRow&&isset(self::$dayRow['jdate'])?[self::$dayRow]:[];
+    if(str_contains($query,'FROM requests')){
+      if(self::$failApprovedRequests)throw new RuntimeException('fixture approved request read failure');
+      return array_values(array_filter(self::$approvedRequests,static function($request)use($query,$params){
+        if((int)($request['user_id']??0)!==(int)($params[0]??0)||($request['status']??'')!=='approved')return false;
+        return str_contains($query,"type='mission'")?($request['type']??'')==='mission':in_array($request['type']??'',['annual','sick','unpaid'],true);
+      }));
+    }
+    if(str_contains($query,'FROM user_activity')||str_contains($query,'FROM internet_work_waivers'))return [];
     if(isset(self::$byUser[$params[0]??0]))return self::$byUser[$params[0]];
     return self::$explicit?[self::$explicit]:[];
   }
   static function run($query,$params=[]){}
   static function one($query,$params=[]){
     if(str_contains($query,'FROM shift_days'))return self::$dayRow;
+    if(str_contains($query,'FROM users WHERE id=? AND is_active=1'))return ['id'=>1,'name'=>'Fixture','pcode'=>1,'device_model'=>null,'work_policy_id'=>null];
     if(str_contains($query,'substitute_assignments'))return self::$substitute?['absent_user_id'=>2,'request_id'=>3]:null;
     if(str_contains($query,'shift_id=0'))return self::$auto;
     return null;
@@ -245,6 +259,129 @@ same('early night checkout retains real shortage',30,$result['data']['shortage']
 $_GET['date']=$nextDate;
 $result=$dailyPerformanceHandler([],[],['id'=>1]);
 same('night session is not counted again on checkout date',[],$result['sessions']);
+// Actual authenticated daily-performance handler: sickness is not attendance,
+// but approved leave must cover the duty on every included working date.
+$_GET['date']=$date;
+Db::$attendance=[];
+Db::$dayRow=['segments'=>[['s'=>'08:00','e'=>'16:00']]];
+Db::$approvedRequests=[['user_id'=>1,'status'=>'approved','type'=>'sick','unit'=>'daily',
+  'from_jdate'=>'۱۴۰۵/۰۷/۲۵','to_jdate'=>'1405-07-26','the_date'=>null,'minutes'=>960]];
+$result=$dailyPerformanceHandler([],[],['id'=>1]);
+same('approved sick leave keeps actual attendance zero',0,$result['data']['worked']);
+same('approved sick leave clears all daily shortage',0,$result['data']['shortage']);
+same('approved sick leave preserves scheduled duty',480,$result['data']['expected']);
+same('approved leave credit reflects actual deficit reduction',480,$result['data']['approved_leave_credit_min']);
+$_GET['date']=$nextDate;
+$result=$dailyPerformanceHandler([],[],['id'=>1]);
+same('multi-day approved sick leave covers inclusive last date',0,$result['data']['shortage']);
+Db::$approvedRequests[0]['status']='pending';
+$result=$dailyPerformanceHandler([],[],['id'=>1]);
+same('pending sick leave never clears shortage',480,$result['data']['shortage']);
+Db::$approvedRequests=[['user_id'=>1,'status'=>'approved','type'=>'sick','unit'=>'hourly',
+  'the_date'=>$date,'from_time'=>'12:00','to_time'=>'14:00','minutes'=>120]];
+$_GET['date']=$date;
+Db::$attendance=[['id'=>12,'check_in'=>$base.'08:00:00','check_out'=>$base.'12:00:00']];
+$result=$dailyPerformanceHandler([],[],['id'=>1]);
+same('hourly sick leave leaves only the remaining uncovered two hours',120,$result['data']['shortage']);
+Db::$approvedRequests[0]['from_time']='17:00';Db::$approvedRequests[0]['to_time']='19:00';
+$result=$dailyPerformanceHandler([],[],['id'=>1]);
+same('hourly sick leave outside shift does not erase real shortage',240,$result['data']['shortage']);
+Db::$approvedRequests=[['user_id'=>1,'status'=>'approved','type'=>'sick','unit'=>'hourly',
+  'the_date'=>$nextDate,'from_time'=>'06:30','to_time'=>'07:00','minutes'=>30]];
+Db::$dayRow=['segments'=>[['s'=>'23:00','e'=>'07:00']]];
+Db::$attendance=[['id'=>13,'check_in'=>$base.'23:00:00','check_out'=>$nextBase.'06:30:00']];
+$result=$dailyPerformanceHandler([],[],['id'=>1]);
+same('next-day hourly sick leave credits actual overnight shift',0,$result['data']['shortage']);
+Db::$approvedRequests=[];
+
+// Shared request projection: mixed historic date/clock spellings and exact duplicates.
+$legacy=['type'=>'sick','unit'=>'hourly','status'=>'approved','the_date'=>'۱۴۰۵/۷/۲۵',
+  'from_time'=>'۱۲:۰۰','to_time'=>'۱۴:۰۰','minutes'=>0];
+$dup=['type'=>'sick','unit'=>'hourly','status'=>'approved','the_date'=>$date,
+  'from_time'=>'12:00','to_time'=>'14:00','minutes'=>120];
+$denied=$dup;$denied['status']='rejected';$denied['from_time']='08:00';$denied['to_time']='12:00';
+$projected=ShiftCalc::approvedRequestDays([$legacy,$dup,$denied],$date,$nextDate);
+same('normalized duplicate sick leave is counted only once',120,$projected[$date]['sick']['minutes']);
+same('only one canonical sick interval is retained',1,count($projected[$date]['sick']['coverage']));
+$daily=['type'=>'sick','unit'=>'daily','from_jdate'=>'1405-07-24','to_jdate'=>'1405-07-26','minutes'=>1440];
+$projected=ShiftCalc::approvedRequestDays([$daily],$date,$date);
+same('clipped multi-day request preserves original daily duration',480,$projected[$date]['sick']['minutes']);
+$single=ShiftCalc::approvedRequestDays([['type'=>'sick','unit'=>'daily','the_date'=>'١٤٠٥/٧/٢٥','minutes'=>0]],$date,$date);
+$credit=ShiftCalc::approvedLeaveRequestsForDate($single,$date);
+same('legacy single-date sick leave covers configured automatic duty',453,
+  ShiftCalc::approvedLeaveCoverageMinutes(['type'=>'auto','auto_expected_min'=>453],$date,null,$credit));
+same('sick day covers a non-eight-hour floating duty',660,
+  ShiftCalc::approvedLeaveCoverageMinutes(['type'=>'floating','float_minutes'=>660],$date,null,$credit));
+
+
+// Exercise the real administrator and monthly report implementations rather
+// than recomputing a test-only formula. There is no live database in this fixture.
+function _attendance_auto_close_stale($id){}
+function _attendance_adjusted_overtime($id,$date){return 0;}
+function _attendance_finding_day_metadata_for_shift(array $day,$shift,$row=null){return $day;}
+function _station_name_at($lat,$lng,$lines=null){return '';}
+function _work_progress_tick(...$args){}
+function _hm_min($m){return sprintf('%02d:%02d',intdiv(max(0,(int)$m),60),max(0,(int)$m)%60);}
+function _app_jdate_from_time($time){$ts=strtotime($time);return sprintf('%04d-%02d-%02d',...array_slice(gregorian_to_jalali((int)date('Y',$ts),(int)date('n',$ts),(int)date('j',$ts)),0,3));}
+foreach([
+  ['function j_to_ts(', 'function is_expiring('],
+  ['function _attendance_report($userId','// The canonical attendance-report route'],
+  ['function _work_employment_windows()', '// مجوز مستقل گزارش کارکرد ماهانه'],
+  ['function _work_month_net_shortage(', '/** Pure export settlement'],
+  ['function _work_month_daily_attendance_totals(', '// گزارش تجمیعی کارکرد ماهانه'],
+  ['function _work_leave_daily_duty(', 'function _work_forecast_fraction(']
+] as [$begin,$finish]){
+  $pos=strpos($source,$begin);$stop=strpos($source,$finish,$pos);
+  if($pos===false||$stop===false)throw new RuntimeException('Report fixture source missing: '.$begin);
+  eval(substr($source,$pos,$stop-$pos));
+}
+Db::$explicit['title']='Fixture';
+Db::$dayRow=['jdate'=>$date,'segments'=>[['s'=>'08:00','e'=>'16:00']]];
+Db::$attendance=[];
+Db::$approvedRequests=[['user_id'=>1,'status'=>'approved','type'=>'sick','unit'=>'daily','from_jdate'=>'۱۴۰۵/۰۷/۲۵','to_jdate'=>$nextDate,'minutes'=>960]];
+$admin=_attendance_report(1,$date,$date,true);
+same('administrator sees no shortage for approved sick leave','00:00',$admin['days'][0]['shortage']);
+same('administrator sees no absence for approved sick leave',0,$admin['days'][0]['absent']);
+same('admin report preserves scheduled duty','08:00',$admin['days'][0]['expected']);
+require_once __DIR__.'/../app/api/admin-attendance-report-owned.php';
+$owned=attendance_report_owned_by_entry_date(1,$date,$date,true,false);
+same('active administrator entry-owned route keeps sick shortage zero','00:00',$owned['days'][0]['shortage']);
+Db::$failApprovedRequests=true;
+try{
+  _attendance_report(1,$date,$date,true);
+  throw new RuntimeException('false absence returned');
+}catch(RuntimeException $e){same('failed request read is not converted into absence','fixture approved request read failure',$e->getMessage());}
+Db::$failApprovedRequests=false;
+
+$month=_shift_month_report(1405,7,$date,1,$date,null,false,true,[1=>[]],true);
+same('monthly approved sick leave is credited against absence',0,$month[0]['absent_min']);
+same('monthly sick day is not included in shortage',0,$month[0]['shortage']);
+same('monthly sick leave uses actual daily duty',480,$month[0]['sick_min']);
+same('monthly report does not erase expected duty',480,$month[0]['expected']);
+$monthReconciled=_shift_month_report(1405,7,$date,1,$date,null,false,false,[1=>[]],true);
+same('canonical monthly daily reconciliation preserves sick absence exemption',0,$monthReconciled[0]['absent_min']);
+same('canonical monthly daily reconciliation preserves sick shortage exemption',0,$monthReconciled[0]['shortage']);
+
+$last='1405-07-30';$firstNext=ShiftCalc::jdateAddDays($last,1);
+$lastG=date('Y-m-d',ShiftCalc::jdateToTs($last));$nextG=date('Y-m-d',ShiftCalc::jdateToTs($firstNext));
+$nightPunch=['id'=>14,'check_in'=>$lastG.' 23:00:00','check_out'=>$nextG.' 06:30:00',
+  'method'=>'manual','in_lat'=>null,'in_lng'=>null,'out_lat'=>null,'out_lng'=>null,'in_station'=>'','out_station'=>''];
+Db::$dayRow=['jdate'=>$last,'segments'=>[['s'=>'23:00','e'=>'07:00']]];
+Db::$attendance=[$nightPunch];
+Db::$approvedRequests=[['user_id'=>1,'status'=>'approved','type'=>'sick','unit'=>'hourly',
+  'the_date'=>$firstNext,'from_time'=>'06:30','to_time'=>'07:00','minutes'=>30]];
+$admin=_attendance_report(1,$last,$last,true);
+same('administrator credits next-month sick leave to overnight shift','00:00',$admin['days'][0]['shortage']);
+$month=_shift_month_report(1405,7,$last,1,$last,null,false,true,[1=>[$lastG=>[$nightPunch]]],true);
+same('monthly details credit overnight sick leave across month boundary',0,$month[0]['shortage']);
+same('following month request consumption does not enter earlier month',0,$month[0]['sick_min']);
+same('monthly entry-owned actual presence is preserved',450,$month[0]['worked']);
+$monthReconciled=_shift_month_report(1405,7,$last,1,$last,null,false,false,[1=>[$lastG=>[$nightPunch]]],true);
+same('canonical monthly reconciliation credits next-month sick leave',0,$monthReconciled[0]['shortage']);
+
+Db::$approvedRequests=[];
+
+
 
 
  // Monthly work must use entry-owned sessions rather than midnight-clipped overlaps.
