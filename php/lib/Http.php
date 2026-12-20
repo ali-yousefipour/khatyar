@@ -546,11 +546,25 @@ class Http {
     exit;
   }
   public static function error($msg, $code = 400) { self::json(['error' => $msg], $code); }
+  // Only authenticated, stable reference payloads may be conditionally reused.
+  public static function referenceEtag(string $path,array $user,$data): ?string {
+    if(empty($user['id'])||!is_array($data)||isset($data['error'])||($data['ok']??true)===false)return null;
+    $lists=['/api/my/lines','/api/notice-reasons','/api/my/cultural-types','/api/my/cultural-places','/api/my/welfare-items','/api/my/welfare-places'];
+    if(in_array($path,$lists,true)){if(!array_is_list($data))return null;}
+    elseif($path==='/api/inventory/item-types'){if(!is_array($data['items']??null))return null;}
+    elseif($path==='/api/my/app-config'){
+      // This field records observation time rather than a database change.
+      unset($data['config_revision']);
+    }else return null;
+    $scope=[$user['id'],$user['role_id']??null,$user['level']??null,$user['is_admin']??null,$user['role_title']??null];
+    $encoded=json_encode([$path,$scope,self::canonicalPayload($data)],JSON_UNESCAPED_UNICODE|JSON_INVALID_UTF8_SUBSTITUTE);
+    return $encoded===false?null:'"'.hash('sha256',$encoded).'"';
+  }
   public static function notModified(string $etag): never {
     if (!preg_match('/^"[a-f0-9]{64}"$/D', $etag)) throw new InvalidArgumentException('Invalid response ETag');
     header('ETag: '.$etag);
     header('Cache-Control: private, no-cache, must-revalidate');
-    header('Vary: Authorization, X-Access-Token');
+    header('Vary: Origin, Authorization, X-Access-Token');
     http_response_code(304);
     exit;
   }

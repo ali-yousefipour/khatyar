@@ -60,6 +60,7 @@ async function cacheTests() {
   assert.ok(keyingStart>=0&&keyingEnd>keyingStart&&start>keyingEnd&&end>start,'API cache and request key sources exist');
   const region=source.slice(keyingStart,keyingEnd)+source.slice(start,end);
   let now=100000,calls=0,user={id:7,role_id:2},hold=null;
+  const tag='"'+'a'.repeat(64)+'"';let validated=0;
   const disk=new Map();
   const context={Map,Set,Promise,JSON,Number,Date:{now:()=>now},userCacheEpoch:0,accessToken:'test',attendanceMutationEpoch:{current:0},normalizeReadPath,isAttendanceRead:path=>path==='/my/checkin-config'||path==='/my/work-timer',
     pendingCacheWrites:new Set(),CACHE_MAX_AGE_MS:600000,
@@ -67,14 +68,14 @@ async function cacheTests() {
     readVerifiedUser:async()=>user,
     AsyncStorage:{getItem:async key=>disk.get(key)||null,setItem:async(key,value)=>disk.set(key,value),
       getAllKeys:async()=>[...disk.keys()],multiRemove:async keys=>keys.forEach(key=>disk.delete(key))},
-    requestImpl:async(route,options)=>{calls++;if(hold)await hold;return options.method==='POST'?{ok:true}:[{code:12}];},
+    requestImpl:async(route,options)=>{calls++;if(hold)await hold;if(options.method==='POST')return {ok:true};if(options.returnValidator){if(options.headers?.['If-None-Match']===tag){validated++;return {notModified:true,etag:tag};}return {data:[{code:12}],etag:tag};}return [{code:12}];},
   };
   vm.createContext(context);
   vm.runInContext(region.replace(/export /g,'')+'\nthis.read=request;this.clear=clearReferenceReads;',context);
   await Promise.all([context.read('/notice-reasons'),context.read('/notice-reasons')]);
   assert.equal(calls,1,'same-scope duplicate GETs coalesce');
   await context.read('/notice-reasons');assert.equal(calls,1,'fresh reference data avoids HTTP');
-  now+=900001;await context.read('/notice-reasons');assert.equal(calls,2,'TTL expiry revalidates');
+  now+=900001;await context.read('/notice-reasons');assert.equal(calls,2,'TTL expiry revalidates');assert.equal(validated,1,'unchanged data receives 304');
   await context.read('/notice-reasons',{noStore:true});assert.equal(calls,3,'no-store bypasses cached data');
   await context.read('/notice-reasons',{forceNetwork:true});assert.equal(calls,4,'forced refresh bypasses cached data');
   await context.read('/auth/me');await context.read('/auth/me');assert.equal(calls,6,'identity is not cached by the reference layer');

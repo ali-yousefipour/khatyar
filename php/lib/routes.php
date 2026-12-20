@@ -6,8 +6,10 @@ require_once __DIR__.'/SeniorityPeriods.php';
 const ADMIN = 3; // سطح ۳ و بالاتر = مدیریتی
 // از این نسخه به بعد، به‌درخواست کارفرما، شمارهٔ نسخهٔ سایت و اپ اندروید و نام فایل زیپ پروژه
 // همیشه یکسان و هماهنگ نگه داشته می‌شوند (به‌جای دو شمارندهٔ جداگانه مثل قبل).
-const SITE_VERSION = '2.0.43';   // نسخهٔ سایت — همیشه با نسخهٔ اپ و نام فایل پروژه یکی است
-const APP_VERSION = '2.0.43'; // نسخهٔ اپ اندروید — با هر تغییر افزایش می‌یابد
+const SITE_VERSION = '2.0.44';   // نسخهٔ سایت — همیشه با نسخهٔ اپ و نام فایل پروژه یکی است
+const APP_VERSION = '2.0.44'; // نسخهٔ اپ اندروید — با هر تغییر افزایش می‌یابد
+// Public update fallback must only advance after a signed APK is published.
+const PUBLISHED_APP_VERSION = '2.0.42';
 
 
 /* Phase 7.8 — زمان واقعی ثبت کلاینت برای عملیات آفلاین/آنلاین */
@@ -10821,9 +10823,11 @@ route('GET', '/api/locations/track', function($p,$b,$u){
 // بررسی نسخهٔ اپ اندروید (عمومی) — اپ هنگام شروع این را می‌خواند
 route('GET', '/api/app/version', function($p,$b,$u){
   $get = function($k,$d=null){ $r = Db::one("SELECT value FROM app_settings WHERE `key`=?", [$k]); return $r ? json_decode($r['value'], true) : $d; };
-  $configuredLatest = $get('app_latest_version', APP_VERSION);
-  if (!is_scalar($configuredLatest)) $configuredLatest = APP_VERSION;
-  $latestVersion = version_compare((string)$configuredLatest, APP_VERSION, '<') ? APP_VERSION : (string)$configuredLatest;
+  // A candidate build/version bump is not an available APK. Keep the public
+  // fallback independent, while honoring an explicitly configured admin release.
+  $configuredLatest = $get('app_latest_version', PUBLISHED_APP_VERSION);
+  if (!is_scalar($configuredLatest) || !preg_match('/^\d+\.\d+\.\d+$/D', (string)$configuredLatest)) $configuredLatest = PUBLISHED_APP_VERSION;
+  $latestVersion = version_compare((string)$configuredLatest, PUBLISHED_APP_VERSION, '<') ? PUBLISHED_APP_VERSION : (string)$configuredLatest;
   $defaultApkUrl = 'https://github.com/ali-yousefipour/khatyar-releases/releases/latest/download/khat-yar.apk';
   $apkUrl = trim((string)$get('app_apk_url', $defaultApkUrl));
   if ($apkUrl === '' || strpos($apkUrl, 'khatyar-1.5.7.apk') !== false || strpos($apkUrl, 'github.com/ali-yousefipour/khatyar/releases/') !== false || strpos($apkUrl, 'khat-yar.ir/releases/') !== false) $apkUrl = $defaultApkUrl;

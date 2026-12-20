@@ -25,7 +25,7 @@ header('Permissions-Policy: camera=(self), microphone=(self), geolocation=(self)
 if (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') header('Strict-Transport-Security: max-age=31536000; includeSubDomains; preload');
 if (strpos($_SERVER['REQUEST_URI'] ?? '', '/api') === 0) header('Cache-Control: no-store, max-age=0');
 $allowed = array_filter([$CONFIG['public_url'] ?: 'https://khat-yar.ir', 'https://admin.yousefipour.ir']); $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
-if ($origin && in_array($origin, $allowed, true)) header('Access-Control-Allow-Origin: ' . $origin); header('Vary: Origin'); header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Access-Token, X-Requested-With'); header('Access-Control-Allow-Methods: GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS');
+if ($origin && in_array($origin, $allowed, true)) header('Access-Control-Allow-Origin: ' . $origin); header('Vary: Origin'); header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Access-Token, X-Requested-With, If-None-Match'); header('Access-Control-Allow-Methods: GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS');
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') { http_response_code(204); exit; }
 $method = $_SERVER['REQUEST_METHOD']; $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH); $path = rtrim($path, '/'); if ($path === '') $path = '/';
 $apiRequestStart = microtime(true);
@@ -80,9 +80,9 @@ if ($path === '/health' || $path === '/api/health') {
     if (method_exists('Db', 'capacityResponse')) Db::capacityResponse($e);
     error_log('health db unavailable type='.get_class($e).' driver_code='.(int)($e instanceof PDOException ? ($e->errorInfo[1] ?? 0) : 0));
   } finally { Db::releaseIdle(); }
-  $siteV = '2.0.43'; $appV = '2.0.43';
+  $siteV = '2.0.44'; $appV = '2.0.44';
   $releaseNotes = [
-    'version' => '2.0.43',
+    'version' => '2.0.44',
     'title' => 'به‌روزرسانی نسخهٔ ۲.۰.۴۳ خطیار',
     'items' => [
       'هماهنگ‌سازی نسخهٔ نمایش‌داده‌شدهٔ سایت و برنامه با انتشار ۲.۰.۴۳',
@@ -100,7 +100,7 @@ if ($path === '/health' || $path === '/api/health') {
     'db' => $db_ok,
     'site_version' => $siteV,
     'app_version' => $appV,
-    'api_build' => '2026-12-16-v2.0.43-version',
+    'api_build' => '2026-12-20-v2.0.44-version',
     'release_notes' => $releaseNotes,
   ], $db_ok ? 200 : 503);
 }
@@ -754,7 +754,19 @@ if($resolved!==null){
       } catch (Throwable $auditError) { error_log('activity audit unavailable: '.$auditError->getMessage()); }
     });
   }
-  $result = $r['fn']($params, $body, $user); Http::json($result);
+  $result = $r['fn']($params, $body, $user);
+  // Revalidate after the authenticated route has checked current permissions.
+  if($method==='GET' && is_array($user) && method_exists('Http','referenceEtag')){
+    $etag=Http::referenceEtag($path,$user,$result);
+    if($etag!==null){
+      header('ETag: '.$etag);
+      header('Cache-Control: private, no-cache, must-revalidate');
+      header('Vary: Origin, Authorization, X-Access-Token');
+      header('Access-Control-Expose-Headers: ETag');
+      if(trim((string)($_SERVER['HTTP_IF_NONE_MATCH']??''))===$etag)Http::notModified($etag);
+    }
+  }
+  Http::json($result);
   } catch (Throwable $e) {
      // A rejected MySQL connection is transient capacity pressure, not a
      // user/session failure. Preserve the request idempotency key for safe retry.
