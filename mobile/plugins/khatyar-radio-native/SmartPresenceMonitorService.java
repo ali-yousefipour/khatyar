@@ -129,7 +129,9 @@ public final class SmartPresenceMonitorService extends Service implements Locati
   private static void cancelWake(Context c){((AlarmManager)c.getSystemService(ALARM_SERVICE)).cancel(wakeIntent(c));}
   public static final class WakeReceiver extends BroadcastReceiver{
     @Override public void onReceive(Context c,Intent i){
-      if(!read(c).optBoolean("enabled"))return;
+      JSONObject state=read(c);long now=wall();
+      if(!state.optBoolean("enabled")||now<state.optLong("start_sec")||now-state.optLong("start_sec")>=MAX_SESSION)return;
+      // BOOT_COMPLETED and local alarm wakeups resume only the current open ledger.
       if(instance!=null){instance.tick(null);return;}
       try{Intent service=new Intent(c,SmartPresenceMonitorService.class);
         if(Build.VERSION.SDK_INT>=26)c.startForegroundService(service);else c.startService(service);

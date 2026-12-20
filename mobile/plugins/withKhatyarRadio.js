@@ -39,7 +39,7 @@ function withManifest(config) {
   return withAndroidManifest(config, cfg => {
     const manifest = cfg.modResults.manifest;
     manifest['uses-permission'] = manifest['uses-permission'] || [];
-    for (const name of ['android.permission.FOREGROUND_SERVICE','android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK','android.permission.FOREGROUND_SERVICE_MICROPHONE','android.permission.RECORD_AUDIO','android.permission.MODIFY_AUDIO_SETTINGS','android.permission.WAKE_LOCK','android.permission.POST_NOTIFICATIONS']) {
+    for (const name of ['android.permission.FOREGROUND_SERVICE','android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK','android.permission.FOREGROUND_SERVICE_MICROPHONE','android.permission.RECORD_AUDIO','android.permission.MODIFY_AUDIO_SETTINGS','android.permission.WAKE_LOCK','android.permission.POST_NOTIFICATIONS','android.permission.RECEIVE_BOOT_COMPLETED']) {
       if (!manifest['uses-permission'].some(x => x.$ && x.$['android:name'] === name)) manifest['uses-permission'].push({ $:{'android:name':name} });
     }
     const app = manifest.application && manifest.application[0];
@@ -53,7 +53,7 @@ function withManifest(config) {
       const smart=PKG+'.SmartPresenceMonitorService';
       if(!app.service.some(x=>x.$?.['android:name']===smart))app.service.push({$:{'android:name':smart,'android:exported':'false','android:foregroundServiceType':'location','android:stopWithTask':'false'}});
       app.receiver=app.receiver||[];const wake=smart+'$WakeReceiver';
-      if(!app.receiver.some(x=>x.$?.['android:name']===wake))app.receiver.push({$:{'android:name':wake,'android:exported':'false'}});
+      if(!app.receiver.some(x=>x.$?.['android:name']===wake))app.receiver.push({$:{'android:name':wake,'android:exported':'false'},'intent-filter':[{action:[{$:{'android:name':'android.intent.action.BOOT_COMPLETED'}}]}]});
     }
     return cfg;
   });
