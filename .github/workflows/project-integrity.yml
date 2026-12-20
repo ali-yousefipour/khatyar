@@ -211,6 +211,7 @@ jobs:
           node --version
           node --check php/app/assets/panel.bundle.js
           node php/tests/calendar_traffic_windows_ui_test.cjs
+          node php/tests/simple_weekly_modal_ui_test.cjs
           node --check php/app/assets/school-complaints-admin.js
           node --check php/app/assets/substitute-calendar-pdf.js
           node php/tests/substitute_calendar_pdf_test.cjs

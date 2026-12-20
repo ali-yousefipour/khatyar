@@ -14827,11 +14827,11 @@ function ShiftEdit({ shift, onClose }) {
 }
 // ویرایشگر هفتگی شیفت ساده (۷ روز، هر روز یک یا دو قطعه با آستانه)
 const simpleWeeklyV2Css = `
-.simple-weekly-v2{direction:rtl;margin-top:16px}.simple-weekly-v2 .sw-header{background:linear-gradient(105deg,#075548,#097e6b);color:#fff;border-radius:15px;padding:18px;display:flex;justify-content:space-between;gap:14px;align-items:center;flex-wrap:wrap}.simple-weekly-v2 h3{margin:0 0 5px;font-size:19px;color:#fff}.simple-weekly-v2 .sw-header p{margin:0;color:#e1f5ef;font-size:12px}.simple-weekly-v2 .sw-count{border:1px solid #ffffff55;border-radius:12px;padding:9px 12px;font-size:12px}.simple-weekly-v2 .sw-toolbar{display:flex;gap:9px;flex-wrap:wrap;align-items:center;padding:14px 0}.simple-weekly-v2 .sw-toolbar button,.simple-weekly-v2 .sw-actions button{background:#fff;border:1px solid #b7d6ca;border-radius:9px;color:#106756;padding:8px 11px;min-height:35px;font:750 12px Vazirmatn,Tahoma;cursor:pointer}.simple-weekly-v2 button:disabled{opacity:.48;cursor:not-allowed}.simple-weekly-v2 button:focus-visible{outline:3px solid #32ae91;outline-offset:2px}.simple-weekly-v2 .sw-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:start}.simple-weekly-v2 .sw-card{border:1px solid #d5e6dc;border-radius:14px;background:#f2faf5;min-width:0;overflow:hidden}.simple-weekly-v2 .sw-card.off{background:#fff9f8;border-color:#ead4d0}.simple-weekly-v2 .sw-card.expanded{box-shadow:0 0 0 2px #0b856c}.simple-weekly-v2 .sw-card-head{padding:14px;display:flex;justify-content:space-between;align-items:center;gap:8px}.simple-weekly-v2 .sw-card-head strong{color:#173f39;font-size:16px}.simple-weekly-v2 .sw-chip{font-size:11px;background:#d7f1e3;color:#12644c;border-radius:8px;padding:5px 8px}.simple-weekly-v2 .off .sw-chip{background:#fde9e6;color:#ac3833}.simple-weekly-v2 .sw-preview{display:grid;gap:7px;padding:0 14px 13px;min-height:47px}.simple-weekly-v2 .sw-time{display:flex;align-items:center;justify-content:space-between;background:#fff;border:1px solid #dbe8df;border-radius:9px;padding:8px 10px;gap:8px}.simple-weekly-v2 .sw-time span{font-size:11px;color:#55756e}.simple-weekly-v2 .sw-time strong{font-size:14px;color:#0e6354;white-space:nowrap;direction:ltr;unicode-bidi:isolate}.simple-weekly-v2 .sw-empty{color:#87625b;font-size:12px;padding:12px 0}.simple-weekly-v2 .sw-actions{border-top:1px solid #deebe3;padding:11px 14px;display:flex;flex-wrap:wrap;gap:6px}.simple-weekly-v2 .sw-actions .primary{flex:1;background:#0c7966;color:#fff;border-color:#0c7966}.simple-weekly-v2 .sw-editor{padding:14px;background:#fff;border-top:1px solid #dbe8e0}.simple-weekly-v2 .sw-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.simple-weekly-v2 .sw-fields .tf{min-width:0}.simple-weekly-v2 .sw-segment{border:1px solid #e1ebe6;border-radius:10px;padding:10px;margin-bottom:10px}.simple-weekly-v2 .sw-segment-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;font-size:12px}.simple-weekly-v2 .sw-note{font-size:11px;color:#5d7870;line-height:1.9}.simple-weekly-v2 .sw-toolbar .selected{background:#0c7966;color:#fff}.simple-weekly-v2 .sw-card-head input{accent-color:#0b856c;width:18px;height:18px}@media(max-width:1050px){.simple-weekly-v2 .sw-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:620px){.simple-weekly-v2 .sw-grid{grid-template-columns:1fr}.simple-weekly-v2 .sw-header{padding:15px}}@media(max-width:355px){.simple-weekly-v2 .sw-fields{grid-template-columns:1fr}}
+.simple-weekly-v2{direction:rtl;margin-top:16px}.simple-weekly-v2 .sw-header{background:linear-gradient(105deg,#075548,#097e6b);color:#fff;border-radius:15px;padding:18px;display:flex;justify-content:space-between;gap:14px;align-items:center;flex-wrap:wrap}.simple-weekly-v2 .sw-header h3{margin:0 0 5px;font-size:19px;color:#fff}.simple-weekly-v2 .sw-header p{margin:0;color:#e1f5ef;font-size:12px}.simple-weekly-v2 .sw-count{border:1px solid #ffffff55;border-radius:12px;padding:9px 12px;font-size:12px}.simple-weekly-v2 .sw-toolbar{display:flex;gap:9px;flex-wrap:wrap;align-items:center;padding:14px 0}.simple-weekly-v2 .sw-toolbar button,.simple-weekly-v2 .sw-actions button{background:#fff;border:1px solid #b7d6ca;border-radius:9px;color:#106756;padding:8px 11px;min-height:35px;font:750 12px Vazirmatn,Tahoma;cursor:pointer}.simple-weekly-v2 button:disabled{opacity:.48;cursor:not-allowed}.simple-weekly-v2 button:focus-visible{outline:3px solid #32ae91;outline-offset:2px}.simple-weekly-v2 .sw-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:start}.simple-weekly-v2 .sw-card{border:1px solid #d5e6dc;border-radius:14px;background:#f2faf5;min-width:0;overflow:hidden}.simple-weekly-v2 .sw-card.off{background:#fff9f8;border-color:#ead4d0}.simple-weekly-v2 .sw-card.expanded{box-shadow:0 0 0 2px #0b856c}.simple-weekly-v2 .sw-card-head{padding:14px;display:flex;justify-content:space-between;align-items:center;gap:8px}.simple-weekly-v2 .sw-card-head strong{color:#173f39;font-size:16px}.simple-weekly-v2 .sw-chip{font-size:11px;background:#d7f1e3;color:#12644c;border-radius:8px;padding:5px 8px}.simple-weekly-v2 .off .sw-chip{background:#fde9e6;color:#ac3833}.simple-weekly-v2 .sw-preview{display:grid;gap:7px;padding:0 14px 13px;min-height:47px}.simple-weekly-v2 .sw-time{display:flex;align-items:center;justify-content:space-between;background:#fff;border:1px solid #dbe8df;border-radius:9px;padding:8px 10px;gap:8px}.simple-weekly-v2 .sw-time span{font-size:11px;color:#55756e}.simple-weekly-v2 .sw-time strong{font-size:14px;color:#0e6354;white-space:nowrap;direction:ltr;unicode-bidi:isolate}.simple-weekly-v2 .sw-empty{color:#87625b;font-size:12px;padding:12px 0}.simple-weekly-v2 .sw-actions{border-top:1px solid #deebe3;padding:11px 14px;display:flex;flex-wrap:wrap;gap:6px}.simple-weekly-v2 .sw-actions .primary{flex:1;background:#0c7966;color:#fff;border-color:#0c7966}.simple-weekly-v2 .sw-day-dialog{width:min(680px,calc(100vw - 32px));max-width:680px;max-height:min(90dvh,780px);display:flex;flex-direction:column;padding:0;overflow:hidden;border-radius:18px}.simple-weekly-v2 .sw-day-dialog .dashboard-dialog-head{align-items:center;margin:0;padding:16px 20px;border-bottom:1px solid #dbe8e0;flex-shrink:0}.simple-weekly-v2 .sw-day-dialog .dashboard-dialog-head h3{font-size:17px;color:#214a38}.simple-weekly-v2 .sw-dialog-body{min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:16px 20px;scrollbar-gutter:stable}.simple-weekly-v2 .sw-dialog-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:14px 20px;border-top:1px solid #dbe8e0;background:#f7fbf9;flex-shrink:0}.simple-weekly-v2 .sw-dialog-footer .btn{min-height:40px}.simple-weekly-v2 .sw-dialog-buttons{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.simple-weekly-v2 .sw-day-dialog .sw-segment{background:#f9fcfa;padding:14px}.simple-weekly-v2 .sw-dialog-empty{padding:18px 12px;text-align:center;background:#f4f8f6;border:1px dashed #c8dcd1;border-radius:12px;color:#55756e}.simple-weekly-v2 .sw-dialog-add{width:100%;margin-top:4px;min-height:40px}.simple-weekly-v2 .sw-dialog-body .tf-i{width:100%;max-width:none}.simple-weekly-v2 .sw-dialog-body .shift-clock-hint{white-space:nowrap}@media(max-width:520px){.simple-weekly-v2 .sw-day-dialog{width:calc(100vw - 24px);max-width:calc(100vw - 24px);max-height:92dvh;border-radius:14px}.simple-weekly-v2 .sw-day-dialog .dashboard-dialog-head,.simple-weekly-v2 .sw-dialog-body,.simple-weekly-v2 .sw-dialog-footer{padding:12px}.simple-weekly-v2 .sw-dialog-footer .sw-dialog-buttons{width:100%}.simple-weekly-v2 .sw-dialog-buttons .btn{flex:1}.simple-weekly-v2 .sw-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.simple-weekly-v2 .sw-dialog-body .shift-clock-hint{display:none}}.simple-weekly-v2 .sw-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.simple-weekly-v2 .sw-fields .tf{min-width:0}.simple-weekly-v2 .sw-segment{border:1px solid #e1ebe6;border-radius:10px;padding:10px;margin-bottom:10px}.simple-weekly-v2 .sw-segment-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;font-size:12px}.simple-weekly-v2 .sw-note{font-size:11px;color:#5d7870;line-height:1.9}.simple-weekly-v2 .sw-toolbar .selected{background:#0c7966;color:#fff}.simple-weekly-v2 .sw-card-head input{accent-color:#0b856c;width:18px;height:18px}@media(max-width:1050px){.simple-weekly-v2 .sw-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:620px){.simple-weekly-v2 .sw-grid{grid-template-columns:1fr}.simple-weekly-v2 .sw-header{padding:15px}}@media(max-width:355px){.simple-weekly-v2 .sw-fields{grid-template-columns:1fr}}
 `;
 function SimpleWeekly({ s, set }) {
     const weekly = s.weekly && typeof s.weekly === "object" && !Array.isArray(s.weekly) ? s.weekly : {};
-    const [expanded, setExpanded] = useState(null);
+    const [editor, setEditor] = useState(null);
     const [bulk, setBulk] = useState(false);
     const [selected, setSelected] = useState([]);
     const [clip, setClip] = useState(null);
@@ -14848,11 +14848,14 @@ function SimpleWeekly({ s, set }) {
         return [];
     };
     const setDay = (d, segs) => set({ weekly: { ...weekly, [d]: segs } });
-    const addSeg = d => { const segments = daySegments(d); if (segments.length >= 2)
-        return alert("حداکثر دو قطعه در روز"); setDay(d, [...segments, emptySeg()]); setExpanded(d); };
-    const updSeg = (d, i, k, value) => { const segments = daySegments(d).map(x => ({ ...x })); if (!segments[i])
-        return; segments[i] = { ...segments[i], [k]: value }; setDay(d, segments); };
-    const delSeg = (d, i) => setDay(d, daySegments(d).filter((_, index) => index !== i));
+    // Keep modal changes local until explicitly applied; closing never modifies the weekly plan.
+    const openEditor = (d, segs = daySegments(d)) => setEditor({ day: d, segments: segs.map(x => ({ ...x })) });
+    const closeEditor = () => setEditor(null);
+    const addSeg = () => setEditor(prev => prev && prev.segments.length < 2 ? { ...prev, segments: [...prev.segments, emptySeg()] } : prev);
+    const updSeg = (i, k, value) => setEditor(prev => prev ? { ...prev, segments: prev.segments.map((seg, index) => index === i ? { ...seg, [k]: value } : seg) } : prev);
+    const delSeg = i => setEditor(prev => prev ? { ...prev, segments: prev.segments.filter((_, index) => index !== i) } : prev);
+    const applyEditor = () => { if (!editor)
+        return; setDay(editor.day, editor.segments.map(x => ({ ...x }))); closeEditor(); };
     const copyDay = d => { const payload = JSON.stringify(daySegments(d)); setClip(payload); window._shiftClip = payload; };
     const pasteDay = d => {
         const value = clip || window._shiftClip;
@@ -14862,8 +14865,7 @@ function SimpleWeekly({ s, set }) {
             const seg = JSON.parse(value);
             if (!Array.isArray(seg) || seg.length > 2 || seg.some(x => !x || typeof x !== "object" || Array.isArray(x)))
                 throw Error("invalid");
-            setDay(d, seg.map(x => ({ ...x })));
-            setExpanded(d);
+            openEditor(d, seg);
         }
         catch (_) {
             alert("محتوای شیفت کپی‌شده معتبر نیست.");
@@ -14916,7 +14918,7 @@ function SimpleWeekly({ s, set }) {
                 React.createElement("button", { type: "button", disabled: !selected.length, onClick: () => applyBulk(true) }, "\u062D\u0630\u0641 \u0634\u06CC\u0641\u062A \u0631\u0648\u0632\u0647\u0627\u06CC \u0627\u0646\u062A\u062E\u0627\u0628\u06CC"),
                 React.createElement("button", { type: "button", onClick: () => setSelected([]) }, "\u0644\u063A\u0648 \u0627\u0646\u062A\u062E\u0627\u0628"))),
         React.createElement("div", { className: "sw-grid" }, WD.map((name, d) => {
-            const segments = daySegments(d), has = segments.length > 0, open = expanded === d;
+            const segments = daySegments(d), has = segments.length > 0, open = (editor === null || editor === void 0 ? void 0 : editor.day) === d;
             return React.createElement("article", { key: d, className: "sw-card " + (has ? "" : "off") + (open ? " expanded" : "") },
                 React.createElement("div", { className: "sw-card-head" },
                     React.createElement("strong", null, name),
@@ -14931,28 +14933,35 @@ function SimpleWeekly({ s, set }) {
                         " \u2013 ",
                         faPlain(seg.e || "--:--")))) : React.createElement("div", { className: "sw-empty" }, "\u0633\u0627\u0639\u062A \u06A9\u0627\u0631\u06CC \u062A\u0639\u0631\u06CC\u0641 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.")),
                 React.createElement("div", { className: "sw-actions" },
-                    React.createElement("button", { type: "button", className: "primary", "aria-expanded": open, onClick: () => setExpanded(open ? null : d) }, open ? "بستن تنظیمات" : "✎ ویرایش ساعت‌ها"),
+                    React.createElement("button", { type: "button", className: "primary", "aria-haspopup": "dialog", "aria-expanded": open, onClick: () => openEditor(d) }, "\u0648\u06CC\u0631\u0627\u06CC\u0634 \u0633\u0627\u0639\u062A\u200C\u0647\u0627"),
                     React.createElement("button", { type: "button", disabled: !has, onClick: () => copyDay(d) }, "\u06A9\u067E\u06CC"),
-                    React.createElement("button", { type: "button", disabled: !(clip || window._shiftClip), onClick: () => pasteDay(d) }, "\u067E\u06CC\u0633\u062A")),
-                open && React.createElement("div", { className: "sw-editor" },
-                    segments.map((seg, i) => React.createElement("div", { key: i, className: "sw-segment" },
-                        React.createElement("div", { className: "sw-segment-header" },
-                            React.createElement("strong", null,
-                                "\u0642\u0637\u0639\u0647 ",
-                                fa(i + 1)),
-                            React.createElement("button", { type: "button", className: "btn g", onClick: () => delSeg(d, i) }, "\u062D\u0630\u0641 \u0642\u0637\u0639\u0647")),
-                        React.createElement("div", { className: "sw-fields" },
-                            React.createElement(TimeField, { label: "\u0634\u0631\u0648\u0639 \u0634\u06CC\u0641\u062A", v: seg.s, on: v => updSeg(d, i, "s", v) }),
-                            React.createElement(TimeField, { label: "\u067E\u0627\u06CC\u0627\u0646 \u0634\u06CC\u0641\u062A", v: seg.e, on: v => updSeg(d, i, "e", v) }),
-                            React.createElement(TimeField, { label: "\u0648\u0631\u0648\u062F \u0627\u0632", v: seg.es, on: v => updSeg(d, i, "es", v) }),
-                            React.createElement(TimeField, { label: "\u0648\u0631\u0648\u062F \u062A\u0627", v: seg.ls, on: v => updSeg(d, i, "ls", v) }),
-                            React.createElement(TimeField, { label: "\u062E\u0631\u0648\u062C \u0627\u0632", v: seg.ee, on: v => updSeg(d, i, "ee", v) }),
-                            React.createElement(TimeField, { label: "\u062E\u0631\u0648\u062C \u062A\u0627", v: seg.le, on: v => updSeg(d, i, "le", v) })))),
-                    segments.length < 2 && React.createElement("button", { type: "button", className: "btn g", onClick: () => addSeg(d) },
-                        "+ \u0627\u0641\u0632\u0648\u062F\u0646 \u0642\u0637\u0639\u0647 ",
-                        fa(segments.length + 1)),
-                    React.createElement("p", { className: "sw-note" }, "\u0634\u06CC\u0641\u062A \u0634\u0628\u0627\u0646\u0647: \u0628\u0631\u0627\u06CC \u0645\u062B\u0627\u0644 \u0634\u0631\u0648\u0639 \u06F2\u06F2:\u06F0\u06F0 \u0648 \u067E\u0627\u06CC\u0627\u0646 \u06F0\u06F6:\u06F0\u06F0.")));
+                    React.createElement("button", { type: "button", disabled: !(clip || window._shiftClip), onClick: () => pasteDay(d) }, "\u067E\u06CC\u0633\u062A")));
         })),
+        editor && React.createElement(Modal, { title: "ویرایش شیفت " + WD[editor.day], onClose: closeEditor, className: "sw-day-dialog" },
+            React.createElement("div", { className: "sw-dialog-body" },
+                editor.segments.length === 0 && React.createElement("div", { className: "sw-dialog-empty" }, "\u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u0631\u0648\u0632 \u0634\u06CC\u0641\u062A\u06CC \u062A\u0639\u0631\u06CC\u0641 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A."),
+                editor.segments.map((seg, i) => React.createElement("div", { key: i, className: "sw-segment" },
+                    React.createElement("div", { className: "sw-segment-header" },
+                        React.createElement("strong", null,
+                            "\u0646\u0648\u0628\u062A ",
+                            fa(i + 1)),
+                        React.createElement("button", { type: "button", className: "btn g", "aria-label": "حذف نوبت " + fa(i + 1), onClick: () => delSeg(i) }, "\u062D\u0630\u0641 \u0646\u0648\u0628\u062A")),
+                    React.createElement("div", { className: "sw-fields" },
+                        React.createElement(TimeField, { label: "\u0634\u0631\u0648\u0639 \u0634\u06CC\u0641\u062A", v: seg.s, on: v => updSeg(i, "s", v) }),
+                        React.createElement(TimeField, { label: "\u067E\u0627\u06CC\u0627\u0646 \u0634\u06CC\u0641\u062A", v: seg.e, on: v => updSeg(i, "e", v) }),
+                        React.createElement(TimeField, { label: "\u0648\u0631\u0648\u062F \u0627\u0632", v: seg.es, on: v => updSeg(i, "es", v) }),
+                        React.createElement(TimeField, { label: "\u0648\u0631\u0648\u062F \u062A\u0627", v: seg.ls, on: v => updSeg(i, "ls", v) }),
+                        React.createElement(TimeField, { label: "\u062E\u0631\u0648\u062C \u0627\u0632", v: seg.ee, on: v => updSeg(i, "ee", v) }),
+                        React.createElement(TimeField, { label: "\u062E\u0631\u0648\u062C \u062A\u0627", v: seg.le, on: v => updSeg(i, "le", v) })))),
+                editor.segments.length < 2 && React.createElement("button", { type: "button", className: "btn g sw-dialog-add", onClick: addSeg },
+                    "+ \u0627\u0641\u0632\u0648\u062F\u0646 \u0646\u0648\u0628\u062A ",
+                    fa(editor.segments.length + 1)),
+                React.createElement("p", { className: "sw-note" }, "\u0628\u0631\u0627\u06CC \u0634\u06CC\u0641\u062A \u0634\u0628\u0627\u0646\u0647\u060C \u0633\u0627\u0639\u062A \u067E\u0627\u06CC\u0627\u0646 \u0631\u0627 \u062F\u0631 \u0631\u0648\u0632 \u0628\u0639\u062F \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F\u061B \u0645\u0627\u0646\u0646\u062F \u06F2\u06F2:\u06F0\u06F0 \u062A\u0627 \u06F0\u06F6:\u06F0\u06F0.")),
+            React.createElement("div", { className: "sw-dialog-footer" },
+                React.createElement("span", { className: "sw-note" }, "\u062A\u063A\u06CC\u06CC\u0631\u0627\u062A \u067E\u0633 \u0627\u0632 \u0630\u062E\u06CC\u0631\u0647 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0634\u06CC\u0641\u062A \u062F\u0631 \u0633\u0631\u0648\u0631 \u062B\u0628\u062A \u0645\u06CC\u200C\u0634\u0648\u0646\u062F."),
+                React.createElement("div", { className: "sw-dialog-buttons" },
+                    React.createElement("button", { type: "button", className: "btn g", onClick: closeEditor }, "\u0627\u0646\u0635\u0631\u0627\u0641"),
+                    React.createElement("button", { type: "button", className: "btn p", onClick: applyEditor }, "\u0627\u0639\u0645\u0627\u0644 \u062A\u063A\u06CC\u06CC\u0631\u0627\u062A \u0631\u0648\u0632")))),
         React.createElement("p", { className: "sw-note" }, "\u0628\u0631\u0627\u06CC \u062B\u0628\u062A \u0646\u0647\u0627\u06CC\u06CC \u0633\u0627\u0639\u062A\u200C\u0647\u0627 \u0648 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A\u060C \u062F\u06A9\u0645\u0647 \u00AB\u0630\u062E\u06CC\u0631\u0647 \u062A\u0646\u0638\u06CC\u0645\u0627\u062A \u0634\u06CC\u0641\u062A\u00BB \u0631\u0627 \u062F\u0631 \u0628\u0627\u0644\u0627\u06CC \u0647\u0645\u06CC\u0646 \u0635\u0641\u062D\u0647 \u0628\u0632\u0646\u06CC\u062F."));
 }
 function RotatingShiftEditor({ s, set }) {
