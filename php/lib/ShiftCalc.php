@@ -441,6 +441,7 @@ class ShiftCalc
         $traffic=self::checkTrafficWindow($dayRow,$ts);
         $cfg=self::parseJson($dayRow['day_config']??null);
         $segments=self::daySegments($shift,$jdate,$dayRow);
+        if(!$segments&&$forceFixed)return ['ok'=>false,'reason'=>'در این بخش از شیفت جایگزینی، نوبت فعالی تعریف نشده است.'];
         if(($cfg['type']??'')==='floating'||($shift['type']??'')==='floating'||!$segments)return $traffic;
         $configured=false;
         foreach($segments as $seg)foreach(['es','ls','ee','le'] as $key)

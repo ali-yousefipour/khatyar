@@ -150,6 +150,8 @@ $composite=['composite_parts'=>[
 same('composite legacy part cannot bypass another segment restriction',false,ShiftCalc::calendarRegistration($shift,$date,$composite,strtotime($base.'11:00'),'in')['ok']);
 same('composite legacy second part retains legitimate entry',true,ShiftCalc::calendarRegistration($shift,$date,$composite,strtotime($base.'17:00'),'in')['ok']);
 same('composite exit cannot use wrong part',false,ShiftCalc::calendarRegistration($shift,$date,$composite,strtotime($base.'21:00'),'out',strtotime($base.'08:00'))['ok']);
+$composite['composite_parts'][1]['day_row']=['segments'=>[],'is_off'=>true];
+same('off-day substitute part cannot bypass another segment restriction',false,ShiftCalc::calendarRegistration($shift,$date,$composite,strtotime($base.'11:00'),'in')['ok']);
 Db::$dayRow=['segments'=>[$segment],'day_config'=>['traffic_start'=>'08:00','traffic_end'=>'14:00']];
 rejectsTraffic('overall traffic window also limits entry',fn()=>_attendance_checkin_traffic(1,$base.'07:45:00'));
 rejectsTraffic('overall traffic window also limits checkout',fn()=>_attendance_checkout_traffic(1,$base.'14:15:00',$base.'08:00:00'));
