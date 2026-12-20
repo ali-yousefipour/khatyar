@@ -1065,11 +1065,11 @@ async function sendPersistedQueueItem(item,forceNetwork=true,{reconcileOnly=fals
   // A completed HTTP request is not by itself a durable attendance ACK.
   // Never discard a queued operation without the corresponding server result.
   if(item.path==='/my/checkin' && !(result?.ok===true && Number(result?.id)>0))
-    throw new Error('رسید معتبر ثبت ورود از سرور دریافت نشد؛ درخواست در صف حفظ شد.');
+    throw Object.assign(new Error('رسید معتبر ثبت ورود از سرور دریافت نشد؛ درخواست در صف حفظ شد.'),{status:502});
   if(item.path==='/my/checkout' && !(result?.ok===true && typeof result?.check_out==='string' && result.check_out.length>=10))
-    throw new Error('رسید معتبر ثبت خروج از سرور دریافت نشد؛ درخواست در صف حفظ شد.');
+    throw Object.assign(new Error('رسید معتبر ثبت خروج از سرور دریافت نشد؛ درخواست در صف حفظ شد.'),{status:502});
   if(item.path==='/my/presence-check' && !(result?.ok===true && Number.isSafeInteger(Number(result?.id)) && Number(result.id)>0))
-    throw new Error('رسید معتبر صحت‌سنجی از سرور دریافت نشد؛ دو تصویر و درخواست در صف محفوظ ماندند.');
+    throw Object.assign(new Error('رسید معتبر صحت‌سنجی از سرور دریافت نشد؛ دو تصویر و درخواست در صف محفوظ ماندند.'),{status:502});
   if((item.path==='/my/checkin'||item.path==='/my/checkout')&&result?.ok&&!result?.queued){
     const acknowledgementEpoch=++attendanceMutationEpoch.current;
     await invalidateCachedValue('/my/checkin-config');
@@ -1104,14 +1104,20 @@ async function sendPersistedQueueItem(item,forceNetwork=true,{reconcileOnly=fals
   }
   return result;
 }
+async function sendOwnedQueueItem(item,mode){
+  const epoch=userCacheEpoch;
+  if(!await prepareQueueSession(item.owner_user_id)||epoch!==userCacheEpoch)
+    throw Object.assign(new Error('نشست مالک درخواست صف تأیید نشد؛ مورد محفوظ است.'),{status:401});
+  return sendPersistedQueueItem(item,true,mode);
+}
 export async function flushQueuedRequests(options={}){
   const settings={force:!!options.force,paths:Array.isArray(options.paths)?options.paths:null,reconcileConflicts:true,config:transportPolicy||memCache['cache:/my/app-config']||{},maxStartWindowMs:options.maxStartWindowMs||0,expectedOwnerId:options.expectedOwnerId??null};
-  const send=(item,mode)=>sendPersistedQueueItem(item,true,mode);
+  const send=(item,mode)=>sendOwnedQueueItem(item,mode);
   // Separate workers; transport still enforces the shared network capacity budget.
   const results=await Promise.allSettled([flushOfflineQueue(send,settings),flushPortraits(send,settings)]);
   if(results.every(x=>x.status==='rejected'))throw results[0].reason;
   return results.reduce((sum,x)=>sum+(x.status==='fulfilled'?Number(x.value||0):0),0);
 }
 export async function retryQueuedRequest(clientUuid){
-  return retryOfflineItem(clientUuid,item=>sendPersistedQueueItem(item,true),transportPolicy||memCache['cache:/my/app-config']||{});
+  return retryOfflineItem(clientUuid,item=>sendOwnedQueueItem(item),transportPolicy||memCache['cache:/my/app-config']||{});
 }

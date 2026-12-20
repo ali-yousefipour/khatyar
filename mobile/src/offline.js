@@ -378,11 +378,12 @@ export async function flushPortraits(send,{force=false,paths=null,config={},maxS
     return count;
   })();try{return await portraitFlush;}finally{portraitFlush=null;}
 }
-export async function flush(send,{force=false,paths=null,reconcileConflicts=false,config={},maxStartWindowMs=0,expectedOwnerId=null}={}){const deadline=Number(maxStartWindowMs)>0?Date.now()+Number(maxStartWindowMs):Infinity;const policy=deliveryPolicy(config);if(flushPromise)return flushPromise;if(!force&&Date.now()-lastAutomaticFlushAt<policy.interval)return 0;if(!force)lastAutomaticFlushAt=Date.now();flushPromise=(async()=>{let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isInternetReachable:true}}if(!force&&net.isConnected===false)return 0;const queue=await withStorageLock(async()=>{const rows=await pending();await recoverOrphanedAssets(rows).catch(()=>{});return rows;});if(!queue.length)return 0;let synced=0,attempted=0,attendanceBlocked=false;const selected=Array.isArray(paths)?new Set(paths.map(String)):null;for(const item of orderedReplayItems(queue.filter(x=>!isPortrait(x)))){if(Date.now()>=deadline)break;if(selected&&!selected.has(String(item.path||'')))continue;
+export async function flush(send,{force=false,paths=null,reconcileConflicts=false,config={},maxStartWindowMs=0,expectedOwnerId=null}={}){const deadline=Number(maxStartWindowMs)>0?Date.now()+Number(maxStartWindowMs):Infinity;const policy=deliveryPolicy(config);if(flushPromise)return flushPromise;if(!force&&Date.now()-lastAutomaticFlushAt<policy.interval)return 0;if(!force)lastAutomaticFlushAt=Date.now();flushPromise=(async()=>{let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isInternetReachable:true}}if(!force&&net.isConnected===false)return 0;const queue=await withStorageLock(async()=>{const rows=await pending();await recoverOrphanedAssets(rows).catch(()=>{});return rows;});if(!queue.length)return 0;let synced=0,attempted=0,attendanceBlocked=false;const selected=Array.isArray(paths)?new Set(paths.map(String)):null;for(const item of orderedReplayItems(queue.filter(x=>!isPortrait(x)))){if(Date.now()>=deadline)break;
       const owner=await readVerifiedUser().catch(()=>null);
       if(expectedOwnerId!=null&&String(owner?.id)!==String(expectedOwnerId))break;
       if(!owner?.id || !item.owner_user_id || String(item.owner_user_id)!==String(owner.id))continue;
       const attendance=item.path==='/my/checkin'||item.path==='/my/checkout';
+      if(selected&&!selected.has(String(item.path||''))){if(attendance)attendanceBlocked=true;continue;}
       if(attendanceBlocked&&(attendance||item.path==='/my/presence-check'&&!item.body?.immediate))continue;
       if(retryLocks.has(String(item.client_uuid))){if(attendance){if(!reconcileConflicts)break;attendanceBlocked=true;}continue;}
       // A checkout tied to an offline check-in must never outrun that
@@ -393,14 +394,15 @@ export async function flush(send,{force=false,paths=null,reconcileConflicts=fals
         const outstanding=await pending();
         if(outstanding.some(other=>other.path==='/my/checkin'&&
           String(other.owner_user_id)===String(item.owner_user_id)&&
-          String(other.client_uuid)===String(item.body.checkin_client_uuid)))
-          continue;
+          String(other.client_uuid)===String(item.body.checkin_client_uuid))){
+          if(!reconcileConflicts)break;attendanceBlocked=true;continue;
+        }
       }
       const attempts=Number(item.attempts||0),last=Number(item.last_attempt_at||0);
       // Portraits have their own bounded retry policy; explicit manual retry remains available.
       // Exhausted automatic retries stay on disk; only an explicit per-item
       // retry may resume them. Avoid endless retries during server incidents.
-      if(attempts>=MAX_AUTOMATIC_DELIVERY_ATTEMPTS)continue;
+      if(attempts>=MAX_AUTOMATIC_DELIVERY_ATTEMPTS){if(attendance){if(!reconcileConflicts)break;attendanceBlocked=true;}continue;}
       const now=Date.now();const blocked=['rejected','needs_reconciliation'].includes(item.delivery_status);const next=Number(item.next_attempt_at||0)||(last?last+Math.min(15*60*1000,Math.max(30*1000,attempts*30*1000)):0);const canReconcile=reconcileConflicts&&item.delivery_status==='needs_reconciliation'&&
         (['/my/checkin','/my/checkout','/my/presence-check','/checklist/durable'].includes(item.path)||item.path==='/my/requests'&&item.body?.type==='manual'||['/reports','/official-visits'].includes(item.path)&&Number(item.body?.image_receipt_version)===1)&&
         !serverRetryPending(item,now)&&(force||Number(item.reconcile_after||0)<=now);
@@ -424,8 +426,9 @@ export async function flush(send,{force=false,paths=null,reconcileConflicts=fals
         await updateItem(item,{delivery_status:'sending'});
         await verifyQueuedAssets(item);
         const res=await send(item);
-        if(res?.queued){await updateItem(item,{delivery_status:'pending'});continue;}
-        if(res?.ok===false)throw Object.assign(new Error(res.error||res.message||'سرور عملیات را تأیید نکرد'),{status:422});
+        if(res?.queued){await updateItem(item,{delivery_status:'pending'});if(attendance){if(!reconcileConflicts)break;attendanceBlocked=true;}continue;}
+        if(!res||typeof res!=='object'||Array.isArray(res)||!Object.keys(res).length)throw Object.assign(new Error('رسید معتبر عملیات دریافت نشد؛ مورد در صف محفوظ است.'),{status:502});
+        if(res?.ok===false||res?.success===false)throw Object.assign(new Error(res.error||res.message||'سرور عملیات را تأیید نکرد'),{status:422});
         await removeSynced([item.client_uuid],{item,result:res});synced++;
       }catch(e){
         const tried=attempts+(e?.capacityPaused?0:1);
@@ -462,12 +465,19 @@ export async function retryOne(clientUuid,send,config={},portraitWorker=false){
         String(other.client_uuid)===String(item.body.checkin_client_uuid)))
         throw new Error('ابتدا باید رسید ثبت ورود مرتبط با این خروج از سرور دریافت شود.');
     }
+    if(item.path==='/my/checkin'||item.path==='/my/checkout'){
+      const ordered=orderedReplayItems(queue.filter(other=>String(other.owner_user_id)===String(item.owner_user_id)));
+      const earlier=ordered.slice(0,ordered.findIndex(other=>String(other.client_uuid)===key));
+      if(earlier.some(other=>other.path==='/my/checkin'||other.path==='/my/checkout'))
+        throw new Error('ابتدا باید تردد قدیمی‌تر این حساب تأیید و ارسال شود.');
+    }
     try{
       await updateItem(item,{delivery_status:'sending'});
       await verifyQueuedAssets(item);
       const res=await send(item);
       if(res?.queued)throw new Error('هنوز ارتباط با سرور برقرار نیست.');
-      if(res?.ok===false)throw Object.assign(new Error(res.error||res.message||'سرور عملیات را تأیید نکرد'),{status:422});
+      if(!res||typeof res!=='object'||Array.isArray(res)||!Object.keys(res).length)throw Object.assign(new Error('رسید معتبر عملیات دریافت نشد؛ مورد در صف محفوظ است.'),{status:502});
+      if(res?.ok===false||res?.success===false)throw Object.assign(new Error(res.error||res.message||'سرور عملیات را تأیید نکرد'),{status:422});
       await removeSynced([item.client_uuid],{item,result:res});return res;
     }catch(e){
       const tried=Number(item.attempts||0)+(e?.capacityPaused?0:1);

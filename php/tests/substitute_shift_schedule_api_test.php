@@ -30,7 +30,7 @@ function _shift_day_row($id,$date) {
     if($id===17)return ['segments'=>[['s'=>'00:00','e'=>'06:00']],
         'day_config'=>['duty_min'=>360], 'is_off'=>false];
     if($id!==-9)throw new RuntimeException('Wrong shift identity');
-    return ['segments'=>[['s'=>'06:00','e'=>'14:00'],['s'=>'14:00','e'=>'22:00']],
+    return ['segments'=>[['s'=>'06:00','e'=>'14:00','es'=>'05:45','ls'=>'06:30','ee'=>'13:45','le'=>'14:30'],['s'=>'14:00','e'=>'22:00']],
         'day_config'=>['duty_min'=>960], 'is_off'=>false];
 }
 function _jweekday_name(...$args){return 'روز';}
@@ -48,6 +48,11 @@ $working=array_values(array_filter($result['days'],fn($day)=>!$day['is_friday'])
 if(!$working)throw new RuntimeException('No scheduled weekdays');
 if(($working[0]['primary_segments'][0]['s']??null)!=='00:00'||count($working[0]['segments'])!==2)throw new RuntimeException('Permanent and replacement segments not returned independently');
 foreach($working as $day){
+    $first=$day['segments'][0];
+    if(($first['allowed_entry_from']??null)!=='05:45'||($first['allowed_entry_until']??null)!=='06:30'||($first['allowed_exit_from']??null)!=='13:45'||($first['allowed_exit_until']??null)!=='14:30')
+        throw new RuntimeException('Canonical traffic limits omitted from mobile API');
+    if(($day['traffic_policy']['mode']??null)!=='directional'||($day['primary_traffic_policy']['mode']??null)!=='unrestricted')
+        throw new RuntimeException('Effective and primary traffic policies mixed');
     if($day['minutes']!==960||$day['primary_minutes']!==360||$day['is_off']||$day['is_no_shift'])
         throw new RuntimeException('Composite expected duty not reported: '.$day['date']);
 }

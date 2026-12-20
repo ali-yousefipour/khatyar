@@ -6,8 +6,8 @@ require_once __DIR__.'/SeniorityPeriods.php';
 const ADMIN = 3; // سطح ۳ و بالاتر = مدیریتی
 // از این نسخه به بعد، به‌درخواست کارفرما، شمارهٔ نسخهٔ سایت و اپ اندروید و نام فایل زیپ پروژه
 // همیشه یکسان و هماهنگ نگه داشته می‌شوند (به‌جای دو شمارندهٔ جداگانه مثل قبل).
-const SITE_VERSION = '2.0.44';   // نسخهٔ سایت — همیشه با نسخهٔ اپ و نام فایل پروژه یکی است
-const APP_VERSION = '2.0.44'; // نسخهٔ اپ اندروید — با هر تغییر افزایش می‌یابد
+const SITE_VERSION = '2.0.45';   // نسخهٔ سایت — همیشه با نسخهٔ اپ و نام فایل پروژه یکی است
+const APP_VERSION = '2.0.45'; // نسخهٔ اپ اندروید — با هر تغییر افزایش می‌یابد
 // Public update fallback must only advance after a signed APK is published.
 const PUBLISHED_APP_VERSION = '2.0.42';
 
@@ -7669,13 +7669,15 @@ route('GET', '/api/my/shift-schedule', function($p,$b,$u){
     $dr=$dayShift && ($dayShift['type']??'')==='advanced'
       ? _shift_day_row((int)($dayShift['shift_id']??$dayShift['id']??0),$j)
       : null;
-    $effectiveSegments=$dayShift?ShiftCalc::daySegments($dayShift,$j,$dr):[];
+    $effectiveTraffic=$dayShift?ShiftCalc::scheduleTrafficDetails($dayShift,$j,$dr):['segments'=>[],'traffic_policy'=>null];
+    $effectiveSegments=$effectiveTraffic['segments'];
     // The original permanent assignment is distinct from temporary replacement duty.
     $permanent=class_exists('LeaveSubstituteCoverage')?LeaveSubstituteCoverage::ownShift($userId,$j):null;
     $permanentId=(int)($permanent['shift_id']??$permanent['id']??0);
     $permanentRow=$permanent&&($permanent['type']??'')==='advanced'&&$permanentId>0
       ?_shift_day_row($permanentId,$j):null;
-    $permanentSegments=$permanent?ShiftCalc::daySegments($permanent,$j,$permanentRow):[];
+    $permanentTraffic=$permanent?ShiftCalc::scheduleTrafficDetails($permanent,$j,$permanentRow):['segments'=>[],'traffic_policy'=>null];
+    $permanentSegments=$permanentTraffic['segments'];
     $permanentMinutes=$permanent?max(0,(int)ShiftCalc::expectedMinutes($permanent,$j,$permanentRow)):null;
     $mins=$dayShift ? max(0,(int)ShiftCalc::expectedMinutes($dayShift,$j,$dr)) : 0;
     $cal=ShiftCalc::calendarDay($j);
@@ -7688,7 +7690,9 @@ route('GET', '/api/my/shift-schedule', function($p,$b,$u){
       'shift_title'=>$dayShift['title']??'',
       'shift_type'=>$dayShift['type']??null,
       'segments'=>$effectiveSegments,
+      'traffic_policy'=>$effectiveTraffic['traffic_policy'],
       'primary_segments'=>$permanentSegments,
+      'primary_traffic_policy'=>$permanentTraffic['traffic_policy'],
       'primary_minutes'=>$permanentMinutes,
       'primary_shift_title'=>$permanent['title']??null,
       'is_substitute_shift'=>!empty($dayShift['is_substitute_shift']),

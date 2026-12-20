@@ -1523,8 +1523,6 @@ function CheckInPerformanceTab(){
   const navigation=useNavigation();
   const [date,setDate]=useState(null);
   const [data,setData]=useState(null);
-  const [coverage,setCoverage]=useState({});
-  const [coverageError,setCoverageError]=useState('');
   const [busy,setBusy]=useState(true);
   const [err,setErr]=useState('');
   const requestSeq=useRef(0);
@@ -1544,7 +1542,7 @@ function CheckInPerformanceTab(){
       if(seq===requestSeq.current)setBusy(false);
     }
   };
-  useEffect(()=>{load()},[date]);
+  useEffect(()=>{load();return()=>{requestSeq.current++;};},[date]);
   const shiftDate=(delta)=>{
     const baseDate=data?.date||date;
     if(!baseDate||busy)return;
@@ -1578,8 +1576,7 @@ function CheckInPerformanceTab(){
   const sessions=dailyAttendanceSessions(data);
   const openRequest=(type)=>{if(!data?.date)return;navigation.navigate('Requests',{initialType:type,initialDate:data.date,returnToDailyPerformance:true});};
   return <ScrollView persistentScrollbar={true} contentContainerStyle={{padding:14,paddingBottom:32}}>
-    {err?<View><Text style={s.warnText}>{err}</Text><TouchableOpacity accessibilityRole="button" accessibilityState={{disabled:busy}} disabled={busy} style={s.readBtn} onPress={loadSchedule}><Text style={s.readBtnTxt}>{busy?'در حال بروزرسانی…':'تلاش دوباره'}</Text></TouchableOpacity></View>:null}
-    {coverageError?<Text style={s.warnText}>{coverageError}</Text>:null}
+    {err?<View><Text style={s.warnText}>{err}</Text><TouchableOpacity accessibilityRole="button" accessibilityState={{disabled:busy}} disabled={busy} style={s.readBtn} onPress={()=>load(date)}><Text style={s.readBtnTxt}>{busy?'در حال بروزرسانی…':'تلاش دوباره'}</Text></TouchableOpacity></View>:null}
     <View style={s.perfNav}>
       <TouchableOpacity style={s.perfNavBtn} onPress={()=>shiftDate(1)} disabled={busy}><Text style={[s.perfNavTxt,busy&&{opacity:.5}]}>روز بعد ›</Text></TouchableOpacity>
       <Text style={s.perfDate}>{data?.weekday||''} {'('}{faNum(data?.date||'')}{')'}</Text>
@@ -1657,8 +1654,28 @@ function shiftIntervals(day){
     const start=x.start??x.s??x.from??x.start_time??x.in??x.check_in??x.entry_time;
     const end=x.end??x.e??x.to??x.end_time??x.out??x.check_out??x.exit_time;
     if(start==null&&end==null)return null;
-    return {key:String(x.id??index),start,end,label:x.title??x.name??x.label??('بازه '+faNum(index+1))};
+    const trafficMode=x.traffic_mode??day?.traffic_policy?.mode;
+    const field=(canonical,legacy)=>Object.prototype.hasOwnProperty.call(x,canonical)?x[canonical]:
+      ['overall','unrestricted'].includes(trafficMode)?null:x[legacy]??null;
+    const limits=[
+      ['ورود از',field('allowed_entry_from','es'),x.allowed_entry_from_day_offset],
+      ['ورود تا',field('allowed_entry_until','ls'),x.allowed_entry_until_day_offset],
+      ['خروج از',field('allowed_exit_from','ee'),x.allowed_exit_from_day_offset],
+      ['خروج تا',field('allowed_exit_until','le'),x.allowed_exit_until_day_offset]
+    ];
+    return {key:String(x.id??index),start,end,label:x.title??x.name??x.label??('بازه '+faNum(index+1)),limits,trafficMode};
   }).filter(Boolean);
+}
+function shiftLimitTimeFa(value,dayOffset){
+  if(value===null||value===undefined||value==='')return 'تعریف نشده';
+  let offset=Number(dayOffset)||0;
+  let time=value;
+  const match=String(value).match(/^(\d{1,2}):(\d{2})/);
+  if(match&&Number(match[1])>=24){
+    if(dayOffset==null)offset=Math.floor(Number(match[1])/24);
+    time=String(Number(match[1])%24).padStart(2,'0')+':'+match[2];
+  }
+  return shiftTimeFa(time)+(offset>0?' (روز بعد)':offset<0?' (روز قبل)':'');
 }
 function shiftJalaliFa(value){
   if(!value)return '—';
@@ -1777,7 +1794,7 @@ function CheckInShiftTab(){
     {shiftMissing?<View style={[s.perfCardWide,{marginTop:12,alignItems:'center'}]}><Text style={s.perfTitleEmpty}>برنامه شیفت نمایش داده نمی‌شود</Text><Text style={s.perfHint}>{data?.message||err||'برای این کاربر شیفت فعالی پیدا نشد.'}</Text></View>:days.map((d,index)=>{
       const coverageDay=coverage[shiftCoverageJdate(d.date)]||{};
       const hasConfirmedCoverage=!!coverageDay.cover?.length;
-      const ownIntervals=shiftIntervals(hasConfirmedCoverage?{segments:d.primary_segments||[]}:d).map(interval=>({...interval,label:hasConfirmedCoverage?(shiftDisplayTitle(d.primary_shift_title,null,'شیفت اصلی')):'ساعت تردد'}));
+      const ownIntervals=shiftIntervals(hasConfirmedCoverage?{segments:d.primary_segments||[],traffic_policy:d.primary_traffic_policy}:d).map(interval=>({...interval,label:hasConfirmedCoverage?(shiftDisplayTitle(d.primary_shift_title,null,'شیفت اصلی')):'ساعت تردد'}));
       const leaveCaption=shiftCoverageCaption(coverageDay);
       const fullDayLeave=!!coverageDay.leave?.some(v=>v.unit!=='hourly');
       const coverNames=[...new Set((coverageDay.cover||[]).map(v=>v.absent_name).filter(Boolean))];
@@ -1788,7 +1805,7 @@ function CheckInShiftTab(){
       const summary=summaries[index];
       const active=expanded[d.date]??!!d.is_today;
       const overtimeCap=d.overtime_cap_min??d.max_overtime_min??d.day_config?.overtime_cap_min??data?.shift?.overtime_cap_min;
-      const ownKind=d.is_no_shift?'بدون شیفت':shiftDisplayTitle(d.shift_title,d.shift_type|| (d.is_substitute_shift?'substitute':null));
+      const ownKind=d.is_no_shift?'بدون شیفت':d.traffic_policy?.shift_type==='floating'?'شیفت شناور':shiftDisplayTitle(d.shift_title,d.shift_type|| (d.is_substitute_shift?'substitute':null));
       const kind=coverCaption?([d.primary_segments?.length?shiftDisplayTitle(d.primary_shift_title,null,'شیفت اصلی'):null,...confirmedCovers.map(v=>shiftDisplayTitle(v.shift?.title,v.shift?.type||'substitute'))].filter(Boolean).join('، ')||'شیفت جایگزینی؛ جزئیات نامشخص'):ownKind;
       return <View key={String(d.date??index)} style={[s.shiftModernCard,d.is_today&&s.shiftTodayCard,leaveCaption&&s.shiftLeaveCard,coverCaption&&s.shiftCoverCard]}>
         <TouchableOpacity accessibilityRole="button" accessibilityLabel={`${d.weekday}، ${shiftJalaliFa(d.date)}، ${leaveCaption||coverCaption||kind}`} accessibilityState={{expanded:active}} activeOpacity={0.8} onPress={()=>setExpanded(prev=>({...prev,[d.date]:!active}))} style={s.shiftModernHead}>
@@ -1803,12 +1820,7 @@ function CheckInShiftTab(){
             <Text style={s.shiftCoverNoticeText}>{shiftDisplayTitle(cover.shift?.title,cover.shift?.type||'substitute')}</Text>
             {shiftIntervals(cover.shift).length?shiftIntervals(cover.shift).map((interval,i)=><View key={i}>
               <Text style={s.shiftCoverNoticeText}>ورود {shiftTimeFa(interval.start)} تا خروج {shiftTimeFa(interval.end)}</Text>
-              {cover.shift?.segments?.[i]?.allowed_entry_from&&cover.shift?.segments?.[i]?.allowed_entry_until
-                ?<Text style={s.shiftCoverNoticeText}>زمان مجاز ثبت ورود: {shiftTimeFa(cover.shift.segments[i].allowed_entry_from)} تا {shiftTimeFa(cover.shift.segments[i].allowed_entry_until)}</Text>
-                :<Text style={s.shiftCoverNoticeText}>پنجره مجاز ورود این نوبت مشخص نشده است.</Text>}
-              {cover.shift?.segments?.[i]?.allowed_exit_from&&cover.shift?.segments?.[i]?.allowed_exit_until
-                ?<Text style={s.shiftCoverNoticeText}>زمان مجاز ثبت خروج: {shiftTimeFa(cover.shift.segments[i].allowed_exit_from)} تا {shiftTimeFa(cover.shift.segments[i].allowed_exit_until)}</Text>
-                :<Text style={s.shiftCoverNoticeText}>پنجره مجاز خروج این نوبت مشخص نشده است.</Text>}
+              {cover.shift?.traffic_policy?.mode==='overall'?<ShiftOverallTraffic policy={cover.shift.traffic_policy}/>:null}
               <Text style={s.shiftCoverNoticeText}>{cover.shift?.segment_locations?.[i]
                 ?'خط خدمت: '+cover.shift.segment_locations[i].line_name+' · '+cover.shift.segment_locations[i].service_location
                 :'محل خدمت تاریخی این نوبت ثبت نشده است.'}</Text>
@@ -1823,7 +1835,8 @@ function CheckInShiftTab(){
             {shiftIntervals(reservation.shift).map((interval,i)=><Text key={i} style={s.shiftLeaveNoticeText}>{shiftTimeFa(interval.start)} تا {shiftTimeFa(interval.end)}</Text>)}
           </View>)}
           <Text style={s.shiftDetailHeading}>نوع شیفت: {kind}</Text>
-          {!coverCaption&&d.is_off?<Text style={s.shiftDetailEmpty}>برای این روز ساعت ورود و خروج موظفی تعریف نشده است.</Text>:intervals.length?intervals.map((interval,i)=><View key={interval.key+'-'+i} style={s.shiftIntervalRow}><Text style={s.shiftIntervalLabel}>{coverCaption?interval.label:(intervals.length>1?('نوبت '+faNum(i+1)):'ساعت تردد')}</Text><Text style={s.shiftIntervalTimes}>ورود {shiftTimeFa(interval.start)}  ←  خروج {shiftTimeFa(interval.end)}</Text></View>):<Text style={s.shiftDetailEmpty}>ساعت ورود و خروج شیفت تأییدشده در پاسخ سرور مشخص نشده است.</Text>}
+          {!d.is_off?<ShiftOverallTraffic policy={hasConfirmedCoverage?d.primary_traffic_policy:d.traffic_policy}/>:null}
+          {!coverCaption&&d.is_off?<Text style={s.shiftDetailEmpty}>برای این روز ساعت ورود و خروج موظفی تعریف نشده است.</Text>:intervals.length?intervals.map((interval,i)=><View key={interval.key+'-'+i} style={s.shiftIntervalRow}><Text style={s.shiftIntervalLabel}>{coverCaption?interval.label:(intervals.length>1?('نوبت '+faNum(i+1)):'ساعت تردد')}</Text><Text style={s.shiftIntervalTimes}>شروع {shiftTimeFa(interval.start)}  ←  پایان {shiftTimeFa(interval.end)}</Text><ShiftTrafficLimits interval={interval}/></View>):d.traffic_policy?.shift_type==='floating'?null:<Text style={s.shiftDetailEmpty}>ساعت ورود و خروج شیفت تأییدشده در پاسخ سرور مشخص نشده است.</Text>}
           <View style={s.shiftDetailFooter}><Text style={s.shiftDetailFooterText}>موظفی: {summary.unknown?(summary.minutes?fmtMinFa(summary.minutes)+' + نامشخص':'نامشخص'):(summary.working?fmtMinFa(summary.minutes):'—')}</Text><Text style={s.shiftDetailFooterText}>سقف اضافه‌کار: {overtimeCap==null?'تعریف نشده':fmtMinFa(overtimeCap)}</Text></View>
         </View>:null}
       </View>;
@@ -1831,6 +1844,20 @@ function CheckInShiftTab(){
     {busy&&data?<ActivityIndicator size={42} message="در حال بروزرسانی…"/>:null}
     <TouchableOpacity style={[s.readBtn,{marginTop:12}]} onPress={loadSchedule} disabled={busy}><Text style={s.readBtnTxt}>{busy?'در حال بروزرسانی…':'بروزرسانی شیفت کاری'}</Text></TouchableOpacity>
   </ScrollView>;
+}
+function ShiftTrafficLimits({interval}){
+  if(['overall','unrestricted'].includes(interval.trafficMode))return null;
+  return <View style={s.shiftTrafficGrid}>
+    {interval.limits.map(([label,value,offset])=><View key={label} style={s.shiftTrafficCell}>
+      <Text style={s.shiftTrafficLabel}>{label}</Text>
+      <Text style={s.shiftTrafficValue}>{shiftLimitTimeFa(value,offset)}</Text>
+    </View>)}
+  </View>;
+}
+function ShiftOverallTraffic({policy}){
+  if(policy?.from&&policy?.until)return <View style={s.shiftTrafficOverall}><Text style={s.shiftTrafficLabel}>بازه کلی مجاز ثبت تردد</Text><Text style={s.shiftTrafficValue}>{shiftTimeFa(policy.from)} تا {shiftTimeFa(policy.until)}</Text></View>;
+  if(policy?.mode==='unrestricted')return <Text style={s.shiftDetailEmpty}>بازه ثابت مجاز ثبت ورود و خروج برای این روز تعریف نشده است.</Text>;
+  return null;
 }
 function SlideButton({ mode, onComplete, disabled }) {
   const x = useRef(new Animated.Value(0)).current;   // مقدار مثبت = میزان پیشروی
@@ -2144,6 +2171,11 @@ const s = StyleSheet.create({
   shiftIntervalRow:{backgroundColor:'#f4f8f7',borderRadius:11,padding:12,gap:6},
   shiftIntervalLabel:{fontFamily:FONT.bold,color:C.brand,fontSize:13,textAlign:'right'},
   shiftIntervalTimes:{fontFamily:FONT.bold,color:C.ink,fontSize:13,textAlign:'right'},
+  shiftTrafficGrid:{flexDirection:'row-reverse',flexWrap:'wrap',gap:6,marginTop:4},
+  shiftTrafficCell:{flexBasis:'47%',flexGrow:1,backgroundColor:C.paper,borderRadius:8,padding:8,alignItems:'flex-end'},
+  shiftTrafficLabel:{fontFamily:FONT.regular,color:C.muted,fontSize:12,textAlign:'right'},
+  shiftTrafficValue:{fontFamily:FONT.bold,color:C.ink,fontSize:13,textAlign:'right',marginTop:3},
+  shiftTrafficOverall:{backgroundColor:'#edf5f2',borderRadius:9,padding:10,alignItems:'flex-end'},
   shiftDetailFooter:{flexDirection:'row-reverse',justifyContent:'space-between',flexWrap:'wrap',gap:10,marginTop:3},
   shiftDetailFooterText:{fontFamily:FONT.regular,color:C.muted,fontSize:11},
   perfDangerCard:{borderColor:'#f3d5d5',backgroundColor:'#fffafa'},

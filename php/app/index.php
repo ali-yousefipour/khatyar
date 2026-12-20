@@ -80,14 +80,15 @@ if ($path === '/health' || $path === '/api/health') {
     if (method_exists('Db', 'capacityResponse')) Db::capacityResponse($e);
     error_log('health db unavailable type='.get_class($e).' driver_code='.(int)($e instanceof PDOException ? ($e->errorInfo[1] ?? 0) : 0));
   } finally { Db::releaseIdle(); }
-  $siteV = '2.0.44'; $appV = '2.0.44';
+  $siteV = '2.0.45'; $appV = '2.0.45';
   $releaseNotes = [
-    'version' => '2.0.44',
+    'version' => '2.0.45',
     'title' => 'به‌روزرسانی نسخهٔ '.strtr($siteV,['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹']).' خطیار',
     'items' => [
       'اعتبارسنجی کش اطلاعات مرجع و تنظیمات کاربر و کاهش دریافت داده‌های بدون تغییر',
       'بررسی ارتباط سرور، صف ارسال آفلاین و دوربین در آزمون‌های اندروید',
-      'هماهنگ‌سازی نسخهٔ وب و کاندیدای اندروید؛ پیوند دانلود مربوط به آخرین APK عمومی است',
+      'نمایش جداگانهٔ چهار حد مجاز ثبت ورود و خروج در تقویم شیفت، با تعیین روز بعد در شیفت شب',
+      'رفع خطای بازآوری عملکرد روزانه و حفاظت از ترتیب و رسید معتبر ارسال ترددهای آفلاین',
     ],
     'download_url' => 'https://github.com/ali-yousefipour/khatyar-releases/releases/latest/download/khat-yar.apk',
     'release_url' => 'https://github.com/ali-yousefipour/khatyar-releases/releases/latest',
@@ -101,7 +102,7 @@ if ($path === '/health' || $path === '/api/health') {
     'db' => $db_ok,
     'site_version' => $siteV,
     'app_version' => $appV,
-    'api_build' => '2026-12-20-v2.0.44-version',
+    'api_build' => '2026-12-20-v2.0.45-attendance',
     'release_notes' => $releaseNotes,
   ], $db_ok ? 200 : 503);
 }
