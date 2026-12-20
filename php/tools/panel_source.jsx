@@ -8457,7 +8457,8 @@ function ShiftDayModal({day, jdate, onSave, onClose}){
 
   const save=()=>{
     const cfg={ type, duty_min:duty_min===""?null:+duty_min, daily_ot:daily_ot===""?null:+daily_ot,
-      float_min:float_min===""?null:+float_min, traffic_start, traffic_end,
+      float_min:float_min===""?null:+float_min,
+      traffic_start:type==="floating"?traffic_start:"", traffic_end:type==="floating"?traffic_end:"",
       is_night, night_start, night_dur, ot_begin:ot_begin===""?null:+ot_begin,
       ot_middle:ot_middle===""?null:+ot_middle, ot_end:ot_end===""?null:+ot_end,
       late_ok:late_ok===""?null:+late_ok, early_ok:early_ok===""?null:+early_ok,
@@ -8484,7 +8485,7 @@ function ShiftDayModal({day, jdate, onSave, onClose}){
         segs.push(mkSeg(s,e,limits));
       }
     }
-    if((traffic_start||traffic_end)&&(!validClock(traffic_start)||!validClock(traffic_end))){
+    if(type==="floating"&&(traffic_start||traffic_end)&&(!validClock(traffic_start)||!validClock(traffic_end))){
       setError("ابتدا و انتهای بازه کلی تردد باید هر دو معتبر باشند.");return;
     }
     onSave({jdate, day_config:cfg, segments:segs, is_off:false});
@@ -8538,8 +8539,10 @@ function ShiftDayModal({day, jdate, onSave, onClose}){
           <ShiftMinuteField label="اضافه کار از انتهای شیفت" value={ot_end} onChange={setOtEnd}/>
           <ShiftMinuteField label="شناوری قبل شیفت" value={float_before} onChange={setFloatBefore}/>
         </>}
-        <ShiftModalTimeField label="شروع بازه مجاز ثبت تردد" hint="زودترین زمانی که ثبت تردد پذیرفته می‌شود" value={traffic_start} onChange={setTrafficStart}/>
-        <ShiftModalTimeField label="پایان بازه مجاز ثبت تردد" hint="دیرترین زمانی که ثبت تردد پذیرفته می‌شود" value={traffic_end} onChange={setTrafficEnd}/>
+        {type==="floating"&&<>
+          <ShiftModalTimeField label="شروع بازه مجاز ثبت تردد" hint="زودترین زمانی که ثبت تردد پذیرفته می‌شود" value={traffic_start} onChange={setTrafficStart}/>
+          <ShiftModalTimeField label="پایان بازه مجاز ثبت تردد" hint="دیرترین زمانی که ثبت تردد پذیرفته می‌شود" value={traffic_end} onChange={setTrafficEnd}/>
+        </>}
         <ShiftMinuteField label="تاخیر مجاز" value={late_ok} onChange={setLateOk}/>
         <ShiftMinuteField label="تعجیل مجاز" value={early_ok} onChange={setEarlyOk}/>
 
