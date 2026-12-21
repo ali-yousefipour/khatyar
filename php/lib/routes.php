@@ -346,10 +346,12 @@ function _vehicle_by_taxi12_plate($plate){
   $d = _digits_only($n); if(strlen($d)<5) return null;
   $a=substr($d,0,2); $c=substr($d,2,3); $aFa=_fa_digits_str($a); $cFa=_fa_digits_str($c);
   try{
-    return Db::one("SELECT v.*, $lineSelect FROM vehicles v $join
+    $candidates=Db::all("SELECT v.*, $lineSelect FROM vehicles v $join
       WHERE ((v.plate LIKE ? AND v.plate LIKE ?) OR (v.plate LIKE ? AND v.plate LIKE ?))
-      ORDER BY v.id DESC LIMIT 1", ['%'.$a.'%','%'.$c.'%','%'.$aFa.'%','%'.$cFa.'%']);
-  }catch(Throwable $e){ return null; }
+      ORDER BY v.id DESC LIMIT 100", ['%'.$a.'%','%'.$c.'%','%'.$aFa.'%','%'.$cFa.'%']);
+    foreach($candidates as $candidate)if(_taxi12_plate_norm($candidate['plate']??'')===$n)return $candidate;
+    return null;
+  }catch(Throwable $e){ throw $e; }
 }
 
 
@@ -2953,9 +2955,14 @@ route('GET', '/api/my/app-config', function($p,$b,$u){
 });
 // اطلاعات خطوط مجاز کاربر برای جست‌وجوی محلی و بازبینی نسخهٔ واردات
 route('GET', '/api/my/search-cache', function($p,$b,$u){
+  $batch=($_GET['batch']??'')==='1';
+  $offset=$batch?filter_var($_GET['offset']??'0',FILTER_VALIDATE_INT,['options'=>['min_range'=>0,'max_range'=>10000000]]):0;
+  if($offset===false)Http::error('نشانگر کش نامعتبر است.',422);
+  $pageSize=750;
   $ids = user_line_ids($u);
   if ($ids === null) $ids = array_map('intval', array_column(Db::all("SELECT id FROM `lines` ORDER BY id"), 'id'));
   $ids = array_values(array_unique(array_filter(array_map('intval',is_array($ids)?$ids:[]),static fn($id)=>$id>0)));
+  sort($ids,SORT_NUMERIC);
   $in = implode(',', array_fill(0, count($ids), '?'));
   $etag=null;$scope=null;$revision=null;$revisionSchema=0;
   try {
@@ -2968,19 +2975,24 @@ route('GET', '/api/my/search-cache', function($p,$b,$u){
       $scopePayload=[(int)$u['id'],(int)($u['role_id']??0),(int)($u['level']??0),!empty($u['is_admin']),trim((string)($u['role_title']??'')),(int)($u['zone_id']??0),$ids];
       $scope=hash('sha256',json_encode($scopePayload,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR));
       $revision=hash('sha256',json_encode([$revisionSchema,$revisionPairs],JSON_THROW_ON_ERROR));
-      $etag='"'.hash('sha256',$scope.':'.$revision).'"';
+      $etag='"'.hash('sha256',$scope.':'.$revision.($batch?':batch-v1':'')).'"';
       header('ETag: '.$etag);
       header('Cache-Control: private, no-cache, must-revalidate');
       header('Vary: Authorization, X-Access-Token');
       $clientTags=(string)($_SERVER['HTTP_IF_NONE_MATCH']??'');
-      if(strlen($clientTags)<=4096){foreach(explode(',',$clientTags) as $tag){$tag=trim($tag);if($tag==='*'||$tag===$etag||$tag==='W/'.$etag)Http::notModified($etag);}}
+      if($offset===0&&strlen($clientTags)<=4096){foreach(explode(',',$clientTags) as $tag){$tag=trim($tag);if($tag==='*'||$tag===$etag||$tag==='W/'.$etag)Http::notModified($etag);}}
     }
   } catch (PDOException $e) {
     $info=$e->errorInfo??[];
     $missing=(int)($info[1]??0)===1146||(string)$e->getCode()==='42S02';
     if(!$missing||stripos($e->getMessage(),'search_cache_')===false)throw $e;
   }
-  if(!$ids){$reply=['drivers'=>[],'vehicles'=>[],'lines'=>[],'bills'=>[],'temp_lines'=>[],'cached_at'=>date('c')];if($etag!==null)$reply+=['versioned'=>true,'revision'=>$revision,'scope'=>$scope,'etag'=>$etag];return $reply;}
+  // Without a revision ledger, retain the older one-shot contract; do not
+  // combine pages that cannot be proven to describe one scope/revision.
+  $paged=$batch&&$etag!==null;
+  if($offset>0&&(!$paged||!is_string($_GET['snapshot']??null)||$_GET['snapshot']!==$etag))Http::error('نسخه اطلاعات تغییر کرده است؛ همگام‌سازی را دوباره انجام دهید.',409);
+  $limit=$paged?' LIMIT '.($pageSize+1).' OFFSET '.$offset:' LIMIT 5000';
+  if(!$ids){$reply=['drivers'=>[],'vehicles'=>[],'lines'=>[],'bills'=>[],'temp_lines'=>[],'cached_at'=>date('c')];if($etag!==null)$reply+=['versioned'=>true,'revision'=>$revision,'scope'=>$scope,'etag'=>$etag];if($paged)$reply['next_offset']=null;return $reply;}
   $lines = Db::all("SELECT id,code,origin,destination FROM `lines` WHERE id IN ($in) ORDER BY code", $ids);
   $driverSql=
     "SELECT DISTINCT d.id, d.first_name, d.last_name, d.national_id, d.mobile, d.father_name, d.smart_no, d.gender,
@@ -3003,15 +3015,19 @@ route('GET', '/api/my/search-cache', function($p,$b,$u){
      FROM temp_line_drivers t JOIN drivers d ON d.id=t.driver_id JOIN `lines` l ON l.id=t.line_id
      WHERE t.line_id IN ($in) AND t.is_active=1
        AND NOT EXISTS (SELECT 1 FROM vehicle_drivers vd2 JOIN vehicles v2 ON v2.id=vd2.vehicle_id WHERE vd2.driver_id=d.id AND v2.line_id IN ($in))
-     ORDER BY id,vehicle_id,vehicle_line_code LIMIT 5000";
+     ORDER BY id,vehicle_id,vehicle_line_code,line_code_in_line$limit";
   try{$drivers=Db::all($driverSql,array_merge($ids,$ids,$ids));}
-  catch(PDOException $e){$info=$e->errorInfo??[];$missing=(int)($info[1]??0)===1146||(string)$e->getCode()==='42S02';if(!$missing||stripos($e->getMessage(),'temp_line_drivers')===false)throw $e;$drivers=Db::all("SELECT DISTINCT d.id,d.first_name,d.last_name,d.national_id,d.mobile,NULL father_name,NULL smart_no,NULL gender,NULL driver_type,NULL operating_code,NULL op_lic_status,NULL op_lic_expire,NULL taxi_lic_status,NULL taxi_lic_expire,NULL taxi_lic_issue,v.id vehicle_id,v.plate vehicle_plate,v.model_name vehicle_model_name,v.model_year vehicle_model_year,v.line_id vehicle_line_id,COALESCE(l.code,v.line_text) vehicle_line_code,l.origin vehicle_line_origin,l.destination vehicle_line_destination,vd.line_code_in_line,vd.role vehicle_role,vd.shift vehicle_shift,v.tech_inspection_expire,v.insurance_expire,v.beneficiary_national_id,v.owner_national_id,(SELECT TRIM(CONCAT(COALESCE(bd.first_name,''),' ',COALESCE(bd.last_name,''))) FROM vehicle_drivers bvd JOIN drivers bd ON bd.id=bvd.driver_id WHERE bvd.vehicle_id=v.id AND bvd.role='beneficiary' LIMIT 1) beneficiary_name FROM drivers d JOIN vehicle_drivers vd ON vd.driver_id=d.id JOIN vehicles v ON v.id=vd.vehicle_id LEFT JOIN `lines` l ON l.id=v.line_id WHERE v.line_id IN ($in) ORDER BY d.id,v.id LIMIT 5000",$ids);}
+  catch(PDOException $e){$info=$e->errorInfo??[];$missing=(int)($info[1]??0)===1146||(string)$e->getCode()==='42S02';if(!$missing||stripos($e->getMessage(),'temp_line_drivers')===false)throw $e;$drivers=Db::all("SELECT DISTINCT d.id,d.first_name,d.last_name,d.national_id,d.mobile,NULL father_name,NULL smart_no,NULL gender,NULL driver_type,NULL operating_code,NULL op_lic_status,NULL op_lic_expire,NULL taxi_lic_status,NULL taxi_lic_expire,NULL taxi_lic_issue,v.id vehicle_id,v.plate vehicle_plate,v.model_name vehicle_model_name,v.model_year vehicle_model_year,v.line_id vehicle_line_id,COALESCE(l.code,v.line_text) vehicle_line_code,l.origin vehicle_line_origin,l.destination vehicle_line_destination,vd.line_code_in_line,vd.role vehicle_role,vd.shift vehicle_shift,v.tech_inspection_expire,v.insurance_expire,v.beneficiary_national_id,v.owner_national_id,(SELECT TRIM(CONCAT(COALESCE(bd.first_name,''),' ',COALESCE(bd.last_name,''))) FROM vehicle_drivers bvd JOIN drivers bd ON bd.id=bvd.driver_id WHERE bvd.vehicle_id=v.id AND bvd.role='beneficiary' LIMIT 1) beneficiary_name FROM drivers d JOIN vehicle_drivers vd ON vd.driver_id=d.id JOIN vehicles v ON v.id=vd.vehicle_id LEFT JOIN `lines` l ON l.id=v.line_id WHERE v.line_id IN ($in) ORDER BY d.id,v.id$limit",$ids);}
   $vehicles = Db::all("SELECT v.id, v.plate, v.model_name, v.model_year, v.line_id, v.line_text,
       v.tech_inspection_expire, v.insurance_expire, v.owner_national_id, v.beneficiary_national_id,
       COALESCE(l.code,v.line_text) line_code, l.origin line_origin, l.destination line_destination
-    FROM vehicles v LEFT JOIN `lines` l ON l.id=v.line_id WHERE v.line_id IN ($in) LIMIT 5000", $ids);
+    FROM vehicles v LEFT JOIN `lines` l ON l.id=v.line_id WHERE v.line_id IN ($in) ORDER BY v.id$limit", $ids);
+  $hasMore=$paged&&(count($drivers)>$pageSize||count($vehicles)>$pageSize);
+  if($paged){$drivers=array_slice($drivers,0,$pageSize);$vehicles=array_slice($vehicles,0,$pageSize);}
+  $pageDriverIds=array_values(array_unique(array_map(static fn($d)=>(int)$d['id'],$drivers)));
+  $tempFilter=$paged?($pageDriverIds?' AND t.driver_id IN ('.implode(',',array_fill(0,count($pageDriverIds),'?')).')':' AND 1=0'):'';
   try{$tempLines=Db::all("SELECT t.id,t.driver_id,t.line_id,t.line_code_in_line,t.note,t.created_at,l.code line_code,l.origin,l.destination
-    FROM temp_line_drivers t JOIN `lines` l ON l.id=t.line_id WHERE t.line_id IN ($in) AND t.is_active=1 ORDER BY t.id DESC",$ids);}
+    FROM temp_line_drivers t JOIN `lines` l ON l.id=t.line_id WHERE t.line_id IN ($in) AND t.is_active=1 $tempFilter ORDER BY t.id DESC",array_merge($ids,$paged?$pageDriverIds:[]));}
   catch(PDOException $e){$info=$e->errorInfo??[];$missing=(int)($info[1]??0)===1146||(string)$e->getCode()==='42S02';if(!$missing||stripos($e->getMessage(),'temp_line_drivers')===false)throw $e;$tempLines=[];}
   $tempByDriver=[];foreach($tempLines as $tempLine)$tempByDriver[(int)$tempLine['driver_id']][]=$tempLine;
   $driverIds=array_values(array_unique(array_filter(array_map(static fn($row)=>(int)($row['id']??0),$drivers))));
@@ -3051,6 +3067,7 @@ route('GET', '/api/my/search-cache', function($p,$b,$u){
   foreach($vehicles as &$vv){ $vv['plate_normalized']=_taxi12_plate_norm($vv['plate']??''); } unset($vv);
   $reply=['drivers'=>$drivers, 'vehicles'=>$vehicles, 'lines'=>$lines, 'bills'=>$bills, 'temp_lines'=>$tempLines, 'cached_at'=>date('c')];
   if($etag!==null)$reply+=['versioned'=>true,'revision'=>$revision,'scope'=>$scope,'etag'=>$etag];
+  if($paged)$reply['next_offset']=$hasMore?$offset+$pageSize:null;
   return $reply;
 });
 
@@ -3178,7 +3195,7 @@ function _attendance_scoped_legacy_reply(int $uid,string $action,string $uuid): 
 // Read-only reconciliation: authenticated owner and exact persisted identity.
 // Never infer a successful write from the current open session or a timestamp.
 function _delivery_receipt(int $uid,string $kind,string $uuid,int $sessionId=0,string $entryUuid=''): array {
-  if($uid<=0||!in_array($kind,['checkin','checkout','presence','checklist'],true)||!preg_match('/^[A-Za-z0-9._:-]{1,128}$/D',$uuid))
+  if($uid<=0||!in_array($kind,['checkin','checkout','presence','checklist','driver_entry','driver_exit'],true)||!preg_match('/^[A-Za-z0-9._:-]{1,128}$/D',$uuid))
     Http::error('شناسه رسید نامعتبر است.',422);
   $receipt=null;
   if($kind==='checkin'||$kind==='checkout'){
@@ -3209,6 +3226,19 @@ function _delivery_receipt(int $uid,string $kind,string $uuid,int $sessionId=0,s
       if($session&&(int)$session['user_id']===$uid&&!empty($session['check_out']))
         $receipt=['ok'=>true,'already_closed'=>true,'attendance_id'=>(int)$session['id'],'check_out'=>$session['check_out']];
     }
+  }elseif(in_array($kind,['driver_entry','driver_exit'],true)){
+    if(!_attendance_receipts_ready())Http::error('ساختار رسید حضور رانندگان آماده نیست.',503);
+    $receipt=_attendance_saved_reply($uid,$kind,$uuid);
+    if(!$receipt){
+      // Older versions already used the owner-scoped generic HTTP ledger.
+      $path=$kind==='driver_entry'?'/api/attendance':'/api/attendance/exit';
+      $hash=hash('sha256',json_encode(['scoped-v1','user:'.$uid,$uuid,'POST',$path],JSON_THROW_ON_ERROR));
+      $row=Db::one("SELECT response_json FROM api_client_requests_v2 WHERE request_hash=? AND status_code BETWEEN 200 AND 299 LIMIT 1",[$hash]);
+      $old=$row?json_decode((string)$row['response_json'],true):null;
+      $result=$old['result']??null;
+      if(is_array($result)&&(int)($result['id']??0)>0&&($result['ok']??true)!==false)$receipt=array_merge($result,['ok'=>true,'client_uuid'=>$uuid,'duplicate'=>true]);
+    }
+    if($receipt&&(int)($receipt['id']??0)<=0)$receipt=null;
   }elseif($kind==='presence'){
     $row=Db::one("SELECT id FROM presence_checks WHERE user_id=? AND request_id=? AND BINARY request_id=BINARY ? AND selfie_path IS NOT NULL AND selfie_path<>'' AND vehicles_photo_path IS NOT NULL AND vehicles_photo_path<>'' LIMIT 1",[$uid,$uuid,$uuid]);
     if($row&&(int)$row['id']>0)$receipt=['ok'=>true,'id'=>(int)$row['id'],'duplicate'=>true];
@@ -9713,8 +9743,12 @@ function _ensure_attendances_schema(){
 }
 route('POST', '/api/attendance', function($p, $b, $u) {
   _ensure_attendances_schema();
+  $uid=(int)$u['id'];$uuid=_attendance_request_uuid($b);
+  if($uuid!==''&&!_attendance_receipts_ready())Http::error('ساختار رسید حضور رانندگان آماده نیست؛ درخواست را در صف حفظ کنید.',503);
+  if($replay=_attendance_saved_reply($uid,'driver_entry',$uuid))return $replay;
   $eventAt = _app_client_time($b);
   $did = (int)($b['driver_id'] ?? 0); if (!$did) Http::error('ورودی نامعتبر', 400);
+  _driver_photo_access($did,$u);
   _driver_photo_guard($did);
   // مسدودسازی راننده (دستی یا به‌دلیل بدهی فیش)
   $drv = Db::one("SELECT national_id FROM drivers WHERE id=?", [$did]);
@@ -9731,15 +9765,19 @@ route('POST', '/api/attendance', function($p, $b, $u) {
       }
     }
   }
-  // تا زمانی که راننده در لیست حاضرین خط است (خروج ثبت نشده)، ثبت مجدد حضور مجاز نیست
-  $open = Db::one("SELECT id, created_at FROM attendances WHERE driver_id=? AND exit_at IS NULL ORDER BY created_at DESC LIMIT 1", [$did]);
-  if ($open) Http::error('این راننده هم‌اکنون در خط حاضر است. ابتدا خروج او را ثبت کنید.', 409);
   [$lat, $lng] = validGeo($b['lat'] ?? null, $b['lng'] ?? null);
   // ثبت حضور تنها وقتی مجاز است که کاربر داخل محدودهٔ ایستگاهِ یکی از خطوط مجازش باشد
   $lineIds = user_line_ids($u);
   if ($lat === null) Http::error('موقعیت مکانی شما در دسترس نیست. GPS را روشن کنید.', 422);
   // اگر کاربر هیچ خطی ندارد و ادمین نیست، علت را شفاف اعلام کن
   if (is_array($lineIds) && !$lineIds) Http::error('هیچ خطی به حساب شما تخصیص داده نشده است. با مدیر سیستم تماس بگیرید.', 403);
+  // Explicitly selected lines must be in scope and their own station must
+  // contain the GPS point, including when multiple stations overlap.
+  $requestedLine=(int)($b['line_id']??0);
+  if($requestedLine>0){
+    if(is_array($lineIds)&&!in_array($requestedLine,array_map('intval',$lineIds),true))Http::error('دسترسی به خط انتخابی مجاز نیست.',403);
+    $lineIds=[$requestedLine];
+  }
   $extraR = max(0, (int)_req_setting('checkin_error_radius_m', 0)) + 25;
   $st = station_at_point($lat, $lng, $lineIds, $extraR);
   if (!$st) {
@@ -9751,31 +9789,56 @@ route('POST', '/api/attendance', function($p, $b, $u) {
     }
     Http::error('برای خطوط مجاز شما هیچ ایستگاه/محدوده‌ای تعریف نشده است. با مدیر سیستم تماس بگیرید.', 403);
   }
-  // اگر خط ارسال نشده، از روی خودروی راننده تشخیص داده می‌شود تا در لیست حاضرین خط ظاهر شود
-  $lineId = $b['line_id'] ?? null;
-  if (!$lineId) {
-    $ln = Db::one("SELECT v.line_id FROM vehicle_drivers vd JOIN vehicles v ON v.id=vd.vehicle_id WHERE vd.driver_id=? AND v.line_id IS NOT NULL LIMIT 1", [$did]);
-    if ($ln) $lineId = $ln['line_id'];
-  }
-  if (!$lineId && $st['line_id']) $lineId = $st['line_id'];  // در غیر این صورت خط همان ایستگاه
+  // The registered line must be the authorized station where GPS was captured,
+  // not an arbitrary first vehicle assignment (temporary drivers included).
+  $lineId=(int)($st['line_id']??0);
+  if(!$lineId)Http::error('خط ایستگاه مشخص نیست.',422);
+  if(!empty($b['line_id'])&&(int)$b['line_id']!==$lineId)Http::error('خط انتخابی با ایستگاه محل حضور یکسان نیست.',403);
   // در صورت فعال بودن تنظیم، ثبت حضور راننده برای خطوط دارای سیستم نوبت‌دهی ممنوع است.
   if ($lineId && _req_setting('disable_driver_attendance_for_nobat_lines', false) && _is_nobat_line($lineId)) {
     Http::error('ثبت حضور رانندگان در این خط به دلیل داشتن سیستم نوبت‌دهی غیرفعال شده است.', 403);
   }
-  $id = Db::insert("INSERT INTO attendances(driver_id,user_id,line_id,lat,lng,created_at) VALUES(?,?,?,?,?,?)",
-    [$did, $u['id'], $lineId, $lat, $lng, $eventAt]);
-  return ['id'=>$id, 'line_id'=>$lineId, 'station'=>$st['name']];
+  $pdo=Db::pdo();$pdo->beginTransaction();
+  try{
+    $locked=Db::one('SELECT id FROM drivers WHERE id=? FOR UPDATE',[$did]);
+    if(!$locked){$pdo->rollBack();Http::error('راننده یافت نشد',404);}
+    if($replay=_attendance_saved_reply($uid,'driver_entry',$uuid)){$pdo->commit();return $replay;}
+    $open=Db::one("SELECT id,created_at FROM attendances WHERE driver_id=? AND exit_at IS NULL ORDER BY created_at DESC,id DESC LIMIT 1",[$did]);
+    if($open){$pdo->rollBack();Http::error('این راننده هم‌اکنون در خط حاضر است. ابتدا خروج او را ثبت کنید.',409);}
+    $latest=Db::one("SELECT exit_at FROM attendances WHERE driver_id=? AND exit_at IS NOT NULL ORDER BY exit_at DESC,id DESC LIMIT 1",[$did]);
+    if($latest&&$eventAt<$latest['exit_at']){$pdo->rollBack();Http::error('زمان حضور ارسالی قبل از آخرین خروج راننده است؛ نیاز به تطبیق دارد.',409);}
+    $id=Db::insert("INSERT INTO attendances(driver_id,user_id,line_id,lat,lng,created_at) VALUES(?,?,?,?,?,?)",[$did,$uid,$lineId,$lat,$lng,$eventAt]);
+    $reply=['ok'=>true,'id'=>(int)$id,'driver_id'=>$did,'line_id'=>$lineId,'station'=>$st['name'],'created_at'=>$eventAt,'client_uuid'=>$uuid];
+    _attendance_save_reply($uid,'driver_entry',$uuid,(int)$id,$reply);
+    $pdo->commit();return $reply;
+  }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
 });
 
 // ثبت خروج تاکسیران از خط (بستن حضور باز)
 route('POST', '/api/attendance/exit', function($p,$b,$u){
   _ensure_attendances_schema();
-  $eventAt = _app_client_time($b);
-  $did = (int)($b['driver_id'] ?? 0); if (!$did) Http::error('ورودی نامعتبر', 400);
-  $open = Db::one("SELECT id FROM attendances WHERE driver_id=? AND exit_at IS NULL ORDER BY created_at DESC LIMIT 1", [$did]);
-  if (!$open) Http::error('این راننده در لیست حاضرین نیست', 404);
-  Db::run("UPDATE attendances SET exit_at=? WHERE id=?", [$eventAt, $open['id']]);
-  return ['ok'=>true, 'id'=>$open['id']];
+  $uid=(int)$u['id'];$uuid=_attendance_request_uuid($b);
+  if($uuid!==''&&!_attendance_receipts_ready())Http::error('ساختار رسید حضور رانندگان آماده نیست؛ درخواست را در صف حفظ کنید.',503);
+  if($replay=_attendance_saved_reply($uid,'driver_exit',$uuid))return $replay;
+  $eventAt=_app_client_time($b);
+  $did=(int)($b['driver_id']??0);if(!$did)Http::error('ورودی نامعتبر',400);
+  $targetId=(int)($b['attendance_id']??0);
+  $lineIds=user_line_ids($u);
+  $pdo=Db::pdo();$pdo->beginTransaction();
+  try{
+    $locked=Db::one('SELECT id FROM drivers WHERE id=? FOR UPDATE',[$did]);
+    if(!$locked){$pdo->rollBack();Http::error('راننده یافت نشد',404);}
+    if($replay=_attendance_saved_reply($uid,'driver_exit',$uuid)){$pdo->commit();return $replay;}
+    $row=$targetId>0?Db::one('SELECT id,line_id,created_at,exit_at FROM attendances WHERE id=? AND driver_id=?',[$targetId,$did]):Db::one('SELECT id,line_id,created_at,exit_at FROM attendances WHERE driver_id=? AND exit_at IS NULL ORDER BY created_at DESC,id DESC LIMIT 1',[$did]);
+    if(!$row){$pdo->rollBack();Http::error('جلسه حضور راننده یافت نشد؛ فهرست حاضرین را تازه‌سازی کنید.',404);}
+    if(is_array($lineIds)&&!in_array((int)$row['line_id'],array_map('intval',$lineIds),true)){$pdo->rollBack();Http::error('دسترسی به ثبت خروج این خط مجاز نیست.',403);}
+    if($eventAt<$row['created_at']){$pdo->rollBack();Http::error('زمان خروج مربوط به جلسه حضور جاری نیست؛ نیاز به تطبیق دارد.',409);}
+    $exitAt=$row['exit_at']?:$eventAt;
+    if(!$row['exit_at'])Db::run('UPDATE attendances SET exit_at=? WHERE id=? AND exit_at IS NULL',[$exitAt,(int)$row['id']]);
+    $reply=['ok'=>true,'id'=>(int)$row['id'],'driver_id'=>$did,'exit_at'=>$exitAt,'client_uuid'=>$uuid];
+    _attendance_save_reply($uid,'driver_exit',$uuid,(int)$row['id'],$reply);
+    $pdo->commit();return $reply;
+  }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
 });
 
 // لیست تاکسیرانان حاضر در خط (حضور باز) — محدود به خطوط مجاز کاربر

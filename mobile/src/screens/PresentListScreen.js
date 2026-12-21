@@ -1,9 +1,11 @@
-import React, { useState, useCallback, useLayoutEffect, useMemo } from 'react';
+import React, { useState, useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 import { enNum, faNum } from '../num';
 import { View, FlatList, StyleSheet, Alert, RefreshControl, useWindowDimensions } from 'react-native';
 import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import { useFocusEffect } from '@react-navigation/native';
-import { request } from '../api';
+import { request, postOrQueue } from '../api';
+import {pending,subscribeOfflineQueueChanges} from '../offline';
+import {readVerifiedUser} from '../offlineSession';
 import { C, FONT } from '../theme';
 import ActivityIndicator from '../components/PulseLoadingIndicator';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
@@ -27,6 +29,8 @@ export default function PresentListScreen({navigation}) {
   const [data, setData] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState(null);
+  const exitLock=useRef(false);
+  const [pendingExits,setPendingExits]=useState([]);
   const [loadError, setLoadError] = useState('');
   const [query, setQuery] = useState('');
   const { width } = useWindowDimensions();
@@ -47,7 +51,7 @@ export default function PresentListScreen({navigation}) {
     }
   }, []);
 
-  useFocusEffect(useCallback(() => { load(); }, [load]));
+  useFocusEffect(useCallback(() => {load();let active=true;const update=async(rows,receipt)=>{const owner=await readVerifiedUser().catch(()=>null);if(!active||!owner?.id)return;setPendingExits(rows.filter(r=>r.path==='/attendance/exit'&&String(r.owner_user_id)===String(owner.id)));if(receipt?.item?.path==='/attendance/exit'&&String(receipt.item.owner_user_id)===String(owner.id)&&Number(receipt.result?.id)>0)load();};const unsub=subscribeOfflineQueueChanges((rows,receipt)=>update(rows,receipt).catch(()=>{}));pending().then(rows=>update(rows)).catch(()=>{});return()=>{active=false;unsub();};}, [load]));
 
   function confirmExit(item) {
     const plates = platesForPresence(item);
@@ -62,12 +66,18 @@ export default function PresentListScreen({navigation}) {
   }
 
   async function doExit(item) {
+    if(exitLock.current)return;exitLock.current=true;
     setBusy(item.driver_id);
     try {
-      await request('/attendance/exit', { method: 'POST', body: { driver_id: item.driver_id } });
-      load();
+      if(!Number.isSafeInteger(Number(item.id))||Number(item.id)<=0)throw new Error('شناسه جلسه حضور مشخص نیست؛ فهرست را تازه‌سازی کنید.');
+      const owner=await readVerifiedUser();if(!owner?.id)throw new Error('نشست تأیید نشده است.');
+      const existing=(await pending()).find(r=>r.path==='/attendance/exit'&&String(r.owner_user_id)===String(owner.id)&&String(r.body?.driver_id)===String(item.driver_id));
+      if(existing){Alert.alert('در صف ارسال','خروج این راننده در صف ارسال قرار دارد.');return;}
+      const result=await postOrQueue('/attendance/exit',{driver_id:item.driver_id,attendance_id:Number(item.id)},'driver_exit');
+      if(result.queued){Alert.alert(result.needsReview?'نیازمند بررسی':'در صف ارسال',result.needsReview?(result.error||'خروج در صف محفوظ است؛ وضعیت آن را در صف ارسال بررسی کنید.'):'خروج ذخیره شد و پس از اتصال ارسال می‌شود.');}
+      else load();
     } catch (e) { Alert.alert('خطا', e.message); }
-    finally { setBusy(null); }
+    finally { exitLock.current=false;setBusy(null); }
   }
 
   if (!data) return <View style={s.center}><ActivityIndicator color={C.brand} /><Text style={s.empty}>در حال دریافت فهرست حاضرین…</Text></View>;
@@ -94,7 +104,7 @@ export default function PresentListScreen({navigation}) {
             <View style={s.cardTop}>
               <DriverPhotoAvatar driver={item} size={48}/>
               <View style={s.driverInfo}><Text style={s.name}>{item.first_name} {item.last_name}</Text><Text style={s.lineText}>{item.line_code ? `خط ${faNum(item.line_code)}` : 'بدون خط'}{item.line_origin ? ` · ${item.line_origin}` : ''}</Text></View>
-              <View style={s.presentPill}><Text style={s.presentText}>حاضر</Text></View>
+              <View style={s.presentPill}><Text style={s.presentText}>{pendingExits.some(row=>String(row.body?.driver_id)===String(item.driver_id))?'خروج در صف':'حاضر'}</Text></View>
             </View>
             {platesForPresence(item).length > 0 && <View style={s.plateSection}>
               <View style={s.plateHeader}><MaterialCommunityIcons name="car-outline" size={17} color={C.slate}/><Text style={s.plateLabel}>پلاک خودرو در این خط</Text></View>

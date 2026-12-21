@@ -76,7 +76,7 @@ class Http {
       JSON_THROW_ON_ERROR|JSON_PRESERVE_ZERO_FRACTION));
   }
   private static function domainReplaySafe(string $path, $body): bool {
-    if(in_array($path,['/api/my/checkin','/api/my/checkout'],true))
+    if(in_array($path,['/api/my/checkin','/api/my/checkout','/api/attendance','/api/attendance/exit'],true))
       return function_exists('_attendance_receipts_ready')&&_attendance_receipts_ready();
     if($path==='/api/checklist/durable')
       return function_exists('_checklist_receipts_ready')&&_checklist_receipts_ready();
@@ -191,7 +191,7 @@ class Http {
       }
       // The existing unique request_hash index is the reservation arbiter.
       $domainSafe=self::domainReplaySafe($path,$body);
-      if(in_array($path,['/api/my/checkin','/api/my/checkout'],true)&&function_exists('_attendance_receipts_ready')&&!$domainSafe){
+      if(in_array($path,['/api/my/checkin','/api/my/checkout','/api/attendance','/api/attendance/exit'],true)&&function_exists('_attendance_receipts_ready')&&!$domainSafe){
         if(!headers_sent())header('Retry-After: 3');
         self::error('ساختار ثبت امن تردد هنوز آماده نیست؛ درخواست را در صف حفظ کنید.',503);
       }

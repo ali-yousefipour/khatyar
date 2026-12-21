@@ -30,7 +30,7 @@ const scoped=new Function('pendingOfflineItems',
   const replay=new Function('restoreEmbeddedQueueAssets','request','AsyncStorage',
     'invalidateCachedValue','attendanceMutationEpoch','publishAttendanceChange',
     'markManualRequestSynced','FileSystem','uploadFile','userCacheEpoch',
-    api.slice(a,b)+';return sendPersistedQueueItem;')(
+    api.slice(api.indexOf('const isDriverAttendanceWrite='),api.indexOf('function isQueueableWrite('))+api.slice(a,b)+';return sendPersistedQueueItem;')(
       async body=>body,
       async(path,options)=>{received.push({path,options});return reply;},
       {getItem:async key=>cache.get(key)||null,setItem:async(key,v)=>cache.set(key,v)},

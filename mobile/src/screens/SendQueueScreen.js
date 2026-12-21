@@ -12,6 +12,7 @@ import {useAuth} from '../auth';
 function queueType(item){
   const p=String(item?.path||'').toLowerCase();
   if(/school-service|school.*inspection|inspection.*school/.test(p)) return 'school';
+  if(p==='/attendance'||p==='/attendance/exit')return 'driverAttendance';
   if(/checkin|checkout|attendance|presence/.test(p)) return /driver|driver.*attendance|attendance.*driver/.test(p)?'driverAttendance':'attendance';
   if(/official-visits/.test(p)) return 'officialVisit';
   if(/complaints/.test(p)) return 'complaint';
@@ -25,6 +26,8 @@ function label(item){
   const p=String(item?.path||'').toLowerCase();
   if(/school-service|school.*inspection|inspection.*school/.test(p)) return 'بازدید / تذکر بازرسی سرویس مدارس';
   if(/\/driver-photos\//.test(p))return 'ثبت تصویر پرسنلی راننده';
+  if(p==='/attendance')return 'ثبت حضور راننده';
+  if(p==='/attendance/exit')return 'ثبت خروج راننده';
   if(p==='/my/checkin')return 'ثبت ورود کاربر';
   if(p==='/my/checkout')return 'ثبت خروج کاربر';
   if(p==='/my/presence-check')return 'صحت‌سنجی حضور';

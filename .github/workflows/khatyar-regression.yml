@@ -50,6 +50,8 @@ jobs:
           php php/tests/presence_challenge_guard_test.php
           php php/tests/presence_photo_storage_test.php
           php php/tests/attendance_replay_receipts_test.php
+          php php/tests/driver_attendance_reliability_test.php
+          php php/tests/search_cache_access_test.php
           php php/tests/bale_presentation_test.php
           php php/tests/bale_management_test.php
           php php/tests/bale_management_runtime_test.php
@@ -74,6 +76,9 @@ jobs:
       - name: Mobile API, offline queue, images and shift scheduling
         run: |
           npm --prefix mobile run test:reliability
+          node mobile/scripts/test-driver-attendance-offline.cjs
+          node mobile/scripts/test-search-cache-scope.cjs
+          node mobile/scripts/test-presence-offline-fallback.cjs
           node mobile/scripts/test-mobile-traffic-budget.cjs
           node mobile/scripts/test-mobile-bootstrap-pressure.cjs
           php php/tests/mobile_bootstrap_pressure_test.php

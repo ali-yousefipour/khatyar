@@ -33,6 +33,9 @@ export default function DriverScreen({ route, navigation }) {
   const temp_lines = Array.isArray(params.temp_lines) ? params.temp_lines : [];
   const [lastAttendance, setLastAttendance] = useState(null);
   const [busy, setBusy] = useState(false);
+  const attendanceLock=useRef(false);
+  const [pendingAttendance,setPendingAttendance]=useState(null);
+  useEffect(()=>{let active=true;const update=async(rows,receipt)=>{const owner=await readVerifiedUser().catch(()=>null);if(!active||!owner?.id)return;setPendingAttendance(rows.find(item=>item.path==='/attendance'&&String(item.owner_user_id)===String(owner.id)&&String(item.body?.driver_id)===String(driver.id))||null);if(receipt?.item?.path==='/attendance'&&String(receipt.item.owner_user_id)===String(owner.id)&&String(receipt.item.body?.driver_id)===String(driver.id)&&Number(receipt.result?.id)>0)setLastAttendance(Date.now());};const unsub=subscribeOfflineQueueChanges((rows,receipt)=>{update(rows,receipt).catch(()=>{});});pending().then(rows=>update(rows)).catch(()=>{});return()=>{active=false;unsub();};},[driver.id]);
   const [access, setAccess] = useState({ welfare: false, cultural: false });
   const [complaintAllowed, setComplaintAllowed] = useState(false);
   const [portrait, setPortrait] = useState(driver?.photo_url||null);
@@ -219,29 +222,37 @@ export default function DriverScreen({ route, navigation }) {
   }
 
   async function registerAttendance() {
-    if (busy) return;
-    setBusy(true);
+    if (busy||attendanceLock.current) return;
+    attendanceLock.current=true;setBusy(true);
     try {
+      if(!driver.id)throw new Error('شناسه راننده دریافت نشده است. دوباره جستجو کنید.');
+      const owner=await readVerifiedUser();
+      if(!owner?.id)throw new Error('نشست کاربری تأیید نشده است.');
+      const outstanding=(await pending()).find(item=>['/attendance','/attendance/exit'].includes(item.path)&&String(item.owner_user_id)===String(owner.id)&&String(item.body?.driver_id)===String(driver.id));
+      if(outstanding){setPendingAttendance(outstanding);Alert.alert('در صف ارسال','حضور یا خروج قبلی این راننده هنوز در صف است. وضعیت را در صف ارسال بررسی کنید.');return;}
+      const permission=await Location.requestForegroundPermissionsAsync();
+      if(!permission.granted)throw new Error('مجوز موقعیت مکانی برای ثبت حضور الزامی است.');
       let lat, lng;
       // ابتدا آخرین موقعیت معلوم (فوری)، سپس در صورت نبود، موقعیت با دقت متعادل و مهلت کوتاه
       try {
         const last = await Location.getLastKnownPositionAsync({ maxAge: 60000 });
         if (last) { lat = last.coords.latitude; lng = last.coords.longitude; }
         else {
-          const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+          let timer;const pos=await Promise.race([Location.getCurrentPositionAsync({accuracy:Location.Accuracy.Balanced}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('زمان دریافت GPS پایان یافت')),12000);})]).finally(()=>clearTimeout(timer));
           lat = pos.coords.latitude; lng = pos.coords.longitude;
         }
       } catch {}
-      if (!driver.id) throw new Error('شناسه داخلی راننده دریافت نشده است. لطفاً دوباره جستجو کنید یا اطلاعات راننده را در سایت بررسی کنید.');
+      if(!Number.isFinite(lat)||!Number.isFinite(lng))throw new Error('موقعیت معتبر دریافت نشد. GPS را روشن کنید و دوباره تلاش کنید.');
+      if(String((await readVerifiedUser())?.id)!==String(owner.id))throw new Error('نشست تغییر کرده است.');
       const r = await postOrQueue('/attendance', { driver_id: driver.id, lat, lng });
-      if (r.queued) Alert.alert('آفلاین', 'حضور ذخیره شد و هنگام اتصال به اینترنت ارسال می‌شود.');
+      if (r.queued) {setPendingAttendance({client_uuid:r.client_uuid});Alert.alert(r.needsReview?'نیازمند بررسی':'در صف ارسال',r.needsReview?(r.error||'ثبت حضور در صف محفوظ است؛ وضعیت آن را در صف ارسال بررسی کنید.'):'حضور با زمان و موقعیت فعلی ذخیره شد و پس از اتصال به سرور ارسال می‌شود.');}
       else { setLastAttendance(Date.now()); Alert.alert('ثبت شد', 'حضور راننده ثبت شد و در لیست حاضرین خط قرار گرفت.'); }
     } catch (e) { Alert.alert('خطا', e.message); }
-    finally { setBusy(false); }
+    finally { attendanceLock.current=false;setBusy(false); }
   }
 
   const ACTIONS = [
-    { t: 'ثبت حضور', e: 'account-check-outline', primary: true, on: registerAttendance },
+    { t: pendingAttendance?'حضور در صف ارسال':'ثبت حضور', e: 'account-check-outline', primary: true, on: registerAttendance },
     { t: 'بدهی تاکسیران', e: 'cash-multiple', on: () => navigation.navigate('Debt', { driver }) },
     { t: 'چک‌لیست خودرو', e: 'clipboard-check-outline', on: () => navigation.navigate('Checklist', { driver }) },
     { t: 'ثبت تذکر', e: 'note-edit-outline', taxi: true, on: () => navigation.navigate('Notice', { driver }) },
