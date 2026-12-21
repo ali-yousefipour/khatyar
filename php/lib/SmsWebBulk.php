@@ -286,7 +286,7 @@ class SmsWebBulk
                 if (!$out['credit_stopped']) {
                     try {
                         $res=Sms::send([$item['mobile']],$item['message'],$kind,$uid,true);
-                        $ok=!empty($res['ok']);
+                        $ok=!empty($res['ok']) || (!empty($res['credit_rejected']) && (int)($res['sent']??0)===1);
                         // External consumers may spend credit after preflight.
                         // An explicit provider rejection stops the whole remainder.
                         if (!empty($res['credit_rejected'])) $out['credit_stopped']=true;
@@ -531,7 +531,7 @@ class SmsWebBulk
             // Final failures are never eligible for DeliveryQueue's legacy retry/sweep.
             Db::run("UPDATE delivery_queue SET status=?,last_error=?,sent_at=IF(?='sent',NOW(),sent_at),updated_at=NOW()
                 WHERE id=? AND status='processing'",
-                [$other?'cancelled':'sent',$other?"sent=$accepted failed=".($other-$unknown)." unknown=$unknown":null,
+                [$other?'cancelled':'sent',$other?($abortReason ?? "sent=$accepted failed=".($other-$unknown)." unknown=$unknown"):null,
                     $other?'cancelled':'sent',(int)$job['id']]);
             // A campaign-wide credit or authorization rejection must not later
             // start sending smaller chunks just because the outstanding count shrinks.
@@ -553,7 +553,8 @@ class SmsWebBulk
         foreach ($rows as $i=>$r) {
             $id=null; $s=$state;
             if ($state==='individual') {
-                $id=$response['ids'][$i]??null; $s=$id!==null?'sent':'unknown';
+                $id=$response['ids'][$i]??null;
+                $s=$id!==null?'sent':($response['recipient_states'][$i]??'unknown');
             } elseif ($state==='sent') $id=$response['id']??null;
             if (!in_array($s,['sent','failed','unknown'],true)) $s='unknown';
             $out[]=array_merge($r,['state'=>$s,'provider_id'=>$id,'error'=>$s==='sent'?null:($response['error']??'وضعیت نامشخص')]);
@@ -635,7 +636,7 @@ class SmsWebBulk
                 }
                 if ($abortReason===null) {
                     $response=Sms::sendWebBatch(array_column($valid,'mobile'),$op['body']);
-                    if (($response['code']??null)===14) $abortReason=$response['error'];
+                    if (!empty($response['credit_rejected']) || ($response['code']??null)===14) $abortReason=$response['error'];
                 }
             }
             if (($response['state']??'')==='rate_limited' && !$blocked && (int)$job['attempts']+1<(int)$job['max_attempts']) {
@@ -648,7 +649,8 @@ class SmsWebBulk
             self::finish($job,$op,$results,$abortReason);
             $sent=array_column(array_filter($results,static fn($r)=>$r['state']==='sent'),'mobile');
             Sms::mirrorWebBatch($sent,$op['body']);
-            return ['ok'=>true,'processed'=>count($results),'sent'=>count($sent)];
+            return ['ok'=>true,'processed'=>count($results),'sent'=>count($sent),
+                'credit_rejected'=>!empty($response['credit_rejected']) || ($response['code']??null)===14];
         } finally { Db::one('SELECT RELEASE_LOCK(?) released',[$lock]); }
     }
 }

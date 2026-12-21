@@ -7,6 +7,30 @@ checkProvider('missing response is not accepted',Sms::webBatchResult((object)[],
 checkProvider('incomplete ID mapping is unknown',Sms::webBatchResult((object)['SendSmsResult'=>-1,'pMessageIds'=>(object)['long'=>[101]]],2)['state']==='unknown');
 checkProvider('zero ID is unknown',Sms::webBatchResult((object)['SendSmsResult'=>-1,'pMessageIds'=>(object)['long'=>[101,0]]],2)['ids']===['101',null]);
 checkProvider('provider credit rejection',Sms::webBatchResult((object)['SendSmsResult'=>14],50)['state']==='failed');
+// Credit must win over an error/placeholder ID array, but confirmed accepted
+// recipients must remain accepted. SOAP code 2 means invalid sender line.
+foreach ([null, 0, [0,0], [14,14], ['14','0'], [-1,0]] as $ids) {
+    $res=Sms::webBatchResult((object)['SendSmsResult'=>'14','pMessageIds'=>(object)['long'=>$ids]],2);
+    $rows=SmsWebBulk::outcomes([['mobile'=>'A'],['mobile'=>'B']],$res);
+    checkProvider('credit rejection with SOAP ID placeholders '.json_encode($ids),
+        !empty($res['credit_rejected'])&&$res['code']===14&&array_column($rows,'state')===['failed','failed']
+        &&array_column($rows,'provider_id')===[null,null]);
+}
+foreach ([14,-1] as $global) {
+    $res=Sms::webBatchResult((object)['SendSmsResult'=>$global,'pMessageIds'=>(object)['long'=>[12345,14]]],2);
+    $rows=SmsWebBulk::outcomes([['mobile'=>'A'],['mobile'=>'B']],$res);
+    checkProvider('partial provider credit refusal preserves accepted ID '.$global,
+        $res['credit_rejected']&&array_column($rows,'state')===['sent','failed']
+        &&array_column($rows,'provider_id')===['12345',null]);
+}
+$res=Sms::webBatchResult((object)['SendSmsResult'=>14,'pMessageIds'=>(object)['long'=>12345]],2);
+checkProvider('misaligned accepted ID with credit refusal is unknown and stops campaign',
+    $res['state']==='unknown'&&$res['credit_rejected']);
+$res=Sms::webBatchResult((object)['SendSmsResult'=>-1,'pMessageIds'=>(object)['long'=>[14,0]]],2);
+checkProvider('recipient credit error does not convert an unrelated unknown into failure',
+    $res['recipient_states']===['failed','unknown']&&$res['credit_rejected']);
+checkProvider('SOAP line error is not REST insufficient-credit code',
+    empty(Sms::webBatchResult((object)['SendSmsResult'=>2],1)['credit_rejected']));
 checkProvider('provider rate rejection',Sms::webBatchResult((object)['SendSmsResult'=>409],50)['state']==='rate_limited');
 checkProvider('provider internal error is ambiguous',Sms::webBatchResult((object)['SendSmsResult'=>15],50)['state']==='unknown');
 checkProvider('repository negative success contract',Sms::webBatchResult((object)['SendSmsResult'=>-1],50)['state']==='sent');

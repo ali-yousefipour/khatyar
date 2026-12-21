@@ -8,6 +8,8 @@ class Sms
     const DEFAULT_WSDL = 'https://sms.3300.ir/almassms.asmx?WSDL';
     const LIVE_ENDPOINT = 'https://sms.3300.ir/almassms.asmx';
     const LOCAL_WSDL = __DIR__ . '/almassms.wsdl';
+    const CREDIT_REJECTED = 14; // Negin SOAP SendSms; REST status 2 is NOT SOAP credit.
+    const CREDIT_ERROR = 'اعتبار پنل پیامک هنگام ارسال کافی نبود؛ پس از شارژ فقط پیامک‌های قطعاً ناموفق را دوباره ارسال کنید.';
 
     private static function cfg($key, $default = null)
     {
@@ -111,7 +113,7 @@ class Sms
             }
         }
 
-        $ok = false; $ids = []; $firstId = null; $err = null; $result = -999;
+        $ok = false; $ids = []; $firstId = null; $err = null; $result = -999; $creditFailure = null;
         try {
             $client = self::client();
             // متد اصلی و غیرمنسوخِ WSDL: SendSms(pUsername,pPassword,messages[],mobiles[])
@@ -120,22 +122,34 @@ class Sms
                 'messages' => [$message], 'mobiles' => $mobiles,
             ]);
             $result = isset($resp->SendSmsResult) ? (float)$resp->SendSmsResult : -999;
+            $creditFailure = self::creditRejection($resp, count($mobiles));
             $ids = self::longArray($resp->pMessageIds ?? null);
             // تفسیر نتیجه: شناسه‌ها = موفق، نتیجهٔ منفی = موفق، مقدار کوچک مثبت = کد خطا
-            if (!empty($ids)) { $ok = true; $firstId = (string)$ids[0]; }
+            if ($creditFailure !== null) {
+                // A code can occur alongside default/error entries in pMessageIds.
+                // Never report those entries as successful message IDs.
+                $ids = $creditFailure['ids'] ?? [];
+                $err = $creditFailure['error'];
+            } elseif (!empty($ids)) { $ok = true; $firstId = (string)$ids[0]; }
             elseif ($result < 0) { $ok = true; $firstId = (string)$result; }
             else { $ok = false; $err = self::errorText((int)$result); }
         } catch (\Throwable $e) {
             $ok = false; $err = $e->getMessage();
         }
 
-        $creditRejected = !$ok && $result === 14.0;
+        $creditRejected = $creditFailure !== null;
+        $acceptedMobiles = $ok ? $mobiles : [];
+        if ($creditRejected) {
+            foreach ($mobiles as $i => $m) if (($ids[$i] ?? null) !== null) $acceptedMobiles[] = $m;
+            $firstId = array_values(array_filter($ids, static fn($id)=>$id!==null))[0] ?? null;
+        }
         // ثبت در لاگ: برای هر شماره یک ردیف، با شناسهٔ متناظر در صورت وجود
         try {
             foreach ($mobiles as $i => $m) {
-                $mid = $ids[$i] ?? $firstId;
+                $mid = $creditRejected ? ($ids[$i] ?? null) : ($ids[$i] ?? $firstId);
+                $recipientOk = $creditRejected ? $mid !== null : $ok;
                 Db::run("INSERT INTO sms_log(to_mobile,body,kind,status,message_id,sent_by) VALUES(?,?,?,?,?,?)",
-                    [$m, $kind === 'login_otp' ? '[OTP REDACTED]' : $message, $kind, $ok ? 'ok' : 'error', $mid !== null ? (string)$mid : null, $sentBy]);
+                    [$m, $kind === 'login_otp' ? '[OTP REDACTED]' : $message, $kind, $recipientOk ? 'ok' : 'error', $mid !== null ? (string)$mid : null, $sentBy]);
             }
         } catch (\Throwable $e) {}
 
@@ -145,9 +159,9 @@ class Sms
             $item = in_array((string)$kind, ['birthday'], true) ? 'birthday' :
                 (preg_match('/notice|warning/i', (string)$kind) ? 'warnings' :
                 (preg_match('/bill|debt/i', (string)$kind) ? 'bills' : 'messages'));
-            if ($ok && $kind !== 'login_otp' && class_exists('MessengerHub')) MessengerHub::sendToMobiles($mobiles, $message, $item, 'sms', null);
-            elseif ($ok && $kind !== 'login_otp' && class_exists('BaleBot')) BaleBot::sendToMobiles($mobiles, $message, $item, 'sms', null);
-            if (!$ok && $kind !== 'login_otp' && !($creditGuarded && $creditRejected) && class_exists('DeliveryQueue')) {
+            if ($acceptedMobiles && $kind !== 'login_otp' && class_exists('MessengerHub')) MessengerHub::sendToMobiles($acceptedMobiles, $message, $item, 'sms', null);
+            elseif ($acceptedMobiles && $kind !== 'login_otp' && class_exists('BaleBot')) BaleBot::sendToMobiles($acceptedMobiles, $message, $item, 'sms', null);
+            if (!$ok && $kind !== 'login_otp' && !$creditRejected && class_exists('DeliveryQueue')) {
                 $payload=['kind'=>$kind,'sent_by'=>$sentBy];
                 if ($creditGuarded) $payload['credit_guarded']=true;
                 foreach ($mobiles as $m) DeliveryQueue::enqueue('sms', $m, '', $message, $payload, 'sms', null);
@@ -155,7 +169,14 @@ class Sms
         } catch (\Throwable $e) {}
 
         $out=['ok' => $ok, 'id' => $firstId, 'ids' => $ids, 'error' => $ok ? null : ($err ?: 'ارسال ناموفق')];
-        if ($creditGuarded) $out['credit_rejected']=$creditRejected;
+        if ($creditGuarded || $creditRejected) $out['credit_rejected']=$creditRejected;
+        if ($creditRejected) {
+            $out['error_code']='sms_insufficient_credit';
+            $out['provider_code']=self::CREDIT_REJECTED;
+            $out['sent']=count($acceptedMobiles);
+            $out['unknown']=count(array_filter($creditFailure['recipient_states'] ?? [],static fn($state)=>$state==='unknown'));
+            if ($out['sent'] || $out['unknown']) $out['error'].=' (پذیرفته‌شده: '.$out['sent'].'، وضعیت نامشخص: '.$out['unknown'].')';
+        }
         return $out;
     }
 
@@ -184,8 +205,45 @@ class Sms
         }
     }
 
+    /**
+     * Negin SOAP reports credit exhaustion as result 14 or as an error entry
+     * in the per-recipient message IDs. IDs below 1000 are provider error
+     * codes, not accepted SMS IDs (SOAP docs). Keep confirmed accepted IDs
+     * when a response contains both success and rejection; never retry an
+     * uncorrelated or ambiguous recipient automatically.
+     */
+    public static function creditRejection($resp, int $count): ?array
+    {
+        $raw = $resp->SendSmsResult ?? null;
+        $ids = self::longArray($resp->pMessageIds ?? null);
+        $isCredit = static fn($v)=>is_numeric($v) && (float)$v=== (float)self::CREDIT_REJECTED;
+        $global = $isCredit($raw);
+        if (!$global && !array_filter($ids,$isCredit)) return null;
+
+        $response=['state'=>'failed','code'=>self::CREDIT_REJECTED,'credit_rejected'=>true,'error'=>self::CREDIT_ERROR];
+        $validId=static fn($id)=>is_numeric($id) && is_finite((float)$id) && (float)$id>=1000 && floor((float)$id)===(float)$id;
+        if (count($ids)===$count && $count>0) {
+            $states=[]; $accepted=[];
+            foreach ($ids as $id) {
+                $valid=$validId($id);
+                $accepted[]=$valid?(string)$id:null;
+                $states[]=$valid?'sent':(($isCredit($id)||$global)?'failed':'unknown');
+            }
+            $response['state']='individual';
+            $response['ids']=$accepted;
+            $response['recipient_states']=$states;
+        } elseif (!$global || array_filter($ids,$validId)) {
+            // A partial/misaligned ID array cannot identify which recipient succeeded.
+            $response['state']='unknown';
+            $response['recipient_states']=array_fill(0,$count,'unknown');
+        }
+        return $response;
+    }
+
     public static function webBatchResult($resp, int $count): array
     {
+        $creditFailure=self::creditRejection($resp,$count);
+        if ($creditFailure!==null) return $creditFailure;
         $raw = $resp->SendSmsResult ?? null;
         $ids = self::longArray($resp->pMessageIds ?? null);
         if (count($ids) === $count && $count > 0) {
@@ -351,7 +409,7 @@ class Sms
         $map = [
             1 => 'شماره گیرنده نامعتبر است', 2 => 'شمارهٔ خط نامعتبر است', 3 => 'encoding نامعتبر',
             4 => 'messageClass نامعتبر', 6 => 'messageClass نامعتبر', 13 => 'متن پیامک خالی است',
-            14 => 'اعتبار کافی نیست', 15 => 'خطای داخلی سرور؛ دوباره ارسال کنید', 16 => 'حساب غیرفعال است',
+            14 => self::CREDIT_ERROR, 15 => 'خطای داخلی سرور؛ دوباره ارسال کنید', 16 => 'حساب غیرفعال است',
             17 => 'حساب منقضی شده است', 18 => 'نام کاربری یا رمز اشتباه است', 19 => 'احراز هویت ناموفق',
             22 => 'این سرویس برای حساب شما فعال نیست', 23 => 'ترافیک بالا؛ دوباره تلاش کنید',
             24 => 'شناسهٔ پیامک نامعتبر است', 25 => 'نوع سرویس نامعتبر', 27 => 'انصراف مخاطب از دریافت',
