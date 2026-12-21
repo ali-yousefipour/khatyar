@@ -23,11 +23,17 @@ $path=XlsxWriter::outputTwoSheets($first,$second,'leave-test.xlsx','خلاصه',
 try{
   $zip=new ZipArchive();if($zip->open($path)!==true)throw new RuntimeException('invalid two-sheet workbook');
   $book=$zip->getFromName('xl/workbook.xml');$firstSheet=$zip->getFromName('xl/worksheets/sheet1.xml');$secondSheet=$zip->getFromName('xl/worksheets/sheet2.xml');$styles=$zip->getFromName('xl/styles.xml');
+  $types=$zip->getFromName('[Content_Types].xml');
+  $rels=$zip->getFromName('xl/_rels/workbook.xml.rels');
+  foreach(['sheet1.xml','sheet2.xml'] as $part){
+    leaveExportCheck(str_contains($types,'PartName="/xl/worksheets/'.$part.'"')&&str_contains($rels,'Target="worksheets/'.$part.'"'),'registered worksheet '.$part);
+  }
+  leaveExportCheck(str_contains($rels,'Id="rId3"')&&substr_count($rels,'Id="rId2"')===1,'distinct worksheet and style relationships');
   foreach([[$book,'name="خلاصه"'],[$book,'name="درخواست‌ها"'],[$firstSheet,'rightToLeft="1"'],[$firstSheet,'ySplit="4"'],[$firstSheet,'autoFilter ref="A4:B5"'],[$secondSheet,'اثرگذار بر مانده'],[$secondSheet,'تأییدشده'],[$styles,'Vazirmatn'],[$styles,'FF087F5B'],[$styles,'FFF1F8F4']] as [$xml,$needle]){
     if(!str_contains($xml,$needle))throw new RuntimeException('missing formatted workbook metadata: '.$needle);
   }
   if(str_contains($secondSheet,'pending'))throw new RuntimeException('raw English status leaked into XLSX');
-  foreach(['xl/workbook.xml','xl/worksheets/sheet1.xml','xl/worksheets/sheet2.xml','xl/styles.xml'] as $name){if(simplexml_load_string($zip->getFromName($name))===false)throw new RuntimeException('invalid XML part '.$name);}
+  foreach(['[Content_Types].xml','xl/_rels/workbook.xml.rels','xl/workbook.xml','xl/worksheets/sheet1.xml','xl/worksheets/sheet2.xml','xl/styles.xml'] as $name){if(simplexml_load_string($zip->getFromName($name))===false)throw new RuntimeException('invalid XML part '.$name);}
   $zip->close();
   leaveExportCheck(true,'two-sheet export has RTL, branded styles, freeze, filter and localized values');
 }finally{@unlink($path);}

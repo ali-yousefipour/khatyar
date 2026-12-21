@@ -15,22 +15,6 @@ parameters:
             count: 2
             path: ../../php/app/index.php
         -
-            message: '#^Undefined variable: \$eventAt$#'
-            count: 1
-            path: ../../php/lib/routes.php
-        -
-            message: '#^Call to an undefined static method WorkReportReadScope::active\(\)\.$#'
-            count: 1
-            path: ../../php/lib/routes.php
-        -
-            message: '#^Call to an undefined static method WorkReportReadScope::totals\(\)\.$#'
-            count: 2
-            path: ../../php/lib/routes.php
-        -
-            message: '#^Call to an undefined static method WorkReportReadScope::totalsOnly\(\)\.$#'
-            count: 2
-            path: ../../php/lib/routes.php
-        -
             message: '#^Function attendance_report_owned_by_entry_date not found\.$#'
             count: 4
             path: ../../php/lib/routes.php

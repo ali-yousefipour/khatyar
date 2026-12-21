@@ -675,9 +675,8 @@ route('POST', '/api/me/forget-checkin', function($p,$b,$u){
   // ثبت رویداد فراموشی
   $note = trim($b['note'] ?? '');
   Db::run("INSERT INTO activity_logs(user_id,event,meta) VALUES(?, 'forget_checkin', ?)", [$u['id'], $note ? json_encode(['note'=>$note], JSON_UNESCAPED_UNICODE) : null]);
-  // اگر خروج باز هست، آن را ببند (شبیه خروج فراموش‌شده)
-  $open = Db::one("SELECT id FROM attendances WHERE user_id=? AND exit_at IS NULL ORDER BY created_at DESC LIMIT 1", [$u['id']]);
-  if ($open) { try { Db::run("UPDATE attendances SET exit_at=? WHERE id=?", [$eventAt, $open['id']]); } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); } }
+  // This notice has no driver/session identity. Only the scoped checkout
+  // handlers can close an attendance record.
   $remaining = $limit > 0 ? max(0, $limit - $used - 1) : null;
   return ['ok'=>true, 'remaining'=>$remaining];
 });
@@ -4159,6 +4158,10 @@ if(!class_exists('WorkReportReadScope',false)){
   if(is_file(__DIR__.'/WorkReportReadScope.php'))require_once __DIR__.'/WorkReportReadScope.php';
   else {
     final class WorkReportReadScope {
+      private static int $totalsDepth=0;
+      public static function active(): bool {return self::$depth>0;}
+      public static function totalsOnly(): bool {return self::$totalsDepth>0;}
+      public static function totals(callable $fn){self::$totalsDepth++;try{return self::run($fn);}finally{self::$totalsDepth--;}}
       private static int $depth=0;
       private static array $values=[];
       public static function run(callable $fn){
