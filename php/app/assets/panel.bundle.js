@@ -8244,6 +8244,148 @@ function BackupSettings() {
                     "\u062E\u0637\u0627: ",
                     purgeResult.error)))));
 }
+function SmsLowCreditAlertSettings() {
+    const [data, setData] = useState(null), [form, setForm] = useState(null), [q, setQ] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");
+    const lock = useRef(false);
+    const load = async (reset = true) => {
+        if (lock.current)
+            return;
+        lock.current = true;
+        setBusy(true);
+        setError("");
+        try {
+            const d = await GET("/admin/sms/low-credit-alert", { ttl: 0, timeoutMs: 15000 });
+            if (!(d === null || d === void 0 ? void 0 : d.config) || !Array.isArray(d.users))
+                throw new Error("پاسخ تنظیمات هشدار معتبر نیست.");
+            setData(d);
+            if (reset)
+                setForm({ ...d.config, user_ids: (d.config.user_ids || []).map(Number), threshold_toman: String(d.config.threshold_toman) });
+        }
+        catch (e) {
+            setError(e.message || "دریافت تنظیمات هشدار ناموفق بود");
+        }
+        finally {
+            lock.current = false;
+            setBusy(false);
+        }
+    };
+    useEffect(() => { load(); }, []);
+    const saved = async () => {
+        var _a, _b, _c;
+        if (lock.current || !form)
+            return;
+        const threshold = Number(form.threshold_toman);
+        if (!Number.isSafeInteger(threshold) || threshold < 1 || threshold > 1000000000 || !form.message.trim() || (form.enabled && !form.user_ids.length)) {
+            setError("مبلغ، متن هشدار و حداقل یک گیرنده را بررسی کنید.");
+            return;
+        }
+        lock.current = true;
+        setBusy(true);
+        setError("");
+        setNotice("");
+        try {
+            const d = await SEND("PUT", "/admin/sms/low-credit-alert", { ...form, threshold_toman: threshold });
+            if (!(d === null || d === void 0 ? void 0 : d.config))
+                throw new Error("ذخیره تنظیمات تأیید نشد.");
+            setData(d);
+            setForm({ ...d.config, user_ids: (d.config.user_ids || []).map(Number), threshold_toman: String(d.config.threshold_toman) });
+            setNotice("تنظیمات هشدار ذخیره شد.");
+            (_a = window.KhatyarToast) === null || _a === void 0 ? void 0 : _a.success("تنظیمات هشدار اعتبار پیامک ذخیره شد.");
+        }
+        catch (e) {
+            setError(e.message || "ذخیره تنظیمات هشدار ناموفق بود");
+            (_c = (_b = window.KhatyarToast) === null || _b === void 0 ? void 0 : _b.error) === null || _c === void 0 ? void 0 : _c.call(_b, e.message || "ذخیره ناموفق بود");
+        }
+        finally {
+            lock.current = false;
+            setBusy(false);
+        }
+    };
+    if (!form)
+        return React.createElement("div", { role: error ? "alert" : "status" },
+            error || "در حال دریافت تنظیمات هشدار…",
+            error && React.createElement("button", { type: "button", className: "btn g", onClick: () => load() }, "\u062A\u0644\u0627\u0634 \u0645\u062C\u062F\u062F"));
+    const set = (key, value) => { setNotice(""); setForm(prev => ({ ...prev, [key]: value })); };
+    const toggle = id => { const selected = form.user_ids.includes(id); if (!selected && form.user_ids.length >= 20)
+        return; set("user_ids", selected ? form.user_ids.filter(x => x !== id) : [...form.user_ids, id]); };
+    const people = data.users || [], chosen = form.user_ids.map(id => people.find(u => u.id === id) || { id, name: "کاربر غیرفعال یا حذف‌شده" });
+    const normalized = normalizePanelMenuText(q);
+    const options = people.filter(u => u.mobile && normalizePanelMenuText(u.name + " " + u.mobile).includes(normalized));
+    const state = data.state || {}, result = state.last_result;
+    const statusLabels = { sent: "ارسال به وب‌سرویس پذیرفته شد", partial: "ارسال بخشی از هشدارها", fallback: "اعلان جایگزین ثبت شد", failed: "ارسال ناموفق", unknown: "وضعیت ارسال برخی پیامک‌ها نامشخص", claimed: "وضعیت ارسال در انتظار نتیجه یا نامشخص" };
+    const reasonLabels = { insufficient: "اعتبار برای خود پیامک هشدار کافی نبود", tariff_unavailable: "تعرفه معتبر پیامک در دسترس نبود", provider_credit_rejected: "وب‌سرویس پیامک به دلیل کمبود اعتبار ارسال را رد کرد" };
+    const fmtTime = t => t ? new Date(Number(t) * 1000).toLocaleString("fa-IR", { timeZone: "Asia/Tehran" }) : "—";
+    return React.createElement("div", { dir: "rtl" },
+        React.createElement("p", { className: "muted", style: { fontSize: 12, lineHeight: 1.9 } }, "\u062F\u0631 \u0647\u0631 \u0686\u0631\u062E\u0647 \u06A9\u0627\u0647\u0634 \u0627\u0639\u062A\u0628\u0627\u0631 \u0641\u0642\u0637 \u06CC\u06A9 \u0647\u0634\u062F\u0627\u0631 \u0627\u0631\u0633\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u067E\u0633 \u0627\u0632 \u0627\u0641\u0632\u0627\u06CC\u0634 \u0627\u0639\u062A\u0628\u0627\u0631 \u062A\u0627 \u0622\u0633\u062A\u0627\u0646\u0647\u060C \u0686\u0631\u062E\u0647 \u062F\u0648\u0628\u0627\u0631\u0647 \u0641\u0639\u0627\u0644 \u062E\u0648\u0627\u0647\u062F \u0634\u062F. \u0628\u0631\u0631\u0633\u06CC \u0627\u0632 \u0637\u0631\u06CC\u0642 \u0635\u0641 \u0641\u0639\u0644\u06CC \u0648 \u0627\u0633\u062A\u0639\u0644\u0627\u0645\u200C\u0647\u0627\u06CC \u0645\u0648\u062C\u0648\u062F \u0627\u0646\u062C\u0627\u0645 \u0645\u06CC\u200C\u0634\u0648\u062F."),
+        React.createElement("fieldset", { disabled: busy, style: { border: 0, padding: 0, margin: 0, minWidth: 0 } },
+            React.createElement("label", { className: "row", style: { gap: 8, marginBottom: 12 } },
+                React.createElement("input", { type: "checkbox", checked: !!form.enabled, onChange: e => set("enabled", e.target.checked) }),
+                React.createElement("b", null, "\u0641\u0639\u0627\u0644\u200C\u0633\u0627\u0632\u06CC \u0647\u0634\u062F\u0627\u0631 \u06A9\u0645\u0628\u0648\u062F \u0627\u0639\u062A\u0628\u0627\u0631 \u067E\u06CC\u0627\u0645\u06A9")),
+            React.createElement("label", { className: "settings-field" },
+                React.createElement("span", null, "\u0622\u0633\u062A\u0627\u0646\u0647 \u0647\u0634\u062F\u0627\u0631 (\u062A\u0648\u0645\u0627\u0646)"),
+                React.createElement("input", { className: "input", type: "text", inputMode: "numeric", dir: "ltr", value: faPlain(form.threshold_toman), onChange: e => { const val = e.target.value.replace(/[۰-۹]/g, d => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g, d => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[,٬]/g, ""); if (/^\d{0,10}$/.test(val))
+                        set("threshold_toman", val); } })),
+            React.createElement("label", { className: "settings-field" },
+                React.createElement("span", null, "\u062C\u0633\u062A\u062C\u0648\u06CC \u06AF\u06CC\u0631\u0646\u062F\u06AF\u0627\u0646 \u0647\u0634\u062F\u0627\u0631"),
+                React.createElement("input", { type: "search", className: "input", placeholder: "\u0646\u0627\u0645 \u06CC\u0627 \u0634\u0645\u0627\u0631\u0647 \u0647\u0645\u0631\u0627\u0647", value: q, onChange: e => setQ(e.target.value) })),
+            React.createElement("div", { role: "group", "aria-label": "\u06AF\u06CC\u0631\u0646\u062F\u06AF\u0627\u0646 \u0647\u0634\u062F\u0627\u0631 \u0627\u0639\u062A\u0628\u0627\u0631", style: { border: "1px solid var(--line)", borderRadius: 10, padding: 10 } },
+                React.createElement("div", { className: "row", style: { flexWrap: "wrap", gap: 8, justifyContent: "space-between" } },
+                    React.createElement("strong", null,
+                        fa(form.user_ids.length),
+                        " \u06AF\u06CC\u0631\u0646\u062F\u0647 \u0627\u0646\u062A\u062E\u0627\u0628 \u0634\u062F\u0647"),
+                    React.createElement("button", { type: "button", className: "btn g", disabled: !form.user_ids.length, onClick: () => set("user_ids", []) }, "\u067E\u0627\u06A9\u200C\u06A9\u0631\u062F\u0646 \u0627\u0646\u062A\u062E\u0627\u0628")),
+                !!chosen.length && React.createElement("div", { style: { display: "flex", flexWrap: "wrap", gap: 6, margin: "8px 0" } }, chosen.map(u => React.createElement("button", { type: "button", className: "btn g", key: u.id, "aria-label": "حذف " + u.name, onClick: () => toggle(u.id) },
+                    u.name,
+                    " \u00D7"))),
+                React.createElement("div", { style: { maxHeight: 210, overflowY: "auto", display: "grid", gap: 6, marginTop: 8 } },
+                    options.map(u => React.createElement("label", { key: u.id, className: "row", style: { gap: 8, flexWrap: "wrap", padding: "5px 0" } },
+                        React.createElement("input", { type: "checkbox", checked: form.user_ids.includes(u.id), disabled: !form.user_ids.includes(u.id) && form.user_ids.length >= 20, onChange: () => toggle(u.id) }),
+                        React.createElement("span", null, u.name),
+                        React.createElement("small", { dir: "ltr", className: "muted" }, faPlain(u.mobile)))),
+                    !options.length && React.createElement("p", { className: "muted" }, "\u06A9\u0627\u0631\u0628\u0631 \u0641\u0639\u0627\u0644 \u062F\u0627\u0631\u0627\u06CC \u0634\u0645\u0627\u0631\u0647 \u0647\u0645\u0631\u0627\u0647 \u0645\u0639\u062A\u0628\u0631 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F.")),
+                React.createElement("small", { className: "muted" }, "\u062D\u062F\u0627\u06A9\u062B\u0631 \u06F2\u06F0 \u06A9\u0627\u0631\u0628\u0631 \u0641\u0639\u0627\u0644 \u062F\u0627\u0631\u0627\u06CC \u0647\u0645\u0631\u0627\u0647 \u0645\u0639\u062A\u0628\u0631")),
+            React.createElement("label", { className: "settings-field", style: { marginTop: 12 } },
+                React.createElement("span", null, "\u0645\u062A\u0646 \u067E\u06CC\u0627\u0645\u06A9 \u0647\u0634\u062F\u0627\u0631"),
+                React.createElement("textarea", { className: "input", rows: 3, maxLength: 300, value: form.message, onChange: e => set("message", e.target.value) }),
+                React.createElement("small", { className: "muted" },
+                    "\u0645\u062A\u063A\u06CC\u0631\u0647\u0627: ",
+                    "{threshold}",
+                    " \u0622\u0633\u062A\u0627\u0646\u0647 \u0648 ",
+                    "{balance}",
+                    " \u0627\u0639\u062A\u0628\u0627\u0631 \u0641\u0639\u0644\u06CC\u060C \u0647\u0631 \u062F\u0648 \u0628\u0647 \u062A\u0648\u0645\u0627\u0646.")),
+            React.createElement("div", { style: { display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 } },
+                React.createElement("button", { type: "button", className: "btn p", onClick: saved }, busy ? "در حال پردازش…" : "ذخیره تنظیمات هشدار"),
+                React.createElement("button", { type: "button", className: "btn g", onClick: () => load(false) }, "\u062A\u0627\u0632\u0647\u200C\u0633\u0627\u0632\u06CC \u0648\u0636\u0639\u06CC\u062A"))),
+        error && React.createElement("p", { role: "alert", className: "workspace-inline-error" }, error),
+        notice && React.createElement("p", { role: "status", style: { color: "var(--ok)" } }, notice),
+        React.createElement("div", { style: { borderTop: "1px solid var(--line)", marginTop: 14, paddingTop: 12 }, role: "status", "aria-live": "polite" },
+            React.createElement("div", { className: "row", style: { flexWrap: "wrap", gap: 8, justifyContent: "space-between" } },
+                React.createElement("b", null, "\u0622\u062E\u0631\u06CC\u0646 \u0648\u0636\u0639\u06CC\u062A \u0628\u0631\u0631\u0633\u06CC"),
+                React.createElement("span", { className: "badge " + (state.last_status === "ok" ? (state.low ? "b-no" : "b-ok") : "") }, state.last_status === "ok" ? (state.low ? "اعتبار پایین" : "اعتبار کافی") : state.last_status === "unavailable" ? "عدم دسترسی به اعتبار" : "در انتظار بررسی")),
+            React.createElement("p", { style: { margin: "8px 0" } },
+                "\u0622\u062E\u0631\u06CC\u0646 \u0627\u0639\u062A\u0628\u0627\u0631 \u0645\u0639\u062A\u0628\u0631: ",
+                React.createElement("b", null, state.balance_rial !== undefined ? fa(Math.floor(state.balance_rial / 10)) + " تومان" : "—")),
+            React.createElement("small", { className: "muted" },
+                "\u0632\u0645\u0627\u0646 \u062F\u0631\u06CC\u0627\u0641\u062A: ",
+                fmtTime(state.last_checked_at)),
+            result && React.createElement("div", { style: { marginTop: 10 } },
+                React.createElement("b", null,
+                    "\u0622\u062E\u0631\u06CC\u0646 \u0647\u0634\u062F\u0627\u0631: ",
+                    statusLabels[result.status] || "نامشخص"),
+                React.createElement("p", { className: "muted" },
+                    fmtTime(state.last_alert_at),
+                    " \u00B7 ",
+                    fa(result.accepted || 0),
+                    " \u067E\u06CC\u0627\u0645\u06A9 \u067E\u0630\u06CC\u0631\u0641\u062A\u0647\u060C ",
+                    fa(result.failed || 0),
+                    " \u0646\u0627\u0645\u0648\u0641\u0642\u060C ",
+                    fa(result.unknown || 0),
+                    " \u0646\u0627\u0645\u0634\u062E\u0635\u060C ",
+                    fa(result.fallback || 0),
+                    " \u0627\u0639\u0644\u0627\u0646 \u062C\u0627\u06CC\u06AF\u0632\u06CC\u0646",
+                    result.skipped ? "، " + fa(result.skipped) + " گیرنده غیرفعال" : ""),
+                result.reason && React.createElement("small", { className: "muted" }, reasonLabels[result.reason] || ""))));
+}
 function SmsCostPanel({ v, set, save }) {
     const [cap, setCap] = useState(null);
     const loadCap = () => GET("/admin/sms/capacity", { ttl: 0, timeoutMs: 60000 }).then(setCap).catch(() => setCap({ ok: false, status: "unavailable" }));
@@ -9319,6 +9461,11 @@ const SETTINGS_SECTION_INDEX = [
         "id": "settings-section-43",
         "tab": "sms",
         "title": "💰 هزینهٔ پیامک و ظرفیت ارسال"
+    },
+    {
+        "id": "settings-sms-low-credit-alert",
+        "tab": "sms",
+        "title": "هشدار کاهش اعتبار پیامک"
     },
     {
         "id": "settings-section-44",
@@ -10838,6 +10985,9 @@ function Settings() {
             visitedTabs.includes("sms") && React.createElement("div", { id: "settings-section-43", className: "panel t-sms" },
                 React.createElement("h3", null, "\uD83D\uDCB0 \u0647\u0632\u06CC\u0646\u0647\u0654 \u067E\u06CC\u0627\u0645\u06A9 \u0648 \u0638\u0631\u0641\u06CC\u062A \u0627\u0631\u0633\u0627\u0644"),
                 React.createElement(SmsCostPanel, { v: v, set: set, save: save })),
+            visitedTabs.includes("sms") && React.createElement("div", { id: "settings-sms-low-credit-alert", className: "panel t-sms" },
+                React.createElement("h3", null, "\u0647\u0634\u062F\u0627\u0631 \u06A9\u0627\u0647\u0634 \u0627\u0639\u062A\u0628\u0627\u0631 \u067E\u06CC\u0627\u0645\u06A9"),
+                React.createElement(SmsLowCreditAlertSettings, null)),
             visitedTabs.includes("sms") && React.createElement("div", { id: "settings-section-44", className: "panel t-sms" },
                 React.createElement("h3", null, "\u0645\u062D\u062F\u0648\u062F\u06CC\u062A \u0627\u0631\u0633\u0627\u0644 \u067E\u06CC\u0627\u0645\u06A9"),
                 React.createElement("label", { className: "row", style: { gap: 8 } },

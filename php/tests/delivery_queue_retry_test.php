@@ -31,3 +31,11 @@ verifyQueue('provider credit refusal is terminal and stops subsequent SMS in thi
 verifyQueue('other delivery channels still process and next SMS is not claimed',
     (bool)array_filter(Db::$writes,fn($w)=>str_contains($w[0],"status='failed'")&&end($w[1])===12)
     &&!array_filter(Db::$writes,fn($w)=>str_contains($w[0],"status='processing'")&&end($w[1])===11));
+
+class SmsCreditAlert {
+ static $calls=0;
+ static function process(){self::$calls++;return ['status'=>'fixture'];}
+}
+$before=SmsCreditAlert::$calls;Db::$rows=[];$r=DeliveryQueue::process();
+verifyQueue('existing queue worker monitors credit even when no messages are queued',
+    SmsCreditAlert::$calls===$before+1&&$r['sms_credit_alert']['status']==='fixture'&&$r['processed']===0);
