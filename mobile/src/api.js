@@ -186,8 +186,9 @@ async function fetchTimeout(url,opts={},ms=25000,transport=null){
       transportStartedAt=Date.now();
       const response=await (transport?transport(ctrl.signal):fetch(url,{...opts,signal:ctrl.signal}));
       httpStatus=response.status;
-      // Observe capacity even if the error body is malformed or stalls.
-      observeCapacity(response,Date.now(),transportStartedAt);
+      // A late response from a cancelled request or previous account must
+      // not change the current session's shared capacity backoff.
+      if(!ctrl.signal.aborted&&epoch===userCacheEpoch)observeCapacity(response,Date.now(),transportStartedAt);
       const body=await response.text();
       if(!ctrl.signal.aborted)observeConnection(httpStatus,transportStartedAt,epoch);
       return {ok:response.ok,status:response.status,headers:response.headers,
