@@ -142,7 +142,7 @@ async function fetchTimeout(url,opts={},ms=25000,transport=null){
   const ctrl=new AbortController(),epoch=userCacheEpoch;
   const gate=fetchTimeout._gate||(fetchTimeout._gate={active:0,normal:0,queue:[]});
   const urgent=/\/(?:session\/[^/?]+|auth\/[^/?]+|my\/(?:checkin|checkout|presence-check|app-items)|attendance|search)(?:[/?]|$)/.test(String(url));
-  let id,release=null,transportStartedAt=null,httpStatus=0;
+  let id,release=null,transportStartedAt=null,httpStatus=0,wireTask=null;
   // Keep one of four central HTTP slots available for attendance or auth.
   // Native radio transport is separate; this is not a server-wide limit.
   const pump=()=>{
@@ -178,7 +178,7 @@ async function fetchTimeout(url,opts={},ms=25000,transport=null){
     id=setTimeout(()=>{ctrl.abort();reject(new Error('ارتباط با سرور برقرار نشد (زمان انتظار به پایان رسید).'));},ms);
   });
   try{
-    return await Promise.race([(async()=>{
+    wireTask=(async()=>{
       release=await admit();
       if(ctrl.signal.aborted||epoch!==userCacheEpoch){release();throw new Error('نشست تغییر کرده است');}
       const paused=capacityError();
@@ -186,13 +186,15 @@ async function fetchTimeout(url,opts={},ms=25000,transport=null){
       transportStartedAt=Date.now();
       const response=await (transport?transport(ctrl.signal):fetch(url,{...opts,signal:ctrl.signal}));
       httpStatus=response.status;
-      // Observe capacity even if the error body is malformed or stalls.
-      observeCapacity(response,Date.now(),transportStartedAt);
+      // A late response from a cancelled request or previous account must
+      // not change the current session's shared capacity backoff.
+      if(!ctrl.signal.aborted&&epoch===userCacheEpoch)observeCapacity(response,Date.now(),transportStartedAt);
       const body=await response.text();
       if(!ctrl.signal.aborted)observeConnection(httpStatus,transportStartedAt,epoch);
       return {ok:response.ok,status:response.status,headers:response.headers,
         text:async()=>body,json:async()=>JSON.parse(body)};
-    })(),deadline]);
+    })();
+    return await Promise.race([wireTask,deadline]);
   }catch(e){
     // Admission timeout, local file errors before transport and synthetic
     // capacity pauses must not be counted as new network failures.
@@ -201,7 +203,18 @@ async function fetchTimeout(url,opts={},ms=25000,transport=null){
     if(ctrl.signal.aborted||e?.name==='AbortError')throw new Error('ارتباط با سرور برقرار نشد (زمان انتظار به پایان رسید).');
     if(transport)throw Object.assign(new Error('ارسال باینری تصویر به سرور ناموفق بود؛ فایل در صف محفوظ است.'),{transportStage:'native_multipart'});
     throw new Error('اتصال به سرور ممکن نشد.');
-  }finally{clearTimeout(id);if(release)release();}
+  }finally{
+    clearTimeout(id);
+    // A timeout is not proof that the native transport has stopped. Keep the
+    // admission slot and temporary upload files alive during cancellation.
+    // Bound the drain so a broken native bridge cannot deadlock all slots.
+    if(release&&ctrl.signal.aborted&&wireTask){
+      let drainTimer;
+      try{await Promise.race([wireTask.catch(()=>{}),new Promise(resolve=>{drainTimer=setTimeout(resolve,5000);})]);}
+      finally{clearTimeout(drainTimer);}
+    }
+    if(release)release();
+  }
 }
 
 function retryAfterMilliseconds(response,now=Date.now()){
@@ -613,7 +626,8 @@ async function sendJpegMultipartWire(url,method,headers,parameters,attachments,t
         httpMethod:'POST',uploadType:FileSystem.FileSystemUploadType.MULTIPART,
         fieldName:file.field,mimeType:'image/jpeg',parameters,headers:h
       });
-      const abort=()=>{Promise.resolve(task.cancelAsync()).catch(()=>{});};
+      let cancellation=null;
+      const abort=()=>{if(!cancellation)cancellation=Promise.resolve().then(()=>task.cancelAsync()).catch(()=>{});};
       signal.addEventListener('abort',abort,{once:true});
       try{
         if(signal.aborted){abort();throw new Error('upload cancelled');}
@@ -625,7 +639,7 @@ async function sendJpegMultipartWire(url,method,headers,parameters,attachments,t
         return {status,ok:status>=200&&status<300,
           headers:{get:key=>{const found=entries.find(([k])=>k.toLowerCase()===String(key).toLowerCase());return found?String(found[1]):null;}},
           text:async()=>String(response.body??'')};
-      }finally{signal.removeEventListener('abort',abort);}
+      }finally{signal.removeEventListener('abort',abort);if(cancellation)await cancellation;}
     };
     return fetchTimeout(url,{method,headers:h},timeout,nativeTransport);
   }
