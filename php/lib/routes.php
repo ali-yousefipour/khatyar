@@ -14240,48 +14240,92 @@ route('GET', '/api/admin/report', function($p,$b,$u){
   $rng=''; $params=[];
   $add=function($col) use (&$rng,&$params,$from,$to){ if($from){$rng.=" AND $col>=?";$params[]=$from;} if($to){$rng.=" AND $col<=?";$params[]=$to;} };
   // تابع کمکی: تشخیص خودرو/کد در خط/نقش راننده + قالب‌بندی نقش و زمان انتظار
-  $roleFa=function($r){ if(!$r)return ''; $x=mb_strtolower($r); if(strpos($x,'oper')!==false||strpos($r,'بهره')!==false)return 'بهره‌بردار'; if(strpos($x,'assist')!==false||strpos($r,'کمک')!==false)return 'کمکی'; return $r; };
+  $roleFa=function($role,$driverType){
+    foreach ([$role,$driverType] as $value) {
+      $value=trim((string)$value);
+      if ($value==='') continue;
+      $key=strtolower($value);
+      if ($key==='beneficiary'||strpos($key,'oper')!==false||strpos($value,'بهره')!==false) return 'بهره‌بردار';
+      if ($key==='helper'||strpos($key,'assist')!==false||strpos($value,'کمک')!==false) return 'کمکی';
+      if ($key==='driver') return 'راننده';
+      if (preg_match('/\p{Arabic}/u',$value)) return $value;
+    }
+    return trim((string)$role.(string)$driverType)===''?'':'نامشخص';
+  };
+  // The old response remains available without a batch parameter. The panel
+  // requests bounded keyset pages, so the complete report has no row ceiling.
+  $batch=($_GET['batch']??'')==='1';
+  $batchSize=1000;
+  $cursorId=null;
+  $cursorDate=null;
+  if ($batch && (isset($_GET['before_id'])||isset($_GET['before_date']))) {
+    $cursorId=filter_var($_GET['before_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+    $cursorDate=$_GET['before_date']??null;
+    if (!$cursorId || ($type!=='bills' && (!is_string($cursorDate)||!preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d{1,6})?$/D',$cursorDate)))) {
+      Http::error('نشانگر صفحه گزارش نامعتبر است',400);
+    }
+  }
+  $pageWhere=function($id,$date=null) use ($batch,$cursorId,$cursorDate,&$params) {
+    if (!$batch||$cursorId===null) return '';
+    if ($date===null) {
+      $params[]=$cursorId;
+      return " AND $id<?";
+    }
+    array_push($params,$cursorDate,$cursorDate,$cursorId);
+    return " AND ($date<? OR ($date=? AND $id<?))";
+  };
+  $pageLimit=$batch?' LIMIT '.($batchSize+1):'';
+  $pack=function($cols,$rows,$map) use ($batch,$batchSize,$type) {
+    $next=null;
+    if ($batch && count($rows)>$batchSize) {
+      array_pop($rows);
+      $last=end($rows);
+      $next=['id'=>(int)$last['report_id']];
+      if ($type!=='bills') $next['date']=$last['created_at'];
+    }
+    $result=['cols'=>$cols,'rows'=>array_map($map,$rows)];
+    if ($batch) $result['next_cursor']=$next;
+    return $result;
+  };
   $waitFmt=function($a,$b){ if(!$a||!$b)return ''; $s=strtotime($b)-strtotime($a); if($s<0)return ''; $h=floor($s/3600);$m=floor(($s%3600)/60); return sprintf('%02d:%02d',$h,$m); };
-  if ($type==='attendance') { $add('a.created_at');
-    $rows=Db::all("SELECT a.created_at, a.exit_at, dr.national_id nid, CONCAT(dr.first_name,' ',dr.last_name) driver, dr.driver_type dtype, l.code line,
+  if ($type==='attendance') { $add('a.created_at'); $rng.=$pageWhere('a.id','a.created_at');
+    $rows=Db::all("SELECT a.id report_id, a.created_at, a.exit_at, dr.national_id nid, CONCAT(dr.first_name,' ',dr.last_name) driver, dr.driver_type dtype, l.code line,
         (SELECT v.plate FROM vehicle_drivers vd JOIN vehicles v ON v.id=vd.vehicle_id WHERE vd.driver_id=dr.id ORDER BY (v.line_id<=>a.line_id) DESC, vd.id ASC LIMIT 1) plate,
         (SELECT vd.line_code_in_line FROM vehicle_drivers vd JOIN vehicles v ON v.id=vd.vehicle_id WHERE vd.driver_id=dr.id ORDER BY (v.line_id<=>a.line_id) DESC, vd.id ASC LIMIT 1) line_code,
         (SELECT vd.role FROM vehicle_drivers vd JOIN vehicles v ON v.id=vd.vehicle_id WHERE vd.driver_id=dr.id ORDER BY (v.line_id<=>a.line_id) DESC, vd.id ASC LIMIT 1) vrole,
         CONCAT(us.first_name,' ',us.last_name) by_user
-      FROM attendances a JOIN drivers dr ON dr.id=a.driver_id JOIN users us ON us.id=a.user_id LEFT JOIN `lines` l ON l.id=a.line_id WHERE 1=1 $rng ORDER BY a.created_at DESC LIMIT 5000",$params);
-    return ['cols'=>['تاریخ','راننده','کد ملی','خط','کد در خط','پلاک','نوع فعالیت','زمان ورود به ایستگاه','زمان خروج از ایستگاه','زمان انتظار','ثبت‌کننده'],
-      'rows'=>array_map(fn($r)=>[
+      FROM attendances a JOIN drivers dr ON dr.id=a.driver_id JOIN users us ON us.id=a.user_id LEFT JOIN `lines` l ON l.id=a.line_id WHERE 1=1 $rng ORDER BY a.created_at DESC, a.id DESC$pageLimit",$params);
+    return $pack(['تاریخ','راننده','کد ملی','خط','کد در خط','پلاک','نوع فعالیت','زمان ورود به ایستگاه','زمان خروج از ایستگاه','زمان انتظار','ثبت‌کننده'],$rows,fn($r)=>[
         substr(fa_datetime($r['created_at']),0,10), $r['driver'], $r['nid'], $r['line']??'', $r['line_code']??'', $r['plate']??'',
-        $roleFa($r['vrole']) ?: ($r['dtype']??''), fa_datetime($r['created_at']),
-        $r['exit_at']?fa_datetime($r['exit_at']):'در خط', $waitFmt($r['created_at'],$r['exit_at']), $r['by_user']],$rows)];
+        $roleFa($r['vrole'],$r['dtype']), fa_datetime($r['created_at']),
+        $r['exit_at']?fa_datetime($r['exit_at']):'در خط', $waitFmt($r['created_at'],$r['exit_at']), $r['by_user']]);
   }
-  if ($type==='notices') { $add('n.created_at');
-    $rows=Db::all("SELECT n.created_at, dr.national_id nid, CONCAT(dr.first_name,' ',dr.last_name) driver, dr.driver_type dtype, nr.title reason, n.priority,
+  if ($type==='notices') { $add('n.created_at'); $rng.=$pageWhere('n.id','n.created_at');
+    $rows=Db::all("SELECT n.id report_id, n.created_at, dr.national_id nid, CONCAT(dr.first_name,' ',dr.last_name) driver, dr.driver_type dtype, nr.title reason, n.priority,
         (SELECT v.plate FROM vehicle_drivers vd JOIN vehicles v ON v.id=vd.vehicle_id WHERE vd.driver_id=dr.id ORDER BY vd.id ASC LIMIT 1) plate,
         (SELECT l2.code FROM vehicle_drivers vd JOIN vehicles v ON v.id=vd.vehicle_id LEFT JOIN `lines` l2 ON l2.id=v.line_id WHERE vd.driver_id=dr.id ORDER BY vd.id ASC LIMIT 1) line,
         (SELECT vd.line_code_in_line FROM vehicle_drivers vd JOIN vehicles v ON v.id=vd.vehicle_id WHERE vd.driver_id=dr.id ORDER BY vd.id ASC LIMIT 1) line_code,
         (SELECT vd.role FROM vehicle_drivers vd JOIN vehicles v ON v.id=vd.vehicle_id WHERE vd.driver_id=dr.id ORDER BY vd.id ASC LIMIT 1) vrole,
         CONCAT(us.first_name,' ',us.last_name) by_user
-      FROM notices n JOIN drivers dr ON dr.id=n.driver_id JOIN users us ON us.id=n.user_id LEFT JOIN notice_reasons nr ON nr.id=n.reason_id WHERE 1=1 $rng ORDER BY n.created_at DESC LIMIT 5000",$params);
+      FROM notices n JOIN drivers dr ON dr.id=n.driver_id JOIN users us ON us.id=n.user_id LEFT JOIN notice_reasons nr ON nr.id=n.reason_id WHERE 1=1 $rng ORDER BY n.created_at DESC, n.id DESC$pageLimit",$params);
     $P=['low'=>'کم','medium'=>'متوسط','high'=>'زیاد'];
-    return ['cols'=>['تاریخ','راننده','کد ملی','خط','کد در خط','پلاک','نوع فعالیت','موضوع','اولویت','ثبت‌کننده'],
-      'rows'=>array_map(fn($r)=>[substr(fa_datetime($r['created_at']),0,10),$r['driver'],$r['nid'],$r['line']??'',$r['line_code']??'',$r['plate']??'',$roleFa($r['vrole'])?:($r['dtype']??''),$r['reason']??'',$P[$r['priority']]??$r['priority'],$r['by_user']],$rows)];
+    return $pack(['تاریخ','راننده','کد ملی','خط','کد در خط','پلاک','نوع فعالیت','موضوع','اولویت','ثبت‌کننده'],$rows,fn($r)=>[substr(fa_datetime($r['created_at']),0,10),$r['driver'],$r['nid'],$r['line']??'',$r['line_code']??'',$r['plate']??'',$roleFa($r['vrole'],$r['dtype']),$r['reason']??'',$P[$r['priority']]??$r['priority'],$r['by_user']]);
   }
-  if ($type==='checklists') { $add('c.created_at');
-    $rows=Db::all("SELECT c.created_at, dr.national_id nid, CONCAT(dr.first_name,' ',dr.last_name) driver, dr.driver_type dtype,
+  if ($type==='checklists') { $add('c.created_at'); $rng.=$pageWhere('c.id','c.created_at');
+    $rows=Db::all("SELECT c.id report_id, c.created_at, dr.national_id nid, CONCAT(dr.first_name,' ',dr.last_name) driver, dr.driver_type dtype,
         (SELECT v.plate FROM vehicle_drivers vd JOIN vehicles v ON v.id=vd.vehicle_id WHERE vd.driver_id=dr.id ORDER BY vd.id ASC LIMIT 1) plate,
         (SELECT l2.code FROM vehicle_drivers vd JOIN vehicles v ON v.id=vd.vehicle_id LEFT JOIN `lines` l2 ON l2.id=v.line_id WHERE vd.driver_id=dr.id ORDER BY vd.id ASC LIMIT 1) line,
         (SELECT vd.line_code_in_line FROM vehicle_drivers vd JOIN vehicles v ON v.id=vd.vehicle_id WHERE vd.driver_id=dr.id ORDER BY vd.id ASC LIMIT 1) line_code,
         (SELECT vd.role FROM vehicle_drivers vd JOIN vehicles v ON v.id=vd.vehicle_id WHERE vd.driver_id=dr.id ORDER BY vd.id ASC LIMIT 1) vrole,
         CONCAT(us.first_name,' ',us.last_name) by_user
-      FROM checklist_submissions c LEFT JOIN drivers dr ON dr.id=c.driver_id JOIN users us ON us.id=c.user_id WHERE 1=1 $rng ORDER BY c.created_at DESC LIMIT 5000",$params);
-    return ['cols'=>['تاریخ','راننده','کد ملی','خط','کد در خط','پلاک','نوع فعالیت','ثبت‌کننده'],
-      'rows'=>array_map(fn($r)=>[substr(fa_datetime($r['created_at']),0,10),$r['driver']??'',$r['nid']??'',$r['line']??'',$r['line_code']??'',$r['plate']??'',$roleFa($r['vrole'])?:($r['dtype']??''),$r['by_user']],$rows)];
+      FROM checklist_submissions c LEFT JOIN drivers dr ON dr.id=c.driver_id JOIN users us ON us.id=c.user_id WHERE 1=1 $rng ORDER BY c.created_at DESC, c.id DESC$pageLimit",$params);
+    return $pack(['تاریخ','راننده','کد ملی','خط','کد در خط','پلاک','نوع فعالیت','ثبت‌کننده'],$rows,fn($r)=>[substr(fa_datetime($r['created_at']),0,10),$r['driver']??'',$r['nid']??'',$r['line']??'',$r['line_code']??'',$r['plate']??'',$roleFa($r['vrole'],$r['dtype']),$r['by_user']]);
   }
   if ($type==='bills') {
     $q = !empty($_GET['q']) ? '%'.$_GET['q'].'%' : null;
-    $rows=Db::all("SELECT person_title,national_id,plate,amount,status FROM bills WHERE (? IS NULL OR national_id LIKE ?) ORDER BY id DESC LIMIT 5000",[$q,$q]);
-    return ['cols'=>['شخص','کد ملی','پلاک','مبلغ(ریال)','وضعیت'],'rows'=>array_map(fn($r)=>[$r['person_title'],$r['national_id'],$r['plate'],number_format((int)$r['amount']),$r['status']],$rows)];
+    $params=[$q,$q]; $rng=$pageWhere('id');
+    $rows=Db::all("SELECT id report_id,person_title,national_id,plate,amount,status FROM bills WHERE (? IS NULL OR national_id LIKE ?) $rng ORDER BY id DESC$pageLimit",$params);
+    return $pack(['شخص','کد ملی','پلاک','مبلغ(ریال)','وضعیت'],$rows,fn($r)=>[$r['person_title'],$r['national_id'],$r['plate'],number_format((int)$r['amount']),$r['status']]);
   }
   if ($type==='presence_violations') {
     $f = $from ?: date('Y-m-d'); $t = $to ?: $f;
@@ -14305,7 +14349,7 @@ route('GET', '/api/admin/report', function($p,$b,$u){
         }
       }
     }
-    return ['cols'=>['تاریخ','نیرو','سمت','بازهٔ ساعتی','نوع تخلف'], 'rows'=>$rows];
+    return ['cols'=>['تاریخ','نیرو','سمت','بازهٔ ساعتی','نوع تخلف'], 'rows'=>$rows]+($batch?['next_cursor'=>null]:[]);
   }
   Http::error('نوع گزارش نامعتبر', 400);
 });

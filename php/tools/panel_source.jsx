@@ -396,7 +396,7 @@ const db = {
   checklist: ()=> GET('/checklist/template'),
   settings: (opts)=> GET('/admin/settings',opts),
   publicSettings: ()=> GET('/settings/public'),
-  report: (type,from,to,q)=> GET(`/admin/report?type=${type}&from=${from||''}&to=${to||''}&q=${encodeURIComponent(q||'')}`),
+  report: (type,from,to,q,cursor)=> GET('/admin/report?'+new URLSearchParams({type,from:from||'',to:to||'',q:q||'',batch:'1',...(cursor?{before_id:String(cursor.id),...(cursor.date?{before_date:cursor.date}:{})}:{})}),{ttl:0}),
   userLines: (id)=> GET('/admin/users/'+id+'/lines'),
   createUser: (u)=> SEND('POST','/admin/users',u),
   updateUser: (id,b)=> SEND('PUT','/admin/users/'+id,b),
@@ -3851,15 +3851,52 @@ function PersonnelPerformance(){
   </div>);
 }
 
+// Collect all matching batches before enabling export; never label a partial result as complete.
+async function collectAdvancedReport(fetchPage,onProgress=()=>{},isCurrent=()=>true){
+  let cursor=null,cols=[],rows=[];
+  const seen=new Set();
+  do{
+    if(!isCurrent())return null;
+    const data=await fetchPage(cursor);
+    if(!isCurrent())return null;
+    if(!Array.isArray(data?.cols)||!Array.isArray(data?.rows)||!Object.prototype.hasOwnProperty.call(data,'next_cursor'))throw new Error('پاسخ کامل گزارش دریافت نشد؛ دوباره تلاش کنید.');
+    if(cursor&&JSON.stringify(data.cols)!==JSON.stringify(cols))throw new Error('ساختار گزارش در هنگام دریافت تغییر کرد؛ دوباره تلاش کنید.');
+    cols=data.cols;
+    for(const row of data.rows)rows.push(row);
+    onProgress(rows.length);
+    cursor=data.next_cursor??null;
+    if(cursor){
+      const key=JSON.stringify(cursor);
+      if(!Number.isSafeInteger(cursor.id)||cursor.id<=0||!data.rows.length||seen.has(key))throw new Error('دریافت کامل گزارش ناموفق بود؛ دوباره تلاش کنید.');
+      seen.add(key);
+    }
+  }while(cursor);
+  return {cols,rows};
+}
 function Reporting(){
   const TYPES={attendance:"حضور رانندگان",notices:"تذکرات",checklists:"چک‌لیست‌ها",bills:"بدهی آبونمان",presence_violations:"تخلفات عدم صحت‌سنجی حضور"};
   const [type,setType]=useState("attendance"); const [from,setFrom]=useState(""); const [to,setTo]=useState(""); const [person,setPerson]=useState("");
   const [cur,setCur]=useState({cols:[],rows:[]}); const [loaded,setLoaded]=useState(false); const [loading,setLoading]=useState(false);const [error,setError]=useState('');
-  const load=()=>{if(from&&to&&from>to){setError('تاریخ شروع باید قبل از تاریخ پایان باشد.');return;}setLoading(true);setError('');setLoaded(false);db.report(type,from,to,person).then(d=>{setCur(d||{cols:[],rows:[]});setLoaded(true);}).catch(e=>setError(e.message||'دریافت گزارش ناموفق بود.')).finally(()=>setLoading(false));};
-  // به‌صورت خودکار بارگذاری نمی‌شود؛ تا کاربر فیلتر/جستجو نزند چیزی نمایش داده نمی‌شود (سرعت بیشتر)
-  const jcell=(c)=>{ const s=String(c); return /^\d{4}-\d{2}-\d{2}/.test(s)?fj(s):c; };
-  const jrows=cur.rows.map(r=>r.map(jcell));
-  const shownRows=jrows.filter(r=>!person||r.join("").includes(person));
+  const [received,setReceived]=useState(0);
+  const request=useRef(0),running=useRef(false);
+  useEffect(()=>()=>{request.current++;running.current=false;},[]);
+  const changeDate=(setter,value)=>{request.current++;running.current=false;setter(value);setLoaded(false);setLoading(false);setError('');setCur({cols:[],rows:[]});setPage(1);};
+  const load=async()=>{
+    if(running.current)return;
+    if(from&&to&&from>to){setError('تاریخ شروع باید قبل از تاریخ پایان باشد.');return;}
+    running.current=true;const generation=++request.current;
+    const current=()=>request.current===generation;
+    setLoading(true);setError('');setLoaded(false);setReceived(0);setCur({cols:[],rows:[]});
+    try{
+      const data=await collectAdvancedReport(cursor=>db.report(type,from,to,person,cursor),setReceived,current);
+      if(current()&&data){setCur(data);setLoaded(true);setPage(1);}
+    }catch(e){if(current())setError(e.message||'دریافت گزارش ناموفق بود.');}
+    finally{if(current()){running.current=false;setLoading(false);}}
+  };
+  // Only render one page, while search and exports still cover the entire result.
+  const jrows=useMemo(()=>cur.rows.map(r=>r.map(c=>{const s=String(c);return /^\d{4}-\d{2}-\d{2}/.test(s)?fj(s):c;})),[cur.rows]);
+  const shownRows=useMemo(()=>jrows.filter(r=>!person||r.join("").includes(person)),[jrows,person]);
+  const {slice,Pager,setPage}=usePager(shownRows,50);
   const exportExcel=()=>{ const ws=XLSX.utils.aoa_to_sheet([cur.cols,...shownRows]); const wb=XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb,ws,TYPES[type]); XLSX.writeFile(wb,`گزارش_${TYPES[type]}.xlsx`); };
   const printPdf=()=>{ const a=document.getElementById("print-area");const escape=v=>String(v??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
@@ -3870,20 +3907,20 @@ function Reporting(){
     window.print(); };
   return(<div className="panel admin-workspace-page advanced-report-page"><div className="workspace-section-heading"><div><span>ساخت گزارش</span><h3>گزارش‌گیری پیشرفته</h3><p>گزارش دلخواه با فیلتر و خروجی اکسل یا چاپ</p></div><span className="workspace-heading-count">{loaded?fa(shownRows.length)+' ردیف':'آماده'}</span></div>
     <div className="filters no-print workspace-filterbar">
-      <select className="input" aria-label="نوع گزارش" value={type} onChange={e=>{setType(e.target.value);setLoaded(false);setCur({cols:[],rows:[]});}}>{Object.entries(TYPES).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select>
-      <JDate value={from} onChange={setFrom} placeholder="از تاریخ"/>
-      <JDate value={to} onChange={setTo} placeholder="تا تاریخ"/>
-      <input className="input" aria-label="جست‌وجوی شخص" placeholder="نام شخص…" value={person} onChange={e=>setPerson(e.target.value)}/>
+      <select className="input" aria-label="نوع گزارش" value={type} disabled={loading} onChange={e=>{setType(e.target.value);setLoaded(false);setCur({cols:[],rows:[]});setPage(1);}}>{Object.entries(TYPES).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select>
+      <JDate value={from} onChange={value=>changeDate(setFrom,value)} placeholder="از تاریخ"/>
+      <JDate value={to} onChange={value=>changeDate(setTo,value)} placeholder="تا تاریخ"/>
+      <input className="input" aria-label="جست‌وجوی شخص" placeholder="نام شخص…" value={person} disabled={loading} onChange={e=>{setPerson(e.target.value);setPage(1);}}/>
       <button className="btn g" disabled={loading} onClick={load}>اعمال فیلتر</button>
       <button className="btn p" onClick={exportExcel} disabled={!loaded||loading}>⬇ خروجی Excel</button>
       <button className="btn t" onClick={printPdf} disabled={!loaded||loading}>🖨 چاپ / PDF</button></div>
     {error&&<p className="workspace-inline-error" role="alert">{error}</p>}
-    {loading?<p className="muted" style={{textAlign:"center",padding:"30px 0"}}>در حال بارگذاری…</p>
+    {loading?<p className="muted" style={{textAlign:"center",padding:"30px 0"}} role="status">در حال دریافت گزارش… {received>0?fa(received)+' ردیف دریافت شد':''}</p>
      :!loaded?<div style={{textAlign:"center",padding:"40px 16px",color:"var(--muted)"}}>
         <div style={{fontSize:40,marginBottom:8}}>🔎</div>
         <p>برای نمایش گزارش، نوع گزارش و بازهٔ تاریخ را انتخاب کنید و «اعمال فیلتر» را بزنید.</p></div>
      :<div className="table-wrap workspace-wide-table"><table><thead><tr>{cur.cols.map((c,i)=><th key={i}>{c}</th>)}</tr></thead>
-      <tbody>{shownRows.map((r,i)=><tr key={i}>{r.map((c,j)=><td key={j}>{c}</td>)}</tr>)}</tbody></table>{shownRows.length===0&&<p className="workspace-empty-state">موردی با فیلترهای انتخاب‌شده یافت نشد.</p>}</div>}
+      <tbody>{slice.map((r,i)=><tr key={i}>{r.map((c,j)=><td key={j}>{c}</td>)}</tr>)}</tbody></table>{shownRows.length===0&&<p className="workspace-empty-state">موردی با فیلترهای انتخاب‌شده یافت نشد.</p>}<Pager/></div>}
     <p style={{fontSize:12,color:"var(--muted)",marginTop:10}}>خروجی Excel یک فایل xlsx واقعی می‌سازد؛ «چاپ/PDF» از قالب چاپی استفاده می‌کند.</p></div>);
 }
 

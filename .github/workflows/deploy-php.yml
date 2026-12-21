@@ -45,6 +45,9 @@ jobs:
           bash ./tools/build_panel_bundle.sh
           node --check app/assets/panel.bundle.js
           node tests/request_report_ui_test.cjs
+          php -l lib/routes.php
+          php tests/advanced_report_pagination_test.php
+          node tests/advanced_report_pagination_test.cjs
           node tests/sms_workspace_ui_test.cjs
           php -l lib/Sms.php
           php -l lib/SmsWebBulk.php
