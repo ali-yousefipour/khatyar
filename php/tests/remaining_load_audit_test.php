@@ -30,3 +30,27 @@ checkLoad($a!==false&&$b!==false&&str_contains(substr($radio,$a,$b-$a),'kh_radio
 checkLoad(strpos($radio,'?radio_audio_signed_user():au();')<$a,'policy authenticated');
 checkLoad(!str_contains(substr($radio,$a,$b-$a),'Db::'),'no channel reads in policy handler');
 echo "PASS report-scoped GPS waiver reads, no read DDL, authenticated lightweight radio policy\n";
+
+// Simulate a partial FTP deployment without loading any route or touching the DB.
+$src=file_get_contents(__DIR__.'/../lib/routes.php');
+$start=strpos($src,'final class WorkReportReadScope {');
+$end=strpos($src,"\n    }\n  }\n}",$start);
+checkLoad($start!==false&&$end!==false,'embedded scope definition');
+eval(str_replace('class WorkReportReadScope','class FallbackReadScope',substr($src,$start,$end-$start)."\n}"));
+foreach([WorkReportReadScope::class,FallbackReadScope::class] as $scope){
+    $scope::run(static function()use($scope){
+        checkLoad($scope::active()&&!$scope::totalsOnly(),'outer read scope');
+        try{
+            $scope::totals(static function()use($scope){
+                checkLoad($scope::active()&&$scope::totalsOnly(),'totals scope');
+                checkLoad($scope::totals(static fn()=>42)===42&&$scope::totalsOnly(),'nested totals');
+                $scope::remember('sample',static fn()=>1);
+                throw new LogicException('test interruption');
+            });
+        }catch(LogicException $e){checkLoad($e->getMessage()==='test interruption','unexpected exception');}
+        checkLoad($scope::active()&&!$scope::totalsOnly(),'restore outer scope after error');
+        checkLoad($scope::remember('sample',static fn()=>2)===1,'one cache within request');
+    });
+    checkLoad(!$scope::active()&&!$scope::totalsOnly()&&$scope::remember('sample',static fn()=>3)===3,'no state across requests');
+}
+echo "PASS nested totals and cleanup with and without external read scope\n";

@@ -338,57 +338,72 @@ class XlsxWriter {
   }
   /** Combine two professionally formatted XLSX exports, preserving photos in both sheets. */
   public static function outputTwoSheets(XlsxWriter $first, XlsxWriter $second, $filename, $firstName='خودروها', $secondName='موتورسیکلت‌ها', $returnFile=false) {
-    $file1=$first->output($filename,$firstName,true);
-    $file2=$second->output($filename,$secondName,true);
-    $target=tempnam(sys_get_temp_dir(),'xlsx_two_');
+    $file1=$file2=$target=null;
+    $complete=false;
     $a=new ZipArchive();$b=new ZipArchive();$z=new ZipArchive();
     try {
-      if($a->open($file1)!==true||$b->open($file2)!==true||$z->open($target,ZipArchive::OVERWRITE)!==true)throw new RuntimeException('ساخت فایل اکسل انجام نشد');
+      $file1=$first->output($filename,$firstName,true);
+      $file2=$second->output($filename,$secondName,true);
+      $target=tempnam(sys_get_temp_dir(),'xlsx_two_');
+      if($target===false||$a->open($file1)!==true||$b->open($file2)!==true||$z->open($target,ZipArchive::OVERWRITE)!==true)throw new RuntimeException('ساخت فایل اکسل انجام نشد');
+      // libzip may not expose newly added entries until close. Read metadata
+      // from the finalized first workbook and write each destination part once.
+      $metadata=['[Content_Types].xml','xl/workbook.xml','xl/_rels/workbook.xml.rels'];
+      $add=static function($name,$bytes)use($z){
+        if($bytes===false||!$z->addFromString($name,$bytes))throw new RuntimeException('Cannot write XLSX part '.$name);
+      };
       for($i=0;$i<$a->numFiles;$i++){
         $name=$a->getNameIndex($i);
-        if(substr($name,-1)!=='/')$z->addFromString($name,$a->getFromIndex($i));
+        if(substr($name,-1)!=='/'&&!in_array($name,$metadata,true))$add($name,$a->getFromIndex($i));
       }
+      [$types,$book,$rels]=array_map(static function($name)use($a){
+        $xml=$a->getFromName($name);
+        if($xml===false||$xml==='')throw new RuntimeException('Missing XLSX metadata '.$name);
+        return $xml;
+      },$metadata);
       $xml2=$b->getFromName('xl/worksheets/sheet1.xml');
       if($xml2===false)throw new RuntimeException('شیت موتورسیکلت‌ها یافت نشد');
-      $z->addFromString('xl/worksheets/sheet2.xml',$xml2);
+      $add('xl/worksheets/sheet2.xml',$xml2);
       $images=$b->locateName('xl/drawings/drawing1.xml')!==false;
       if($images){
-        $z->addFromString('xl/drawings/drawing2.xml',$b->getFromName('xl/drawings/drawing1.xml'));
+        $add('xl/drawings/drawing2.xml',$b->getFromName('xl/drawings/drawing1.xml'));
         $sheetRels=$b->getFromName('xl/worksheets/_rels/sheet1.xml.rels');
         $drawingRels=$b->getFromName('xl/drawings/_rels/drawing1.xml.rels');
         if($sheetRels===false||$drawingRels===false)throw new RuntimeException('پیوند تصاویر شیت دوم یافت نشد');
-        $z->addFromString('xl/worksheets/_rels/sheet2.xml.rels',str_replace('drawing1.xml','drawing2.xml',$sheetRels));
-        $z->addFromString('xl/drawings/_rels/drawing2.xml.rels',preg_replace('/image(\d+)\.(jpeg|png)/','s2_image$1.$2',$drawingRels));
+        $add('xl/worksheets/_rels/sheet2.xml.rels',str_replace('drawing1.xml','drawing2.xml',$sheetRels));
+        $add('xl/drawings/_rels/drawing2.xml.rels',preg_replace('/image(\d+)\.(jpeg|png)/','s2_image$1.$2',$drawingRels));
         for($i=0;$i<$b->numFiles;$i++){
           $name=$b->getNameIndex($i);
-          if(strpos($name,'xl/media/')===0 && substr($name,-1)!=='/')$z->addFromString('xl/media/s2_'.basename($name),$b->getFromIndex($i));
+          if(strpos($name,'xl/media/')===0 && substr($name,-1)!=='/')$add('xl/media/s2_'.basename($name),$b->getFromIndex($i));
         }
       }
-      $types=$z->getFromName('[Content_Types].xml');
       $extra='<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>';
       if($images)$extra.='<Override PartName="/xl/drawings/drawing2.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>';
-      $z->addFromString('[Content_Types].xml',str_replace('</Types>',$extra.'</Types>',$types));
-      $book=$z->getFromName('xl/workbook.xml');
+      $add('[Content_Types].xml',str_replace('</Types>',$extra.'</Types>',$types));
       $book=str_replace('</sheets>','<sheet name="'.self::xmlEsc(mb_substr($secondName,0,31)).'" sheetId="2" r:id="rId2"/></sheets>',$book);
       if(strpos($book,'</definedNames>')!==false){
         $secondHeaderRow=($second->reportHeading?4:1)+($second->headerGroups?1:0);
         $secondPrint='<definedName name="_xlnm.Print_Titles" localSheetId="1">&apos;'.self::xmlEsc(str_replace("'","''",mb_substr($secondName,0,31))).'&apos;!$1:$'.$secondHeaderRow.'</definedName>';
         $book=str_replace('</definedNames>',$secondPrint.'</definedNames>',$book);
       }
-      $z->addFromString('xl/workbook.xml',$book);
-      $rels=$z->getFromName('xl/_rels/workbook.xml.rels');
+      $add('xl/workbook.xml',$book);
       $rels=str_replace('Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles"','Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles"',$rels);
       $rels=str_replace('</Relationships>','<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/></Relationships>',$rels);
-      $z->addFromString('xl/_rels/workbook.xml.rels',$rels);
-      $z->close();$a->close();$b->close();
+      $add('xl/_rels/workbook.xml.rels',$rels);
+      if(!$z->close())throw new RuntimeException('Cannot finalize two-sheet XLSX archive');
+      $a->close();$b->close();
+      $complete=true;
       if($returnFile)return $target;
       header('Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       header('Content-Disposition: attachment; filename="personnel_vehicle_checklists.xlsx"; filename*=UTF-8'."''".rawurlencode((string)$filename));
       header('Content-Length: '.filesize($target));
       readfile($target);
     } finally {
-      // ZIP handles were explicitly closed before streaming; do not close them twice.
-      @unlink($file1);@unlink($file2);if(!$returnFile)@unlink($target);
+      if(!$complete){
+        foreach([$z,$a,$b] as $archive)try{@$archive->close();}catch(Throwable $ignored){}
+      }
+      foreach([$file1,$file2] as $file)if(is_string($file))@unlink($file);
+      if(is_string($target)&&(!$complete||!$returnFile))@unlink($target);
     }
     exit;
   }

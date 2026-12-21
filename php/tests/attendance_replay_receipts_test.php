@@ -110,3 +110,8 @@ insist(strpos($out,'_attendance_closed_checkout_reply')!==false,'Checkout route 
 insist(strpos($out,'\'attendance_id\'=>(int)$open[\'id\']')!==false,'Checkout success must contain session identity');
 
 echo "Attendance replay receipts: isolated tests passed\n";
+
+$noticeEnd=strpos($source,"route('GET', '/api/me/forget-status'",$logoutEnd);
+$notice=substr($source,$logoutEnd,$noticeEnd-$logoutEnd);
+insist(str_contains($notice,'INSERT INTO activity_logs')&&str_contains($notice,'forget_checkin_monthly_limit'),'Forget notice still logged and limited');
+insist(!preg_match('/\b(?:attendances|staff_attendance)\b|\$eventAt/',$notice),'Forget notice cannot close an unrelated attendance');
