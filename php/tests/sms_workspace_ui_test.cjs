@@ -4,7 +4,7 @@ const path = require('node:path');
 const src = fs.readFileSync(path.join(__dirname,'../tools/panel_source.jsx'),'utf8');
 const css = fs.readFileSync(path.join(__dirname,'../app/assets/panel.bundle.css'),'utf8');
 const start=src.indexOf('function SmsReview(');
-const end=src.indexOf('\n}',src.indexOf('function SmsExpiry({type,title}){'))+2;
+const end=src.indexOf('\n}',src.indexOf('function SmsExpiry({type,title,onCreditChanged}){'))+2;
 assert(start>=0&&end>start);
 const section=src.slice(start,end);
 for(const method of ['drivers','custom','bill_bulk','taxi_lic','op_lic','inspection','insurance']) assert(section.includes('["'+method+'",'),method);
@@ -13,7 +13,7 @@ assert(!section.includes('const CH=50'));
 assert(!section.includes('totalCount>50'));
 assert(section.includes('aria-multiselectable="true"'));
 assert(section.includes('db.smsWebDrivers(ids)'));
-const picker=section.slice(section.indexOf('function SmsDrivers(){'),section.indexOf('function SmsExpiry('));
+const picker=section.slice(section.indexOf('function SmsDrivers({onCreditChanged}={}){'),section.indexOf('function SmsExpiry('));
 assert(picker.includes('const [lineIds,setLineIds]=useState(null)'),'no eager registry-wide request');
 assert(!picker.includes('loadLine([]);'),'no full registry load on mount');
 const choose=picker.match(/const chooseLine=id=>\{([\s\S]*?)\n  \};/);
@@ -34,7 +34,7 @@ assert(src.includes("SEND('POST','/sms/send'"));
 assert(section.includes('sending.current'));
 assert(section.includes('smsWebResultText'));
 assert(section.includes('["queue","صف ارسال"]'));
-assert(section.includes('function SmsWebQueue({active})'));
+assert(section.includes('function SmsWebQueue({active,onCreditChanged})'));
 assert(section.includes('<Modal title="پیشرفت ارسال پیامک"'));
 assert(section.includes('db.smsWebProcess(id)'));
 assert(section.includes('db.smsWebCancel(row.operation_id)'));
@@ -64,3 +64,52 @@ for(const library of ['Sms.php','SmsWebBulk.php','DeliveryQueue.php']){
   assert(deploy.split('\n').some(l=>l.includes('for name in Db.php Jwt.php Http.php')&&l.includes(library)),'installer checksum: '+library);
 }
 console.log('SMS workspace static regression contracts: PASS');
+
+// The workspace reads live credit using the same web-session and SMS permission
+// as the sending endpoints, never the admin-only endpoint or a fixed tariff.
+assert(src.includes("smsWebCapacity: ()=> GET('/sms/web/capacity',{ttl:0,timeoutMs:60000})"));
+assert(section.includes('<SmsCreditOverview revision={creditRevision}/>'));
+assert(section.includes('onCreditChanged={refreshCredit}'));
+assert(section.includes('setTimeout(load,6000)'));
+assert(!section.includes('setInterval(load'));
+assert(css.includes('.sms-workspace .sms-credit-grid'));
+const capRoute=routes.slice(routes.indexOf("route('GET', '/api/sms/web/capacity'"),routes.indexOf("route('GET', '/api/sms/web/lines'"));
+assert(capRoute.includes("($u['device_type']??'')!=='web'")&&capRoute.includes('_can_send_sms($u)')&&capRoute.includes('private, no-store')&&capRoute.includes('Sms::capacity()'));
+const html=fs.readFileSync(path.join(__dirname,'../app/panel.html'),'utf8');
+assert(/panel\.bundle\.js\?v=[^"]+sms-credit-20261221/.test(html)&&/panel\.bundle\.css\?v=[^"]+sms-credit-20261221/.test(html));
+// Execute the actual compiled component with a small hook/element harness.
+const bundle=fs.readFileSync(path.join(__dirname,'../app/assets/panel.bundle.js'),'utf8');
+const creditStart=bundle.indexOf('function SmsCreditOverview(');
+const creditEnd=bundle.indexOf('function SmsSend()',creditStart);
+assert(creditStart>=0&&creditEnd>creditStart,'compiled credit card is present');
+const code=bundle.slice(creditStart,creditEnd);
+function renderCredit(snapshot,loading=false,error=''){
+  const state=[snapshot,loading,error],refs=[],changes=[];let cursor=0,refCursor=0;
+  const React={createElement:(type,props,...children)=>({type,props:props||{},children})};
+  const useState=()=>{const i=cursor++;return [state[i],v=>{state[i]=v;changes.push(i);}];};
+  const useRef=v=>refs[refCursor++]||{current:v};
+  const useEffect=()=>{};
+  const db={smsWebCapacity:async()=>({ok:true,status:'ok',credit:0,count_fa:0,count_en:0,cost_fa:100,cost_en:100})};
+  const component=new Function('React','useState','useEffect','useRef','db','fa',code+'\nreturn SmsCreditOverview;')(React,useState,useEffect,useRef,db,n=>Number(n).toLocaleString('fa'));
+  const tree=component({revision:0});
+  const strings=[];let button;
+  function walk(node){if(Array.isArray(node))return node.forEach(walk);if(!node||typeof node==='boolean')return;if(typeof node==='string'||typeof node==='number'){strings.push(String(node));return;}if(node.type==='button')button=node;(node.children||[]).forEach(walk);}
+  walk(tree);return {text:strings.join(' '),button,state,changes};
+}
+const ok=renderCredit({status:'ok',ok:true,credit:1250,count_fa:6,count_en:12,cost_fa:200,cost_en:100});
+assert(ok.text.includes('۱٬۲۵۰')&&ok.text.includes('۶')&&ok.text.includes('۱۲')&&ok.text.includes('ریال'));
+const zero=renderCredit({status:'ok',ok:true,credit:0,count_fa:0,count_en:0,cost_fa:100,cost_en:100});
+assert(zero.text.includes('۰')&&!zero.button.props.disabled);
+const missingTariff=renderCredit({status:'ok',ok:true,credit:1250,count_fa:null,count_en:null,cost_fa:0,cost_en:0});
+assert(missingTariff.text.includes('تعرفه تنظیم نشده')&&missingTariff.text.includes('—'));
+const failed=renderCredit(null,false,'دریافت اعتبار ناموفق بود');
+assert(failed.text.includes('دریافت اعتبار ناموفق بود')&&!failed.text.includes('۰ ریال'));
+const disabled=renderCredit({status:'disabled',ok:false,credit:null,cost_fa:100,cost_en:100});
+assert(disabled.text.includes('سرویس پیامک فعال نیست'));
+assert(renderCredit(null,true).button.props.disabled);
+(async()=>{
+  await ok.button.props.onClick();
+  assert.equal(ok.state[0].credit,0,'refresh reads API and updates balance');
+  assert.equal(ok.state[1],false,'refresh releases loading state');
+  console.log('SMS credit workspace rendering, access and refresh: PASS');
+})().catch(e=>{console.error(e);process.exitCode=1;});
