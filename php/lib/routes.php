@@ -1398,6 +1398,15 @@ route('GET', '/api/admin/presence-violations', function($p,$b,$u){
 }, false, 4);
 
 // ---------------- پیامک (نگین ارتباط) ----------------
+// Translate the shared credit decision to an HTTP error outside the lock.
+function _sms_checked_send(array $mobiles,string $message,string $kind,?int $uid): array {
+  try { return SmsWebBulk::sendChecked($mobiles,$message,$kind,$uid); }
+  catch (SmsWebBulkError $e) { Http::error($e->getMessage(),$e->getCode()); }
+}
+function _sms_checked_campaign(array $items,string $kind,int $uid): array {
+  try { return SmsWebBulk::sendCampaign($items,$kind,$uid); }
+  catch (SmsWebBulkError $e) { Http::error($e->getMessage(),$e->getCode()); }
+}
 // اعتبار باقیمانده (ادمین)
 route('GET', '/api/admin/sms/credit', fn($p,$b,$u) => Sms::credit(), false, ADMIN);
 
@@ -1432,7 +1441,8 @@ route('POST', '/api/admin/oplic-sms', function($p,$b,$u){
   if (!$drv || empty($drv['mobile'])) Http::error('راننده یا موبایل یافت نشد', 404);
   $tpl = _req_setting('oplic_sms_template', 'تاکسیران گرامی {name}، پروانهٔ بهره‌برداری خودروی شما معتبر نیست. لطفاً جهت تمدید اقدام فرمایید.');
   $msg = strtr($tpl, ['{name}'=>trim(($drv['first_name']??'').' '.($drv['last_name']??''))]);
-  try { Sms::send([$drv['mobile']], $msg, 'oplic', $u['id']); } catch (\Throwable $e) { Http::error('ارسال ناموفق بود', 500); }
+  $res=_sms_checked_send([$drv['mobile']], $msg, 'oplic', (int)$u['id']);
+  if (empty($res['ok'])) Http::error($res['error']??'ارسال ناموفق بود',400);
   return ['ok'=>true];
 });
 
@@ -1466,7 +1476,7 @@ route('GET', '/api/admin/sms/usage', function($p,$b,$u){
 // ارسال آزمایشی (ادمین)
 route('POST', '/api/admin/sms/test', function($p,$b,$u){
   $to = trim($b['mobile'] ?? ''); if ($to==='') Http::error('شمارهٔ مقصد را وارد کنید',400);
-  return Sms::send([$to], $b['message'] ?? 'پیام آزمایشی سامانهٔ مدیریت خطوط', 'test', $u['id']);
+  return _sms_checked_send([$to], $b['message'] ?? 'پیام آزمایشی سامانهٔ مدیریت خطوط', 'test', (int)$u['id']);
 }, false, ADMIN);
 
 // قالب‌های پیامک تعریف‌شده توسط ادمین (فیلترشده بر اساس دسترسی نقشِ کاربر)
@@ -1592,7 +1602,7 @@ route('POST', '/api/admin/bill-sms/send', function($p,$b,$u){
     FROM bills WHERE $where AND phone IS NOT NULL AND phone <> '' ORDER BY amount DESC LIMIT 5000", $params);
   if (!$rows) Http::error('هیچ فیش بدهی با این فیلتر یافت نشد', 404);
   $tpl = _req_setting('bill_bulk_sms_template', "راننده گرامی {name}، قبض آبونمان شما به شناسهٔ {bill_id} و مبلغ {amount} ریال در انتظار پرداخت است. پرداخت آنلاین:\n{pay_url}");
-  $sent = 0; $failed = 0;
+  $items = [];
   $campaign = 'bill_bulk_' . date('YmdHis');
   $lastMsg = '';
   foreach ($rows as $r) {
@@ -1603,21 +1613,20 @@ route('POST', '/api/admin/bill-sms/send', function($p,$b,$u){
       '{amount}'=>number_format((int)$r['amount']), '{plate}'=>$r['plate']?:'', '{line}'=>$r['line_text']?:'', '{pay_url}'=>$payUrl,
     ]);
     $lastMsg = $msg;
-    try { $res = Sms::send([$r['phone']], $msg, $campaign, $u['id']); if (!empty($res['ok'])) $sent++; else $failed++; }
-    catch (\Throwable $e) { $failed++; }
+    $items[]=['mobile'=>$r['phone'],'message'=>$msg];
   }
   // گیرندگان خارج از لیست: متن پیامک نفر آخر «برای استحضار» برای آنها ارسال می‌شود
   $extra = $b['extra_numbers'] ?? [];
-  $extraSent = 0;
   if (is_array($extra) && $extra && $lastMsg) {
     $extraMsg = $lastMsg . "\n(جهت استحضار)";
     foreach ($extra as $num) {
       $num = trim(is_array($num) ? ($num['phone'] ?? '') : $num);
       if ($num === '') continue;
-      try { $res = Sms::send([$num], $extraMsg, $campaign, $u['id']); if (!empty($res['ok'])) $extraSent++; } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
+      $items[]=['mobile'=>$num,'message'=>$extraMsg,'extra'=>true];
     }
   }
-  return ['ok'=>true, 'sent'=>$sent, 'failed'=>$failed, 'total'=>count($rows), 'extra_sent'=>$extraSent, 'campaign'=>$campaign];
+  // Preflight uses the full rendered campaign, including every extra recipient.
+  return _sms_checked_campaign($items,$campaign,(int)$u['id'])+['campaign'=>$campaign];
 }, false, 1);
 
 // دفترچهٔ مخاطبین کاربر (برای گیرندگان خارج از لیست)
@@ -1739,7 +1748,9 @@ route('POST', '/api/sms/send', function($p,$b,$u){
   $mobiles = array_slice($mobiles, 0, 50);
   if (!$mobiles) Http::error('گیرنده‌ای انتخاب نشده است',400);
   try {
-    $res = Sms::send($mobiles, $body, 'driver', $u['id']);
+    $res = ($u['device_type']??'')==='web'
+      ? _sms_checked_send($mobiles,$body,'driver',(int)$u['id'])
+      : Sms::send($mobiles, $body, 'driver', $u['id']);
   } catch (\Throwable $e) {
     Http::error('خطا در ارسال پیامک: '.$e->getMessage(), 500);
   }
@@ -2710,7 +2721,7 @@ route('POST', '/api/admin/sms-expiry/sample', function($p,$b,$u){
   $to = trim($b['mobile'] ?? ''); if ($to==='') Http::error('شمارهٔ مقصد را وارد کنید',400);
   $type = $b['type'] ?? 'taxi_lic'; $mode = $b['mode'] ?? 'expiring';
   $sample = ['first_name'=>'نمونه','last_name'=>'تاکسیران','expire'=>'1404/06/31','mobile'=>$to,'plate'=>'12الف345'];
-  return Sms::send([$to], _expiry_message($type,$mode,$sample), 'exp_'.$type, $u['id']);
+  return _sms_checked_send([$to], _expiry_message($type,$mode,$sample), 'exp_'.$type, (int)$u['id']);
 }, false, ADMIN);
 
 // ارسال انبوه به همهٔ گیرندگان منطبق (ادمین)
@@ -2720,12 +2731,11 @@ route('POST', '/api/admin/sms-expiry/send', function($p,$b,$u){
   $lines = isset($b['lines']) && is_array($b['lines']) && $b['lines'] ? array_map('intval',$b['lines']) : null;
   $rec = _expiry_recipients($type, $mode, $days, $lines);
   if (!$rec) return ['ok'=>true, 'sent'=>0, 'note'=>'گیرنده‌ای منطبق با شرایط یافت نشد'];
-  $sent = 0; $fail = 0;
+  $items=[];
   foreach ($rec as $r) {
-    $res = Sms::send([$r['mobile']], _expiry_message($type,$mode,$r), 'exp_'.$type, $u['id']);
-    if (!empty($res['ok'])) $sent++; else $fail++;
+    $items[]=['mobile'=>$r['mobile'],'message'=>_expiry_message($type,$mode,$r)];
   }
-  return ['ok'=>true, 'sent'=>$sent, 'failed'=>$fail, 'total'=>count($rec)];
+  return _sms_checked_campaign($items,'exp_'.$type,(int)$u['id']);
 }, false, ADMIN);
 
 // اجرای خودکار روزانه از طریق Cron برای انواع فعال‌شده

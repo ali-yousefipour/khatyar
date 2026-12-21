@@ -14,9 +14,18 @@ class Db {
     static function insert($q,$p=[]){self::run($q,$p);return (int)self::$pdo->lastInsertId();}
 }
 class Sms {
-    static $calls=[],$responses=[],$credit=100000000;
+    static $calls=[],$responses=[],$credit=100000000,$creditOk=true,$creditReads=0,$directCalls=[],$directResponses=[];
     static function isEnabled(){return true;}
-    static function credit(){return ['ok'=>true,'credit'=>self::$credit];}
+    static function credit($authoritative=false){
+        if(!$authoritative)throw new LogicException('credit check must require provider pCredit');
+        self::$creditReads++;
+        return ['ok'=>self::$creditOk,'credit'=>self::$credit];
+    }
+    static function send($mobiles,$body,$kind=null,$uid=null,$guarded=false){
+        if(!$guarded)throw new LogicException('manual fallback send not guarded');
+        self::$directCalls[]=['mobiles'=>$mobiles,'body'=>$body,'kind'=>$kind];
+        return array_shift(self::$directResponses)??['ok'=>true];
+    }
     static function sendWebBatch($mobiles,$body){
         if(count($mobiles)>50)throw new LogicException('provider cap');
         self::$calls[]=$mobiles;
@@ -40,6 +49,7 @@ Db::run("CREATE TABLE vehicles(id INT PRIMARY KEY,line_id INT,beneficiary_nation
 Db::run("CREATE TABLE vehicle_drivers(vehicle_id INT,driver_id INT)");
 Db::run("CREATE TABLE sms_log(id BIGINT AUTO_INCREMENT PRIMARY KEY,to_mobile VARCHAR(20),body TEXT,kind VARCHAR(30),status VARCHAR(20),message_id VARCHAR(64),sent_by INT,driver_id INT,created_at DATETIME DEFAULT CURRENT_TIMESTAMP)");
 Db::run("CREATE TABLE app_settings(`key` VARCHAR(80) PRIMARY KEY,value TEXT)");
+Db::run("INSERT INTO app_settings VALUES('sms_cost_en','2'),('sms_cost_fa','3')");
 Db::run("INSERT INTO roles VALUES(1,0)");
 Db::run("INSERT INTO users VALUES(1,1,1,1,1),(2,1,1,0,1)");
 Db::run("INSERT INTO drivers VALUES(1,'A','X','09120000001','1'),(2,'B','Y','+989120000002','2'),(3,'C','Z','09120000003','3'),(4,'D','W','invalid','4')");
@@ -107,11 +117,75 @@ check('daily quota rejects bulk beyond remaining',rejects(400,fn()=>submit(51,'q
 $r=submit(50,'reserve quota');
 check('pending quota reservation',rejects(400,fn()=>submit(1,'quota reserved')));
 drain($r['operation_id'],50);
-Db::run("DELETE FROM app_settings");
-Sms::$credit=1;Db::run("INSERT INTO app_settings VALUES('sms_cost_en','2')");
-Sms::$calls=[];$r=submit(100,'insufficient credit');$s=drain($r['operation_id'],100);
-check('insufficient credit cancels campaign without provider call',$s['failed']===100&&$s['sent']===0&&Sms::$calls===[]);
-Sms::$credit=100000000;Db::run("DELETE FROM app_settings");
+Db::run("DELETE FROM app_settings WHERE `key`='sms_daily_limit'");
+// Preflight must reject before ANY durable operation/recipient/request-key is created.
+function creditTableCounts(){return array_map(fn($t)=>(int)Db::one("SELECT COUNT(*) n FROM $t")['n'],
+    ['sms_web_operations','sms_web_request_keys','sms_web_recipients','delivery_queue','sms_log']);}
+Sms::$credit=199;Sms::$calls=[];$counts=creditTableCounts();$key=bin2hex(random_bytes(16));
+check('insufficient credit rejects entire campaign before any enqueue or log',rejects(402,fn()=>submit(100,'insufficient credit',$key))
+    &&creditTableCounts()===$counts&&Sms::$calls===[]);
+Sms::$credit=0;
+check('zero balance blocks before enqueue',rejects(402,fn()=>submit(1,'zero credit'))&&creditTableCounts()===$counts);
+Sms::$credit=100000000;Sms::$creditOk=false;
+check('provider outage blocks without side effects',rejects(424,fn()=>submit(1,'unknown balance'))&&creditTableCounts()===$counts);
+Sms::$creditOk=true;
+Db::run("UPDATE app_settings SET value='0' WHERE `key`='sms_cost_en'");
+check('unset tariff blocks before enqueue',rejects(422,fn()=>submit(1,'missing tariff'))&&creditTableCounts()===$counts);
+Db::run("UPDATE app_settings SET value='2' WHERE `key`='sms_cost_en'");
+Sms::$credit=200;$r=submit(100,'insufficient credit',$key);
+check('same rejected idempotency key works after recharge',$r['total']===100&&$r['queued']===100);
+Sms::$credit=1;$reads=Sms::$creditReads;
+check('accepted idempotent retry requires no second reservation',submit(100,'insufficient credit',$key)['duplicate']&&Sms::$creditReads===$reads);
+$s=drain($r['operation_id'],100);
+check('credit drop after enqueue cancels all outstanding recipients without provider call',$s['failed']===100&&$s['sent']===0&&Sms::$calls===[]);
+Sms::$credit=200;$r=submit(100,'credit drops after first batch');ready();
+SmsWebBulk::processOne($r['operation_id']);
+Sms::$credit=99;$s=drain($r['operation_id'],100);
+check('mid-campaign credit drop stops all remaining batches without resending accepted recipients',
+    $s['sent']===50&&$s['failed']===50&&count(Sms::$calls)===1);
+// Web operations across different users share the same reserved balance.
+Sms::$credit=12;$r=submit(3,'reserve credit');$reserveId=$r['operation_id'];
+$otherUser=['id'=>2,'can_send_sms'=>1,'is_admin'=>0];
+$submitOther=fn($n)=>SmsWebBulk::submit($otherUser,['mobiles'=>numbers($n),'message'=>'other sender','idempotency_key'=>bin2hex(random_bytes(16))]);
+check('other sender cannot double-spend active reservation',rejects(402,fn()=>$submitOther(4)));
+$r2=$submitOther(3);
+check('exact unreserved credit may be used by another sender',$r2['queued']===3);
+$other->query("SELECT GET_LOCK('khatyar:smsweb:dispatch',0)");
+check('admission cannot race dispatch or direct campaign credit check',rejects(409,fn()=>submit(1,'credit lock')));
+$other->query("SELECT RELEASE_LOCK('khatyar:smsweb:dispatch')");
+$old=SmsWebBulk::detail(1,$reserveId);
+check('more expensive edit rejected and old operation untouched',
+    rejects(402,fn()=>SmsWebBulk::edit(1,$reserveId,['message'=>'سلام','mobiles'=>numbers(3)]))
+    &&SmsWebBulk::detail(1,$reserveId)['body']===$old['body']);
+check('same-cost edit replaces own reservation',SmsWebBulk::edit(1,$reserveId,['message'=>'same cost','mobiles'=>numbers(3)])['queued']===3);
+SmsWebBulk::cancel(2,$r2['operation_id']);
+check('cancellation releases reservation',SmsWebBulk::edit(1,$reserveId,['message'=>'سلام','mobiles'=>numbers(3)])['queued']===3);
+SmsWebBulk::cancel(1,$reserveId);
+// Actual personalized text lengths and extra recipients must all be affordable.
+$items=[['mobile'=>'09120000001','message'=>str_repeat('a',161)],['mobile'=>'09120000002','message'=>'سلام'],['mobile'=>'09120000003','message'=>'اضافی','extra'=>true]];
+Sms::$credit=9;Sms::$directCalls=[];
+check('direct campaign rejected before any provider call including extra recipient',rejects(402,fn()=>SmsWebBulk::sendCampaign($items,'bill_bulk_fixture',1))
+    &&Sms::$directCalls===[]);
+Sms::$credit=10;$direct=SmsWebBulk::sendCampaign($items,'bill_bulk_fixture',1);
+check('personalized campaign exact amount sends all messages',$direct['sent']===2&&$direct['extra_sent']===1&&count(Sms::$directCalls)===3);
+Sms::$directCalls=[];Sms::$directResponses=[['ok'=>false,'credit_rejected'=>true,'error'=>'credit']];
+$direct=SmsWebBulk::sendCampaign($items,'bill_bulk_fixture',1);
+check('provider credit rejection stops every remaining direct message',$direct['credit_stopped']&&$direct['failed']===2
+    &&$direct['extra_failed']===1&&count(Sms::$directCalls)===1);
+Sms::$credit=2;$r=submit(1,'pending before sample');
+check('sample cannot spend another reserved web message',rejects(402,fn()=>SmsWebBulk::sendChecked(['09120000001'],'sample','test',1)));
+SmsWebBulk::cancel(1,$r['operation_id']);
+Sms::$credit=1;
+check('single sample blocked when insufficient',rejects(402,fn()=>SmsWebBulk::sendChecked(['09120000001'],'sample','test',1)));
+// Legacy rows previously queued by the workspace may not bypass the new guard.
+Sms::$credit=2;Sms::$directCalls=[];
+DeliveryQueue::enqueue('sms','09120000001','','fallback',['kind'=>'bill_bulk_fixture','sent_by'=>1],'sms');
+$legacyId=(int)Db::one("SELECT MAX(id) id FROM delivery_queue WHERE channel='sms'")['id'];
+check('legacy queued SMS reserves same balance',rejects(402,fn()=>submit(1,'legacy reserved')));
+Sms::$credit=1;DeliveryQueue::process(50);
+check('legacy retry credit shortage cancels without provider call',Db::one("SELECT status FROM delivery_queue WHERE id=?",[$legacyId])['status']==='cancelled'
+    &&Sms::$directCalls===[]);
+Sms::$credit=100000000;
 Sms::$calls=[];Sms::$responses=[['state'=>'individual','ids'=>array_fill(0,50,'101')],['state'=>'unknown','error'=>'timeout']];
 $r=submit(100,'partial timeout');$s=drain($r['operation_id'],100);
 check('partial failure persists without resending success or ambiguous batch',$s['sent']===50&&$s['unknown']===50&&count(Sms::$calls)===2);
@@ -140,7 +214,8 @@ check('cancelled remainder never sends',count(Sms::$calls)===2);
 $r=submit(3,'editable original');$id=$r['operation_id'];
 check('other owner cannot access details or edit or cancel',rejects(404,fn()=>SmsWebBulk::detail(2,$id))
     &&rejects(404,fn()=>SmsWebBulk::edit(2,$id,['message'=>'changed','mobiles'=>numbers(2)]))
-    &&rejects(404,fn()=>SmsWebBulk::cancel(2,$id))&&SmsWebBulk::listing(2)['items']===[]);
+    &&rejects(404,fn()=>SmsWebBulk::cancel(2,$id))
+    &&!in_array($id,array_column(SmsWebBulk::listing(2)['items'],'operation_id'),true));
 check('queue listing contains owned operation',in_array($id,array_column(SmsWebBulk::listing(1)['items'],'operation_id'),true));
 check('invalid edit rejected',rejects(400,fn()=>SmsWebBulk::edit(1,$id,['message'=>'edited','mobiles'=>['invalid']])));
 $other->query("SELECT GET_LOCK('khatyar:smsweb:dispatch',0)");

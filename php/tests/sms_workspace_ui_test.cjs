@@ -75,8 +75,21 @@ assert(!section.includes('setInterval(load'));
 assert(css.includes('.sms-workspace .sms-credit-grid'));
 const capRoute=routes.slice(routes.indexOf("route('GET', '/api/sms/web/capacity'"),routes.indexOf("route('GET', '/api/sms/web/lines'"));
 assert(capRoute.includes("($u['device_type']??'')!=='web'")&&capRoute.includes('_can_send_sms($u)')&&capRoute.includes('private, no-store')&&capRoute.includes('Sms::capacity()'));
+for(const [start,contract] of [
+  ['bill-sms/send','_sms_checked_campaign($items,$campaign'],
+  ['sms-expiry/send',"_sms_checked_campaign($items,'exp_'.$type"],
+  ['sms-expiry/sample',"_sms_checked_send([$to]"],
+  ['sms/test',"_sms_checked_send([$to]"]
+]){
+  const from=routes.indexOf("route('POST', '/api/admin/"+start+"'");
+  const tail=routes.slice(from,routes.indexOf("\nroute(",from+1));
+  assert(from>=0&&tail.includes(contract),'server credit guard '+start);
+}
+assert(section.includes('در حال بررسی اعتبار و ثبت…')&&section.includes('result.credit_stopped'));
+assert(section.includes('r.credit_stopped?r.error'));
 const html=fs.readFileSync(path.join(__dirname,'../app/panel.html'),'utf8');
 assert(/panel\.bundle\.js\?v=[^"]+sms-credit-20261221/.test(html)&&/panel\.bundle\.css\?v=[^"]+sms-credit-20261221/.test(html));
+assert(/panel\.bundle\.js\?v=[^"]+sms-preflight-20261221/.test(html));
 // Execute the actual compiled component with a small hook/element harness.
 const bundle=fs.readFileSync(path.join(__dirname,'../app/assets/panel.bundle.js'),'utf8');
 const creditStart=bundle.indexOf('function SmsCreditOverview(');

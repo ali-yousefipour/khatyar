@@ -86,7 +86,7 @@ class Sms
      * نتیجهٔ منفی = موفق، مقدار کوچک مثبت = کد خطا.
      * @return array ['ok'=>bool, 'id'=>?string, 'ids'=>array, 'error'=>?string]
      */
-    public static function send($mobiles, $message, $kind = null, $sentBy = null)
+    public static function send($mobiles, $message, $kind = null, $sentBy = null, bool $creditGuarded = false)
     {
         $mobiles = is_array($mobiles) ? array_values(array_filter(array_map('trim', $mobiles))) : [trim($mobiles)];
         if (!$mobiles) return ['ok' => false, 'error' => 'شماره‌ای برای ارسال وجود ندارد'];
@@ -129,6 +129,7 @@ class Sms
             $ok = false; $err = $e->getMessage();
         }
 
+        $creditRejected = !$ok && $result === 14.0;
         // ثبت در لاگ: برای هر شماره یک ردیف، با شناسهٔ متناظر در صورت وجود
         try {
             foreach ($mobiles as $i => $m) {
@@ -146,12 +147,16 @@ class Sms
                 (preg_match('/bill|debt/i', (string)$kind) ? 'bills' : 'messages'));
             if ($ok && $kind !== 'login_otp' && class_exists('MessengerHub')) MessengerHub::sendToMobiles($mobiles, $message, $item, 'sms', null);
             elseif ($ok && $kind !== 'login_otp' && class_exists('BaleBot')) BaleBot::sendToMobiles($mobiles, $message, $item, 'sms', null);
-            if (!$ok && $kind !== 'login_otp' && class_exists('DeliveryQueue')) {
-                foreach ($mobiles as $m) DeliveryQueue::enqueue('sms', $m, '', $message, ['kind'=>$kind,'sent_by'=>$sentBy], 'sms', null);
+            if (!$ok && $kind !== 'login_otp' && !($creditGuarded && $creditRejected) && class_exists('DeliveryQueue')) {
+                $payload=['kind'=>$kind,'sent_by'=>$sentBy];
+                if ($creditGuarded) $payload['credit_guarded']=true;
+                foreach ($mobiles as $m) DeliveryQueue::enqueue('sms', $m, '', $message, $payload, 'sms', null);
             }
         } catch (\Throwable $e) {}
 
-        return ['ok' => $ok, 'id' => $firstId, 'ids' => $ids, 'error' => $ok ? null : ($err ?: 'ارسال ناموفق')];
+        $out=['ok' => $ok, 'id' => $firstId, 'ids' => $ids, 'error' => $ok ? null : ($err ?: 'ارسال ناموفق')];
+        if ($creditGuarded) $out['credit_rejected']=$creditRejected;
+        return $out;
     }
 
     /**
