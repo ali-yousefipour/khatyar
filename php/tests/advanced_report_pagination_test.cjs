@@ -35,7 +35,7 @@ async function verify(text) {
   await verify(source);await verify(bundle);
   assert(source.includes('usePager(shownRows,50)'));
   assert(source.includes('slice.map((r,i)'));
-  assert(source.includes('aoa_to_sheet([cur.cols,...shownRows])'));
+  assert(source.includes('buildAdvancedReportWorkbook(cur.cols,shownRows,meta,logo,window.XLSX)'));
   assert(source.includes('shownRows.map(r=>\x60<tr>'));
   console.log('PASS source and compiled bundle: 6503 rows, pagination, complete export, errors, cursor loop protection, cancellation');
 })().catch(err=>{console.error(err);process.exitCode=1;});

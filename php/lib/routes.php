@@ -14293,6 +14293,42 @@ route('GET', '/api/admin/report', function($p,$b,$u){
     return $result;
   };
   $waitFmt=function($a,$b){ if(!$a||!$b)return ''; $s=strtotime($b)-strtotime($a); if($s<0)return ''; $h=floor($s/3600);$m=floor(($s%3600)/60); return sprintf('%02d:%02d',$h,$m); };
+  if ($type==='line_attendance') {
+    $lineId=filter_var($_GET['line_id']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
+    $parseDate=static function($value){
+      if(!is_string($value)||!preg_match('/^\d{4}-\d{2}-\d{2}$/D',$value))return null;
+      $date=DateTimeImmutable::createFromFormat('!Y-m-d',$value);
+      return $date&&$date->format('Y-m-d')===$value?$date:null;
+    };
+    $start=$parseDate($from);$end=$parseDate($to);
+    if(!$lineId)Http::error('خط موردنظر را انتخاب کنید',422);
+    if(!$start||!$end||$start>$end)Http::error('بازه تاریخی معتبر را انتخاب کنید',422);
+    if(!Db::one("SELECT id FROM `lines` WHERE id=?",[$lineId]))Http::error('خط موردنظر یافت نشد',404);
+    _ensure_temp_line_drivers();
+    $startAt=$start->format('Y-m-d 00:00:00');
+    $endAt=$end->modify('+1 day')->format('Y-m-d 00:00:00');
+    // Aggregate only actual check-ins on this line. The union includes current
+    // permanent drivers, temporary memberships overlapping the period, and
+    // historical visitors; zero-valued membership rows cannot inflate counts.
+    $rows=Db::all("SELECT d.id,TRIM(CONCAT_WS(' ',d.first_name,d.last_name)) driver,d.national_id nid,
+        SUM(m.attendance_count) attendance_count,SUM(m.present_days) present_days,MAX(m.last_attendance) last_attendance
+      FROM (
+        SELECT DISTINCT vd.driver_id,0 attendance_count,0 present_days,NULL last_attendance
+        FROM vehicle_drivers vd JOIN vehicles v ON v.id=vd.vehicle_id WHERE v.line_id=?
+        UNION ALL
+        SELECT DISTINCT t.driver_id,0,0,NULL FROM temp_line_drivers t
+        WHERE t.line_id=? AND t.created_at<? AND (t.ended_at>? OR (t.ended_at IS NULL AND t.is_active=1))
+        UNION ALL
+        SELECT a.driver_id,COUNT(*),COUNT(DISTINCT DATE(a.created_at)),MAX(a.created_at)
+        FROM attendances a WHERE a.line_id=? AND a.created_at>=? AND a.created_at<? GROUP BY a.driver_id
+      ) m JOIN drivers d ON d.id=m.driver_id
+      GROUP BY d.id,d.first_name,d.last_name,d.national_id
+      ORDER BY attendance_count DESC,d.last_name,d.first_name,d.id",
+      [$lineId,$lineId,$endAt,$startAt,$lineId,$startAt,$endAt]);
+    return ['cols'=>['نام راننده','کد ملی','تعداد دفعات حضور','تعداد روزهای حضور','آخرین حضور'],
+      'rows'=>array_map(fn($r)=>[$r['driver'],(string)$r['nid'],(int)$r['attendance_count'],(int)$r['present_days'],$r['last_attendance']?fa_datetime($r['last_attendance']):''], $rows)]
+      +($batch?['next_cursor'=>null]:[]);
+  }
   if ($type==='attendance') { $add('a.created_at'); $rng.=$pageWhere('a.id','a.created_at');
     $rows=Db::all("SELECT a.id report_id, a.created_at, a.exit_at, dr.national_id nid, CONCAT(dr.first_name,' ',dr.last_name) driver, dr.driver_type dtype, l.code line,
         (SELECT v.plate FROM vehicle_drivers vd JOIN vehicles v ON v.id=vd.vehicle_id WHERE vd.driver_id=dr.id ORDER BY (v.line_id<=>a.line_id) DESC, vd.id ASC LIMIT 1) plate,

@@ -48,6 +48,9 @@ jobs:
           php -l lib/routes.php
           php tests/advanced_report_pagination_test.php
           node tests/advanced_report_pagination_test.cjs
+          python3 tests/advanced_report_line_attendance_test.py
+          npm install --prefix /tmp/khatyar-advanced-report-xlsx --no-save --ignore-scripts --no-audit --no-fund xlsx@0.18.5
+          NODE_PATH=/tmp/khatyar-advanced-report-xlsx/node_modules node tests/advanced_report_workbook_test.cjs
           node tests/sms_workspace_ui_test.cjs
           php -l lib/Sms.php
           php -l lib/SmsWebBulk.php
