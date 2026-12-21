@@ -1,4 +1,4 @@
-import {attendanceMutationEpoch,publishAttendanceChange} from './attendanceState';
+import {publishPunch,attendanceMutationEpoch,publishAttendanceChange} from './attendanceState';
 import * as SecureStore from 'expo-secure-store';
 import * as Network from 'expo-network';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -1123,9 +1123,12 @@ async function sendPersistedQueueItem(item,forceNetwork=true,{reconcileOnly=fals
       const linkedExit=await hasPendingCheckoutForSession(item.owner_user_id,{id:result.id,client_uuid:item.client_uuid});
       if(!result.session_closed&&!linkedExit&&(matches||!local)&&acknowledgementEpoch===attendanceMutationEpoch.current){
         const confirmed={...(matches?local:{}),...(result.open||{}),id:result.id,line_id:result.open?.line_id||result.line_id||item.body?.line_id,check_in:result.open?.check_in||result.check_in||local?.check_in||item.body?.client_time,check_out:null,client_uuid:item.client_uuid,owner_user_id:Number(item.owner_user_id)};
+        publishPunch(item.owner_user_id,item.path,result,item.client_uuid);
         if(confirmed.check_in)await AsyncStorage.setItem(key,JSON.stringify(confirmed));
       }
     }catch(_){}
+    if(item.path==='/my/checkout'&&acknowledgementEpoch===attendanceMutationEpoch.current)
+      publishPunch(item.owner_user_id,item.path,result,item.client_uuid);
     publishAttendanceChange();
   }
   if(item.path==='/my/requests'&&body?.type==='manual'){

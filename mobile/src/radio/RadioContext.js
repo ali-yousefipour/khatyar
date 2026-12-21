@@ -1,4 +1,5 @@
 // Radio history is intentionally limited to the latest three messages from responsible officials; live polling handles playback separately.
+import {subscribePunch} from '../attendanceState';
 import React,{createContext,useContext,useEffect,useMemo,useRef,useState}from'react';import{Alert,AppState,DeviceEventEmitter,NativeModules}from'react-native';import AsyncStorage from'@react-native-async-storage/async-storage';import NetInfo from'@react-native-community/netinfo';import * as SecureStore from'expo-secure-store';import * as FileSystem from'expo-file-system/legacy';import{createAudioPlayer,useAudioPlayer,useAudioRecorder,setAudioModeAsync,getRecordingPermissionsAsync,requestRecordingPermissionsAsync}from'expo-audio';import * as Notifications from'expo-notifications';import{request,onAccessTokenChanged}from'../api';import{apiBase}from'../config';import{useAuth}from'../auth';
 const RadioContext=createContext(null),KEY_ENABLED='khatyar.radio.enabled',KEY_CHANNEL='khatyar.radio.channel',KEY_VOLUME_PTT='khatyar.radio.volume_ptt',DEFAULT_TALK_MS=25000,MIN_TALK_MS=1500,PTT_RELEASE_GRACE_MS=500,NATIVE=NativeModules?.KhatyarRadio;
 const RECORDING_OPTIONS={extension:'.m4a',sampleRate:8000,numberOfChannels:1,bitRate:12000,android:{extension:'.m4a',outputFormat:'mpeg4',audioEncoder:'aac',sampleRate:8000,numberOfChannels:1,bitRate:12000},ios:{extension:'.m4a',outputFormat:'mpeg4aac',audioQuality:0,linearPCMBitDepth:16,linearPCMIsBigEndian:false,linearPCMIsFloat:false,sampleRate:8000,bitRate:12000},web:{mimeType:'audio/webm',bitsPerSecond:12000}};
@@ -13,6 +14,9 @@ const activeListenAllSpeaker=response=>{
   return {id:Number(item.speaker_id),name:[item.first_name,item.last_name].filter(Boolean).join(' ').trim()||item.username||'کاربر در حال صحبت',role:item.speaker_role||'',channelId:Number(item.channel_id),channelName:item.channel_name||''};
 };
 export function RadioProvider({children}){const{user}=useAuth();const[enabled,setEnabledState]=useState(false),[channels,setChannels]=useState([]),[channelId,setChannelIdState]=useState(0),[volumePttEnabled,setVolumePttEnabledState]=useState(false),[minTalkMs,setMinTalkMs]=useState(MIN_TALK_MS),[busy,setBusy]=useState(false),[speaker,setSpeaker]=useState(null),[recording,setRecording]=useState(false),[status,setStatus]=useState(''),[lastMessage,setLastMessage]=useState(null),[recentMessages,setRecentMessages]=useState([]),[playingMessageId,setPlayingMessageId]=useState(0),[maxTalkMs,setMaxTalkMs]=useState(DEFAULT_TALK_MS),[loading,setLoading]=useState(false),[loadError,setLoadError]=useState(''),[listenAll,setListenAllState]=useState(false),[listenAllAllowed,setListenAllAllowed]=useState(false),[globalShiftLimit,setGlobalShiftLimitState]=useState(true),[shiftLimitToggleAllowed,setShiftLimitToggleAllowed]=useState(false);const enabledRef=useRef(false),channelRef=useRef(0),lastIdRef=useRef(0),pollingRef=useRef(false),recentLoadingRef=useRef(false),recentRefreshPendingRef=useRef(false),recentRequestIdRef=useRef(0),mountedRef=useRef(true),recordingRef=useRef(false),takingRef=useRef(false),uploadingRef=useRef(false),talkChannelRef=useRef(0),limitRef=useRef(DEFAULT_TALK_MS),talkStartRef=useRef(0),talkAutoStopTimerRef=useRef(null),autoStoppedRef=useRef(false),pttReleaseTimerRef=useRef(null),pttDownRef=useRef(false),talkGenerationRef=useRef(0),pttInputGenerationRef=useRef(0),listenAllRef=useRef(false),listenAllLastIdRef=useRef(0),pollAllRef=useRef(false),resyncingRef=useRef(true),sessionRef=useRef(0),playbackRef=useRef(null),channelsRef=useRef([]),loadSequenceRef=useRef(0);const recorder=useAudioRecorder(RECORDING_OPTIONS);const nativeRecordingRef=useRef(false);
+const entryPlayer=useAudioPlayer(require('../../assets/sounds/vorod.mp3'));
+const exitPlayer=useAudioPlayer(require('../../assets/sounds/khoroj.mp3'));
+const powerKey=KEY_ENABLED+'.'+user?.id;
 const eotPlayer=useAudioPlayer(require('../../assets/sounds/radio_eot.wav')),pttPressPlayer=useAudioPlayer(require('../../assets/sounds/radio_ptt_press.wav')),rogerPlayer=useAudioPlayer(require('../../assets/sounds/radio_roger_beep.wav')),squelchOpenPlayer=useAudioPlayer(require('../../assets/sounds/radio_squelch_open.wav')),squelchClosePlayer=useAudioPlayer(require('../../assets/sounds/radio_squelch_close.wav'));
 const startupRef=useRef(false),startupPendingRef=useRef(false),startupFailuresRef=useRef(0),nextStartupAtRef=useRef(0),networkReachableRef=useRef(null),volumePttRef=useRef(false),initializingRef=useRef(null),readyRef=useRef(false),[ready,setReady]=useState(false);
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,Math.max(0,Number(ms)||0)));
@@ -34,7 +38,7 @@ const playEffect=async(kind,fallback,fallbackMs=0)=>{
 const playReceiveLeadIn=()=>playEffect('receive_leadin',callAlertPlayer,360);
 const playReceiveTail=()=>playEffect('receive_tail',squelchClosePlayer,110);
 const lastBusyRef=useRef(null),policyRefreshAtRef=useRef(0),policyRefreshingRef=useRef(false),policyLegacyUntilRef=useRef(0),globalShiftLimitRef=useRef(true),shiftStartedAtRef=useRef(''),lastPresenceAtRef=useRef(0),lastRecentRefreshAtRef=useRef(0),lastRecentRequestAtRef=useRef(0);
-useEffect(()=>{enabledRef.current=enabled},[enabled]);useEffect(()=>{channelRef.current=channelId},[channelId]);useEffect(()=>()=>{mountedRef.current=false;sessionRef.current++;cancelPlayback();if(pttReleaseTimerRef.current)clearTimeout(pttReleaseTimerRef.current);if(talkAutoStopTimerRef.current)clearTimeout(talkAutoStopTimerRef.current)},[]);
+useEffect(()=>{enabledRef.current=enabled},[enabled]);useEffect(()=>{channelRef.current=channelId},[channelId]);useEffect(()=>{mountedRef.current=true;return()=>{mountedRef.current=false;sessionRef.current++;cancelPlayback();if(pttReleaseTimerRef.current)clearTimeout(pttReleaseTimerRef.current);if(talkAutoStopTimerRef.current)clearTimeout(talkAutoStopTimerRef.current)}},[]);
 const syncVolumePttNative=async(value)=>{try{if(NATIVE?.setVolumePttEnabled)await NATIVE.setVolumePttEnabled(!!value);else if(NATIVE?.setVolumePtt)await NATIVE.setVolumePtt(!!value)}catch(e){}};
 const syncNative=async(overrides={})=>{
   if(!NATIVE||!user?.id||(resyncingRef.current&&!overrides.initialized))return;
@@ -57,7 +61,8 @@ const sortRecentMessages=list=>{const map=new Map();for(const m of(Array.isArray
 const loadRecentMessages=async({force=false}={})=>{if(!user?.id||!enabledRef.current||!channelRef.current||resyncingRef.current)return;if(!force&&Date.now()-lastRecentRequestAtRef.current<30000)return;if(recentLoadingRef.current){recentRefreshPendingRef.current=true;return}lastRecentRequestAtRef.current=Date.now();const requestId=++recentRequestIdRef.current;const requestedChannel=Number(channelRef.current);recentLoadingRef.current=true;try{const r=await request(`/radio-api-v2.php?op=responsible-recent&channel_id=${requestedChannel}`,{noStore:true});if(!mountedRef.current||requestId!==recentRequestIdRef.current||requestedChannel!==Number(channelRef.current))return;const list=Array.isArray(r?.messages)?r.messages:[];setRecentMessages(sortRecentMessages(list))}catch(e){}finally{recentLoadingRef.current=false;if(recentRefreshPendingRef.current){recentRefreshPendingRef.current=false;setTimeout(()=>loadRecentMessages(),0)}}};
 const cancelPlayback=()=>{playbackRef.current?.cancel?.();setPlayingMessageId(0);setLastMessage(null);};
 const beginSession=()=>{const generation=++sessionRef.current;lastRecentRequestAtRef.current=0;resyncingRef.current=true;lastBusyRef.current=null;lastIdRef.current=0;listenAllLastIdRef.current=0;recentRequestIdRef.current+=1;setRecentMessages([]);setBusy(false);setSpeaker(null);cancelPlayback();readyRef.current=false;setReady(false);if(NATIVE)NATIVE.stop().catch(()=>{});return generation;};
-const shiftDenied=e=>Number(e?.status)===403||/403|شیفت کاری|ورود خود را ثبت کنید|دسترسی به بی‌سیم/i.test(String(e?.message||e||''));
+const shiftDenied=e=>e?.confirmedRevocation||e?.errorCode==='radio_access_denied'||
+  (Number(e?.status)===403&&/شیفت کاری|ورود خود را ثبت کنید|عضو این کانال نیستید|دسترسی این دستگاه|فقط برای سمت/.test(String(e?.message||'')));
 const initializeLive=async(generation,cid,all=listenAllRef.current,bootstrapCursor=null)=>{
   if(initializingRef.current?.generation===generation)return initializingRef.current.promise;
   const task=(async()=>{
@@ -66,9 +71,7 @@ const initializeLive=async(generation,cid,all=listenAllRef.current,bootstrapCurs
   try{response=bootstrapCursor===null?await request(`/radio-api-v2.php?op=${all?'poll-all':'poll'}&channel_id=${cid}&initialize=1`,{noStore:true,timeoutMs:8000}):{last_message_id:bootstrapCursor};}
   catch(error){
     if(shiftDenied(error)&&generation===sessionRef.current){
-      // Keep the native foreground poller alive; it must not play anything
-      // until the server confirms that a new attendance session is active.
-      cancelPlayback();
+      // An explicit denial invalidates playback, PTT and the native session.
       powerOffLocal();
       setLoadError('برای استفاده از بی‌سیم ابتدا از «ثبت حضور من» ورود بزنید.');
       return false;
@@ -101,7 +104,7 @@ const load=async(boot=false)=>{
   if(!user?.id||!enabledRef.current||(!boot&&startupRef.current))return;if(takingRef.current||recordingRef.current||uploadingRef.current){setLoadError('پس از پایان ارسال پیام، کانال‌ها را بروزرسانی کنید.');return;}
   const sequence=++loadSequenceRef.current;setLoading(true);setLoadError('');
   try{
-    const [savedE,savedC,savedV]=await Promise.all([AsyncStorage.getItem(KEY_ENABLED),AsyncStorage.getItem(KEY_CHANNEL),AsyncStorage.getItem(KEY_VOLUME_PTT)]);
+    const [savedE,savedC,savedV]=await Promise.all([AsyncStorage.getItem(powerKey),AsyncStorage.getItem(KEY_CHANNEL),AsyncStorage.getItem(KEY_VOLUME_PTT)]);
     const beganAt=Date.now();const response=boot?await request('/radio-api-v2.php?op=bootstrap',{method:'POST',body:{channel_id:Number(savedC)||0},noStore:true,queueIfOffline:false,timeoutMs:8000}):await request('/radio-api-v2.php?op=channels',{noStore:true,timeoutMs:8000});
     if(!mountedRef.current||sequence!==loadSequenceRef.current)return;
     if(boot&&(!response?.ok||response.bootstrap_version!==1))throw Object.assign(new Error('نسخه API بی‌سیم با نرم‌افزار سازگار نیست.'),{status:422});
@@ -113,7 +116,7 @@ const load=async(boot=false)=>{
   }catch(error){if(mountedRef.current&&sequence===loadSequenceRef.current)setLoadError(error.message||'دریافت کانال‌های بی‌سیم ناموفق بود.');if(boot)throw error;}
   finally{if(mountedRef.current&&sequence===loadSequenceRef.current)setLoading(false);}
 };
-useEffect(()=>{if(!user?.id){startupPendingRef.current=false;startupFailuresRef.current=0;nextStartupAtRef.current=0;enabledRef.current=false;setEnabledState(false);setGlobalShiftLimitState(true);setShiftLimitToggleAllowed(false);loadSequenceRef.current++;shiftStartedAtRef.current='';beginSession();channelsRef.current=[];setChannels([]);setChannelIdState(0);setRecording(false);setRecentMessages([]);setLoadError('');if(NATIVE)NATIVE.stop().catch(()=>{});return}powerOffLocal();return()=>{try{if(nativeRecordingRef.current&&NATIVE?.stopOutgoingRecording)NATIVE.stopOutgoingRecording().catch(()=>{});nativeRecordingRef.current=false}catch(e){}try{recorder.stop()}catch(e){}}},[user?.id]);
+useEffect(()=>{if(!user?.id){startupRef.current=false;startupPendingRef.current=false;startupFailuresRef.current=0;nextStartupAtRef.current=0;enabledRef.current=false;setEnabledState(false);setGlobalShiftLimitState(true);setShiftLimitToggleAllowed(false);loadSequenceRef.current++;shiftStartedAtRef.current='';beginSession();channelsRef.current=[];setChannels([]);setChannelIdState(0);setRecording(false);setRecentMessages([]);setLoadError('');if(NATIVE)NATIVE.stop().catch(()=>{});return}powerOffLocal();return()=>{try{if(nativeRecordingRef.current&&NATIVE?.stopOutgoingRecording)NATIVE.stopOutgoingRecording().catch(()=>{});nativeRecordingRef.current=false}catch(e){}try{recorder.stop()}catch(e){}}},[user?.id]);
 // Native configuration is performed by initializeLive; token/volume changes are explicit.
 const setGlobalShiftLimit=async value=>{
   if(!enabledRef.current||!shiftLimitToggleAllowed||loading||takingRef.current||recordingRef.current||uploadingRef.current)return;
@@ -132,12 +135,23 @@ const setGlobalShiftLimit=async value=>{
   finally{setLoading(false);}
 };
 const setVolumePttEnabled=async value=>{const next=!!value;volumePttRef.current=next;setVolumePttEnabledState(next);await AsyncStorage.setItem(KEY_VOLUME_PTT,next?'1':'0');await syncNative({volumePttEnabled:next});};
-const powerOffLocal=()=>{startupPendingRef.current=false;startupFailuresRef.current=0;nextStartupAtRef.current=0;enabledRef.current=false;setEnabledState(false);loadSequenceRef.current++;beginSession();setLoading(false);};
+const powerOffLocal=()=>{
+  pttDownRef.current=false;pttInputGenerationRef.current++;
+  if(recordingRef.current){
+    talkGenerationRef.current++;recordingRef.current=false;setRecording(false);setStatus('');
+    if(talkAutoStopTimerRef.current)clearTimeout(talkAutoStopTimerRef.current);
+    if(nativeRecordingRef.current){
+      nativeRecordingRef.current=false;
+      NATIVE.stopOutgoingRecording().then(r=>{if(r?.uri)return FileSystem.deleteAsync(r.uri,{idempotent:true});}).catch(()=>{});
+    }else Promise.resolve(recorder.stop()).catch(()=>{});
+    releaseTake().catch(()=>{});
+  }
+  startupRef.current=false;startupPendingRef.current=false;startupFailuresRef.current=0;nextStartupAtRef.current=0;enabledRef.current=false;setEnabledState(false);loadSequenceRef.current++;beginSession();setLoading(false);};
 const setEnabled=async value=>{
   if(takingRef.current||recordingRef.current||uploadingRef.current)return;
   const next=!!value;
   if(startupRef.current||!user?.id)return;
-  if(!next){const cid=channelRef.current;powerOffLocal();await AsyncStorage.setItem(KEY_ENABLED,'0');if(cid)await request('/radio-api-v2.php?op=settings',{method:'POST',body:{enabled:false,channel_id:cid},queueIfOffline:false}).catch(()=>{});return;}
+  if(!next){const cid=channelRef.current;powerOffLocal();await AsyncStorage.setItem(powerKey,'0');if(cid)await request('/radio-api-v2.php?op=settings',{method:'POST',body:{enabled:false,channel_id:cid},queueIfOffline:false}).catch(()=>{});return;}
   if(!enabledRef.current){beginSession();enabledRef.current=true;setEnabledState(true);}
   startupPendingRef.current=true;
   if(networkReachableRef.current===false){setLoading(false);setLoadError('اینترنت در دسترس نیست؛ بی‌سیم پس از اتصال دوباره تلاش می‌کند.');return;}
@@ -146,10 +160,41 @@ const setEnabled=async value=>{
     if(startupSequence!==loadSequenceRef.current)return;
     if(!enabledRef.current||resyncingRef.current||!channelRef.current){powerOffLocal();return;}
     startupPendingRef.current=false;startupFailuresRef.current=0;nextStartupAtRef.current=0;
-    await AsyncStorage.setItem(KEY_ENABLED,'1');
-  }catch(error){if(startupSequence!==loadSequenceRef.current)return;const code=Number(error?.status||0);if(shiftDenied(error)||code>=400&&code<500&&code!==408&&code!==429){powerOffLocal();setLoadError(error.message||'دسترسی بی‌سیم برقرار نشد.');}else{startupFailuresRef.current++;nextStartupAtRef.current=Date.now()+radioRetryDelay(startupFailuresRef.current);setLoadError(error.message||'ارتباط با سرور برقرار نشد؛ تلاش مجدد خودکار.');}}
-  finally{startupRef.current=false;if(mountedRef.current&&startupSequence===loadSequenceRef.current){setLoading(false);if(readyRef.current)loadRecentMessages();}}
+    await AsyncStorage.setItem(powerKey,'1');
+  }catch(error){if(startupSequence!==loadSequenceRef.current)return;const code=Number(error?.status||0);if(shiftDenied(error)||code>=400&&code<500&&![401,403,408,429].includes(code)){powerOffLocal();setLoadError(error.message||'دسترسی بی‌سیم برقرار نشد.');}else{startupFailuresRef.current++;nextStartupAtRef.current=Date.now()+radioRetryDelay(startupFailuresRef.current);setLoadError(error.message||'ارتباط با سرور برقرار نشد؛ تلاش مجدد خودکار.');}}
+  finally{if(startupSequence===loadSequenceRef.current)startupRef.current=false;if(mountedRef.current&&startupSequence===loadSequenceRef.current){setLoading(false);if(readyRef.current)loadRecentMessages();}}
 };
+useEffect(()=>{
+  if(!user?.id)return;
+  let alive=true,changed=false,sound=0;
+  const generation=sessionRef.current,seen=new Set();
+  const unsubscribe=subscribePunch(({owner,entry,audible,key})=>{
+    if(owner!==Number(user.id)||seen.has(key))return;
+    seen.add(key);if(seen.size>64)seen.delete(seen.values().next().value);
+    changed=true;
+    const ticket=++sound;
+    if(entry){
+      AsyncStorage.setItem(powerKey,'1').catch(()=>{});
+      if(!enabledRef.current||startupPendingRef.current)setEnabled(true).catch(()=>{});
+    }else{
+      powerOffLocal();
+      AsyncStorage.setItem(powerKey,'0').catch(()=>{});
+    }
+    try{entryPlayer.pause();exitPlayer.pause();}catch(_){}
+    if(audible){
+      const player=entry?entryPlayer:exitPlayer;
+      Promise.resolve(player.seekTo(0)).then(()=>{if(alive&&ticket===sound)player.play();}).catch(()=>{});
+    }
+  });
+  Promise.all([AsyncStorage.getItem(powerKey),AsyncStorage.getItem('attendance_local_open_v1')])
+    .then(([intent,raw])=>{
+      const open=JSON.parse(raw||'null');
+      if(alive&&!changed&&generation===sessionRef.current&&intent==='1'&&
+         Number(open?.owner_user_id)===Number(user.id)&&Number(open?.id)>0&&!open.check_out)
+        return setEnabled(true);
+    }).catch(()=>{});
+  return ()=>{alive=false;unsubscribe();try{entryPlayer.pause();exitPlayer.pause();}catch(_){}};
+},[user?.id]);
 const setListenAll=async value=>{
   if(startupPendingRef.current||startupRef.current||!enabledRef.current||!listenAllAllowed||takingRef.current||recordingRef.current||uploadingRef.current)return;const next=!!value,generation=beginSession();setListenAllState(next);listenAllRef.current=next;setLoading(true);
   try{if(enabledRef.current)await initializeLive(generation,Number(channelRef.current),next);
@@ -194,10 +239,19 @@ const playFile=async(message,{generation=sessionRef.current,manual=false,all=fal
 // Keep failed long-polls from hammering PHP during a transient outage.
 const pollFailRef=useRef(0),pollAllFailRef=useRef(0),nextPollAtRef=useRef(0),nextPollAllAtRef=useRef(0),reconnectRef=useRef(false),nextReconnectRef=useRef(0);
 const radioRetryDelay=failures=>Math.min(30000,1500*Math.pow(2,Math.min(5,Math.max(0,failures-1))))+Math.floor(Math.random()*750);
+const readLive=async(url,generation)=>{
+  const ticket=NATIVE?.claimJsPoll?await NATIVE.claimJsPoll():-1;
+  if(!ticket)return null;
+  try{
+    if(generation!==sessionRef.current||AppState.currentState!=='active')return null;
+    return await request(url,{noStore:true,timeoutMs:8000});
+  }finally{if(ticket>0)NATIVE.finishJsPoll(ticket);}
+};
 const poll=async()=>{
   if(!user?.id||!enabledRef.current||AppState.currentState!=='active'||pollingRef.current||!channelRef.current||resyncingRef.current||listenAllRef.current||Date.now()<nextPollAtRef.current)return;
   pollingRef.current=true;const requestedChannel=Number(channelRef.current),generation=sessionRef.current;
-  try{const response=await request(`/radio-api-v2.php?op=poll&channel_id=${requestedChannel}&after=${lastIdRef.current}&wait_ms=3500`,{noStore:true,timeoutMs:8000});
+  try{const response=await readLive(`/radio-api-v2.php?op=poll&channel_id=${requestedChannel}&after=${lastIdRef.current}&wait_ms=3500`,generation);
+    if(!response||AppState.currentState!=='active')return;
     if(!mountedRef.current||generation!==sessionRef.current||resyncingRef.current)return;
     pollFailRef.current=0;nextPollAtRef.current=0;setLoadError('');const channelBusy=!!response.busy;setBusy(channelBusy);setSpeaker(response.speaker_id?{id:Number(response.speaker_id),name:response.speaker_name||'کاربر در حال صحبت',role:response.speaker_role||''}:null);
     if(lastBusyRef.current!==null&&lastBusyRef.current!==channelBusy&&!recordingRef.current){playEffect(channelBusy?'channel_busy':'channel_free',channelBusy?squelchClosePlayer:squelchOpenPlayer)}lastBusyRef.current=channelBusy;
@@ -208,13 +262,14 @@ const poll=async()=>{
       if(AppState.currentState==='active'&&Number(message.sender_id)!==Number(user.id))await playFile(message,{generation});
     }
     if(generation===sessionRef.current)loadRecentMessages();
-  }catch(error){if(generation===sessionRef.current){if(shiftDenied(error)){powerOffLocal();setLoadError('بی‌سیم غیرفعال است: ورود فعال در «ثبت حضور من» ندارید یا خروج ثبت کرده‌اید.');}else{pollFailRef.current++;nextPollAtRef.current=Date.now()+radioRetryDelay(pollFailRef.current);if(mountedRef.current&&pollFailRef.current>=3)setLoadError(error.message||'دریافت پیام بی‌سیم ناموفق بود.');}}}
+  }catch(error){if(generation===sessionRef.current){if(shiftDenied(error)){powerOffLocal();setLoadError(error.message||'مجوز استفاده از بی‌سیم تأیید نشد.');}else{pollFailRef.current++;nextPollAtRef.current=Date.now()+radioRetryDelay(pollFailRef.current);if(mountedRef.current&&pollFailRef.current>=3)setLoadError(error.message||'دریافت پیام بی‌سیم ناموفق بود.');}}}
   finally{pollingRef.current=false;}
 };
 const pollAll=async()=>{
   if(!user?.id||!enabledRef.current||AppState.currentState!=='active'||!listenAllRef.current||pollAllRef.current||resyncingRef.current||Date.now()<nextPollAllAtRef.current)return;
   pollAllRef.current=true;const generation=sessionRef.current;
-  try{const response=await request(`/radio-api-v2.php?op=poll-all&after=${listenAllLastIdRef.current}&wait_ms=3500`,{noStore:true,timeoutMs:8000});
+  try{const response=await readLive(`/radio-api-v2.php?op=poll-all&after=${listenAllLastIdRef.current}&wait_ms=3500`,generation);
+    if(!response||AppState.currentState!=='active')return;
     if(!mountedRef.current||generation!==sessionRef.current||resyncingRef.current)return;
     pollAllFailRef.current=0;nextPollAllAtRef.current=0;setLoadError('');
     const activeSpeaker=activeListenAllSpeaker(response);
@@ -224,7 +279,7 @@ const pollAll=async()=>{
       if(Number(message.id)<=listenAllLastIdRef.current)continue;listenAllLastIdRef.current=Number(message.id);
       if(AppState.currentState==='active'&&Number(message.sender_id)!==Number(user.id))await playFile(message,{generation,all:true});
     }
-  }catch(error){if(generation===sessionRef.current){if(shiftDenied(error)){powerOffLocal();setLoadError('بی‌سیم غیرفعال است: ورود فعال در «ثبت حضور من» ندارید یا خروج ثبت کرده‌اید.');}else{pollAllFailRef.current++;nextPollAllAtRef.current=Date.now()+radioRetryDelay(pollAllFailRef.current);if(pollAllFailRef.current>=3)setLoadError(error.message||'دریافت پیام شنود ناموفق بود.');}}}
+  }catch(error){if(generation===sessionRef.current){if(shiftDenied(error)){powerOffLocal();setLoadError(error.message||'مجوز استفاده از بی‌سیم تأیید نشد.');}else{pollAllFailRef.current++;nextPollAllAtRef.current=Date.now()+radioRetryDelay(pollAllFailRef.current);if(pollAllFailRef.current>=3)setLoadError(error.message||'دریافت پیام شنود ناموفق بود.');}}}
   finally{pollAllRef.current=false;}
 };
 const presence=async()=>{if(!user?.id||!enabledRef.current||!channelRef.current)return;try{await request('/radio-api-v2.php?op=presence',{method:'POST',body:{channel_id:channelRef.current}})}catch(e){}};
@@ -244,11 +299,16 @@ const resyncToLive=async()=>{
 };
 useEffect(()=>{if(!user?.id||!enabled||!channelRef.current)return;lastPresenceAtRef.current=0;const tick=()=>{if(!enabledRef.current||startupPendingRef.current||startupRef.current||initializingRef.current||networkReachableRef.current===false||AppState.currentState!=='active')return;if(AppState.currentState==='active'&&!takingRef.current&&!recordingRef.current&&!uploadingRef.current&&!policyRefreshingRef.current&&Date.now()-policyRefreshAtRef.current>=30000){policyRefreshAtRef.current=Date.now();policyRefreshingRef.current=true;const policyGeneration=sessionRef.current;const policyOptions={noStore:true,queueIfOffline:false};const legacyPolicy=()=>request('/radio-api-v2.php?op=channels',policyOptions);(Date.now()<policyLegacyUntilRef.current?legacyPolicy():request('/radio-api-v2.php?op=policy',policyOptions).catch(error=>{if(error?.status===404&&policyGeneration===sessionRef.current){policyLegacyUntilRef.current=Date.now()+5*60*1000;return legacyPolicy();}throw error;})).then(r=>{if(policyGeneration!==sessionRef.current||typeof r?.global_shift_restricted!=='boolean')return;const next=r.global_shift_restricted;if(mountedRef.current&&next!==globalShiftLimitRef.current){globalShiftLimitRef.current=next;setGlobalShiftLimitState(next);load().catch(()=>{});}}).catch(()=>{}).finally(()=>{policyRefreshingRef.current=false});}if(resyncingRef.current){retryPendingShift();return;}if(listenAllRef.current)pollAll();else poll();if(Date.now()-lastPresenceAtRef.current>=20000){lastPresenceAtRef.current=Date.now();presence()}};tick();loadRecentMessages();const t=setInterval(tick,3000),sub=AppState.addEventListener('change',s=>{if(s==='active'){nextPollAtRef.current=0;nextPollAllAtRef.current=0;nextReconnectRef.current=0;resyncToLive().then(tick)}});return()=>{clearInterval(t);try{sub.remove()}catch(e){}}},[user?.id,enabled,channelId]);
 useEffect(()=>{if(!user?.id||!enabled)return;const retry=()=>{if(!enabledRef.current||!startupPendingRef.current||startupRef.current||networkReachableRef.current===false||AppState.currentState!=='active'||Date.now()<nextStartupAtRef.current)return;setEnabled(true).catch(()=>{});};const unsubscribe=NetInfo.addEventListener(state=>{const before=networkReachableRef.current;networkReachableRef.current=state?.isConnected===false||state?.isInternetReachable===false?false:state?.isConnected===true?true:null;if(before===false&&networkReachableRef.current===true){nextStartupAtRef.current=0;nextPollAtRef.current=0;nextPollAllAtRef.current=0;nextReconnectRef.current=0;if(startupPendingRef.current)retry();else if(resyncingRef.current)retryPendingShift();else if(listenAllRef.current)pollAll();else poll();}});const timer=setInterval(retry,3000);return()=>{clearInterval(timer);unsubscribe?.();networkReachableRef.current=null;};},[user?.id,enabled]);
-useEffect(()=>{if(!NATIVE)return;const send=v=>{try{NATIVE.setForegroundState(v)}catch(e){}};send(AppState.currentState==='active');const sub=AppState.addEventListener('change',s=>send(s==='active'));const hb=setInterval(()=>{if(AppState.currentState==='active')send(true)},2000);return()=>{try{sub.remove()}catch(e){}clearInterval(hb);send(false)}},[]);
+useEffect(()=>{if(!NATIVE)return;const send=v=>{try{NATIVE.setForegroundState(v)?.catch(()=>{})}catch(e){}};send(AppState.currentState==='active');const sub=AppState.addEventListener('change',s=>send(s==='active'));const hb=setInterval(()=>{if(AppState.currentState==='active')send(true)},2000);return()=>{try{sub.remove()}catch(e){}clearInterval(hb);send(false)}},[]);
 const releaseTake=async()=>{try{await request('/radio-api-v2.php?op=release',{method:'POST',body:{channel_id:talkChannelRef.current||channelRef.current},queueIfOffline:false})}catch(_){} };
 const startTalk=async()=>{if(!enabledRef.current)return;if(takingRef.current||recordingRef.current||uploadingRef.current)return;takingRef.current=true;if(pttReleaseTimerRef.current){clearTimeout(pttReleaseTimerRef.current);pttReleaseTimerRef.current=null}const inputGeneration=++pttInputGenerationRef.current;pttDownRef.current=true;if(recordingRef.current)return;try{if(!channelRef.current){pttDownRef.current=false;Alert.alert('بی‌سیم',channels.length?'ابتدا یک کانال انتخاب کنید.':'هیچ کانال مجازی برای شما در دسترس نیست.');return}if(resyncingRef.current){pttDownRef.current=false;Alert.alert('بی‌سیم',/حضور|شیفت کاری|ورود بزنید|ورود ثبت/i.test(loadError)?'برای استفاده از بی‌سیم ابتدا از «ثبت حضور من» ورود بزنید.':'اتصال بی‌سیم در حال همگام‌سازی است؛ پس از برقراری اتصال دوباره تلاش کنید.');return}let mic=await getRecordingPermissionsAsync().catch(()=>({granted:false}));if(!mic?.granted)mic=await requestRecordingPermissionsAsync().catch(()=>({granted:false}));if(!mic?.granted){pttDownRef.current=false;return}if(!pttDownRef.current||inputGeneration!==pttInputGenerationRef.current)return;const r=await request('/radio-api-v2.php?op=take',{method:'POST',body:{channel_id:channelRef.current}});if(!r.ok)throw new Error(r.error);talkChannelRef.current=Number(r.channel_id||channelRef.current);if(!pttDownRef.current||inputGeneration!==pttInputGenerationRef.current){await releaseTake();return}const minLimit=Math.max(MIN_TALK_MS,Number(channels.find(x=>Number(x.id)===Number(channelRef.current))?.min_talk_ms||minTalkMs||MIN_TALK_MS));const limit=Math.max(minLimit,Number(r.lease_ms||limitRef.current||DEFAULT_TALK_MS));limitRef.current=limit;setMaxTalkMs(limit);await setAudioModeAsync({playsInSilentMode:true,allowsRecording:true,interruptionMode:'doNotMix'});if(!pttDownRef.current||inputGeneration!==pttInputGenerationRef.current){await releaseTake();return}await playEffect('ptt_press',pttPressPlayer,110);if(!pttDownRef.current||inputGeneration!==pttInputGenerationRef.current){await releaseTake();return}let nativeStarted=false;if(NATIVE?.startOutgoingRecording){try{await NATIVE.startOutgoingRecording();nativeRecordingRef.current=true;nativeStarted=true}catch(_){nativeRecordingRef.current=false}}if(!nativeStarted){await recorder.prepareToRecordAsync()}if(!pttDownRef.current||inputGeneration!==pttInputGenerationRef.current){if(nativeRecordingRef.current){try{await NATIVE.stopOutgoingRecording()}catch(_){}}nativeRecordingRef.current=false;try{await recorder.stop()}catch(_){ }await releaseTake();return}if(!nativeStarted)recorder.record();talkStartRef.current=Date.now();autoStoppedRef.current=false;recordingRef.current=true;talkGenerationRef.current+=1;setRecording(true);setStatus(`در حال صحبت… حداکثر ${Math.round(limit/1000)} ثانیه`);if(talkAutoStopTimerRef.current)clearTimeout(talkAutoStopTimerRef.current);const activeTalkGeneration=talkGenerationRef.current;talkAutoStopTimerRef.current=setTimeout(()=>{talkAutoStopTimerRef.current=null;if(recordingRef.current&&talkGenerationRef.current===activeTalkGeneration){autoStoppedRef.current=true;stopTalk({immediate:true})}},limit)}catch(e){pttDownRef.current=false;setStatus('');if(/استفاده|اشغال|busy|409|423/i.test(String(e?.message||e)))playEffect('channel_busy',squelchClosePlayer);try{await releaseTake()}catch(_){}Alert.alert('بی‌سیم',String(e.message||'').includes('استفاده')?'کانال در حال استفاده است.':(e.message||'امکان صحبت وجود ندارد.'))}finally{takingRef.current=false;if(!recordingRef.current)talkChannelRef.current=0}};
 const sendAudio=async(uri,duration)=>{if(Number(duration)<minTalkMs)return null;const token=await SecureStore.getItemAsync('access');const res=await FileSystem.uploadAsync(`${apiBase()}/radio-api-v2.php?op=send`,uri,{httpMethod:'POST',uploadType:FileSystem.FileSystemUploadType.MULTIPART,fieldName:'audio',mimeType:'audio/mp4',parameters:{channel_id:String(talkChannelRef.current||channelRef.current),duration_ms:String(Math.min(duration,limitRef.current))},headers:token?{Authorization:`Bearer ${token}`}:{}});let data={};try{data=JSON.parse(res.body)}catch(e){}if(res.status<200||res.status>=300||!data.ok)throw new Error(data.error||`ارسال پیام صوتی ناموفق بود (${res.status})`);return data};
 const finishTalk=async generation=>{if(!recordingRef.current||generation!==talkGenerationRef.current)return;recordingRef.current=false;if(talkAutoStopTimerRef.current){clearTimeout(talkAutoStopTimerRef.current);talkAutoStopTimerRef.current=null}uploadingRef.current=true;pttDownRef.current=false;setRecording(false);setStatus('در حال تکمیل ضبط و ارسال…');let uri=null;try{if(nativeRecordingRef.current&&NATIVE?.stopOutgoingRecording){const result=await NATIVE.stopOutgoingRecording();nativeRecordingRef.current=false;uri=result?.uri||result?.path||null}else{await recorder.stop();uri=recorder.uri}playEffect('release_click',releasePlayer);if(!uri)throw new Error('فایل صوتی ساخته نشد.');const duration=Math.max(300,Math.min(limitRef.current,Date.now()-(talkStartRef.current||Date.now())));if(duration<minTalkMs){await releaseTake();setStatus('');return}playEffect(autoStoppedRef.current?'eot':'roger',autoStoppedRef.current?eotPlayer:rogerPlayer);await sendAudio(uri,duration);setStatus('');loadRecentMessages();poll()}catch(e){await releaseTake();setStatus('');Alert.alert('بی‌سیم',e.message||'ارسال پیام صوتی ناموفق بود.')}finally{if(uri)await FileSystem.deleteAsync(uri,{idempotent:true}).catch(()=>{});uploadingRef.current=false;talkChannelRef.current=0}};
 const stopTalk=async({immediate=false}={})=>{++pttInputGenerationRef.current;if(!recordingRef.current){pttDownRef.current=false;return}if(immediate){if(pttReleaseTimerRef.current){clearTimeout(pttReleaseTimerRef.current);pttReleaseTimerRef.current=null}return finishTalk(talkGenerationRef.current)}pttDownRef.current=false;if(pttReleaseTimerRef.current)clearTimeout(pttReleaseTimerRef.current);const generation=talkGenerationRef.current;setStatus('در حال تکمیل ضبط…');pttReleaseTimerRef.current=setTimeout(()=>{pttReleaseTimerRef.current=null;if(!pttDownRef.current)finishTalk(generation)},PTT_RELEASE_GRACE_MS)};
-useEffect(()=>{if(!NATIVE)return;const sub=DeviceEventEmitter.addListener('khatyarRadioPTT',event=>{if(event?.source==='attendance_revoked'){powerOffLocal();return;}if(event?.down)startTalk();else stopTalk()});return()=>{try{sub.remove()}catch(_){}}},[NATIVE,startTalk,stopTalk]);
+useEffect(()=>{if(!NATIVE)return;const sub=DeviceEventEmitter.addListener('khatyarRadioPTT',event=>{if(event?.source==='radio_refresh'){
+  const generation=sessionRef.current;
+  if(enabledRef.current)request('/radio-api-v2.php?op=policy',{noStore:true,queueIfOffline:false})
+    .catch(error=>{if(generation===sessionRef.current&&shiftDenied(error))powerOffLocal();});
+  return;
+}if(event?.source==='attendance_revoked'){powerOffLocal();return;}if(event?.down)startTalk();else stopTalk()});return()=>{try{sub.remove()}catch(_){}}},[NATIVE,startTalk,stopTalk]);
 const value=useMemo(()=>({enabled,ready,channels,channelId,busy,speaker,recording,status,lastMessage,recentMessages,playingMessageId,maxTalkMs,minTalkMs,loading,loadError,listenAll,listenAllAllowed,globalShiftLimit,shiftLimitToggleAllowed,setGlobalShiftLimit,volumePttEnabled,setVolumePttEnabled,setListenAll,setEnabled,setChannel,startTalk,stopTalk,reloadChannels:()=>startupPendingRef.current?setEnabled(true):load(),playRecentMessage:async message=>{if(message?.audio_url)await playFile(message,{manual:true})},backgroundRadio:!!NATIVE}),[enabled,ready,channels,channelId,busy,speaker,recording,status,lastMessage,recentMessages,playingMessageId,maxTalkMs,minTalkMs,loading,loadError,listenAll,listenAllAllowed,globalShiftLimit,shiftLimitToggleAllowed,volumePttEnabled]);return <RadioContext.Provider value={value}>{children}</RadioContext.Provider>};export const useRadio=()=>useContext(RadioContext);

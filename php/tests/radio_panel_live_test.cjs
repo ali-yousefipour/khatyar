@@ -12,12 +12,18 @@ const useRef=initial=>{const slot=index++;return states[slot]||(states[slot]={cu
 const useEffect=(callback,deps)=>{const slot=index++,previous=effects[slot];if(!previous||deps.some((value,offset)=>value!==previous.deps[offset]))pending.push(()=>{previous?.cleanup?.();effects[slot]={deps,cleanup:callback()};});};
 class Audio {constructor(url){this.url=url;this.paused=false;audios.push(this);}play(){return rejectPlay?Promise.reject(Error('blocked')):Promise.resolve();}pause(){this.paused=true;}removeAttribute(){}load(){}}
 const context=vm.createContext({React:{createElement:(type,props,...children)=>({type,props:{...props,children}}),Fragment:'Fragment'},useState,useRef,useEffect,Audio,fa:String,setInterval:callback=>{intervals.set(++timer,callback);return timer;},clearInterval:id=>intervals.delete(id)});
+context.document={hidden:false,addEventListener(){},removeEventListener(){}};
+context.setTimeout=callback=>{const id=context.setInterval(()=>{context.clearInterval(id);callback();});return id;};
+context.clearTimeout=context.clearInterval;
+vm.runInContext(bundle.slice(bundle.indexOf('function startVisiblePolling('),bundle.indexOf('function useManualSnapshot(')),context);
 vm.runInContext(source,context);
 let channel=2;
 const api=async query=>{calls.push(query);return response(query);};
 function render(){index=0;pending=[];const tree=context.RadioLiveTab({api,channels:[{id:2,name:'two'},{id:3,name:'three'}],cid:channel,setCid:value=>{channel=value;}});pending.forEach(callback=>callback());return tree;}
-async function tick(){for(const callback of intervals.values())callback();await settle();}
+async function tick(){for(const callback of [...intervals.values()])callback();await settle();}
 (async()=>{
+  const initial=render();await settle();assert.equal(calls.length,0,'monitor waits for user activation');
+  nodes(initial,node=>node.type==='button'&&text(node).includes('شروع شنود زنده'))[0].props.onClick();
   render();await settle();let tree=render();assert.ok(calls[0].includes('initialize=1'));
   response=async()=>({messages:[{id:180,channel_id:2,audio_url:'/old'},{id:201,channel_id:2,audio_url:'/new'}]});await tick();tree=render();assert.equal(audios.length,1);assert.equal(audios[0].url,'/new');
   const staleEnd=audios[0].onended;const stale=deferred();response=()=>stale.promise;const polling=tick();await settle();channel=3;render();channel=2;response=async()=>({last_message_id:600,messages:[]});render();await settle();stale.resolve({messages:[{id:250,channel_id:2,audio_url:'/stale'}]});await polling;staleEnd();await settle();assert.equal(audios.length,1,'old response and old audio completion isolated');assert.equal(audios[0].paused,true,'switch stops previous audio');

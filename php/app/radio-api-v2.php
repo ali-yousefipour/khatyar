@@ -4,7 +4,11 @@ $ROOT=__DIR__.'/..';require "$ROOT/lib/Db.php";require "$ROOT/lib/RadioShiftGate
 if (method_exists('Db', 'installApiExceptionHandler')) Db::installApiExceptionHandler(($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET');
 
 header('Content-Type: application/json; charset=utf-8');header('Cache-Control:no-store,max-age=0');header('X-Content-Type-Options:nosniff');header('Permissions-Policy:microphone=(self)');
-function rj($v,$s=200){ Http::directJson($v,(int)$s); }function re($m,$s=400){rj(['ok'=>false,'error'=>$m],$s);}function rb(){ $x=json_decode(file_get_contents('php://input'),true);return is_array($x)?$x:$_POST;}
+function rj($v,$s=200){ Http::directJson($v,(int)$s); }function re($m,$s=400){
+    $body=['ok'=>false,'error'=>$m];
+    if($s===403)$body['error_code']='radio_access_denied';
+    rj($body,$s);
+}function rb(){ $x=json_decode(file_get_contents('php://input'),true);return is_array($x)?$x:$_POST;}
 function te($t){static $c=[];if(isset($c[$t]))return$c[$t];$r=Db::one("SELECT COUNT(*) c FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?",[$t]);return$c[$t]=(int)($r['c']??0)>0;}function ce($t,$c){static$x=[];$k="$t.$c";if(isset($x[$k]))return$x[$k];$r=Db::one("SELECT COUNT(*) c FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?",[$t,$c]);return$x[$k]=(int)($r['c']??0)>0;}
 // Radio schema is provisioned by deployment migrations, never by requests.
 function au(){

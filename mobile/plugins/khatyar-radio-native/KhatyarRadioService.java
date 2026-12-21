@@ -59,6 +59,30 @@ public final class KhatyarRadioService extends Service {
   public static final String ACTION_REFRESH_NOTIFICATION = "ir.mashhad.taxicontrol.radio.REFRESH_NOTIFICATION";
   private final Handler handler = new Handler(Looper.getMainLooper());
   private final ExecutorService io = Executors.newSingleThreadExecutor();
+  // Shared across service restarts. Bound JS ownership in case the VM is suspended.
+  private static long jsUntil, jsTicket;
+  private static boolean receiving;
+  static synchronized long claimJsPoll() {
+    long now=android.os.SystemClock.elapsedRealtime();
+    if(receiving || now<jsUntil)return 0L;
+    jsUntil=now+20000L;
+    return ++jsTicket;
+  }
+  static synchronized void finishJsPoll(long ticket) {
+    if(jsTicket==ticket)jsUntil=0L;
+  }
+  private static synchronized boolean claimNativePoll(){
+    if(receiving || android.os.SystemClock.elapsedRealtime()<jsUntil)return false;
+    receiving=true;
+    return true;
+  }
+  private static synchronized void finishNativePoll(){receiving=false;}
+  private volatile long retryAt;
+  private int failures;
+  private void backoff(){
+    failures=Math.min(5,failures+1);
+    retryAt=android.os.SystemClock.elapsedRealtime()+Math.min(60000L,POLL_MS<<failures)+(long)(Math.random()*1000);
+  }
   private final AtomicBoolean pollInFlight = new AtomicBoolean(false);
   private MediaSession mediaSession;
   private MediaPlayer player;
@@ -138,9 +162,12 @@ public final class KhatyarRadioService extends Service {
   private final Runnable poller = new Runnable() {
     @Override public void run() {
       if (destroyed) return;
-      if (pollInFlight.compareAndSet(false, true)) {
+      if (!isAppInForeground() && android.os.SystemClock.elapsedRealtime()>=retryAt && pollInFlight.compareAndSet(false, true)) {
         io.execute(() -> {
-          try { pollOnce(); }
+          try {
+            if(!claimNativePoll())return;
+            try { pollOnce(); } finally { finishNativePoll(); }
+          }
           finally { pollInFlight.set(false); }
         });
       }
@@ -398,7 +425,7 @@ public final class KhatyarRadioService extends Service {
   private void pollOnce() {
     try {
       // The React Native foreground poller owns live updates while the app is visible.
-      // Keep the native 1.8s loop for background reception only; otherwise both
+      // Keep the native loop for background reception only; otherwise both
       // clients hit the same radio endpoint on every tick.
       if (isAppInForeground()) return;
       android.content.SharedPreferences p = getPrefs();
@@ -416,18 +443,33 @@ public final class KhatyarRadioService extends Service {
       }
       if(initializing)endpoint+="&initialize=1";
        else endpoint+="&wait_ms=3500";
+      android.net.ConnectivityManager cm=(android.net.ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
+      if(cm!=null && cm.getActiveNetwork()==null){retryAt=0L;failures=0;return;}
       String body = get(endpoint, token);
       synchronized(KhatyarRadioService.class){
       if(destroyed||p.getLong("sessionVersion",0L)!=sessionVersion||p.getLong("channelId",0L)!=channel||p.getLong("userId",0L)!=userId||p.getBoolean("listenAll",false)!=listenAll||!p.getBoolean("enabled",false)||!token.equals(p.getString("token","")))return;
+      if ("__RADIO_REFRESH__".equals(body) || "__RADIO_PAUSE__".equals(body)) {
+        synchronized(this){accessDenied=true;pendingAudioUrls.clear();pendingAudioToken="";releasePlayer();}
+        if("__RADIO_REFRESH__".equals(body)){
+          Intent refresh=new Intent(KhatyarRadioModule.ACTION_PTT);
+          refresh.setPackage(getPackageName());refresh.putExtra("source","radio_refresh");sendBroadcast(refresh);
+        }
+        backoff();
+        return;
+      }
       if ("__RADIO_FORBIDDEN__".equals(body)) {
         synchronized(this) { revokeRadioAccess(); }
         p.edit().putBoolean("enabled",false).putLong("sessionVersion",sessionVersion+1L).apply();
         handler.post(this::stopSelf);
         return;
       }
-      if (body == null || body.isEmpty()) return;
-      accessDenied = false;
+      if (body == null || body.isEmpty()) { backoff(); return; }
       JSONObject root = new JSONObject(body);
+      if(!root.optBoolean("ok",false) || (initializing ? !root.has("last_message_id") : root.optJSONArray("messages")==null)){
+        backoff(); return;
+      }
+      failures=0;retryAt=0L;
+      accessDenied = false;
       JSONArray messages = root.optJSONArray("messages");
       boolean initialized = p.getBoolean("initialized", false);
       if (!initialized) {
@@ -446,7 +488,7 @@ public final class KhatyarRadioService extends Service {
       }
       p.edit().putLong("lastId", lastId).apply();
       }
-    } catch (Throwable ignored) {}
+    } catch (Throwable ignored) { backoff(); }
   }
 
   private long messageTimeMillis(JSONObject m) {
@@ -480,7 +522,20 @@ public final class KhatyarRadioService extends Service {
     try {
       c = (HttpURLConnection)new URL(endpoint).openConnection(); c.setConnectTimeout(7000); c.setReadTimeout(12000); c.setUseCaches(false);
       c.setRequestProperty("Accept", "application/json"); if (token != null && !token.isEmpty()) c.setRequestProperty("Authorization", "Bearer " + token);
-      int code = c.getResponseCode(); if (code == 403 || code == 401) return "__RADIO_FORBIDDEN__"; if (code < 200 || code >= 300) return null;
+      int code = c.getResponseCode();
+      if(code==401)return "__RADIO_REFRESH__";
+      if (code == 403) {
+        try(BufferedReader error=new BufferedReader(new InputStreamReader(c.getErrorStream(),"UTF-8"))){
+          char[] buf=new char[4096];int size=0,n;
+          while(size<buf.length && (n=error.read(buf,size,buf.length-size))>0)size+=n;
+          JSONObject denied=new JSONObject(new String(buf,0,size));
+          if("radio_access_denied".equals(denied.optString("error_code")) ||
+              (!denied.optBoolean("ok",true) && denied.optString("error").matches(".*(شیفت کاری|عضو این کانال نیستید|دسترسی این دستگاه|فقط برای سمت).*")))
+            return "__RADIO_FORBIDDEN__";
+        }catch(Exception ignored){}
+        return "__RADIO_PAUSE__";
+      }
+      if (code < 200 || code >= 300) return null;
       BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8")); StringBuilder out = new StringBuilder(); String line;
       while ((line = r.readLine()) != null) out.append(line); r.close(); return out.toString();
     } catch (Throwable e) { return null; } finally { if (c != null) c.disconnect(); }

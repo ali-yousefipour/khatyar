@@ -1,4 +1,4 @@
-import {attendanceMutationEpoch,retainQueuedOpen,subscribeAttendanceChanges,publishAttendanceChange,acquireAttendanceAction,attendanceQueueState,attendanceActionMode} from '../attendanceState';
+import {publishPunch,attendanceMutationEpoch,retainQueuedOpen,subscribeAttendanceChanges,publishAttendanceChange,acquireAttendanceAction,attendanceQueueState,attendanceActionMode} from '../attendanceState';
 import {mergePresenceRows} from '../presencePresentation';
 import {handoverQrHtml} from '../handoverQr';
 import React, { useEffect, useRef, useState, useCallback, useMemo } from 'react';
@@ -1045,6 +1045,7 @@ function CheckInCore({ viewportHeight }) {
         } else throw firstError;
       }
       if(!r?.queued&&(!r?.ok||!Number.isSafeInteger(Number(r?.id))||Number(r.id)<=0))throw new Error('تأیید ثبت ورود از سرور دریافت نشد؛ وضعیت حضور را به‌روزرسانی کنید.');
+      publishPunch(user?.id,'/my/checkin',r,body.client_uuid);
       if (r.queued) {
         await refreshAttendanceQueue();
         const localWorked = await readLocalWorked();
@@ -1197,6 +1198,7 @@ function CheckInCore({ viewportHeight }) {
       else r=await postOrQueue('/my/checkout',checkoutBody,'checkout');
 
       if(!r?.queued&&!r?.ok&&!r?.auto_closed&&!r?.already_closed)throw new Error('رسید معتبر ثبت خروج دریافت نشد.');
+      publishPunch(user?.id,'/my/checkout',r,checkoutBody.client_uuid);
       if(r?.queued)await refreshAttendanceQueue();
       // اگر سرور هنگام درخواست خروج، جلسهٔ قدیمی را به‌دلیل عبور از ۱۴ ساعت
       // خودکار بسته باشد، این یک موفقیت است و نباید به خطای «جلسه باز وجود ندارد»

@@ -16,3 +16,21 @@ export function retainQueuedOpen(localOpen, pending, userId) {
   return pending&&localOpen?.check_in&&Number(localOpen.owner_user_id)===Number(userId)
     ? localOpen : null;
 }
+
+// Unlike cache invalidations, only accepted attendance actions drive audio and radio.
+const receiptListeners=new Set();
+export function subscribePunch(listener){
+  receiptListeners.add(listener);
+  return ()=>receiptListeners.delete(listener);
+}
+export function publishPunch(owner,path,result,uuid){
+  if(!owner||!result)return;
+  const entry=path==='/my/checkin';
+  if(entry&&(result.queued||!result.ok||result.session_closed||!Number(result.id)))return;
+  if(!entry&&(path!=='/my/checkout'||!(result.queued||result.ok||result.auto_closed||result.already_closed)))return;
+  const audible=!result.queued&&!result.auto_closed&&!result.already_closed;
+  const key=path+':'+(entry?result.id:uuid||result.attendance_id||result.check_out)+':'+audible;
+  for(const listener of receiptListeners){
+    try{listener({owner:Number(owner),entry,audible,key});}catch(_){}
+  }
+}

@@ -74,6 +74,8 @@ public final class KhatyarRadioModule extends ReactContextBaseJavaModule {
       }catch(Throwable fallback){promise.reject("RADIO_BATTERY_SETTINGS",fallback);}
     }
   }
+  @ReactMethod public void claimJsPoll(Promise promise){promise.resolve((double)KhatyarRadioService.claimJsPoll());}
+  @ReactMethod public void finishJsPoll(double ticket){KhatyarRadioService.finishJsPoll((long)ticket);}
   @ReactMethod public void setForegroundState(boolean foreground,Promise promise){try{context.getApplicationContext().getSharedPreferences(KhatyarRadioService.PREFS,Context.MODE_PRIVATE).edit().putBoolean("jsForeground",foreground).putLong("jsForegroundAt",System.currentTimeMillis()).apply();promise.resolve(true);}catch(Throwable e){promise.reject("RADIO_NATIVE",e);}}
   @Override public void invalidate(){try{context.unregisterReceiver(receiver);}catch(Throwable ignored){}super.invalidate();}
 }
