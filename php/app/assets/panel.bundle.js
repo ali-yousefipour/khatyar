@@ -595,7 +595,7 @@ const db = {
     checklist: () => GET('/checklist/template'),
     settings: (opts) => GET('/admin/settings', opts),
     publicSettings: () => GET('/settings/public'),
-    report: (type, from, to, q, cursor) => GET('/admin/report?' + new URLSearchParams({ type, from: from || '', to: to || '', q: q || '', batch: '1', ...(cursor ? { before_id: String(cursor.id), ...(cursor.date ? { before_date: cursor.date } : {}) } : {}) }), { ttl: 0 }),
+    report: (type, from, to, q, cursor, lineId) => GET('/admin/report?' + new URLSearchParams({ type, from: from || '', to: to || '', q: q || '', batch: '1', ...(lineId ? { line_id: String(lineId) } : {}), ...(cursor ? { before_id: String(cursor.id), ...(cursor.date ? { before_date: cursor.date } : {}) } : {}) }), { ttl: 0 }),
     userLines: (id) => GET('/admin/users/' + id + '/lines'),
     createUser: (u) => SEND('POST', '/admin/users', u),
     updateUser: (id, b) => SEND('PUT', '/admin/users/' + id, b),
@@ -6858,12 +6858,96 @@ async function collectAdvancedReport(fetchPage, onProgress = () => { }, isCurren
     } while (cursor);
     return { cols, rows };
 }
+// SheetJS Community Edition does not write custom cell styles. Produce genuine
+// Office Open XML using its bundled ZIP engine; never export identifiers as numbers.
+function buildAdvancedReportWorkbook(columns, rows, meta, logoBytes, xlsx) {
+    if (!columns.length || !(xlsx === null || xlsx === void 0 ? void 0 : xlsx.CFB))
+        throw new Error('امکان ساخت فایل اکسل فراهم نیست؛ صفحه را دوباره بارگذاری کنید.');
+    const zip = xlsx.CFB.utils.cfb_new(), enc = new TextEncoder();
+    const put = (path, value) => xlsx.CFB.utils.cfb_add(zip, path, typeof value === 'string' ? enc.encode(value) : value);
+    const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+    const ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+    const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+    const pkg = 'http://schemas.openxmlformats.org/package/2006/relationships';
+    const esc = value => String(value !== null && value !== void 0 ? value : '').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+    const col = i => { let result = ''; for (i++; i > 0; i = Math.floor((i - 1) / 26))
+        result = String.fromCharCode(65 + (i - 1) % 26) + result; return result; };
+    const str = (address, value, style) => `<c r="${address}" s="${style}" t="inlineStr"><is><t xml:space="preserve">${esc(String(value !== null && value !== void 0 ? value : '').slice(0, 32767))}</t></is></c>`;
+    const num = (address, value, style) => `<c r="${address}" s="${style}" t="n"><v>${value}</v></c>`;
+    const numeric = columns.map(c => ['تعداد دفعات حضور', 'تعداد روزهای حضور', 'مبلغ(ریال)'].includes(c));
+    const toInt = v => { const s = String(v !== null && v !== void 0 ? v : '').replace(/[۰-۹]/g, c => '۰۱۲۳۴۵۶۷۸۹'.indexOf(c)).replace(/[٠-٩]/g, c => '٠١٢٣٤٥٦٧٨٩'.indexOf(c)).replace(/[,٬]/g, ''); return /^-?\d{1,15}$/.test(s) && Number.isSafeInteger(Number(s)) ? Number(s) : null; };
+    const font = (size, color, bold = false) => `<font>${bold ? '<b/>' : ''}<sz val="${size}"/><color rgb="FF${color}"/><name val="Vazirmatn"/><family val="2"/></font>`;
+    const fill = color => `<fill><patternFill patternType="solid"><fgColor rgb="FF${color}"/><bgColor indexed="64"/></patternFill></fill>`;
+    const borderSide = name => `<${name} style="thin"><color rgb="FFD7E5DE"/></${name}>`;
+    const xf = (fontId, fillId, borderId, numFmtId = 0, align = 'center') => `<xf numFmtId="${numFmtId}" fontId="${fontId}" fillId="${fillId}" borderId="${borderId}" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"${numFmtId ? ' applyNumberFormat="1"' : ''}><alignment horizontal="${align}" vertical="center" wrapText="1" readingOrder="2"/></xf>`;
+    put('xl/styles.xml', xml + `<styleSheet xmlns="${ns}"><fonts count="4">${font(11, '172F28')}${font(17, 'FFFFFF', true)}${font(11, 'FFFFFF', true)}${font(11, '065F46', true)}</fonts><fills count="5"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>${fill('065F46')}${fill('087F5B')}${fill('F1F8F4')}</fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border>${['left', 'right', 'top', 'bottom'].map(borderSide).join('')}<diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="8">${xf(0, 0, 0)}${xf(1, 2, 0)}${xf(3, 4, 0)}${xf(2, 3, 1)}${xf(0, 0, 1)}${xf(0, 4, 1)}${xf(0, 0, 1, 3)}${xf(0, 4, 1, 3)}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`);
+    const logo = logoBytes && logoBytes.length > 8 && [137, 80, 78, 71, 13, 10, 26, 10].every((v, i) => logoBytes[i] === v);
+    const max = 1048572, count = Math.max(1, Math.ceil(rows.length / max)), last = col(columns.length - 1);
+    const hasLogo = logo && columns.length > 1;
+    if (hasLogo)
+        put('xl/media/khatyar-logo.png', logoBytes);
+    const types = [], sheets = [], links = [], names = [];
+    const baseName = String(meta.title || 'گزارش').replace(/[\\/:*?\[\]]/g, ' ').replace(/^'+|'+$/g, '').trim() || 'گزارش';
+    const widths = columns.map((c, i) => Math.max(14, Math.min(40, Math.max(String(c).length + 7, ...rows.slice(0, 200).map(r => { var _a; return String((_a = r[i]) !== null && _a !== void 0 ? _a : '').length + 4; })))));
+    for (let s = 1; s <= count; s++) {
+        const name = baseName.slice(0, count > 1 ? 26 : 31) + (count > 1 ? ' ' + s : ''), start = (s - 1) * max, end = Math.min(s * max, rows.length);
+        sheets.push(`<sheet name="${esc(name)}" sheetId="${s}" r:id="rId${s}"/>`);
+        types.push(`<Override PartName="/xl/worksheets/sheet${s}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`);
+        links.push(`<Relationship Id="rId${s}" Type="${rel}/worksheet" Target="worksheets/sheet${s}.xml"/>`);
+        names.push(`<definedName name="_xlnm.Print_Titles" localSheetId="${s - 1}">${esc("'" + name.replace(/'/g, "''") + "'!$1:$4")}</definedName>`);
+        const firstTitle = hasLogo ? 'B' : 'A';
+        const out = [xml, `<worksheet xmlns="${ns}" xmlns:r="${rel}"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:${last}${end - start + 4}"/><sheetViews><sheetView workbookViewId="0" rightToLeft="1" showGridLines="0"><pane ySplit="4" topLeftCell="A5" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A5" sqref="A5"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="22"/><cols>${widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>`,
+            `<row r="1" ht="50" customHeight="1">${hasLogo ? str('A1', '', 1) : ''}${str(firstTitle + '1', 'خطیار | ' + meta.title, 1)}${columns.slice(hasLogo ? 2 : 1).map((_, i) => str(col(i + (hasLogo ? 2 : 1)) + '1', '', 1)).join('')}</row>`,
+            `<row r="2" ht="30" customHeight="1">${str('A2', meta.scope || 'سامانه مدیریت و نظارت بر خطوط تاکسیرانی', 2)}${columns.slice(1).map((_, i) => str(col(i + 1) + '2', '', 2)).join('')}</row>`,
+            `<row r="3" ht="30" customHeight="1">${str('A3', meta.details || '', 2)}${columns.slice(1).map((_, i) => str(col(i + 1) + '3', '', 2)).join('')}</row>`,
+            `<row r="4" ht="32" customHeight="1">${columns.map((c, i) => str(col(i) + '4', c, 3)).join('')}</row>`];
+        for (let i = start; i < end; i++) {
+            const rn = i - start + 5, alt = i % 2;
+            out.push(`<row r="${rn}">${columns.map((_, j) => { const v = rows[i][j], address = col(j) + rn, n = numeric[j] ? toInt(v) : null; return n === null ? str(address, v, 4 + alt) : num(address, n, 6 + alt); }).join('')}</row>`);
+        }
+        const merges = [firstTitle + '1:' + last + '1', 'A2:' + last + '2', 'A3:' + last + '3'].filter(x => x.split(':')[0] !== x.split(':')[1]);
+        out.push(`</sheetData><autoFilter ref="A4:${last}${end - start + 4}"/>${merges.length ? '<mergeCells count="' + merges.length + '">' + merges.map(r => '<mergeCell ref="' + r + '"/>').join('') + '</mergeCells>' : ''}<printOptions horizontalCentered="1"/><pageMargins left="0.25" right="0.25" top="0.4" bottom="0.4" header="0.2" footer="0.2"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/><headerFooter><oddFooter>&amp;Cخطیار | صفحه &amp;P از &amp;N</oddFooter></headerFooter>${hasLogo ? '<drawing r:id="rId1"/>' : ''}</worksheet>`);
+        put('xl/worksheets/sheet' + s + '.xml', out.join(''));
+        if (hasLogo) {
+            types.push(`<Override PartName="/xl/drawings/drawing${s}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>`);
+            put('xl/worksheets/_rels/sheet' + s + '.xml.rels', xml + `<Relationships xmlns="${pkg}"><Relationship Id="rId1" Type="${rel}/drawing" Target="../drawings/drawing${s}.xml"/></Relationships>`);
+            put('xl/drawings/drawing' + s + '.xml', xml + `<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="${rel}"><xdr:oneCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>38100</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>38100</xdr:rowOff></xdr:from><xdr:ext cx="552450" cy="552450"/><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="1" name="KhatYar"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId1"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="552450" cy="552450"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor></xdr:wsDr>`);
+            put('xl/drawings/_rels/drawing' + s + '.xml.rels', xml + `<Relationships xmlns="${pkg}"><Relationship Id="rId1" Type="${rel}/image" Target="../media/khatyar-logo.png"/></Relationships>`);
+        }
+    }
+    put('xl/workbook.xml', xml + `<workbook xmlns="${ns}" xmlns:r="${rel}"><bookViews><workbookView/></bookViews><sheets>${sheets.join('')}</sheets><definedNames>${names.join('')}</definedNames></workbook>`);
+    put('xl/_rels/workbook.xml.rels', xml + `<Relationships xmlns="${pkg}">${links.join('')}<Relationship Id="rIdStyles" Type="${rel}/styles" Target="styles.xml"/></Relationships>`);
+    put('_rels/.rels', xml + `<Relationships xmlns="${pkg}"><Relationship Id="rId1" Type="${rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>`);
+    put('[Content_Types].xml', xml + `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>${hasLogo ? '<Default Extension="png" ContentType="image/png"/>' : ''}<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${types.join('')}</Types>`);
+    return xlsx.CFB.write(zip, { fileType: 'zip', type: 'array', compression: true });
+}
 function Reporting() {
-    const TYPES = { attendance: "حضور رانندگان", notices: "تذکرات", checklists: "چک‌لیست‌ها", bills: "بدهی آبونمان", presence_violations: "تخلفات عدم صحت‌سنجی حضور" };
+    const TYPES = { attendance: "حضور رانندگان", line_attendance: "میزان حضور رانندگان یک خط", notices: "تذکرات", checklists: "چک‌لیست‌ها", bills: "بدهی آبونمان", presence_violations: "تخلفات عدم صحت‌سنجی حضور" };
     const [type, setType] = useState("attendance");
     const [from, setFrom] = useState("");
     const [to, setTo] = useState("");
     const [person, setPerson] = useState("");
+    const [lines, setLines] = useState([]), [lineId, setLineId] = useState(''), [lineQuery, setLineQuery] = useState(''), [linesLoading, setLinesLoading] = useState(false), [linesError, setLinesError] = useState(''), [lineRetry, setLineRetry] = useState(0);
+    const [exporting, setExporting] = useState(false), exportLock = useRef(false);
+    const lineReport = type === 'line_attendance';
+    useEffect(() => {
+        if (!lineReport)
+            return;
+        let active = true;
+        setLinesLoading(true);
+        setLinesError('');
+        db.lines().then(data => { if (active) {
+            if (!Array.isArray(data))
+                throw new Error('دریافت فهرست خطوط ناموفق بود.');
+            setLines(smsLineChoices(data));
+        } }).catch(e => { if (active)
+            setLinesError(e.message || 'دریافت فهرست خطوط ناموفق بود.'); }).finally(() => { if (active)
+            setLinesLoading(false); });
+        return () => { active = false; };
+    }, [lineReport, lineRetry]);
+    const selectedLine = lines.find(l => l.key === lineId);
+    const lineLabel = selectedLine ? faPlain(selectedLine.code) + (selectedLine.route ? ' — ' + selectedLine.route : '') : '';
+    const visibleLines = lines.filter(l => l.key === lineId || !lineQuery || faPlain(l.code + ' ' + l.route).includes(faPlain(lineQuery.trim())));
     const [cur, setCur] = useState({ cols: [], rows: [] });
     const [loaded, setLoaded] = useState(false);
     const [loading, setLoading] = useState(false);
@@ -6875,6 +6959,10 @@ function Reporting() {
     const load = async () => {
         if (running.current)
             return;
+        if (lineReport && (!selectedLine || !from || !to)) {
+            setError('خط و هر دو تاریخ شروع و پایان را انتخاب کنید.');
+            return;
+        }
         if (from && to && from > to) {
             setError('تاریخ شروع باید قبل از تاریخ پایان باشد.');
             return;
@@ -6888,7 +6976,7 @@ function Reporting() {
         setReceived(0);
         setCur({ cols: [], rows: [] });
         try {
-            const data = await collectAdvancedReport(cursor => db.report(type, from, to, person, cursor), setReceived, current);
+            const data = await collectAdvancedReport(cursor => db.report(type, from, to, person, cursor, lineReport ? lineId : null), setReceived, current);
             if (current() && data) {
                 setCur(data);
                 setLoaded(true);
@@ -6910,17 +6998,46 @@ function Reporting() {
     const jrows = useMemo(() => cur.rows.map(r => r.map(c => { const s = String(c); return /^\d{4}-\d{2}-\d{2}/.test(s) ? fj(s) : c; })), [cur.rows]);
     const shownRows = useMemo(() => jrows.filter(r => !person || r.join("").includes(person)), [jrows, person]);
     const { slice, Pager, setPage } = usePager(shownRows, 50);
-    const exportExcel = () => {
-        const ws = XLSX.utils.aoa_to_sheet([cur.cols, ...shownRows]);
-        const wb = XLSX.utils.book_new();
-        XLSX.utils.book_append_sheet(wb, ws, TYPES[type]);
-        XLSX.writeFile(wb, `گزارش_${TYPES[type]}.xlsx`);
+    const attendanceStats = useMemo(() => lineReport ? shownRows.reduce((sum, r) => ({ visits: sum.visits + Number(r[2] || 0), present: sum.present + (Number(r[2]) > 0 ? 1 : 0) }), { visits: 0, present: 0 }) : null, [lineReport, shownRows]);
+    const reportScope = (lineReport ? 'خط ' + lineLabel + ' | ' : '') + (type === 'bills' ? 'بدهی آبونمان' : ('بازه: ' + (from ? fj(from).split(' ')[0] : 'بدون تاریخ شروع') + ' تا ' + (to ? fj(to).split(' ')[0] : 'بدون تاریخ پایان')));
+    const exportExcel = async () => {
+        if (exportLock.current || !loaded)
+            return;
+        exportLock.current = true;
+        setExporting(true);
+        setError('');
+        try {
+            const meta = { title: TYPES[type], scope: reportScope, details: 'تعداد ردیف: ' + fa(shownRows.length) + (attendanceStats ? ' | مجموع حضور: ' + fa(attendanceStats.visits) : '') + (person ? ' | جست‌وجو: ' + person : '') + ' | تاریخ تهیه: ' + new Date().toLocaleDateString('fa-IR', { timeZone: 'Asia/Tehran' }) };
+            let logo = null;
+            try {
+                const response = await fetch('/brand-khatyar-loader.png', { cache: 'force-cache' });
+                if (response.ok)
+                    logo = new Uint8Array(await response.arrayBuffer());
+            }
+            catch (_) { }
+            const bytes = buildAdvancedReportWorkbook(cur.cols, shownRows, meta, logo, window.XLSX);
+            const url = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'خطیار_' + TYPES[type] + (lineReport ? '_' + selectedLine.code.replace(/[^0-9۰-۹a-zA-Z_-]/g, '_') : '') + '.xlsx';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 30000);
+        }
+        catch (e) {
+            setError(e.message || 'ساخت فایل اکسل ناموفق بود.');
+        }
+        finally {
+            exportLock.current = false;
+            setExporting(false);
+        }
     };
     const printPdf = () => {
         const a = document.getElementById("print-area");
         const escape = v => String(v !== null && v !== void 0 ? v : "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
         a.innerHTML = `<div style="padding:24px;font-family:Vazirmatn"><h2 style="text-align:center">گزارش ${TYPES[type]}</h2>
-      <p style="text-align:center;color:#666">سامانه مدیریت و نظارت بر خطوط و نیروهای اجرایی تاکسیرانی — ${new Date().toLocaleDateString("fa-IR")}</p>
+      <p style="text-align:center;color:#666">سامانه مدیریت و نظارت بر خطوط و نیروهای اجرایی تاکسیرانی — ${new Date().toLocaleDateString("fa-IR")}</p><p style="text-align:center">${escape(reportScope)} | ${escape(fa(shownRows.length))} ردیف</p>
       <table style="width:100%;border-collapse:collapse;margin-top:16px;font-size:13px"><thead><tr>${cur.cols.map(c => `<th style="border:1px solid #ccc;padding:8px;background:#eef1f7">${escape(c)}</th>`).join("")}</tr></thead>
       <tbody>${shownRows.map(r => `<tr>${r.map(c => `<td style="border:1px solid #ccc;padding:8px;text-align:center">${escape(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
         window.print();
@@ -6933,13 +7050,41 @@ function Reporting() {
                 React.createElement("p", null, "\u06AF\u0632\u0627\u0631\u0634 \u062F\u0644\u062E\u0648\u0627\u0647 \u0628\u0627 \u0641\u06CC\u0644\u062A\u0631 \u0648 \u062E\u0631\u0648\u062C\u06CC \u0627\u06A9\u0633\u0644 \u06CC\u0627 \u0686\u0627\u067E")),
             React.createElement("span", { className: "workspace-heading-count" }, loaded ? fa(shownRows.length) + ' ردیف' : 'آماده')),
         React.createElement("div", { className: "filters no-print workspace-filterbar" },
-            React.createElement("select", { className: "input", "aria-label": "\u0646\u0648\u0639 \u06AF\u0632\u0627\u0631\u0634", value: type, disabled: loading, onChange: e => { setType(e.target.value); setLoaded(false); setCur({ cols: [], rows: [] }); setPage(1); } }, Object.entries(TYPES).map(([k, v]) => React.createElement("option", { key: k, value: k }, v))),
+            React.createElement("select", { className: "input", "aria-label": "\u0646\u0648\u0639 \u06AF\u0632\u0627\u0631\u0634", value: type, disabled: loading, onChange: e => changeDate(setType, e.target.value) }, Object.entries(TYPES).map(([k, v]) => React.createElement("option", { key: k, value: k }, v))),
+            lineReport && React.createElement(React.Fragment, null,
+                React.createElement("input", { className: "input", "aria-label": "\u062C\u0633\u062A\u200C\u0648\u062C\u0648\u06CC \u062E\u0637", placeholder: "\u06A9\u062F\u060C \u0645\u0628\u062F\u0623 \u06CC\u0627 \u0645\u0642\u0635\u062F \u062E\u0637\u2026", value: lineQuery, onChange: e => setLineQuery(e.target.value) }),
+                React.createElement("select", { className: "input", "aria-label": "\u0627\u0646\u062A\u062E\u0627\u0628 \u062E\u0637", value: lineId, disabled: loading || linesLoading || !!linesError, onChange: e => changeDate(setLineId, e.target.value) },
+                    React.createElement("option", { value: "" }, linesLoading ? 'در حال دریافت خطوط…' : 'انتخاب خط'),
+                    visibleLines.map(l => React.createElement("option", { key: l.key, value: l.key },
+                        faPlain(l.code),
+                        l.route ? ' — ' + l.route : '')))),
             React.createElement(JDate, { value: from, onChange: value => changeDate(setFrom, value), placeholder: "\u0627\u0632 \u062A\u0627\u0631\u06CC\u062E" }),
             React.createElement(JDate, { value: to, onChange: value => changeDate(setTo, value), placeholder: "\u062A\u0627 \u062A\u0627\u0631\u06CC\u062E" }),
             React.createElement("input", { className: "input", "aria-label": "\u062C\u0633\u062A\u200C\u0648\u062C\u0648\u06CC \u0634\u062E\u0635", placeholder: "\u0646\u0627\u0645 \u0634\u062E\u0635\u2026", value: person, disabled: loading, onChange: e => { setPerson(e.target.value); setPage(1); } }),
-            React.createElement("button", { className: "btn g", disabled: loading, onClick: load }, "\u0627\u0639\u0645\u0627\u0644 \u0641\u06CC\u0644\u062A\u0631"),
-            React.createElement("button", { className: "btn p", onClick: exportExcel, disabled: !loaded || loading }, "\u2B07 \u062E\u0631\u0648\u062C\u06CC Excel"),
+            React.createElement("button", { className: "btn g", disabled: loading || (lineReport && (linesLoading || !!linesError)), onClick: load }, "\u0627\u0639\u0645\u0627\u0644 \u0641\u06CC\u0644\u062A\u0631"),
+            React.createElement("button", { className: "btn p", onClick: exportExcel, disabled: !loaded || loading || exporting }, exporting ? "در حال ساخت اکسل…" : "⬇ خروجی Excel"),
             React.createElement("button", { className: "btn t", onClick: printPdf, disabled: !loaded || loading }, "\uD83D\uDDA8 \u0686\u0627\u067E / PDF")),
+        lineReport && linesError && React.createElement("p", { role: "alert", className: "workspace-inline-error" },
+            linesError,
+            " ",
+            React.createElement("button", { className: "btn g", onClick: () => setLineRetry(n => n + 1) }, "\u062F\u0631\u06CC\u0627\u0641\u062A \u062F\u0648\u0628\u0627\u0631\u0647 \u062E\u0637\u0648\u0637")),
+        lineReport && React.createElement("p", { className: "muted", style: { fontSize: 12, margin: "8px 0" } }, "\u062A\u0639\u062F\u0627\u062F \u062F\u0641\u0639\u0627\u062A \u062D\u0636\u0648\u0631\u060C \u062A\u0639\u062F\u0627\u062F \u062B\u0628\u062A \u0648\u0631\u0648\u062F \u0631\u0627\u0646\u0646\u062F\u0647 \u062F\u0631 \u062E\u0637 \u0627\u0646\u062A\u062E\u0627\u0628\u06CC \u0627\u0633\u062A\u061B \u0631\u0648\u0632\u0647\u0627\u06CC \u062D\u0636\u0648\u0631 \u0628\u062F\u0648\u0646 \u062A\u06A9\u0631\u0627\u0631 \u0645\u062D\u0627\u0633\u0628\u0647 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u0631\u0627\u0646\u0646\u062F\u06AF\u0627\u0646 \u062A\u062E\u0635\u06CC\u0635\u200C\u06CC\u0627\u0641\u062A\u0647 \u0628\u062F\u0648\u0646 \u062D\u0636\u0648\u0631 \u0646\u06CC\u0632 \u062F\u0631 \u06AF\u0632\u0627\u0631\u0634 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F."),
+        loaded && attendanceStats && React.createElement("div", { className: "workspace-filterbar", style: { display: "flex", flexWrap: "wrap", gap: 12, marginBottom: 12 } },
+            React.createElement("strong", null,
+                "\u062E\u0637 ",
+                lineLabel),
+            React.createElement("span", null,
+                "\u0631\u0627\u0646\u0646\u062F\u06AF\u0627\u0646: ",
+                fa(shownRows.length)),
+            React.createElement("span", null,
+                "\u062F\u0627\u0631\u0627\u06CC \u062D\u0636\u0648\u0631: ",
+                fa(attendanceStats.present)),
+            React.createElement("span", null,
+                "\u0628\u062F\u0648\u0646 \u062D\u0636\u0648\u0631: ",
+                fa(shownRows.length - attendanceStats.present)),
+            React.createElement("span", null,
+                "\u0645\u062C\u0645\u0648\u0639 \u062F\u0641\u0639\u0627\u062A \u062D\u0636\u0648\u0631: ",
+                fa(attendanceStats.visits))),
         error && React.createElement("p", { className: "workspace-inline-error", role: "alert" }, error),
         loading ? React.createElement("p", { className: "muted", style: { textAlign: "center", padding: "30px 0" }, role: "status" },
             "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u06AF\u0632\u0627\u0631\u0634\u2026 ",
@@ -6951,10 +7096,10 @@ function Reporting() {
                     React.createElement("table", null,
                         React.createElement("thead", null,
                             React.createElement("tr", null, cur.cols.map((c, i) => React.createElement("th", { key: i }, c)))),
-                        React.createElement("tbody", null, slice.map((r, i) => React.createElement("tr", { key: i }, r.map((c, j) => React.createElement("td", { key: j }, c)))))),
+                        React.createElement("tbody", null, slice.map((r, i) => React.createElement("tr", { key: i }, r.map((c, j) => React.createElement("td", { key: j }, typeof c === "number" ? fa(c) : c)))))),
                     shownRows.length === 0 && React.createElement("p", { className: "workspace-empty-state" }, "\u0645\u0648\u0631\u062F\u06CC \u0628\u0627 \u0641\u06CC\u0644\u062A\u0631\u0647\u0627\u06CC \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0634\u062F\u0647 \u06CC\u0627\u0641\u062A \u0646\u0634\u062F."),
                     React.createElement(Pager, null)),
-        React.createElement("p", { style: { fontSize: 12, color: "var(--muted)", marginTop: 10 } }, "\u062E\u0631\u0648\u062C\u06CC Excel \u06CC\u06A9 \u0641\u0627\u06CC\u0644 xlsx \u0648\u0627\u0642\u0639\u06CC \u0645\u06CC\u200C\u0633\u0627\u0632\u062F\u061B \u00AB\u0686\u0627\u067E/PDF\u00BB \u0627\u0632 \u0642\u0627\u0644\u0628 \u0686\u0627\u067E\u06CC \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u0645\u06CC\u200C\u06A9\u0646\u062F.")));
+        React.createElement("p", { style: { fontSize: 12, color: "var(--muted)", marginTop: 10 } }, "\u062E\u0631\u0648\u062C\u06CC \u0627\u06A9\u0633\u0644 \u0628\u0627 \u0642\u0627\u0644\u0628 \u0633\u0627\u0632\u0645\u0627\u0646\u06CC \u062E\u0637\u06CC\u0627\u0631 \u0648 \u0634\u0627\u0645\u0644 \u062A\u0645\u0627\u0645 \u0631\u062F\u06CC\u0641\u200C\u0647\u0627\u06CC \u0641\u06CC\u0644\u062A\u0631\u0634\u062F\u0647 \u0627\u0633\u062A.")));
 }
 // مدیریت فیلدهای سفارشی پرسنل (تعریف فیلد دلخواه برای اطلاعات کارکنان)
 // تنظیم آیتم‌های قابل نمایش اپ برای هر سمت (نقش)
