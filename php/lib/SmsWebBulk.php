@@ -10,6 +10,7 @@ class SmsWebBulk
     const CHANNEL = 'sms_web_bulk';
     const BATCH = 50;
     const CANCELLED = 'cancelled_by_user';
+    const CREDIT_LOCK = 'khatyar:smsweb:dispatch';
 
     public static function normalise($value): ?string
     {
@@ -140,20 +141,162 @@ class SmsWebBulk
         return self::quotaAllows($used,$requested,self::setting('sms_daily_limit'),self::setting('sms_limit_user_'.$uid));
     }
 
-    public static function parts(string $message): int
+    private static function unicode(string $message): bool
     {
-        $unicode = preg_match('/[^\x00-\x7F]/',$message);
-        if ($unicode) {
-            $units=mb_strlen($message,'UTF-8') + preg_match_all('/[\x{10000}-\x{10FFFF}]/u',$message);
-            return (int)ceil($units/($units<=70?70:67));
-        }
-        $units=strlen($message)+preg_match_all('/[\^{}\\\\\[\]~|]/',$message);
-        return (int)ceil($units/($units<=160?160:153));
+        // Preserve the configured non-ASCII/Persian tariff. Non-GSM ASCII
+        // controls and backtick also require the Unicode encoding.
+        return preg_match('/[^\x0A\x0C\x0D\x20-\x5F\x61-\x7E]/',$message)===1;
     }
 
-    public static function creditAllows($credit,int $count,int $parts,int $cost): bool
+    public static function parts(string $message): int
     {
-        return is_numeric($credit) && (float)$credit>0 && (!$cost || (float)$credit >= $count*$parts*$cost);
+        if ($message==='') return 0;
+        if (!mb_check_encoding($message,'UTF-8'))
+            throw new SmsWebBulkError('متن پیامک نامعتبر است',400);
+        $unicode=self::unicode($message);
+        $chars=$unicode?preg_split('//u',$message,-1,PREG_SPLIT_NO_EMPTY):str_split($message);
+        $weights=[]; $units=0;
+        foreach ($chars as $c) {
+            $weight=$unicode?(strlen($c)===4?2:1):(strpos("^{}\\[]~|\f",$c)!==false?2:1);
+            $weights[]=$weight; $units+=$weight;
+        }
+        if ($units<=($unicode?70:160)) return 1;
+        // Do not split an escape pair or UTF-16 surrogate pair across parts.
+        $limit=$unicode?67:153; $parts=1; $used=0;
+        foreach ($weights as $weight) {
+            if ($used+$weight>$limit) { $parts++; $used=0; }
+            $used+=$weight;
+        }
+        return $parts;
+    }
+
+    /** Estimated billable cost, in rial, based on the actual rendered texts. */
+    public static function estimatedCost(array $messages,int $fa,int $en): float
+    {
+        $total=0.0;
+        foreach ($messages as $entry) {
+            $message=(string)$entry['message']; $count=(int)($entry['count']??1);
+            if ($count<=0) continue;
+            $unicode=self::unicode($message); $tariff=$unicode?$fa:$en;
+            if ($tariff<=0)
+                throw new SmsWebBulkError('تعرفه پیامک '.($unicode?'فارسی':'انگلیسی').' در تنظیمات تعریف نشده است؛ ارسال متوقف شد.',422);
+            $parts=self::parts($message);
+            if (!$parts) throw new SmsWebBulkError('متن پیامک خالی است',400);
+            $total+=(float)$count*$parts*$tariff;
+        }
+        if (!is_finite($total) || $total<=0)
+            throw new SmsWebBulkError('هزینه پیامک قابل محاسبه نیست؛ ارسال متوقف شد.',422);
+        return $total;
+    }
+
+    /** Pure decision shared by admission, editing, dispatch and direct sends. */
+    public static function assertCredit(array $credit,float $required,float $reserved=0): void
+    {
+        $amount=$credit['credit']??null;
+        if (empty($credit['ok']) || !is_numeric($amount) || !is_finite((float)$amount) || (float)$amount<0)
+            throw new SmsWebBulkError('دریافت اعتبار واقعی پنل پیامک ناموفق بود؛ ارسال متوقف شد. دوباره تلاش کنید.',424);
+        if (!is_finite($required+$reserved) || $required<=0 || $reserved<0)
+            throw new SmsWebBulkError('هزینه پیامک قابل محاسبه نیست؛ ارسال متوقف شد.',422);
+        $available=max(0,(float)$amount-$reserved);
+        if ($available<$required)
+            throw new SmsWebBulkError('اعتبار پنل پیامک کافی نیست. هزینه تقریبی: '.number_format($required,0,'.',',').
+                ' ریال؛ اعتبار قابل استفاده پس از کسر صف: '.number_format($available,0,'.',',').' ریال. ارسال متوقف شد.',402);
+    }
+
+    private static function pendingMessages(?int $excludeOperation=null): array
+    {
+        // Global, not owner-scoped: all senders draw from the same SMS account.
+        // Aggregate by indexed operation ID, not by large message text.
+        return Db::all("SELECT o.body message, q.n AS `count` FROM
+            (SELECT operation_id,COUNT(*) n FROM sms_web_recipients
+             WHERE state IN ('pending','processing')".
+            ($excludeOperation!==null?' AND operation_id<>?':'').
+            " GROUP BY operation_id) q JOIN sms_web_operations o ON o.id=q.operation_id",
+            $excludeOperation!==null?[$excludeOperation]:[]);
+    }
+
+    public static function guardedLegacyPayload(array $payload): bool
+    {
+        if (!empty($payload['credit_guarded'])) return true;
+        $kind=(string)($payload['kind']??'');
+        // Include pre-upgrade manual fallback rows, not automatic expiry/OTP.
+        return !empty($payload['sent_by']) && (in_array($kind,['driver','test','oplic'],true)
+            || str_starts_with($kind,'bill_bulk_') || str_starts_with($kind,'exp_'));
+    }
+
+    private static function pendingLegacyMessages(?int $excludeLegacyId=null): array
+    {
+        $rows=Db::all("SELECT title,body,payload FROM delivery_queue WHERE channel='sms'
+            AND (status='processing' OR (status IN ('pending','failed') AND attempts<max_attempts))".
+            ($excludeLegacyId!==null?' AND id<>?':''),$excludeLegacyId!==null?[$excludeLegacyId]:[]);
+        $out=[];
+        foreach ($rows as $r) {
+            $payload=json_decode($r['payload']??'{}',true);
+            if (is_array($payload) && self::guardedLegacyPayload($payload))
+                $out[]=['message'=>trim(($r['title']??'')."\n".($r['body']??''))];
+        }
+        return $out;
+    }
+
+    private static function checkCredit(array $messages,bool $includeQueue,?int $excludeOperation=null,?int $excludeLegacyId=null): void
+    {
+        $fa=self::setting('sms_cost_fa'); $en=self::setting('sms_cost_en');
+        $required=self::estimatedCost($messages,$fa,$en);
+        $pending=$includeQueue?array_merge(self::pendingMessages($excludeOperation),self::pendingLegacyMessages($excludeLegacyId)):[];
+        $reserved=$pending?self::estimatedCost($pending,$fa,$en):0.0;
+        // Always read pCredit from the provider, never the cached UI or result code.
+        self::assertCredit(Sms::credit(true),$required,$reserved);
+    }
+
+    /** Serialize admission with edits/dispatch/direct sends across all users. */
+    private static function creditLock(callable $fn)
+    {
+        $lock=self::CREDIT_LOCK;
+        if ((int)(Db::one('SELECT GET_LOCK(?,0) acquired',[$lock])['acquired']??0)!==1)
+            throw new SmsWebBulkError('عملیات دیگری در حال بررسی اعتبار یا ارسال پیامک است؛ چند ثانیه دیگر تلاش کنید.',409);
+        try { return $fn(); }
+        finally { Db::one('SELECT RELEASE_LOCK(?) released',[$lock]); }
+    }
+
+    /** Guard direct manual routes and legacy retries, including personalized text. */
+    public static function withCreditGuard(array $messages,callable $send,?int $excludeLegacyId=null)
+    {
+        self::ensure();
+        return self::creditLock(function() use($messages,$send,$excludeLegacyId){
+            self::checkCredit($messages,true,null,$excludeLegacyId);
+            return $send();
+        });
+    }
+
+    public static function sendChecked(array $mobiles,string $message,string $kind,?int $uid): array
+    {
+        return self::withCreditGuard([['message'=>$message,'count'=>count($mobiles)]],
+            fn()=>Sms::send($mobiles,$message,$kind,$uid,true));
+    }
+
+    /** Each item contains the actual final text after template substitution. */
+    public static function sendCampaign(array $items,string $kind,int $uid): array
+    {
+        return self::withCreditGuard($items,function() use($items,$kind,$uid){
+            $out=['ok'=>true,'sent'=>0,'failed'=>0,'total'=>0,'extra_sent'=>0,'extra_failed'=>0,'credit_stopped'=>false];
+            foreach ($items as $item) {
+                $extra=!empty($item['extra']);
+                if (!$extra) $out['total']++;
+                $ok=false;
+                if (!$out['credit_stopped']) {
+                    try {
+                        $res=Sms::send([$item['mobile']],$item['message'],$kind,$uid,true);
+                        $ok=!empty($res['ok']);
+                        // External consumers may spend credit after preflight.
+                        // An explicit provider rejection stops the whole remainder.
+                        if (!empty($res['credit_rejected'])) $out['credit_stopped']=true;
+                    } catch (Throwable $e) { error_log('manual_sms_send_failed type='.get_class($e)); }
+                }
+                $out[$extra?($ok?'extra_sent':'extra_failed'):($ok?'sent':'failed')]++;
+            }
+            if ($out['credit_stopped']) $out['error']='اعتبار پنل هنگام ارسال کافی نبود؛ ارسال مابقی پیامک‌ها متوقف شد.';
+            return $out;
+        });
     }
 
     private static function transaction(callable $fn)
@@ -229,7 +372,7 @@ class SmsWebBulk
     private static function manage(int $uid,int $id,callable $fn): array
     {
         self::ensure();
-        $lock='khatyar:smsweb:dispatch'; $userLock='khatyar:smsweb:user:'.$uid;
+        $lock=self::CREDIT_LOCK; $userLock='khatyar:smsweb:user:'.$uid;
         if ((int)(Db::one('SELECT GET_LOCK(?,0) acquired',[$lock])['acquired']??0)!==1)
             throw new SmsWebBulkError('یک بسته در حال پردازش است؛ چند ثانیه دیگر تلاش کنید',409);
         $userLocked=false;
@@ -281,6 +424,8 @@ class SmsWebBulk
             if (Db::one("SELECT o.id FROM sms_web_operations o WHERE o.user_id=? AND o.id<>? AND o.fingerprint=?
                 AND EXISTS(SELECT 1 FROM sms_web_recipients r WHERE r.operation_id=o.id AND (r.state IN ('pending','processing') OR (o.created_at>=DATE_SUB(NOW(),INTERVAL 10 MINUTE) AND r.state='sent'))) LIMIT 1",[$uid,$id,$fingerprint]))
                 throw new SmsWebBulkError('عملیات مشابه قبلاً ثبت شده است',409);
+            // Replace its reservation, not add the old and the edited cost.
+            self::checkCredit([['message'=>$message,'count'=>count($mobiles)]],true,$id);
             Db::run("UPDATE sms_web_operations SET body=?,fingerprint=?,invalid_count=0 WHERE id=?",[$message,$fingerprint,$id]);
             Db::run("DELETE FROM sms_web_recipients WHERE operation_id=?",[$id]);
             Db::run("DELETE FROM delivery_queue WHERE channel='sms_web_bulk' AND target_id=? AND status='pending'",[$id]);
@@ -316,6 +461,7 @@ class SmsWebBulk
         // Same effective recipient set and body deduplicates repeat clicks across tabs/reloads.
         $fingerprint=hash('sha256',json_encode([$message,array_column($recipients,'mobile')],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR));
         self::ensure();
+        return self::creditLock(function() use($uid,$key,$fingerprint,$recipients,$message,$invalid) {
         $lock='khatyar:smsweb:user:'.$uid;
         if ((int)(Db::one('SELECT GET_LOCK(?,0) acquired',[$lock])['acquired']??0)!==1)
             throw new SmsWebBulkError('درخواست ارسال دیگری در حال ثبت است؛ دوباره تلاش کنید',409);
@@ -337,6 +483,9 @@ class SmsWebBulk
             }
             if (!self::quota($uid,count($recipients),true))
                 throw new SmsWebBulkError('سهمیه روزانه پیامک برای تمام گیرندگان کافی نیست',400);
+            // No new operation, request-key, recipient or queue record exists
+            // before the definitive server-side credit decision.
+            self::checkCredit([['message'=>$message,'count'=>count($recipients)]],true);
             $id=self::transaction(function() use($uid,$key,$fingerprint,$message,$invalid,$recipients) {
                 $id=Db::insert("INSERT INTO sms_web_operations(user_id,request_key,fingerprint,body,invalid_count) VALUES(?,?,?,?,?)",
                     [$uid,$key,$fingerprint,$message,$invalid]);
@@ -354,6 +503,7 @@ class SmsWebBulk
             });
             return self::status($uid,$id)+['duplicate'=>false];
         } finally { Db::one('SELECT RELEASE_LOCK(?) released',[$lock]); }
+        });
     }
 
     private static function batchRows(array $job): array
@@ -424,7 +574,7 @@ class SmsWebBulk
     public static function processOne(?int $operationId=null): array
     {
         self::ensure();
-        $lock='khatyar:smsweb:dispatch';
+        $lock=self::CREDIT_LOCK;
         if ((int)(Db::one('SELECT GET_LOCK(?,0) acquired',[$lock])['acquired']??0)!==1)
             return ['ok'=>true,'skipped'=>'already_running'];
         try {
@@ -474,18 +624,16 @@ class SmsWebBulk
             $response=['state'=>'failed','error'=>'سهمیه روزانه کافی نیست'];
             if ($valid && !self::quota((int)$op['user_id'],count($valid),false)) $abortReason=$response['error'];
             if ($valid && $abortReason===null) {
-                $credit=Sms::credit(); // no provider send until credit is checked
-                $cost=self::setting(preg_match('/[^\x00-\x7F]/',$op['body'])?'sms_cost_fa':'sms_cost_en');
                 // Check all outstanding recipients in this campaign, not merely this chunk.
                 $remaining=(int)(Db::one("SELECT COUNT(*) n FROM sms_web_recipients WHERE operation_id=?
                     AND state IN ('pending','processing')",[(int)$op['id']])['n']??count($valid));
-                if (empty($credit['ok']) || !is_numeric($credit['credit']??null)) {
-                    $abortReason='بررسی اعتبار پنل پیامک ناموفق بود؛ پیامکی ارسال نشد';
+                try {
+                    self::checkCredit([['message'=>$op['body'],'count'=>$remaining]],false);
+                } catch (SmsWebBulkError $e) {
+                    $abortReason=$e->getMessage();
                     $response=['state'=>'failed','error'=>$abortReason];
-                } elseif (!self::creditAllows($credit['credit'],$remaining,self::parts($op['body']),$cost)) {
-                    $abortReason='اعتبار پیامکی کافی نیست';
-                    $response=['state'=>'failed','error'=>$abortReason];
-                } else {
+                }
+                if ($abortReason===null) {
                     $response=Sms::sendWebBatch(array_column($valid,'mobile'),$op['body']);
                     if (($response['code']??null)===14) $abortReason=$response['error'];
                 }

@@ -71,11 +71,20 @@ class DeliveryQueue {
       WHERE channel <> 'sms_web_bulk' AND status IN ('pending','failed') AND attempts < max_attempts AND (next_attempt_at IS NULL OR next_attempt_at<=NOW())
       ORDER BY id ASC LIMIT $limit");
     foreach ($rows as $r) {
+      $payload = json_decode($r['payload'] ?? '{}', true) ?: [];
+      if (!is_array($payload)) $payload=[];
+      $guardedSms = $r['channel']==='sms' && class_exists('SmsWebBulk') && SmsWebBulk::guardedLegacyPayload($payload);
+      if ($guardedSms) {
+        // A manual fallback send must have a unique claim before credit checking.
+        if (Db::exec("UPDATE delivery_queue SET status='processing', attempts=attempts+1, updated_at=NOW()
+            WHERE id=? AND status IN ('pending','failed') AND attempts<max_attempts
+            AND (next_attempt_at IS NULL OR next_attempt_at<=NOW())",[(int)$r['id']])!==1) continue;
+      } else {
+        Db::run("UPDATE delivery_queue SET status='processing', attempts=attempts+1, updated_at=NOW() WHERE id=?", [(int)$r['id']]);
+      }
       $out['processed']++;
-      Db::run("UPDATE delivery_queue SET status='processing', attempts=attempts+1, updated_at=NOW() WHERE id=?", [(int)$r['id']]);
       $ok=false; $err=null;
       try {
-        $payload = json_decode($r['payload'] ?? '{}', true) ?: [];
         if ($r['channel'] === 'bale' && class_exists('BaleBot')) {
           $res = BaleBot::sendToMobile($r['to_value'], trim(($r['title'] ?: '')."\n".($r['body'] ?: '')), $r['target_type'], $r['target_id'], $payload);
           $ok = !empty($res['ok']); $err = $ok ? null : json_encode($res, JSON_UNESCAPED_UNICODE);
@@ -83,7 +92,31 @@ class DeliveryQueue {
           $res = MessengerBot::sendToMobile($r['channel'], $r['to_value'], trim(($r['title'] ?: '')."\n".($r['body'] ?: '')), $r['target_type'], $r['target_id']);
           $ok = !empty($res['ok']); $err = $ok ? null : json_encode($res, JSON_UNESCAPED_UNICODE);
         } elseif ($r['channel'] === 'sms' && class_exists('Sms')) {
-          $res = Sms::send($r['to_value'], trim(($r['title'] ?: '')."\n".($r['body'] ?: '')), $payload['kind'] ?? 'queue', $payload['sent_by'] ?? null);
+          $message=trim(($r['title'] ?: '')."\n".($r['body'] ?: ''));
+          if ($guardedSms) {
+            try {
+              $res=SmsWebBulk::withCreditGuard([['message'=>$message]],fn()=>Sms::send(
+                $r['to_value'],$message,$payload['kind']??'queue',$payload['sent_by']??null,true),(int)$r['id']);
+            } catch (SmsWebBulkError $e) {
+              if ($e->getCode()===409) {
+                // Contention does not use up an actual provider attempt.
+                Db::run("UPDATE delivery_queue SET status='pending',attempts=GREATEST(0,attempts-1),
+                  next_attempt_at=DATE_ADD(NOW(),INTERVAL 15 SECOND),updated_at=NOW() WHERE id=?",[(int)$r['id']]);
+                continue;
+              }
+              if (in_array($e->getCode(),[402,422],true)) {
+                self::mark($r['id'],'cancelled',$e->getMessage()); $out['failed']++; continue;
+              }
+              throw $e; // temporary, unverifiable credit: back off without sending
+            }
+            if (!empty($res['credit_rejected'])) {
+              self::mark($r['id'],'cancelled',$res['error']??'اعتبار کافی نیست'); $out['failed']++; continue;
+            }
+          } else {
+            // A marked row may never bypass its guard during a mixed-version deploy.
+            if (!empty($payload['credit_guarded'])) throw new RuntimeException('sms_credit_guard_unavailable');
+            $res = Sms::send($r['to_value'],$message,$payload['kind']??'queue',$payload['sent_by']??null);
+          }
           $ok = !empty($res['ok']); $err = $ok ? null : ($res['error'] ?? 'sms_failed');
         } elseif ($r['channel'] === 'push' && class_exists('Push')) {
           $uid = (int)($r['target_id'] ?: $r['to_value']);

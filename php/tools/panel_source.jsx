@@ -4666,7 +4666,7 @@ function SmsCostPanel({v,set,save}){
   const loadCap=()=>GET("/admin/sms/capacity",{ttl:0,timeoutMs:60000}).then(setCap).catch(()=>setCap({ok:false,status:"unavailable"}));
   useEffect(()=>{loadCap();},[]);
   return(<div>
-    <p style={{fontSize:13,color:"var(--muted)",marginBottom:10}}>هزینهٔ هر پیامک را وارد کنید تا تعداد پیامک‌های قابل ارسال با مانده اعتبار محاسبه شود. (واحد: ریال)</p>
+    <p style={{fontSize:13,color:"var(--muted)",marginBottom:10}}>تعرفهٔ هر پارت پیامک را بر اساس پنل پیامک وارد کنید (ریال). بدون تعرفهٔ معتبر، ارسال پیامک از بخش ارسال امکان‌پذیر نیست.</p>
     <div className="row" style={{gap:12,flexWrap:"wrap",marginBottom:10}}>
       <div><label className="label">هزینهٔ هر پیامک فارسی</label>
         <input className="input" type="number" min="0" style={{maxWidth:160}} value={v.sms_cost_fa||0} onChange={e=>set("sms_cost_fa",parseInt(e.target.value)||0)}/></div>
@@ -11506,10 +11506,14 @@ function ExpirySettings({v,setV,save}){
 // ارسال پیامک: تب رانندگان + تب‌های انقضای پروانه/معاینه/بیمه
 function SmsReview({message,count,children,label="گیرنده",note=""}){
   const body=String(message||"");
-  const unicode=/[^\x00-\x7F]/.test(body);
-  const extended="^{}\\[~]|€";
-  const units=unicode?body.length:Array.from(body).reduce((n,c)=>n+(extended.includes(c)?2:1),0);
-  const parts=units?Math.ceil(units/(unicode?(units<=70?70:67):(units<=160?160:153))):0;
+  const unicode=/[^\x0A\x0C\x0D\x20-\x5F\x61-\x7E]/.test(body);
+  const weights=Array.from(body,c=>unicode?c.length:("^{}\\[]~|\f".includes(c)?2:1));
+  const units=weights.reduce((n,w)=>n+w,0);
+  let parts=units?1:0;
+  if(units>(unicode?70:160)){
+    const limit=unicode?67:153;let used=0;
+    for(const weight of weights){if(used+weight>limit){parts++;used=0;}used+=weight;}
+  }
   return <section className="sms-review" aria-label="خلاصه ارسال">
     <div className="sms-review-stats" aria-live="polite">
       <div><small>{label}</small><strong>{fa(count||0)}</strong></div>
@@ -11570,10 +11574,10 @@ function SmsWebProgress({initial,onClose,onUpdate,onCreditChanged,autoStart=true
   const percent=total>0?Math.max(0,Math.min(100,Math.floor((total-queued)*100/total))):0;
   const creditNotified=useRef(false);
   useEffect(()=>{
-    if(queued===0&&!creditNotified.current&&(Number(status.sent)>0||Number(status.unknown)>0)){
+    if(queued===0&&!creditNotified.current&&total>0){
       creditNotified.current=true;onCreditChanged?.();
     }
-  },[queued,status.sent,status.unknown,onCreditChanged]);
+  },[queued,total,onCreditChanged]);
   const close=()=>{if(queued>0&&(Number(status.sent)>0||Number(status.unknown)>0))onCreditChanged?.();setOpen(false);onClose?.();};
   if(!open)return <button type="button" className="btn g" style={{marginTop:12}} onClick={()=>setOpen(true)}>مشاهده و ادامه وضعیت عملیات {fa(id)}</button>;
   return <Modal title="پیشرفت ارسال پیامک" onClose={close} style={{maxWidth:520,width:"92vw"}}>
@@ -11662,7 +11666,7 @@ function SmsCustomList({onCreditChanged}={}){
       const r=await db.smsSendMixed([],tokens,body,smsWebKey(requestKey,[],tokens,body));
       if(!r?.ok)throw new Error(r?.error||"ثبت ارسال تأیید نشد");
       requestKey.current=null;setResult(r);
-    } catch(e){alert(e.message||"ثبت ارسال ناموفق بود؛ در تلاش دوباره همین درخواست بررسی می‌شود");}
+    } catch(e){alert(e.message||"ثبت ارسال ناموفق بود؛ در تلاش دوباره همین درخواست بررسی می‌شود");onCreditChanged?.();}
     finally {sending.current=false;setBusy(false);}
   };
 
@@ -11686,7 +11690,7 @@ function SmsCustomList({onCreditChanged}={}){
     </div>
 
     <SmsReview count={numbers.length} message={message} note="ارسال توسط صف سامانه انجام می‌شود؛ نتیجه در تاریخچه پیامک ثبت خواهد شد."><button className="btn p" onClick={doSend} disabled={busy||!numbers.length||!message.trim()}>
-      {busy?"در حال ارسال…":`✉ ارسال به ${fa(numbers.length)} شماره`}
+      {busy?"در حال بررسی اعتبار و ثبت…":`✉ ارسال به ${fa(numbers.length)} شماره`}
     </button></SmsReview>
 
     {result&&<SmsWebProgress key={result.operation_id} initial={result} onCreditChanged={onCreditChanged}/>}
@@ -11726,7 +11730,7 @@ function SmsCreditOverview({revision=0}){
     </div>
     {error&&<p role="alert" className="workspace-inline-error">{error}</p>}
     {!loading&&snapshot?.status==="disabled"&&<p role="status" className="muted">سرویس پیامک فعال نیست.</p>}
-    {valid&&<p className="muted sms-credit-note">تعدادها تقریبی و بر اساس پیامک تک‌پارت و تعرفهٔ تنظیم‌شده هستند؛ پیام‌های چندپارتی و ارسال‌های در صف می‌توانند اعتبار قابل استفاده را کاهش دهند.</p>}
+    {valid&&<p className="muted sms-credit-note">تعدادها بر اساس پیامک تک‌پارت و تعرفهٔ تنظیم‌شده هستند. قبل از ارسال، سامانه اعتبار واقعی و هزینه پیام‌های در صف و تمام گیرندگان این درخواست را بررسی می‌کند؛ در صورت ناکافی بودن اعتبار، ارسال متوقف می‌شود.</p>}
   </section>;
 }
 function SmsSend(){
@@ -11810,8 +11814,8 @@ function SmsBillBulk({onCreditChanged}={}){
       {preview&&preview.count>0&&<button className="btn g" onClick={()=>setShowPrev(s=>!s)}>👁 پیش‌نمایش پیامک با اطلاعات واقعی</button>}
     </div>
 
-    {result&&<div style={{background:"#eafaf1",border:"1px solid #b6e6cd",borderRadius:10,padding:12,marginBottom:12}}>
-      ✓ ارسال انجام شد: {fa(result.sent)} موفق{result.failed>0?`، ${fa(result.failed)} ناموفق`:""} از مجموع {fa(result.total)} راننده{result.extra_sent>0?` + ${fa(result.extra_sent)} گیرندهٔ خارج از لیست`:""}.
+    {result&&<div role={result.credit_stopped?"alert":"status"} className={result.credit_stopped?"workspace-inline-error":""} style={{border:"1px solid var(--line)",borderRadius:10,padding:12,marginBottom:12}}>
+      {result.credit_stopped?result.error:"نتیجه ارسال:"} {fa(result.sent)} موفق{result.failed>0?`، ${fa(result.failed)} ناموفق`:""} از مجموع {fa(result.total)} راننده{result.extra_sent>0?` + ${fa(result.extra_sent)} گیرندهٔ خارج از لیست`:""}{result.extra_failed>0?`، ${fa(result.extra_failed)} گیرندهٔ اضافی ناموفق`:""}.
     </div>}
 
     {/* پیش‌نمایش پیامک واقعی ۵ نفر اول و آخر */}
@@ -11918,7 +11922,7 @@ function SmsDrivers({onCreditChanged}={}){
     if(!confirm(`ارسال پیامک به ${fa(totalCount)} گیرنده؟`))return;
     sending.current=true;setBusy(true);setResult(null);
     try{ const ids=chosen.map(d=>d.id),body=msg.trim();const r=await db.smsSendMixed(ids,manual,body,smsWebKey(requestKey,ids,manual,body)); if(!r?.ok)throw new Error(r?.error||"ثبت ارسال تأیید نشد");requestKey.current=null;setResult(r); }
-    catch(e){ alert(e.message||"خطا در ثبت ارسال؛ در تلاش دوباره همین درخواست بررسی می‌شود"); }
+    catch(e){ alert(e.message||"خطا در ثبت ارسال؛ در تلاش دوباره همین درخواست بررسی می‌شود");onCreditChanged?.(); }
     finally{sending.current=false;setBusy(false);}
   };
   return(<div><style>{linePickerCss}</style>
@@ -11960,7 +11964,7 @@ function SmsDrivers({onCreditChanged}={}){
       </div>
       {manual.length>0&&<div className="chiprow" style={{marginTop:8}}>{manual.map(m=><span key={m} className="chip" dir="ltr">{m} <button type="button" className="sms-chip-remove" aria-label={"حذف "+m} onClick={()=>setManual(prev=>prev.filter(x=>x!==m))}>×</button></span>)}</div>}
     </div>
-    <SmsReview count={totalCount} message={msg} note="هزینه نهایی توسط سرویس پیامک تعیین می‌شود؛ نتیجه ارسال در تاریخچه ثبت خواهد شد."><button className="btn p" disabled={busy||loadingDrivers||!!recipientError||!msg.trim()||!totalCount} onClick={send}>{busy?"در حال ارسال…":`ارسال به ${fa(totalCount)} گیرنده`}</button></SmsReview>
+    <SmsReview count={totalCount} message={msg} note="هزینه نهایی توسط سرویس پیامک تعیین می‌شود؛ نتیجه ارسال در تاریخچه ثبت خواهد شد."><button className="btn p" disabled={busy||loadingDrivers||!!recipientError||!msg.trim()||!totalCount} onClick={send}>{busy?"در حال بررسی اعتبار و ثبت…":`ارسال به ${fa(totalCount)} گیرنده`}</button></SmsReview>
     {result&&<SmsWebProgress key={result.operation_id} initial={result} onCreditChanged={onCreditChanged}/>}
   </div>);
 }
@@ -11973,8 +11977,8 @@ function SmsExpiry({type,title,onCreditChanged}){
   useEffect(()=>{ db.lines().then(l=>setLines(l||[])).catch(()=>{}); },[]);
   const preview=async()=>{ setBusy(true); try{ const r=await db.expiryPreview(type,mode,days,selLines.join(",")); setData(r);setPreviewKey(filterKey); }catch(e){ alert(e.message||"خطا");setData(null); } setBusy(false); };
   const sendAll=async()=>{ if(!data||!data.count||!previewValid)return alert("ابتدا پیش‌نمایش فیلتر فعلی را دریافت کنید"); if(!confirm(`ارسال پیامک به ${fa(data.count)} نفر؟`))return; setBusy(true);
-    try{ const r=await db.expirySend(type,mode,days,selLines); alert(r.ok?`ارسال شد: ${fa(r.sent)} موفق${r.failed?`، ${fa(r.failed)} ناموفق`:""}`:("خطا: "+(r.error||""))); }catch(e){ alert(e.message||"خطا"); } finally{setBusy(false);onCreditChanged?.();} };
-  const sendSample=async()=>{ if(!/^0\d{10}$/.test(sampleNo.replace(/\s/g,"")))return alert("شمارهٔ نمونه را درست وارد کنید"); try{ const r=await db.expirySample(type,mode,sampleNo.replace(/\s/g,"")); alert(r.ok?"پیامک نمونه ارسال شد.":("خطا: "+(r.error||""))); }catch(e){ alert(e.message||"خطا"); } finally{onCreditChanged?.();} };
+    try{ const r=await db.expirySend(type,mode,days,selLines); alert(r.ok?`${r.credit_stopped?r.error+" ":"نتیجه ارسال: "}${fa(r.sent)} موفق${r.failed?`، ${fa(r.failed)} ناموفق`:""}`:("خطا: "+(r.error||""))); }catch(e){ alert(e.message||"خطا"); } finally{setBusy(false);onCreditChanged?.();} };
+  const sendSample=async()=>{ if(busy)return;if(!/^0\d{10}$/.test(sampleNo.replace(/\s/g,"")))return alert("شمارهٔ نمونه را درست وارد کنید");setBusy(true); try{ const r=await db.expirySample(type,mode,sampleNo.replace(/\s/g,"")); alert(r.ok?"پیامک نمونه ارسال شد.":("خطا: "+(r.error||""))); }catch(e){ alert(e.message||"خطا"); } finally{setBusy(false);onCreditChanged?.();} };
   const toggleLine=(id)=>setSelLines(s=>s.includes(id)?s.filter(x=>x!==id):[...s,id]);
   return(<div>
     <p style={{fontSize:13,color:"var(--muted)",marginBottom:10}}>ارسال پیامک یادآوری به افرادی که {title} آن‌ها منقضی شده یا در روزهای آینده منقضی می‌شود. متن پیامک و اطلاعات شرکت در «تنظیمات → پیامک» قابل ویرایش است.{type==="op_lic"?" (فقط برای بهره‌برداران ارسال می‌شود، نه کمکی‌ها.)":""}</p>
