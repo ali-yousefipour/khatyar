@@ -185,6 +185,18 @@ check('legacy queued SMS reserves same balance',rejects(402,fn()=>submit(1,'lega
 Sms::$credit=1;DeliveryQueue::process(50);
 check('legacy retry credit shortage cancels without provider call',Db::one("SELECT status FROM delivery_queue WHERE id=?",[$legacyId])['status']==='cancelled'
     &&Sms::$directCalls===[]);
+// A provider can reject credit despite a passing authoritative preflight.
+Sms::$credit=100000000;Sms::$calls=[];Sms::$responses=[
+    ['state'=>'individual','ids'=>array_fill(0,50,'12345')],
+    ['state'=>'individual','ids'=>array_merge(['23456'],array_fill(0,49,null)),
+        'recipient_states'=>array_merge(['sent'],array_fill(0,49,'failed')),
+        'credit_rejected'=>true,'code'=>14,'error'=>'provider credit fixture'],
+];
+$r=submit(120,'provider rejects mid-campaign');$s=drain($r['operation_id'],120);
+check('runtime credit rejection retains 51 accepted and stops remaining 69',
+    $s['sent']===51&&$s['failed']===69&&$s['unknown']===0&&count(Sms::$calls)===2
+    &&$s['errors'][0]['error']==='provider credit fixture');
+ready();SmsWebBulk::processOne();check('provider rejected remainder never retries',count(Sms::$calls)===2);
 Sms::$credit=100000000;
 Sms::$calls=[];Sms::$responses=[['state'=>'individual','ids'=>array_fill(0,50,'101')],['state'=>'unknown','error'=>'timeout']];
 $r=submit(100,'partial timeout');$s=drain($r['operation_id'],100);

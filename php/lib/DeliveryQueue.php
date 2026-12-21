@@ -70,7 +70,9 @@ class DeliveryQueue {
     $rows = Db::all("SELECT * FROM delivery_queue
       WHERE channel <> 'sms_web_bulk' AND status IN ('pending','failed') AND attempts < max_attempts AND (next_attempt_at IS NULL OR next_attempt_at<=NOW())
       ORDER BY id ASC LIMIT $limit");
+    $smsCreditStopped=!empty($out['web_sms']['credit_rejected']);
     foreach ($rows as $r) {
+      if ($smsCreditStopped && $r['channel']==='sms') continue;
       $payload = json_decode($r['payload'] ?? '{}', true) ?: [];
       if (!is_array($payload)) $payload=[];
       $guardedSms = $r['channel']==='sms' && class_exists('SmsWebBulk') && SmsWebBulk::guardedLegacyPayload($payload);
@@ -109,13 +111,17 @@ class DeliveryQueue {
               }
               throw $e; // temporary, unverifiable credit: back off without sending
             }
-            if (!empty($res['credit_rejected'])) {
-              self::mark($r['id'],'cancelled',$res['error']??'اعتبار کافی نیست'); $out['failed']++; continue;
-            }
           } else {
             // A marked row may never bypass its guard during a mixed-version deploy.
             if (!empty($payload['credit_guarded'])) throw new RuntimeException('sms_credit_guard_unavailable');
             $res = Sms::send($r['to_value'],$message,$payload['kind']??'queue',$payload['sent_by']??null);
+          }
+          if (!empty($res['credit_rejected'])) {
+            // Explicit provider refusal is terminal for this row; do not spend
+            // every queued SMS's retry budget during this worker invocation.
+            if ((int)($res['sent']??0)===1) { self::mark($r['id'],'sent'); $out['sent']++; }
+            else { self::mark($r['id'],'cancelled',$res['error']??'اعتبار کافی نیست'); $out['failed']++; }
+            $out['credit_rejected']=true; $smsCreditStopped=true; continue;
           }
           $ok = !empty($res['ok']); $err = $ok ? null : ($res['error'] ?? 'sms_failed');
         } elseif ($r['channel'] === 'push' && class_exists('Push')) {
