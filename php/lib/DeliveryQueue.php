@@ -139,6 +139,11 @@ class DeliveryQueue {
         $out['failed']++;
       }
     }
+    // No additional cron: run even when all delivery queues are empty.
+    if (class_exists('SmsCreditAlert')) {
+      try { $out['sms_credit_alert']=SmsCreditAlert::process(); }
+      catch (Throwable $e) { error_log('sms_low_credit_worker_failed type='.get_class($e)); $out['sms_credit_alert']=['status'=>'error']; }
+    }
     return $out;
     } finally { self::$processing=false; }
   }

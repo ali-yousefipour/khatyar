@@ -126,3 +126,35 @@ assert(renderCredit(null,true).button.props.disabled);
   assert.equal(ok.state[1],false,'refresh releases loading state');
   console.log('SMS credit workspace rendering, access and refresh: PASS');
 })().catch(e=>{console.error(e);process.exitCode=1;});
+
+// Low-credit settings is discoverable and uses a dedicated admin-only API.
+const alertSource=src.slice(src.indexOf('function SmsLowCreditAlertSettings(){'),src.indexOf('function SmsCostPanel('));
+for(const contract of ['threshold_toman','user_ids','/admin/sms/low-credit-alert','aria-label="گیرندگان هشدار اعتبار"','window.KhatyarToast?.success','load(false)','faPlain(form.threshold_toman)'])assert(alertSource.includes(contract),contract);
+assert(src.includes('"id": "settings-sms-low-credit-alert"')&&src.includes('<SmsLowCreditAlertSettings/>'));
+assert(bundle.includes('function SmsLowCreditAlertSettings()'));
+for(const method of ['GET','PUT']){
+  const i=routes.indexOf("route('"+method+"', '/api/admin/sms/low-credit-alert'");
+  assert(i>=0&&routes.slice(i,routes.indexOf('\nroute(',i+1)).includes('false, ADMIN'),'admin guard '+method);
+}
+assert(routes.includes("'sms_low_credit_alert_config','sms_low_credit_alert_state'"));
+assert(/panel\.bundle\.js\?v=[^"]+sms-low-credit-alert-20261221/.test(html));
+console.log('Low-credit alert settings and admin access contracts: PASS');
+const alertStart=bundle.indexOf('function SmsLowCreditAlertSettings()');
+const alertEnd=bundle.indexOf('function SmsCostPanel(',alertStart);
+assert(alertStart>=0&&alertEnd>alertStart);
+const alertCode=bundle.slice(alertStart,alertEnd);
+const fixtureConfig={enabled:true,threshold_toman:'1000000',user_ids:[1],message:'هشدار'};
+const alertData={config:fixtureConfig,users:[{id:1,name:'User A',mobile:'09120000001'},{id:2,name:'User B',mobile:'09120000002'},{id:3,name:'Invalid',mobile:null}],state:{last_status:'ok',balance_rial:9000000,low:true,last_checked_at:100,last_result:{status:'fallback',fallback:1}}};
+let alertState=[alertData,fixtureConfig,'',false,'',''],hookIndex=0;
+const alertReact={createElement:(type,props,...children)=>({type,props:props||{},children})};
+const alertComponent=new Function('React','useState','useRef','useEffect','normalizePanelMenuText','fa','faPlain','GET','SEND',alertCode+'\nreturn SmsLowCreditAlertSettings;')(
+  alertReact,()=>{const i=hookIndex++;return [alertState[i],value=>{alertState[i]=typeof value==='function'?value(alertState[i]):value;}]},
+  v=>({current:v}),()=>{},s=>String(s).toLowerCase(),n=>String(n),n=>String(n),()=>{},()=>{});
+const alertTree=alertComponent(); const alertNodes=[]; const alertStrings=[];
+function walkAlert(x){if(Array.isArray(x))return x.forEach(walkAlert);if(typeof x==='string'||typeof x==='number'){alertStrings.push(String(x));return;}if(!x||typeof x==='boolean')return;alertNodes.push(x);(x.children||[]).forEach(walkAlert);}
+walkAlert(alertTree);
+assert(alertStrings.join(' ').includes('900000 تومان'));assert(alertStrings.join(' ').includes('اعلان جایگزین ثبت شد'));
+assert(!alertStrings.includes('Invalid'));assert(alertStrings.includes('User B'));
+const checkboxes=alertNodes.filter(n=>n.type==='input'&&n.props.type==='checkbox');
+assert.equal(checkboxes.length,3);checkboxes[2].props.onChange({target:{checked:true}});assert.deepEqual(alertState[1].user_ids,[1,2]);
+console.log('Low-credit alert rendering, recipient selection and toman balance: PASS');

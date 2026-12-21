@@ -306,18 +306,22 @@ class Sms
      * اعتبار باقی‌مانده (ریال).
      * GetCredit(pUsername,pPassword) → GetCreditResult(long) + pCredit(long)
      */
-    public static function credit(bool $authoritativeOnly = false)
+    public static function credit(bool $authoritativeOnly = false, bool $observeAlert = true)
     {
         if (!self::isEnabled()) return ['ok' => false, 'status' => 'disabled', 'error' => 'سرویس پیامک فعال نیست'];
+        $sampleAt=microtime(true);
         try {
-            $client = self::client();
-            $resp = $client->GetCredit(['pUsername' => self::user(), 'pPassword' => self::pass()]);
-            if ($authoritativeOnly) return self::authoritativeCreditResponse($resp);
+            $username=self::user(); $client = self::client();
+            $resp = $client->GetCredit(['pUsername' => $username, 'pPassword' => self::pass()]);
+            $authoritative=self::authoritativeCreditResponse($resp);
+            if ($observeAlert) SmsCreditAlert::observe($authoritative,$sampleAt,hash('sha256',$username));
+            if ($authoritativeOnly) return $authoritative;
             // Preserve the legacy credit contract for installed clients and dispatch.
             $credit = isset($resp->pCredit) ? (float)$resp->pCredit : null;
             if ($credit === null && isset($resp->GetCreditResult)) $credit = (float)$resp->GetCreditResult;
             return ['ok' => true, 'credit' => $credit];
         } catch (\Throwable $e) {
+            if ($observeAlert && isset($username)) SmsCreditAlert::observe(['ok'=>false],$sampleAt,hash('sha256',$username));
             return ['ok' => false, 'error' => $e->getMessage()];
         }
     }
@@ -417,5 +421,238 @@ class Sms
             409 => 'فاصلهٔ زمانی بین درخواست‌ها رعایت نشده (حداقل ۵ ثانیه)',
         ];
         return $map[$code] ?? ('کد خطای سرویس پیامک: ' . $code);
+    }
+}
+
+/**
+ * Low-balance warning uses existing app_settings and DeliveryQueue worker.
+ * Observations made by live credit reads NEVER send a message inline: a
+ * preflight must not consume any of the credit it just verified.
+ */
+class SmsCreditAlert
+{
+    const CONFIG = 'sms_low_credit_alert_config';
+    const STATE = 'sms_low_credit_alert_state';
+    const LOCK = 'khatyar:sms-credit-alert-v1';
+    const DISPATCH_LOCK = 'khatyar:smsweb:dispatch';
+    const INTERVAL = 600;
+    const MAX_RECIPIENTS = 20;
+    const DEFAULT_MESSAGE = 'مدیر گرامی، اعتبار پنل پیامک سامانه خطیار به کمتر از {threshold} تومان رسیده است. لطفاً پنل را شارژ کنید.';
+
+    private static function read(string $key, array $fallback=[]): array
+    {
+        $row=Db::one("SELECT value FROM app_settings WHERE `key`=?",[$key]);
+        $v=$row?json_decode($row['value'],true):null;
+        return is_array($v)?$v:$fallback;
+    }
+    private static function write(string $key,array $value): void
+    {
+        Db::run("INSERT INTO app_settings(`key`,value) VALUES(?,?) ON DUPLICATE KEY UPDATE value=VALUES(value)",
+            [$key,json_encode($value,JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR)]);
+    }
+    private static function lock(string $key): bool
+    {
+        return (int)(Db::one('SELECT GET_LOCK(?,0) acquired',[$key])['acquired']??0)===1;
+    }
+    private static function unlock(string $key): void
+    {
+        Db::one('SELECT RELEASE_LOCK(?) released',[$key]);
+    }
+    private static function config(): array
+    {
+        return self::read(self::CONFIG)+['enabled'=>false,'threshold_toman'=>1000000,'user_ids'=>[],'message'=>self::DEFAULT_MESSAGE];
+    }
+    private static function account(): string
+    {
+        $row=Db::one("SELECT value FROM app_settings WHERE `key`='sms_username'");
+        return hash('sha256',(string)($row?json_decode($row['value'],true):''));
+    }
+    public static function mobile($value): ?string
+    {
+        $v=strtr(trim((string)$value),array_combine(preg_split('//u','۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩',-1,PREG_SPLIT_NO_EMPTY),str_split('01234567890123456789')));
+        $v=preg_replace('/[\s\-()]/u','',$v);
+        if (preg_match('/^(?:\+98|0098|98)(9\d{9})$/D',$v,$m)) $v='0'.$m[1];
+        return preg_match('/^09\d{9}$/D',$v)?$v:null;
+    }
+    private static function users(?array $ids=null): array
+    {
+        if ($ids===[]) return [];
+        $where=$ids===null?'':" AND id IN (".implode(',',array_fill(0,count($ids),'?')).")";
+        return Db::all("SELECT id,first_name,last_name,username,phone FROM users WHERE is_active=1".$where." ORDER BY last_name,first_name,id",$ids??[]);
+    }
+    public static function settings(): array
+    {
+        $state=self::read(self::STATE);
+        unset($state['account']);
+        $users=array_map(static function($u) {
+            $mobile=self::mobile($u['phone']??null);
+            return ['id'=>(int)$u['id'],'name'=>trim(($u['first_name']??'').' '.($u['last_name']??''))?:($u['username']??''),'mobile'=>$mobile];
+        },self::users());
+        return ['config'=>self::config(),'state'=>$state,'users'=>$users,'interval_minutes'=>10];
+    }
+    public static function save(array $input): array
+    {
+        $enabled=$input['enabled']??null; $threshold=$input['threshold_toman']??null;
+        $message=$input['message']??null; $ids=$input['user_ids']??null;
+        if (!is_bool($enabled)||!is_int($threshold)||$threshold<1||$threshold>1000000000)
+            throw new InvalidArgumentException('آستانه اعتبار باید عدد صحیح مثبت بر حسب تومان باشد.');
+        if (!is_string($message)||trim($message)===''||mb_strlen($message,'UTF-8')>300)
+            throw new InvalidArgumentException('متن هشدار باید بین ۱ تا ۳۰۰ نویسه باشد.');
+        if (!is_array($ids)||count($ids)>self::MAX_RECIPIENTS)
+            throw new InvalidArgumentException('حداکثر ۲۰ گیرنده مجاز است.');
+        foreach($ids as $id) if(!is_int($id)||$id<1) throw new InvalidArgumentException('شناسه گیرنده معتبر نیست.');
+        $ids=array_values(array_unique($ids)); sort($ids);
+        if ($enabled&&!$ids) throw new InvalidArgumentException('حداقل یک گیرنده را انتخاب کنید.');
+        if ($enabled) {
+            $eligible=array_column(array_filter(self::users($ids),static fn($u)=>self::mobile($u['phone']??null)!==null),'id');
+            if (count($eligible)!==count($ids)) throw new InvalidArgumentException('همه گیرندگان باید کاربر فعال و دارای شماره همراه معتبر باشند.');
+        }
+        if(!self::lock(self::LOCK)) throw new RuntimeException('هشدار در حال پردازش است؛ دوباره تلاش کنید.',409);
+        try {
+            $next=['enabled'=>$enabled,'threshold_toman'=>$threshold,'user_ids'=>$ids,'message'=>trim($message)];
+            if ($next!==self::config()) {
+                // Force a fresh check on config changes, but never reset the
+                // one-alert-per-low-episode latch while balance is still low.
+                $state=self::read(self::STATE);
+                $state['last_attempt_at']=0; $state['last_status']='pending';
+                self::write(self::STATE,$state); self::write(self::CONFIG,$next);
+            }
+            return self::settings();
+        } finally { self::unlock(self::LOCK); }
+    }
+    public static function nextState(array $state,array $config,array $result,float $now,string $account): array
+    {
+        if (($state['account']??null)!==$account) $state=['account'=>$account];
+        if ((float)($state['last_attempt_at']??0)>$now) return $state;
+        $state['last_attempt_at']=$now;
+        $amount=$result['credit']??null;
+        if (empty($result['ok'])||!is_numeric($amount)||!is_finite((float)$amount)||(float)$amount<0) {
+            $state['last_status']='unavailable'; return $state;
+        }
+        $state['last_status']='ok'; $state['last_checked_at']=$now; $state['balance_rial']=(float)$amount;
+        // The provider reports rial, whereas the configurable threshold is toman.
+        $low=(float)$amount < ((int)$config['threshold_toman']*10);
+        if (!$low||empty($state['low'])) $state['attempted']=false;
+        $state['low']=$low;
+        return $state;
+    }
+    /** Record real results from existing credit reads, without sending or extra provider traffic. */
+    public static function observe(array $result,float $sampleAt,string $account): void
+    {
+        try {
+            if (empty(self::config()['enabled'])||!self::lock(self::LOCK)) return;
+            try {
+                $config=self::config();
+                if (empty($config['enabled'])||self::account()!==$account) return;
+                $old=self::read(self::STATE); $next=self::nextState($old,$config,$result,$sampleAt,$account);
+                if ($next!==$old) self::write(self::STATE,$next);
+            } finally { self::unlock(self::LOCK); }
+        } catch(Throwable $e) { error_log('sms_low_credit_observe_failed type='.get_class($e)); }
+    }
+    private static function pending(array $s): bool
+    {
+        return !empty($s['low'])&&empty($s['attempted']);
+    }
+    private static function due(array $s,float $now): bool
+    {
+        return (float)($s['last_attempt_at']??0)<=($now-self::INTERVAL);
+    }
+    private static function recent(array $s,float $now): bool
+    {
+        return ($s['last_status']??'')==='ok'&&isset($s['last_checked_at'])
+            &&$now-(float)$s['last_checked_at']<=60;
+    }
+    private static function message(array $config,array $state): string
+    {
+        $fa=static fn($n)=>strtr(number_format($n,0,'.',','),array_combine(str_split('0123456789'),preg_split('//u','۰۱۲۳۴۵۶۷۸۹',-1,PREG_SPLIT_NO_EMPTY)));
+        return strtr($config['message'],['{threshold}'=>$fa($config['threshold_toman']),'{balance}'=>$fa(floor($state['balance_rial']/10))]);
+    }
+    private static function tariff(string $key): int
+    {
+        $row=Db::one("SELECT value FROM app_settings WHERE `key`=?",[$key]);
+        return $row?(int)json_decode($row['value'],true):0;
+    }
+    /**
+     * Reuse the queue cron, including when empty. Named locks serialize
+     * account spend and alert claims across simultaneous web/cron requests.
+     * Transport callbacks are injectable only for isolated tests.
+     */
+    public static function process(?callable $readCredit=null,?callable $sendBatch=null,?callable $fallback=null,?float $now=null): array
+    {
+        $now=$now??microtime(true);
+        $config=self::config();
+        if (empty($config['enabled'])||!Sms::isEnabled()) return ['status'=>'disabled'];
+        $state=self::read(self::STATE);
+        if (!self::due($state,$now)&&!(self::pending($state)&&self::recent($state,$now))) return ['status'=>'throttled'];
+        if(!self::lock(self::DISPATCH_LOCK)) return ['status'=>'busy'];
+        try {
+            if(!self::lock(self::LOCK)) return ['status'=>'busy'];
+            try {
+                $config=self::config();
+                if(empty($config['enabled'])||!Sms::isEnabled()) return ['status'=>'disabled'];
+                $account=self::account(); $state=self::read(self::STATE);
+                if(($state['account']??null)!==$account) $state=['account'=>$account];
+                if(self::due($state,$now)) {
+                    // Store the attempt before IO, including failures/timeouts.
+                    $state['last_attempt_at']=$now; $state['last_status']='checking'; self::write(self::STATE,$state);
+                    try {$result=($readCredit??static fn()=>Sms::credit(true,false))();}
+                    catch(Throwable $e){$result=['ok'=>false];}
+                    $state=self::nextState($state,$config,$result,$now,$account); self::write(self::STATE,$state);
+                }
+                if(!self::pending($state)) return ['status'=>($state['last_status']??'')==='ok'?(!empty($state['low'])?'already_alerted':'normal'):'unavailable'];
+                if(!self::recent($state,$now)) return ['status'=>'unavailable'];
+
+                $users=self::users($config['user_ids']); $byMobile=[]; $failedUsers=[];
+                foreach($users as $u){
+                    $mobile=self::mobile($u['phone']??null); $uid=(int)$u['id'];
+                    if($mobile===null) $failedUsers[]=$uid;
+                    else $byMobile[$mobile][]=$uid;
+                }
+                $mobiles=array_keys($byMobile); $message=self::message($config,$state);
+                // Persist the claim before any external call. An interrupted or
+                // ambiguous attempt must not cause duplicate SMS after restart.
+                $state['attempted']=true; $state['last_alert_at']=$now;
+                $state['last_result']=['status'=>'claimed','accepted'=>0,'failed'=>0,'unknown'=>0,'fallback'=>0,'skipped'=>count($config['user_ids'])-count($users)];
+                self::write(self::STATE,$state);
+                $reason=null; $response=['state'=>'failed'];
+                if ($mobiles) {
+                    try {
+                        $cost=SmsWebBulk::estimatedCost([['message'=>$message,'count'=>count($mobiles)]],self::tariff('sms_cost_fa'),self::tariff('sms_cost_en'));
+                        if($state['balance_rial']<$cost) $reason='insufficient';
+                    } catch(Throwable $e){$reason='tariff_unavailable';}
+                    if($reason===null) {
+                        try {$response=($sendBatch??static fn($m,$b)=>Sms::sendWebBatch($m,$b))($mobiles,$message);}
+                        catch(Throwable $e){$response=['state'=>'unknown'];}
+                        if (!empty($response['credit_rejected'])||($response['code']??null)===14) $reason='provider_credit_rejected';
+                    }
+                }
+                $results=$state['last_result'];
+                foreach($mobiles as $i=>$mobile) {
+                    $status=$response['state']??'unknown'; $id=$response['id']??null;
+                    if($status==='individual') {
+                        $id=$response['ids'][$i]??null;
+                        $status=is_numeric($id)&&(float)$id>=1000?'sent':($response['recipient_states'][$i]??'unknown');
+                        if($status==='sent'&&(!is_numeric($id)||(float)$id<1000)) $status='unknown';
+                    }
+                    if(!in_array($status,['sent','failed','unknown'],true)) $status='unknown';
+                    $results[$status==='sent'?'accepted':$status]++;
+                    if($status!=='sent') $failedUsers=array_merge($failedUsers,$byMobile[$mobile]);
+                    try { Db::run("INSERT INTO sms_log(to_mobile,body,kind,status,message_id,sent_by) VALUES(?,?,?,?,?,NULL)",
+                        [$mobile,$message,'sms_low_credit',$status==='sent'?'ok':'error',$status==='sent'?$id:null]); }
+                    catch(Throwable $e){error_log('sms_low_credit_log_failed');}
+                }
+                $failedUsers=array_values(array_unique($failedUsers));
+                if($failedUsers) {
+                    try {
+                        ($fallback??static fn($ids,$msg)=>Push::notify($ids,'هشدار اعتبار پیامک',$msg,['type'=>'sms_low_credit']))($failedUsers,$message);
+                        $results['fallback']=count($failedUsers);
+                    } catch(Throwable $e){error_log('sms_low_credit_fallback_failed type='.get_class($e));}
+                }
+                $results['reason']=$reason;
+                $results['status']=$results['unknown']?'unknown':($results['failed']||$failedUsers||$results['skipped']?($results['accepted']?'partial':($results['fallback']?'fallback':'failed')):'sent');
+                $state['last_result']=$results; self::write(self::STATE,$state);
+                return ['status'=>$results['status']]+$results;
+            } finally {self::unlock(self::LOCK);}
+        } finally {self::unlock(self::DISPATCH_LOCK);}
     }
 }

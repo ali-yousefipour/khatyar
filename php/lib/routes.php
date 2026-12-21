@@ -1451,6 +1451,17 @@ route('GET', '/api/admin/sms/capacity', function($p,$b,$u){
   header('Cache-Control: private, no-store, max-age=0');
   return Sms::capacity();
 }, false, ADMIN);
+// Admin-only, isolated settings and status. General settings cannot overwrite
+// a live alert claim or stale configuration from another tab.
+route('GET', '/api/admin/sms/low-credit-alert', function($p,$b,$u){
+  header('Cache-Control: private, no-store, max-age=0');
+  return SmsCreditAlert::settings();
+}, false, ADMIN);
+route('PUT', '/api/admin/sms/low-credit-alert', function($p,$b,$u){
+  try { return SmsCreditAlert::save($b); }
+  catch (InvalidArgumentException $e) { Http::error($e->getMessage(),422); }
+  catch (RuntimeException $e) { if($e->getCode()===409) Http::error($e->getMessage(),409); throw $e; }
+}, false, ADMIN);
 // محدودیت ارسال روزانهٔ کل
 route('GET', '/api/admin/sms/limit', function($p,$b,$u){
   $g = function($k) { $r=Db::one("SELECT value FROM app_settings WHERE `key`=?",[$k]); return $r ? json_decode($r['value'],true) : null; };
@@ -14110,7 +14121,7 @@ route('PUT', '/api/admin/report-subjects/{id}', function($p,$b,$u){ _ensure_repo
 route('DELETE', '/api/admin/report-subjects/{id}', function($p,$b,$u){ _ensure_report_subjects_table(); Db::run("UPDATE report_subjects SET is_active=0 WHERE id=?",[(int)$p['id']]); return ['ok'=>true]; }, false, ADMIN);
 
 route('GET', '/api/admin/settings', function($p,$b,$u){
-  $out=[]; foreach (Db::all("SELECT `key`,value FROM app_settings") as $r) { if(in_array($r['key'],['bale_management_state','bale_management_published'],true))continue; $out[$r['key']] = json_decode($r['value'], true); }
+  $out=[]; foreach (Db::all("SELECT `key`,value FROM app_settings") as $r) { if(in_array($r['key'],['bale_management_state','bale_management_published','sms_low_credit_alert_config','sms_low_credit_alert_state'],true))continue; $out[$r['key']] = json_decode($r['value'], true); }
   if (!isset($out['android_sms_app_hash']) || trim((string)$out['android_sms_app_hash']) === '')
     $out['android_sms_app_hash'] = KHATYAR_MYKET_SMS_APP_HASH;
   $out['staff_auto_close_minutes']=_attendance_timing_minutes('staff_auto_close_minutes',840,1);
@@ -14118,6 +14129,8 @@ route('GET', '/api/admin/settings', function($p,$b,$u){
   return $out;
 },false,ADMIN);
 route('PUT', '/api/admin/settings', function($p,$b,$u){
+  foreach(['sms_low_credit_alert_config','sms_low_credit_alert_state'] as $protectedKey)
+    if(array_key_exists($protectedKey,$b))Http::error('تنظیمات هشدار اعتبار فقط از بخش اختصاصی پیامک قابل ذخیره است.',422);
   foreach(['bale_management_state','bale_management_published'] as $protectedKey)
     if(array_key_exists($protectedKey,$b))Http::error('انتشار تنظیمات ربات فقط از مرکز مدیریت مجاز است.',422);
   require_once __DIR__.'/BalePresentation.php';

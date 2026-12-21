@@ -4661,6 +4661,72 @@ function BackupSettings(){
   </div>);
 }
 
+function SmsLowCreditAlertSettings(){
+  const [data,setData]=useState(null),[form,setForm]=useState(null),[q,setQ]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
+  const lock=useRef(false);
+  const load=async(reset=true)=>{
+    if(lock.current)return;lock.current=true;setBusy(true);setError("");
+    try{const d=await GET("/admin/sms/low-credit-alert",{ttl:0,timeoutMs:15000});
+      if(!d?.config||!Array.isArray(d.users))throw new Error("پاسخ تنظیمات هشدار معتبر نیست.");
+      setData(d);if(reset)setForm({...d.config,user_ids:(d.config.user_ids||[]).map(Number),threshold_toman:String(d.config.threshold_toman)});
+    }catch(e){setError(e.message||"دریافت تنظیمات هشدار ناموفق بود");}finally{lock.current=false;setBusy(false);}
+  };
+  useEffect(()=>{load();},[]);
+  const saved=async()=>{
+    if(lock.current||!form)return;
+    const threshold=Number(form.threshold_toman);
+    if(!Number.isSafeInteger(threshold)||threshold<1||threshold>1000000000||!form.message.trim()||(form.enabled&&!form.user_ids.length)){
+      setError("مبلغ، متن هشدار و حداقل یک گیرنده را بررسی کنید.");return;
+    }
+    lock.current=true;setBusy(true);setError("");setNotice("");
+    try{
+      const d=await SEND("PUT","/admin/sms/low-credit-alert",{...form,threshold_toman:threshold});
+      if(!d?.config)throw new Error("ذخیره تنظیمات تأیید نشد.");
+      setData(d);setForm({...d.config,user_ids:(d.config.user_ids||[]).map(Number),threshold_toman:String(d.config.threshold_toman)});
+      setNotice("تنظیمات هشدار ذخیره شد.");window.KhatyarToast?.success("تنظیمات هشدار اعتبار پیامک ذخیره شد.");
+    }catch(e){setError(e.message||"ذخیره تنظیمات هشدار ناموفق بود");window.KhatyarToast?.error?.(e.message||"ذخیره ناموفق بود");}
+    finally{lock.current=false;setBusy(false);}
+  };
+  if(!form)return <div role={error?"alert":"status"}>{error||"در حال دریافت تنظیمات هشدار…"}{error&&<button type="button" className="btn g" onClick={()=>load()}>تلاش مجدد</button>}</div>;
+  const set=(key,value)=>{setNotice("");setForm(prev=>({...prev,[key]:value}));};
+  const toggle=id=>{const selected=form.user_ids.includes(id);if(!selected&&form.user_ids.length>=20)return;set("user_ids",selected?form.user_ids.filter(x=>x!==id):[...form.user_ids,id]);};
+  const people=data.users||[],chosen=form.user_ids.map(id=>people.find(u=>u.id===id)||{id,name:"کاربر غیرفعال یا حذف‌شده"});
+  const normalized=normalizePanelMenuText(q);
+  const options=people.filter(u=>u.mobile&&normalizePanelMenuText(u.name+" "+u.mobile).includes(normalized));
+  const state=data.state||{},result=state.last_result;
+  const statusLabels={sent:"ارسال به وب‌سرویس پذیرفته شد",partial:"ارسال بخشی از هشدارها",fallback:"اعلان جایگزین ثبت شد",failed:"ارسال ناموفق",unknown:"وضعیت ارسال برخی پیامک‌ها نامشخص",claimed:"وضعیت ارسال در انتظار نتیجه یا نامشخص"};
+  const reasonLabels={insufficient:"اعتبار برای خود پیامک هشدار کافی نبود",tariff_unavailable:"تعرفه معتبر پیامک در دسترس نبود",provider_credit_rejected:"وب‌سرویس پیامک به دلیل کمبود اعتبار ارسال را رد کرد"};
+  const fmtTime=t=>t?new Date(Number(t)*1000).toLocaleString("fa-IR",{timeZone:"Asia/Tehran"}):"—";
+  return <div dir="rtl">
+    <p className="muted" style={{fontSize:12,lineHeight:1.9}}>در هر چرخه کاهش اعتبار فقط یک هشدار ارسال می‌شود؛ پس از افزایش اعتبار تا آستانه، چرخه دوباره فعال خواهد شد. بررسی از طریق صف فعلی و استعلام‌های موجود انجام می‌شود.</p>
+    <fieldset disabled={busy} style={{border:0,padding:0,margin:0,minWidth:0}}>
+      <label className="row" style={{gap:8,marginBottom:12}}><input type="checkbox" checked={!!form.enabled} onChange={e=>set("enabled",e.target.checked)}/><b>فعال‌سازی هشدار کمبود اعتبار پیامک</b></label>
+      <label className="settings-field"><span>آستانه هشدار (تومان)</span>
+        <input className="input" type="text" inputMode="numeric" dir="ltr" value={faPlain(form.threshold_toman)} onChange={e=>{const val=e.target.value.replace(/[۰-۹]/g,d=>String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g,d=>String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[,٬]/g,"");if(/^\d{0,10}$/.test(val))set("threshold_toman",val);}}/>
+      </label>
+      <label className="settings-field"><span>جستجوی گیرندگان هشدار</span><input type="search" className="input" placeholder="نام یا شماره همراه" value={q} onChange={e=>setQ(e.target.value)}/></label>
+      <div role="group" aria-label="گیرندگان هشدار اعتبار" style={{border:"1px solid var(--line)",borderRadius:10,padding:10}}>
+        <div className="row" style={{flexWrap:"wrap",gap:8,justifyContent:"space-between"}}><strong>{fa(form.user_ids.length)} گیرنده انتخاب شده</strong><button type="button" className="btn g" disabled={!form.user_ids.length} onClick={()=>set("user_ids",[])}>پاک‌کردن انتخاب</button></div>
+        {!!chosen.length&&<div style={{display:"flex",flexWrap:"wrap",gap:6,margin:"8px 0"}}>{chosen.map(u=><button type="button" className="btn g" key={u.id} aria-label={"حذف "+u.name} onClick={()=>toggle(u.id)}>{u.name} ×</button>)}</div>}
+        <div style={{maxHeight:210,overflowY:"auto",display:"grid",gap:6,marginTop:8}}>
+          {options.map(u=><label key={u.id} className="row" style={{gap:8,flexWrap:"wrap",padding:"5px 0"}}><input type="checkbox" checked={form.user_ids.includes(u.id)} disabled={!form.user_ids.includes(u.id)&&form.user_ids.length>=20} onChange={()=>toggle(u.id)}/><span>{u.name}</span><small dir="ltr" className="muted">{faPlain(u.mobile)}</small></label>)}
+          {!options.length&&<p className="muted">کاربر فعال دارای شماره همراه معتبر یافت نشد.</p>}
+        </div>
+        <small className="muted">حداکثر ۲۰ کاربر فعال دارای همراه معتبر</small>
+      </div>
+      <label className="settings-field" style={{marginTop:12}}><span>متن پیامک هشدار</span><textarea className="input" rows={3} maxLength={300} value={form.message} onChange={e=>set("message",e.target.value)}/><small className="muted">متغیرها: {"{threshold}"} آستانه و {"{balance}"} اعتبار فعلی، هر دو به تومان.</small></label>
+      <div style={{display:"flex",gap:8,flexWrap:"wrap",marginTop:10}}><button type="button" className="btn p" onClick={saved}>{busy?"در حال پردازش…":"ذخیره تنظیمات هشدار"}</button><button type="button" className="btn g" onClick={()=>load(false)}>تازه‌سازی وضعیت</button></div>
+    </fieldset>
+    {error&&<p role="alert" className="workspace-inline-error">{error}</p>}{notice&&<p role="status" style={{color:"var(--ok)"}}>{notice}</p>}
+    <div style={{borderTop:"1px solid var(--line)",marginTop:14,paddingTop:12}} role="status" aria-live="polite">
+      <div className="row" style={{flexWrap:"wrap",gap:8,justifyContent:"space-between"}}><b>آخرین وضعیت بررسی</b><span className={"badge "+(state.last_status==="ok"?(state.low?"b-no":"b-ok"):"")}>{state.last_status==="ok"?(state.low?"اعتبار پایین":"اعتبار کافی"):state.last_status==="unavailable"?"عدم دسترسی به اعتبار":"در انتظار بررسی"}</span></div>
+      <p style={{margin:"8px 0"}}>آخرین اعتبار معتبر: <b>{state.balance_rial!==undefined?fa(Math.floor(state.balance_rial/10))+" تومان":"—"}</b></p>
+      <small className="muted">زمان دریافت: {fmtTime(state.last_checked_at)}</small>
+      {result&&<div style={{marginTop:10}}><b>آخرین هشدار: {statusLabels[result.status]||"نامشخص"}</b><p className="muted">{fmtTime(state.last_alert_at)} · {fa(result.accepted||0)} پیامک پذیرفته، {fa(result.failed||0)} ناموفق، {fa(result.unknown||0)} نامشخص، {fa(result.fallback||0)} اعلان جایگزین{result.skipped? "، "+fa(result.skipped)+" گیرنده غیرفعال":""}</p>{result.reason&&<small className="muted">{reasonLabels[result.reason]||""}</small>}</div>}
+    </div>
+  </div>;
+}
+
 function SmsCostPanel({v,set,save}){
   const [cap,setCap]=useState(null);
   const loadCap=()=>GET("/admin/sms/capacity",{ttl:0,timeoutMs:60000}).then(setCap).catch(()=>setCap({ok:false,status:"unavailable"}));
@@ -5178,6 +5244,11 @@ const SETTINGS_SECTION_INDEX=[
     "id": "settings-section-43",
     "tab": "sms",
     "title": "💰 هزینهٔ پیامک و ظرفیت ارسال"
+  },
+  {
+    "id": "settings-sms-low-credit-alert",
+    "tab": "sms",
+    "title": "هشدار کاهش اعتبار پیامک"
   },
   {
     "id": "settings-section-44",
@@ -6121,6 +6192,7 @@ function Settings(){
     {visitedTabs.includes("sms")&&<div id="settings-section-41" className="panel t-sms"><h3>قالب‌های پیش‌فرض پیامک</h3><SmsTemplates v={v} setV={setV} save={save}/></div>}
     {visitedTabs.includes("sms")&&<div id="settings-section-42" className="panel t-sms"><h3>💳 اعتبار و محدودیت ارسال پیامک</h3><SmsCreditAndLimit/></div>}
     {visitedTabs.includes("sms")&&<div id="settings-section-43" className="panel t-sms"><h3>💰 هزینهٔ پیامک و ظرفیت ارسال</h3><SmsCostPanel v={v} set={set} save={save}/></div>}
+    {visitedTabs.includes("sms")&&<div id="settings-sms-low-credit-alert" className="panel t-sms"><h3>هشدار کاهش اعتبار پیامک</h3><SmsLowCreditAlertSettings/></div>}
     {visitedTabs.includes("sms")&&<div id="settings-section-44" className="panel t-sms"><h3>محدودیت ارسال پیامک</h3><label className="row" style={{gap:8}}><input type="checkbox" checked={!!v.sms_templates_only} onChange={e=>set("sms_templates_only",e.target.checked)}/>کاربران فقط بتوانند از قالب‌های تعریف‌شده استفاده کنند (امکان نوشتن متن دلخواه نباشد)</label><button className="btn p" style={{marginTop:10}} onClick={save}>ذخیره</button></div>}
     {visitedTabs.includes("bale")&&<div id="settings-section-45" className="panel t-bale"><h3>🤖 تنظیمات ربات‌های پیام‌رسان</h3><BaleSettings v={v} setV={setV} set={set} save={save}/></div>}
 {visitedTabs.includes("sms")&&<div id="settings-section-46" className="panel t-sms"><h3>پیامک خوش‌آمد هنگام ثبت‌نام کاربر</h3>
