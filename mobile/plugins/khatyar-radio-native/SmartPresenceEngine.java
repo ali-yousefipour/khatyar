@@ -43,6 +43,11 @@ public final class SmartPresenceEngine {
     public Slot(long ts,int minutes){this.ts=ts;this.minutes=minutes;}
     public long end(){return ts+minutes*60L;}
   }
+  public static void restore(Slot slot,boolean issued,boolean done,long now){
+    // A due request is still actionable until its original deadline.
+    slot.done=done||slot.end()<=now;
+    slot.issued=issued||slot.done||slot.ts<=now;
+  }
   public static Slot active(List<Slot> slots,long now){
     for(Slot s:slots)if(s.issued&&!s.done&&now>=s.ts&&now<s.end())return s;
     return null;

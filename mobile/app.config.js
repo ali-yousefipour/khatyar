@@ -2,9 +2,9 @@
 try { require('dotenv').config(); } catch (e) {}
 let hasLocalAuth = false;
 try { require.resolve('expo-local-authentication'); hasLocalAuth = true; } catch (e) { hasLocalAuth = false; }
-// Android 2.0.47: align app and site release metadata.
-const APP_VERSION = '2.0.47';
-const APP_VERSION_CODE = 20047;
+// Android 2.0.48: align app and site release metadata.
+const APP_VERSION = '2.0.48';
+const APP_VERSION_CODE = 20048;
 // R8 previously caused startup crashes in release builds. Only enable in a
 // separately tested candidate; standard Myket releases retain safe defaults.
 const EXPERIMENTAL_NATIVE_SHRINK = process.env.KHATYAR_EXPERIMENTAL_R8 === '1';

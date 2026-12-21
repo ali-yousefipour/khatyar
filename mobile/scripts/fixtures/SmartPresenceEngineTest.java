@@ -3,6 +3,13 @@ import java.util.*;
 public final class SmartPresenceEngineTest {
  static void check(boolean b,String why){if(!b)throw new AssertionError(why);}
  public static void main(String[] args){
+  SmartPresenceEngine.Slot restored=new SmartPresenceEngine.Slot(100,3);
+  SmartPresenceEngine.restore(restored,false,false,279);
+  check(SmartPresenceEngine.active(Arrays.asList(restored),279)==restored,"unanswered import within deadline remains active");
+  SmartPresenceEngine.restore(restored,true,false,280);
+  check(restored.done&&restored.issued,"expired imports consume quota without alert");
+  SmartPresenceEngine.restore(restored,false,true,101);
+  check(restored.done&&restored.issued,"queued proof is not prompted twice");
   SmartPresenceEngine.Signals a=new SmartPresenceEngine.Signals();
   a.tick(1000);a.gps(false,1000);a.tick(600999);
   check(a.ready(600999,1800000)==0,"GPS off less than ten minutes");a.tick(601000);

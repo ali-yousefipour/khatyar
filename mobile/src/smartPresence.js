@@ -1,6 +1,6 @@
 import { NativeModules, Platform, AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { cachedPresencePolicy, localAttendanceSession, ensureLocalRandomSchedule, PRESENCE_LOCAL_SCHEDULE_KEY } from './presenceLocalSchedule';
+import { localPresenceCompletions, cachedPresencePolicy, localAttendanceSession, ensureLocalRandomSchedule, PRESENCE_LOCAL_SCHEDULE_KEY } from './presenceLocalSchedule';
 
 // No network request is performed by this module. Native Android owns the clock,
 // location/provider monitoring, quota and local alerts while JS is suspended.
@@ -72,10 +72,18 @@ export function syncSmartPresence(userId,policy){
       // notifications in parallel with native smart notifications.
       if(state.enabled&&Number(state.start_sec)===startSec&&Number(state.user_id)===uid)await mirror(uid,state);
       const schedule=await ensureLocalRandomSchedule(uid,open,window,target,true);
+      const completed=await localPresenceCompletions(uid);
+      const items=await Promise.all((schedule?.items||[]).map(async item=>{
+        const id=item.request_id;
+        if(!id||item.done||Number(item.ts)*1000>Date.now())return item;
+        const prefix='presence_user:'+uid+':presence_random_';
+        const closed=completed[id]||await AsyncStorage.getItem(prefix+'done:'+id)||await AsyncStorage.getItem(prefix+'expired:'+id);
+        return closed?{...item,issued:true,done:true}:item;
+      }));
       // Re-read local attendance immediately before handing work to native.
       if(Math.floor((await localAttendanceSession(uid))?.start/1000)!==startSec){await stopInternal(uid,false);return null;}
       state=decode(await bridge.configureSmartPresence(JSON.stringify({user_id:uid,start_sec:startSec,target_count:target,window,
-        idle_minutes:Number(cfg.smart_idle_minutes)||30,alarm:cfg.alarm!==false,...geo,items:schedule?.items||[]})));
+        idle_minutes:Number(cfg.smart_idle_minutes)||30,alarm:cfg.alarm!==false,...geo,items})));
       signature=key;configuredAt=Date.now();
     }
     if(Number(state.user_id)!==uid||Number(state.start_sec)!==startSec||!state.enabled)return null;

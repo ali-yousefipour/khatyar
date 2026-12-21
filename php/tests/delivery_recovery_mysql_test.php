@@ -156,3 +156,7 @@ must(_report_image_receipts_ready(),'all report transaction tables must be InnoD
 $gate=file_get_contents(__DIR__.'/../../.github/workflows/deploy-php.yml');
 must(str_contains($gate,'report_image_transaction_schema')&&str_contains($gate,'imagePk')&&str_contains($gate,'imageEngine'),'schema verification deployment gate');
 echo "PASS AUD-I-01 composite receipt key and report transaction schema\n";
+
+if(getenv('GITHUB_ACTIONS')==='true' && getenv('DELIVERY_TEST_DSN')==='mysql:host=127.0.0.1;port=3306;dbname=delivery_test;charset=utf8mb4'){
+    require __DIR__.'/attendance_parallel_mysql_test.php';
+}
