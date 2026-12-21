@@ -1587,3 +1587,42 @@ table{font-size:13px}
 .sms-workspace .sms-contact-list{display:grid;max-height:45dvh;overflow:auto;margin:12px 0}
 .sms-workspace .sms-contact-row{display:flex;align-items:center;gap:10px;padding:12px 4px;border-bottom:1px solid var(--line);min-height:44px}
 .sms-workspace .sms-contact-row span:last-child{margin-inline-start:auto}
+
+/* SMS recipient scope: explicit selection state, persistent selected routes, keyboard/touch controls. */
+.sms-workspace .sms-line-picker{display:grid;gap:10px;border:1px solid var(--line);border-radius:14px;padding:14px;margin:10px 0;background:var(--card);min-width:0}
+.sms-workspace .sms-line-picker-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.sms-workspace .sms-line-picker-heading>div{display:grid;gap:3px;min-width:0}
+.sms-workspace .sms-line-picker-heading strong{font-size:14px}
+.sms-workspace .sms-line-picker-heading small,.sms-workspace .sms-line-option-title small,.sms-workspace .sms-line-all small{font-size:12px;color:var(--muted);line-height:1.6}
+.sms-workspace .sms-line-picker-trigger{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;white-space:normal}
+.sms-workspace .sms-line-scope{min-width:0;display:grid;gap:8px}
+.sms-workspace .sms-line-scope-heading{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;font-size:13px}
+.sms-workspace .sms-line-selection-list{display:flex;flex-wrap:wrap;gap:8px;list-style:none;padding:2px;margin:0;max-height:190px;overflow:auto;overscroll-behavior:contain}
+.sms-workspace .sms-line-chip{display:flex;gap:6px;align-items:center;max-width:100%;min-width:0;border:1px solid var(--brand-2);border-radius:10px;padding:6px 10px;background:var(--brand-soft);color:var(--ink)}
+.sms-workspace .sms-line-chip>span{display:grid;gap:1px;min-width:0;overflow-wrap:anywhere}
+.sms-workspace .sms-line-chip b{font-size:13px;color:var(--brand-2)}
+.sms-workspace .sms-line-chip small{font-size:12px;line-height:1.5}
+.sms-workspace .sms-line-chip button,.sms-workspace .sms-line-clear{border:0;border-radius:8px;background:transparent;color:var(--ink);cursor:pointer;font:inherit;min-height:44px}
+.sms-workspace .sms-line-chip button{min-width:44px;font-size:22px;font-weight:700}
+.sms-workspace .sms-line-clear{justify-self:start;padding:0 8px;text-decoration:underline;font-size:12px}
+.sms-workspace .sms-line-chip button:hover,.sms-workspace .sms-line-clear:hover{background:var(--paper)}
+.sms-workspace .sms-line-picker-menu{display:grid;gap:8px;border-top:1px solid var(--line);padding-top:12px;min-width:0}
+.sms-workspace .sms-line-picker-menu[hidden]{display:none!important}
+.sms-workspace .sms-line-all,.sms-workspace .sms-line-picker-option{display:flex;align-items:center;gap:10px;width:100%;min-width:0;min-height:52px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);text-align:start;font:inherit;cursor:pointer;box-sizing:border-box}
+.sms-workspace .sms-line-all>span:nth-child(2),.sms-workspace .sms-line-option-title{flex:1;display:grid;gap:2px;min-width:0;overflow-wrap:anywhere}
+.sms-workspace .sms-line-all[aria-pressed=true],.sms-workspace .sms-line-picker-option.is-selected{border-color:var(--brand-2);background:var(--brand-soft);box-shadow:inset 0 0 0 1px var(--brand-2)}
+.sms-workspace .sms-line-all:hover,.sms-workspace .sms-line-picker-option:hover{border-color:var(--brand-2)}
+.sms-workspace .sms-line-mark{display:grid;place-items:center;flex:0 0 20px;height:20px;border:1px solid var(--muted);border-radius:5px;color:var(--brand-2);font-weight:800}
+.sms-workspace .sms-line-picker-option input[type=checkbox]{flex:0 0 20px;width:20px;height:20px;margin:0;accent-color:var(--brand-2);cursor:pointer}
+.sms-workspace .sms-line-selected-text{font-size:12px;color:var(--brand-2);font-weight:700;flex-shrink:0}
+.sms-workspace .sms-line-search-label{font-size:13px;font-weight:600}
+.sms-workspace .sms-line-picker-search{width:100%;min-height:44px}
+.sms-workspace .sms-line-picker-meta{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+.sms-workspace .sms-line-picker-options{display:grid;gap:8px;max-height:310px;overflow:auto;overscroll-behavior:contain;padding:3px}
+.sms-workspace .sms-line-picker-empty{padding:8px;margin:0;color:var(--muted);font-size:13px}
+.sms-workspace .sms-line-picker-footer{display:flex;justify-content:flex-end}
+.sms-workspace .sms-line-picker-footer .btn{min-height:44px}
+.sms-workspace .sms-line-picker button:disabled,.sms-workspace .sms-line-picker-option:has(input:disabled){opacity:.65;cursor:not-allowed}
+.sms-workspace .sms-review-lines{margin:12px 0;padding:12px;border-radius:10px;background:var(--paper);border:1px solid var(--line);min-width:0}
+.sms-workspace .sms-review-lines>.label{display:block;margin-bottom:8px}
+@container (max-width:520px){.sms-workspace .sms-line-picker{padding:10px}.sms-workspace .sms-line-picker-heading,.sms-workspace .sms-line-picker-trigger{width:100%}.sms-workspace .sms-line-chip{max-width:100%}.sms-workspace .sms-line-picker-footer .btn{width:100%}.sms-workspace .sms-line-selected-text{font-size:11px}}

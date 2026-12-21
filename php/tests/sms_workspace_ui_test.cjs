@@ -11,7 +11,7 @@ for(const method of ['drivers','custom','bill_bulk','taxi_lic','op_lic','inspect
 for(const contract of ['db.smsSendMixed(ids,manual,body,smsWebKey(requestKey,ids,manual,body))','db.smsSendMixed([],tokens,body,smsWebKey(requestKey,[],tokens,body))','/admin/bill-sms/preview','/admin/bill-sms/send','db.expiryPreview(type,mode,days,selLines.join(","))','db.expirySend(type,mode,days,selLines)','db.expirySample(type,mode,sampleNo.replace(/\\s/g,""))']) assert(section.includes(contract),contract);
 assert(!section.includes('const CH=50'));
 assert(!section.includes('totalCount>50'));
-assert(section.includes('aria-multiselectable="true"'));
+assert(section.includes('role="group" aria-label="فهرست خطوط قابل انتخاب"'));
 assert(section.includes('db.smsWebDrivers(ids)'));
 const picker=section.slice(section.indexOf('function SmsDrivers({onCreditChanged}={}){'),section.indexOf('function SmsExpiry('));
 assert(picker.includes('const [lineIds,setLineIds]=useState(null)'),'no eager registry-wide request');
@@ -20,12 +20,33 @@ const choose=picker.match(/const chooseLine=id=>\{([\s\S]*?)\n  \};/);
 assert(choose,'line click handler exists');
 assert(!choose[1].includes('if(loadingDrivers)return'),'selection must never be blocked by pending lookup');
 // Execute the actual click handler with state/ref stubs, including rapid changes.
-let selection=null,serial={current:7},loading=true;
-const chooseLine=new Function('lineRequest','setLoadingDrivers','setDrivers','setRecipientError','setLineIds','return id=>{'+choose[1]+'}')(serial,v=>{loading=v;},()=>{},()=>{},fn=>{selection=fn(selection);});
+const helpers=section.slice(section.indexOf('function smsNextLineSelection('),section.indexOf('function SmsLineScope('));
+const {smsNextLineSelection,smsLineChoices,smsLineScopeText,smsNormalizeLineSearch}=new Function('faPlain',helpers+';return {smsNextLineSelection,smsLineChoices,smsLineScopeText,smsNormalizeLineSearch}')(v=>String(v).replace(/[0-9]/g,d=>'۰۱۲۳۴۵۶۷۸۹'[+d]));
+let selection=null,serial={current:7},loading=true,lineSelectionRef={current:null};
+const chooseLine=new Function('lineRequest','lineSelectionRef','setLoadingDrivers','setDrivers','setRecipientError','setSel','setLineIds','smsNextLineSelection','return id=>{'+choose[1]+'}')(serial,lineSelectionRef,v=>{loading=v;},()=>{},()=>{},()=>{},v=>{selection=v;},smsNextLineSelection);
 chooseLine('700');assert.deepEqual(selection,['700']);assert.equal(serial.current,8);assert.equal(loading,true);
-chooseLine('701');assert.deepEqual(selection,['700','701']);assert.equal(serial.current,9);
+chooseLine(701);assert.deepEqual(selection,['700','701']);assert.equal(serial.current,9);
 chooseLine('700');assert.deepEqual(selection,['701']);
-chooseLine('');assert.deepEqual(selection,[]);
+chooseLine('701');assert.equal(selection,null);assert.equal(loading,false,'last line removal must not request the whole registry');
+chooseLine('');assert.deepEqual(selection,[]);const revision=serial.current;
+chooseLine('');assert.equal(serial.current,revision,'repeated all selection is idempotent');
+chooseLine('700');assert.deepEqual(selection,['700']);
+chooseLine(null);assert.equal(selection,null);assert.equal(loading,false);
+assert.deepEqual(smsNextLineSelection([700,'701'],'700'),['701'],'normalize mixed ID types');
+assert.deepEqual(smsNextLineSelection([],700),['700'],'explicit all changes to specific scope');
+assert.equal(smsNextLineSelection(['700'],700),null);
+const testLines=smsLineChoices([{id:1,code:'007',origin:'مبدا',destination:'فرودگاه'},{id:'2',code:'700A',origin:'آزادی'},{id:1,code:'duplicate'}]);
+assert.equal(testLines.length,2);
+assert(smsLineScopeText(testLines,['1','2']).includes('۰۰۷')&&smsLineScopeText(testLines,['1','2']).includes('۷۰۰A'),'preserve line code identity');
+assert.equal(smsLineScopeText(testLines,[]),'همهٔ خطوط مجاز');
+assert.equal(smsLineScopeText(testLines,null),'هیچ خطی انتخاب نشده');
+assert.equal(smsNormalizeLineSearch('۷۰۰ كيش'),'700 کیش');
+assert.equal((section.match(/<SmsLinePicker choices=/g)||[]).length,3,'shared selector on all line-based methods');
+assert.equal((section.match(/lineScope=\{<SmsLineScope choices=/g)||[]).length,3,'selected scope visible in every review');
+assert(section.includes('preview&&previewValid&&<div>'));
+assert(section.includes('data&&previewValid&&<div'));
+assert(section.includes('selLines===null||lineLoading||lineError'));
+assert(css.includes('.sms-line-picker-option.is-selected')&&css.includes('.sms-line-picker-menu[hidden]')&&css.includes('.sms-line-selection-list'));
 assert(picker.includes('if(serial===lineRequest.current)'),'stale response guard');
 assert(picker.includes('clearTimeout(timer)'),'debounced request cleanup');
 
@@ -138,6 +159,7 @@ for(const method of ['GET','PUT']){
 }
 assert(routes.includes("'sms_low_credit_alert_config','sms_low_credit_alert_state'"));
 assert(/panel\.bundle\.js\?v=[^"]+sms-low-credit-alert-20261221/.test(html));
+assert(/panel\.bundle\.js\?v=[^"]+sms-line-picker-20261221/.test(html)&&/panel\.bundle\.css\?v=[^"]+sms-line-picker-20261221/.test(html));
 console.log('Low-credit alert settings and admin access contracts: PASS');
 const alertStart=bundle.indexOf('function SmsLowCreditAlertSettings()');
 const alertEnd=bundle.indexOf('function SmsCostPanel(',alertStart);
@@ -158,3 +180,46 @@ assert(!alertStrings.includes('Invalid'));assert(alertStrings.includes('User B')
 const checkboxes=alertNodes.filter(n=>n.type==='input'&&n.props.type==='checkbox');
 assert.equal(checkboxes.length,3);checkboxes[2].props.onChange({target:{checked:true}});assert.deepEqual(alertState[1].user_ids,[1,2]);
 console.log('Low-credit alert rendering, recipient selection and toman balance: PASS');
+
+// Render the generated bundle's actual picker and persistent scope using a
+// minimal element/hook harness. Fixtures include mixed IDs and leading zeros.
+const linePickerStart=bundle.indexOf('function smsNextLineSelection(');
+const linePickerEnd=bundle.indexOf('function SmsBillBulk(',linePickerStart);
+assert(linePickerStart>=0&&linePickerEnd>linePickerStart);
+const compiledPicker=bundle.slice(linePickerStart,linePickerEnd);
+function renderLinePicker(selection,query='',open=true,options={}){
+  const states=[open,query];let i=0;const changes=[];
+  const R={createElement:(type,props,...children)=>({type,props:props||{},children})};
+  const f=new Function('React','useState','useRef','fa','faPlain',compiledPicker+';return {SmsLinePicker,smsLineChoices}')(
+    R,()=>{const n=i++;return [states[n],v=>{states[n]=typeof v==='function'?v(states[n]):v;}]},()=>({current:null}),
+    n=>Number(n).toLocaleString('fa'),s=>String(s).replace(/[0-9]/g,d=>'۰۱۲۳۴۵۶۷۸۹'[+d]));
+  const choices=f.smsLineChoices([{id:700,code:'007',origin:'آزادی',destination:'فرودگاه'},{id:'701',code:'701',origin:'میدان',destination:'ایستگاه'},{id:702,code:'702',origin:'شمال',destination:'جنوب'}]);
+  const nodes=[],strings=[];
+  function walk(n){if(Array.isArray(n))return n.forEach(walk);if(n==null||typeof n==='boolean')return;if(typeof n==='string'||typeof n==='number'){strings.push(String(n));return;}if(typeof n.type==='function')return walk(n.type({...n.props,children:n.children}));nodes.push(n);n.children.forEach(walk);}
+  walk(f.SmsLinePicker({choices,selection,onChange:id=>changes.push(id),pickerId:'test-lines',...options}));
+  return {nodes,strings,changes,states};
+}
+const selectedPicker=renderLinePicker(['700','701']);
+const lineChecks=selectedPicker.nodes.filter(n=>n.type==='input'&&n.props.type==='checkbox');
+assert.deepEqual(lineChecks.map(n=>n.props.checked),[true,true,false]);
+assert.equal(selectedPicker.nodes.filter(n=>n.props.className==='sms-line-picker-option is-selected').length,2);
+assert.equal(selectedPicker.nodes.filter(n=>n.props.className==='sms-line-chip').length,2);
+assert(selectedPicker.strings.includes('آزادی ← فرودگاه'));
+lineChecks[2].props.onChange();assert.deepEqual(selectedPicker.changes,['702']);
+const removeSeven=selectedPicker.nodes.find(n=>n.props['aria-label']==='حذف خط ۰۰۷');
+removeSeven.props.onClick();assert.deepEqual(selectedPicker.changes,['702','700']);
+const searchedPicker=renderLinePicker(['700','701'],'۷۰۱');
+assert.equal(searchedPicker.nodes.filter(n=>n.type==='input'&&n.props.type==='checkbox').length,1);
+assert.equal(searchedPicker.nodes.filter(n=>n.props.className==='sms-line-chip').length,2,'selected chips persist while searching');
+const collapsedPicker=renderLinePicker(['700','701'],'',false);
+assert(collapsedPicker.nodes.find(n=>n.props.className==='sms-line-picker-menu').props.hidden);
+assert.equal(collapsedPicker.nodes.filter(n=>n.props.className==='sms-line-chip').length,2,'selected chips persist when closed');
+const allPicker=renderLinePicker([]);
+assert(allPicker.nodes.find(n=>n.props.className==='sms-line-all').props['aria-pressed']);
+assert(allPicker.nodes.filter(n=>n.type==='input'&&n.props.type==='checkbox').every(n=>!n.props.checked));
+const noPicker=renderLinePicker(null);
+assert(!noPicker.nodes.find(n=>n.props.className==='sms-line-all').props['aria-pressed']);
+assert(noPicker.strings.includes('هیچ خطی انتخاب نشده'));
+assert(renderLinePicker(['700'],'',true,{loading:true}).nodes.filter(n=>n.type==='input'&&n.props.type==='checkbox').every(n=>n.props.disabled));
+assert(renderLinePicker(['700'],'',true,{error:'خطای دریافت'}).strings.includes('خطای دریافت'));
+console.log('SMS line picker compiled rendering, selection, persistent chips, search, remove, all, empty, loading and error: PASS');
