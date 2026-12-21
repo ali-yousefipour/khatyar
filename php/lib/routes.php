@@ -1438,18 +1438,8 @@ route('POST', '/api/admin/oplic-sms', function($p,$b,$u){
 
 // مانده اعتبار + تعداد پیامک فارسی/انگلیسی قابل ارسال بر اساس هزینهٔ هر پیامک
 route('GET', '/api/admin/sms/capacity', function($p,$b,$u){
-  $credit = Sms::isEnabled() ? Sms::credit() : null;
-  // credit ممکن است عدد یا آرایه باشد
-  $creditVal = is_array($credit) ? (float)($credit['credit'] ?? $credit['balance'] ?? $credit['amount'] ?? 0) : (float)$credit;
-  $costFa = (int)_req_setting('sms_cost_fa', 0);
-  $costEn = (int)_req_setting('sms_cost_en', 0);
-  return [
-    'credit' => $creditVal,
-    'cost_fa' => $costFa,
-    'cost_en' => $costEn,
-    'count_fa' => $costFa > 0 ? (int)floor($creditVal / $costFa) : null,
-    'count_en' => $costEn > 0 ? (int)floor($creditVal / $costEn) : null,
-  ];
+  header('Cache-Control: private, no-store, max-age=0');
+  return Sms::capacity();
 }, false, ADMIN);
 // محدودیت ارسال روزانهٔ کل
 route('GET', '/api/admin/sms/limit', function($p,$b,$u){
@@ -1662,6 +1652,12 @@ route('GET', '/api/admin/bill-sms/report', function($p,$b,$u){
 
 // Web bulk uses its own contract; installed Android clients keep /api/sms/send unchanged.
 require_once __DIR__.'/SmsWebBulk.php';
+// The account credit is visible only in the authorized web SMS workspace.
+route('GET', '/api/sms/web/capacity', function($p,$b,$u){
+  if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک وب ندارید.',403);
+  header('Cache-Control: private, no-store, max-age=0');
+  return Sms::capacity();
+});
 route('GET', '/api/sms/web/lines', function($p,$b,$u){
   if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک وب ندارید.',403);
   $scope=user_line_ids($u);

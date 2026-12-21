@@ -518,6 +518,7 @@ const db = {
     smsRefreshStatus: (from, to) => SEND('POST', `/admin/sms-log/refresh-status?from=${from}&to=${to}`, {}),
     smsDriversByLine: (lineId) => GET('/sms/drivers-by-line?line_id=' + lineId),
     smsWebLines: () => GET('/sms/web/lines'),
+    smsWebCapacity: () => GET('/sms/web/capacity', { ttl: 0, timeoutMs: 60000 }),
     smsWebStatus: id => GET('/sms/web/operations/' + encodeURIComponent(id), { ttl: 0 }),
     smsWebQueue: () => GET('/sms/web/operations', { ttl: 0 }),
     smsWebDetail: id => GET('/sms/web/operations/' + encodeURIComponent(id) + '/detail', { ttl: 0 }),
@@ -8245,7 +8246,7 @@ function BackupSettings() {
 }
 function SmsCostPanel({ v, set, save }) {
     const [cap, setCap] = useState(null);
-    const loadCap = () => GET("/admin/sms/capacity").then(setCap).catch(() => { });
+    const loadCap = () => GET("/admin/sms/capacity", { ttl: 0, timeoutMs: 60000 }).then(setCap).catch(() => setCap({ ok: false, status: "unavailable" }));
     useEffect(() => { loadCap(); }, []);
     return (React.createElement("div", null,
         React.createElement("p", { style: { fontSize: 13, color: "var(--muted)", marginBottom: 10 } }, "\u0647\u0632\u06CC\u0646\u0647\u0654 \u0647\u0631 \u067E\u06CC\u0627\u0645\u06A9 \u0631\u0627 \u0648\u0627\u0631\u062F \u06A9\u0646\u06CC\u062F \u062A\u0627 \u062A\u0639\u062F\u0627\u062F \u067E\u06CC\u0627\u0645\u06A9\u200C\u0647\u0627\u06CC \u0642\u0627\u0628\u0644 \u0627\u0631\u0633\u0627\u0644 \u0628\u0627 \u0645\u0627\u0646\u062F\u0647 \u0627\u0639\u062A\u0628\u0627\u0631 \u0645\u062D\u0627\u0633\u0628\u0647 \u0634\u0648\u062F. (\u0648\u0627\u062D\u062F: \u0631\u06CC\u0627\u0644)"),
@@ -8257,11 +8258,12 @@ function SmsCostPanel({ v, set, save }) {
                 React.createElement("label", { className: "label" }, "\u0647\u0632\u06CC\u0646\u0647\u0654 \u0647\u0631 \u067E\u06CC\u0627\u0645\u06A9 \u0627\u0646\u06AF\u0644\u06CC\u0633\u06CC"),
                 React.createElement("input", { className: "input", type: "number", min: "0", style: { maxWidth: 160 }, value: v.sms_cost_en || 0, onChange: e => set("sms_cost_en", parseInt(e.target.value) || 0) }))),
         React.createElement("button", { className: "btn p", onClick: () => { save(); setTimeout(loadCap, 500); } }, "\u0630\u062E\u06CC\u0631\u0647 \u0648 \u0645\u062D\u0627\u0633\u0628\u0647"),
-        cap && React.createElement("div", { style: { background: "var(--brand-soft)", borderRadius: 10, padding: 14, marginTop: 14 } },
+        cap && !cap.ok && React.createElement("p", { role: "status", className: "muted", style: { marginTop: 12 } }, cap.status === "disabled" ? "سرویس پیامک فعال نیست." : "دریافت اعتبار پنل پیامک ناموفق بود؛ دوباره تلاش کنید."),
+        (cap === null || cap === void 0 ? void 0 : cap.ok) && React.createElement("div", { style: { background: "var(--brand-soft)", borderRadius: 10, padding: 14, marginTop: 14 } },
             React.createElement("div", { style: { fontSize: 14, marginBottom: 8 } },
                 "\u0645\u0627\u0646\u062F\u0647 \u0627\u0639\u062A\u0628\u0627\u0631 \u067E\u0646\u0644: ",
                 React.createElement("b", null,
-                    fa(Number(cap.credit || 0).toLocaleString()),
+                    fa(cap.credit),
                     " \u0631\u06CC\u0627\u0644")),
             React.createElement("div", { className: "row", style: { gap: 20, flexWrap: "wrap" } },
                 React.createElement("div", { style: { flex: 1, minWidth: 140, background: "#fff", borderRadius: 8, padding: 10, textAlign: "center" } },
@@ -21135,7 +21137,7 @@ function smsWebKey(ref, driverIds, mobiles, message) {
 function smsWebResultText(r) {
     return "عملیات " + fa(r.operation_id) + " ثبت شد: " + fa(r.queued || 0) + " در صف، " + fa(r.sent || 0) + " ارسال موفق، " + fa(r.failed || 0) + " ناموفق، " + fa(r.cancelled || 0) + " لغوشده، " + fa(r.unknown || 0) + " نامشخص" + (r.invalid ? "، " + fa(r.invalid) + " شماره نامعتبر" : "") + (r.duplicate ? " (درخواست قبلاً ثبت شده است)" : "") + ".";
 }
-function SmsWebProgress({ initial, onClose, onUpdate, autoStart = true }) {
+function SmsWebProgress({ initial, onClose, onUpdate, onCreditChanged, autoStart = true }) {
     var _a;
     const [status, setStatus] = useState(initial), [error, setError] = useState(""), [retry, setRetry] = useState(0), [open, setOpen] = useState(true);
     const id = initial.operation_id;
@@ -21181,7 +21183,15 @@ function SmsWebProgress({ initial, onClose, onUpdate, autoStart = true }) {
     }, [id, retry, open, autoStart]);
     const total = Number(status.total) || 0, queued = Number(status.queued) || 0;
     const percent = total > 0 ? Math.max(0, Math.min(100, Math.floor((total - queued) * 100 / total))) : 0;
-    const close = () => { setOpen(false); onClose === null || onClose === void 0 ? void 0 : onClose(); };
+    const creditNotified = useRef(false);
+    useEffect(() => {
+        if (queued === 0 && !creditNotified.current && (Number(status.sent) > 0 || Number(status.unknown) > 0)) {
+            creditNotified.current = true;
+            onCreditChanged === null || onCreditChanged === void 0 ? void 0 : onCreditChanged();
+        }
+    }, [queued, status.sent, status.unknown, onCreditChanged]);
+    const close = () => { if (queued > 0 && (Number(status.sent) > 0 || Number(status.unknown) > 0))
+        onCreditChanged === null || onCreditChanged === void 0 ? void 0 : onCreditChanged(); setOpen(false); onClose === null || onClose === void 0 ? void 0 : onClose(); };
     if (!open)
         return React.createElement("button", { type: "button", className: "btn g", style: { marginTop: 12 }, onClick: () => setOpen(true) },
             "\u0645\u0634\u0627\u0647\u062F\u0647 \u0648 \u0627\u062F\u0627\u0645\u0647 \u0648\u0636\u0639\u06CC\u062A \u0639\u0645\u0644\u06CC\u0627\u062A ",
@@ -21209,7 +21219,7 @@ function SmsWebProgress({ initial, onClose, onUpdate, autoStart = true }) {
                 React.createElement("button", { type: "button", className: "btn g", onClick: () => setRetry(n => n + 1) }, "\u0627\u062F\u0627\u0645\u0647 \u067E\u0631\u062F\u0627\u0632\u0634")),
             React.createElement("button", { type: "button", className: "btn p", onClick: close }, queued > 0 ? "بستن و مراجعه به صف ارسال" : "بستن")));
 }
-function SmsWebQueue({ active }) {
+function SmsWebQueue({ active, onCreditChanged }) {
     const [items, setItems] = useState([]), [loading, setLoading] = useState(false), [error, setError] = useState(""), [edit, setEdit] = useState(null), [progress, setProgress] = useState(null), [busy, setBusy] = useState(false);
     const serial = useRef(0);
     const load = async () => { const seq = ++serial.current; setLoading(true); setError(""); try {
@@ -21309,9 +21319,9 @@ function SmsWebQueue({ active }) {
             React.createElement("div", { className: "row", style: { gap: 8, marginTop: 12 } },
                 React.createElement("button", { type: "button", className: "btn p", disabled: busy || !edit.body.trim() || !edit.numbers.trim(), onClick: save }, "\u0630\u062E\u06CC\u0631\u0647 \u062A\u063A\u06CC\u06CC\u0631\u0627\u062A"),
                 React.createElement("button", { type: "button", className: "btn g", disabled: busy, onClick: () => { setEdit(null); setError(""); } }, "\u0627\u0646\u0635\u0631\u0627\u0641"))),
-        progress && active && React.createElement(SmsWebProgress, { key: progress.operation_id, initial: progress, onClose: () => { setProgress(null); load(); }, onUpdate: next => setItems(prev => prev.map(row => row.operation_id === next.operation_id ? { ...row, ...next } : row)) }));
+        progress && active && React.createElement(SmsWebProgress, { key: progress.operation_id, initial: progress, onCreditChanged: onCreditChanged, onClose: () => { setProgress(null); load(); }, onUpdate: next => setItems(prev => prev.map(row => row.operation_id === next.operation_id ? { ...row, ...next } : row)) }));
 }
-function SmsCustomList() {
+function SmsCustomList({ onCreditChanged } = {}) {
     const [text, setText] = useState("");
     const [message, setMessage] = useState("");
     const [busy, setBusy] = useState(false);
@@ -21397,12 +21407,74 @@ function SmsCustomList() {
             React.createElement("textarea", { className: "input", rows: 4, style: { width: "100%" }, value: message, onChange: e => setMessage(e.target.value), placeholder: "\u0645\u062A\u0646 \u062F\u0644\u062E\u0648\u0627\u0647 \u067E\u06CC\u0627\u0645\u06A9 \u0631\u0627 \u0627\u06CC\u0646\u062C\u0627 \u0628\u0646\u0648\u06CC\u0633\u06CC\u062F\u2026" })),
         React.createElement(SmsReview, { count: numbers.length, message: message, note: "\u0627\u0631\u0633\u0627\u0644 \u062A\u0648\u0633\u0637 \u0635\u0641 \u0633\u0627\u0645\u0627\u0646\u0647 \u0627\u0646\u062C\u0627\u0645 \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u0646\u062A\u06CC\u062C\u0647 \u062F\u0631 \u062A\u0627\u0631\u06CC\u062E\u0686\u0647 \u067E\u06CC\u0627\u0645\u06A9 \u062B\u0628\u062A \u062E\u0648\u0627\u0647\u062F \u0634\u062F." },
             React.createElement("button", { className: "btn p", onClick: doSend, disabled: busy || !numbers.length || !message.trim() }, busy ? "در حال ارسال…" : `✉ ارسال به ${fa(numbers.length)} شماره`)),
-        result && React.createElement(SmsWebProgress, { key: result.operation_id, initial: result })));
+        result && React.createElement(SmsWebProgress, { key: result.operation_id, initial: result, onCreditChanged: onCreditChanged })));
+}
+function SmsCreditOverview({ revision = 0 }) {
+    const [snapshot, setSnapshot] = useState(null), [loading, setLoading] = useState(true), [error, setError] = useState("");
+    const serial = useRef(0);
+    const load = async () => {
+        const seq = ++serial.current;
+        setLoading(true);
+        setError("");
+        try {
+            const r = await db.smsWebCapacity();
+            if (seq !== serial.current)
+                return;
+            if (!r || !["ok", "disabled", "unavailable"].includes(r.status))
+                throw new Error("پاسخ اعتبار پنل معتبر نیست");
+            setSnapshot(r);
+            if (r.status === "unavailable")
+                setError("دریافت اعتبار پنل ناموفق بود؛ دوباره تلاش کنید.");
+        }
+        catch (e) {
+            if (seq === serial.current) {
+                setSnapshot(null);
+                setError(e.message || "دریافت اعتبار پنل ناموفق بود");
+            }
+        }
+        finally {
+            if (seq === serial.current)
+                setLoading(false);
+        }
+    };
+    useEffect(() => { load(); return () => { serial.current++; }; }, []);
+    // Wait until the provider's send interval has passed, then read once.
+    useEffect(() => { if (!revision)
+        return; const timer = setTimeout(load, 6000); return () => clearTimeout(timer); }, [revision]);
+    const valid = !loading && !error && (snapshot === null || snapshot === void 0 ? void 0 : snapshot.ok) === true && snapshot.credit != null && Number.isFinite(Number(snapshot.credit));
+    const number = v => valid && v != null && Number.isFinite(Number(v)) ? fa(v) : "—";
+    const tariff = v => Number(v) > 0 ? fa(v) + " ریال / پارت" : "تعرفه تنظیم نشده";
+    const checked = valid && Number.isFinite(Number(snapshot.checked_at)) && Number(snapshot.checked_at) > 0 ? new Intl.DateTimeFormat("fa-IR", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Tehran" }).format(new Date(Number(snapshot.checked_at) * 1000)) : "";
+    return React.createElement("section", { className: "sms-credit-overview", "aria-label": "\u0627\u0639\u062A\u0628\u0627\u0631 \u067E\u0646\u0644 \u067E\u06CC\u0627\u0645\u06A9", "aria-busy": loading },
+        React.createElement("div", { className: "sms-credit-header" },
+            React.createElement("div", null,
+                React.createElement("h4", null, "\u0627\u0639\u062A\u0628\u0627\u0631 \u067E\u0646\u0644 \u067E\u06CC\u0627\u0645\u06A9"),
+                React.createElement("span", { className: "muted" }, checked ? "آخرین دریافت: " + checked : "اعتبار حساب مشترک سامانه")),
+            React.createElement("button", { type: "button", className: "btn g", onClick: load, disabled: loading }, loading ? "در حال دریافت…" : "↻ به‌روزرسانی اعتبار")),
+        React.createElement("div", { className: "sms-credit-grid", "aria-live": "polite" },
+            React.createElement("div", { className: "sms-credit-balance" },
+                React.createElement("small", null, "\u0645\u0627\u0646\u062F\u0647 \u0627\u0639\u062A\u0628\u0627\u0631"),
+                React.createElement("strong", null,
+                    number(snapshot === null || snapshot === void 0 ? void 0 : snapshot.credit),
+                    valid && React.createElement("span", null, " \u0631\u06CC\u0627\u0644"))),
+            React.createElement("div", null,
+                React.createElement("small", null, "\u067E\u06CC\u0627\u0645\u06A9 \u0641\u0627\u0631\u0633\u06CC \u0628\u0627\u0642\u06CC\u200C\u0645\u0627\u0646\u062F\u0647"),
+                React.createElement("strong", null, number(snapshot === null || snapshot === void 0 ? void 0 : snapshot.count_fa)),
+                React.createElement("span", null, loading || !snapshot ? "" : tariff(snapshot.cost_fa))),
+            React.createElement("div", null,
+                React.createElement("small", null, "\u067E\u06CC\u0627\u0645\u06A9 \u0627\u0646\u06AF\u0644\u06CC\u0633\u06CC \u0628\u0627\u0642\u06CC\u200C\u0645\u0627\u0646\u062F\u0647"),
+                React.createElement("strong", null, number(snapshot === null || snapshot === void 0 ? void 0 : snapshot.count_en)),
+                React.createElement("span", null, loading || !snapshot ? "" : tariff(snapshot.cost_en)))),
+        error && React.createElement("p", { role: "alert", className: "workspace-inline-error" }, error),
+        !loading && (snapshot === null || snapshot === void 0 ? void 0 : snapshot.status) === "disabled" && React.createElement("p", { role: "status", className: "muted" }, "\u0633\u0631\u0648\u06CC\u0633 \u067E\u06CC\u0627\u0645\u06A9 \u0641\u0639\u0627\u0644 \u0646\u06CC\u0633\u062A."),
+        valid && React.createElement("p", { className: "muted sms-credit-note" }, "\u062A\u0639\u062F\u0627\u062F\u0647\u0627 \u062A\u0642\u0631\u06CC\u0628\u06CC \u0648 \u0628\u0631 \u0627\u0633\u0627\u0633 \u067E\u06CC\u0627\u0645\u06A9 \u062A\u06A9\u200C\u067E\u0627\u0631\u062A \u0648 \u062A\u0639\u0631\u0641\u0647\u0654 \u062A\u0646\u0638\u06CC\u0645\u200C\u0634\u062F\u0647 \u0647\u0633\u062A\u0646\u062F\u061B \u067E\u06CC\u0627\u0645\u200C\u0647\u0627\u06CC \u0686\u0646\u062F\u067E\u0627\u0631\u062A\u06CC \u0648 \u0627\u0631\u0633\u0627\u0644\u200C\u0647\u0627\u06CC \u062F\u0631 \u0635\u0641 \u0645\u06CC\u200C\u062A\u0648\u0627\u0646\u0646\u062F \u0627\u0639\u062A\u0628\u0627\u0631 \u0642\u0627\u0628\u0644 \u0627\u0633\u062A\u0641\u0627\u062F\u0647 \u0631\u0627 \u06A9\u0627\u0647\u0634 \u062F\u0647\u0646\u062F."));
 }
 function SmsSend() {
     const TABS = [["drivers", "به رانندگان"], ["custom", "لیست دلخواه (تایپی/اکسل)"], ["bill_bulk", "آبونمان (گروهی)"], ["taxi_lic", "پروانهٔ تاکسیرانی"], ["op_lic", "پروانهٔ بهره‌برداری"], ["inspection", "معاینهٔ فنی"], ["insurance", "بیمهٔ شخص ثالث"], ["queue", "صف ارسال"]];
     const [tab, setTab] = useState("drivers");
     const [visited, setVisited] = useState(["drivers"]);
+    const [creditRevision, setCreditRevision] = useState(0);
+    const refreshCredit = React.useCallback(() => setCreditRevision(n => n + 1), []);
     const activate = k => { setVisited(prev => prev.includes(k) ? prev : [...prev, k]); setTab(k); };
     return (React.createElement("div", { className: "panel admin-workspace-page admin-form-page sms-workspace", dir: "rtl" },
         React.createElement("header", { className: "workspace-section-heading" },
@@ -21413,10 +21485,11 @@ function SmsSend() {
         React.createElement("div", { className: "sms-sender-info" },
             React.createElement("strong", null, "\u0641\u0631\u0633\u062A\u0646\u062F\u0647: \u0633\u0631\u0648\u06CC\u0633 \u067E\u06CC\u0627\u0645\u06A9\u06CC \u0633\u0627\u0645\u0627\u0646\u0647"),
             React.createElement("span", null, "\u0634\u0645\u0627\u0631\u0647 \u0641\u0631\u0633\u062A\u0646\u062F\u0647 \u0631\u0627 \u0633\u0631\u0648\u06CC\u0633 \u067E\u06CC\u0627\u0645\u06A9\u06CC \u062A\u0639\u06CC\u06CC\u0646 \u0645\u06CC\u200C\u06A9\u0646\u062F\u061B \u062E\u0637 \u062A\u0627\u06A9\u0633\u06CC\u0631\u0627\u0646\u06CC \u0641\u0642\u0637 \u0628\u0631\u0627\u06CC \u0627\u0646\u062A\u062E\u0627\u0628 \u06AF\u06CC\u0631\u0646\u062F\u06AF\u0627\u0646 \u0627\u0633\u062A.")),
+        React.createElement(SmsCreditOverview, { revision: creditRevision }),
         React.createElement("div", { className: "tabbar sms-methods", "aria-label": "\u0631\u0648\u0634 \u0627\u0631\u0633\u0627\u0644 \u067E\u06CC\u0627\u0645\u06A9" }, TABS.map(([k, t]) => React.createElement("button", { type: "button", key: k, className: "tabbtn" + (tab === k ? " on" : ""), "aria-pressed": tab === k, onClick: () => activate(k) }, t))),
-        TABS.filter(([k]) => visited.includes(k)).map(([k, t]) => React.createElement("section", { key: k, hidden: tab !== k, className: "sms-method-panel", "aria-label": t }, k === "drivers" ? React.createElement(SmsDrivers, null) : k === "custom" ? React.createElement(SmsCustomList, null) : k === "bill_bulk" ? React.createElement(SmsBillBulk, null) : k === "queue" ? React.createElement(SmsWebQueue, { active: tab === k }) : React.createElement(SmsExpiry, { type: k, title: t })))));
+        TABS.filter(([k]) => visited.includes(k)).map(([k, t]) => React.createElement("section", { key: k, hidden: tab !== k, className: "sms-method-panel", "aria-label": t }, k === "drivers" ? React.createElement(SmsDrivers, { onCreditChanged: refreshCredit }) : k === "custom" ? React.createElement(SmsCustomList, { onCreditChanged: refreshCredit }) : k === "bill_bulk" ? React.createElement(SmsBillBulk, { onCreditChanged: refreshCredit }) : k === "queue" ? React.createElement(SmsWebQueue, { active: tab === k, onCreditChanged: refreshCredit }) : React.createElement(SmsExpiry, { type: k, title: t, onCreditChanged: refreshCredit })))));
 }
-function SmsBillBulk() {
+function SmsBillBulk({ onCreditChanged } = {}) {
     const [opts, setOpts] = useState({ dates: [], lines: [], contacts: [] });
     const [fromDate, setFromDate] = useState("");
     const [toDate, setToDate] = useState("");
@@ -21472,7 +21545,10 @@ function SmsBillBulk() {
         catch (e) {
             alert(e.message || "خطا");
         }
-        setSending(false);
+        finally {
+            setSending(false);
+            onCreditChanged === null || onCreditChanged === void 0 ? void 0 : onCreditChanged();
+        }
     };
     const addExtra = () => { const ph = exPhone.trim(); if (!ph) {
         alert("شماره را وارد کنید");
@@ -21660,7 +21736,7 @@ function BillBulkReport() {
                     React.createElement("td", null, fa(r.total)))))))));
 }
 // تب رانندگان: انتخاب بر اساس خط، چک‌باکس، و ورود دستی شماره
-function SmsDrivers() {
+function SmsDrivers({ onCreditChanged } = {}) {
     const linePickerCss = ".sms-line-picker{flex:1 1 230px;min-width:220px;max-width:420px;display:grid;gap:5px;align-content:start}.sms-line-picker .label{margin-bottom:0}.sms-line-picker-trigger{width:100%;min-height:42px;display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:right}.sms-line-picker-trigger>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sms-line-picker-menu{margin-top:4px;padding:8px;border:1px solid var(--line,#dce8e2);border-radius:12px;background:var(--card,#fff);box-shadow:0 10px 24px #102e201c}.sms-line-picker-search{position:sticky;top:0;z-index:1;width:100%;margin:0 0 6px;background:var(--card,#fff)}.sms-line-picker-options{max-height:220px;overflow:auto;overscroll-behavior:contain}.sms-line-picker-option{display:block;width:100%;min-height:40px;padding:8px 10px;border:0;border-radius:8px;background:transparent;color:var(--text,#20332b);font:inherit;text-align:right;cursor:pointer}.sms-line-picker-option:hover,.sms-line-picker-option[aria-selected=true]{background:#e8f4ed;color:#07583e}.sms-line-picker-option:focus-visible{outline:2px solid var(--brand,#087f5b);outline-offset:1px}.sms-line-picker-empty{margin:0;padding:10px;color:var(--muted,#687b73);font-size:12px}@media(max-width:600px){.sms-line-picker{flex-basis:100%;min-width:0;max-width:none}}";
     const [tpls, setTpls] = useState([]);
     const [lines, setLines] = useState([]);
@@ -21817,10 +21893,10 @@ function SmsDrivers() {
                 React.createElement("button", { type: "button", className: "sms-chip-remove", "aria-label": "حذف " + m, onClick: () => setManual(prev => prev.filter(x => x !== m)) }, "\u00D7"))))),
         React.createElement(SmsReview, { count: totalCount, message: msg, note: "\u0647\u0632\u06CC\u0646\u0647 \u0646\u0647\u0627\u06CC\u06CC \u062A\u0648\u0633\u0637 \u0633\u0631\u0648\u06CC\u0633 \u067E\u06CC\u0627\u0645\u06A9 \u062A\u0639\u06CC\u06CC\u0646 \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u0646\u062A\u06CC\u062C\u0647 \u0627\u0631\u0633\u0627\u0644 \u062F\u0631 \u062A\u0627\u0631\u06CC\u062E\u0686\u0647 \u062B\u0628\u062A \u062E\u0648\u0627\u0647\u062F \u0634\u062F." },
             React.createElement("button", { className: "btn p", disabled: busy || loadingDrivers || !!recipientError || !msg.trim() || !totalCount, onClick: send }, busy ? "در حال ارسال…" : `ارسال به ${fa(totalCount)} گیرنده`)),
-        result && React.createElement(SmsWebProgress, { key: result.operation_id, initial: result })));
+        result && React.createElement(SmsWebProgress, { key: result.operation_id, initial: result, onCreditChanged: onCreditChanged })));
 }
 // تب انقضا: پروانه/معاینه/بیمه
-function SmsExpiry({ type, title }) {
+function SmsExpiry({ type, title, onCreditChanged }) {
     var _a, _b;
     const [mode, setMode] = useState("expiring");
     const [days, setDays] = useState(30);
@@ -21856,7 +21932,10 @@ function SmsExpiry({ type, title }) {
         catch (e) {
             alert(e.message || "خطا");
         }
-        setBusy(false);
+        finally {
+            setBusy(false);
+            onCreditChanged === null || onCreditChanged === void 0 ? void 0 : onCreditChanged();
+        }
     };
     const sendSample = async () => { if (!/^0\d{10}$/.test(sampleNo.replace(/\s/g, "")))
         return alert("شمارهٔ نمونه را درست وارد کنید"); try {
@@ -21865,6 +21944,9 @@ function SmsExpiry({ type, title }) {
     }
     catch (e) {
         alert(e.message || "خطا");
+    }
+    finally {
+        onCreditChanged === null || onCreditChanged === void 0 ? void 0 : onCreditChanged();
     } };
     const toggleLine = (id) => setSelLines(s => s.includes(id) ? s.filter(x => x !== id) : [...s, id]);
     return (React.createElement("div", null,

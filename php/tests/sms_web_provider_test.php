@@ -9,3 +9,20 @@ checkProvider('provider credit rejection',Sms::webBatchResult((object)['SendSmsR
 checkProvider('provider rate rejection',Sms::webBatchResult((object)['SendSmsResult'=>409],50)['state']==='rate_limited');
 checkProvider('provider internal error is ambiguous',Sms::webBatchResult((object)['SendSmsResult'=>15],50)['state']==='unknown');
 checkProvider('repository negative success contract',Sms::webBatchResult((object)['SendSmsResult'=>-1],50)['state']==='sent');
+
+// The GetCredit WSDL has a distinct pCredit field. Never treat an operation
+// code or a malformed/failed response as a real balance in the workspace.
+$balance=Sms::authoritativeCreditResponse((object)['GetCreditResult'=>-1,'pCredit'=>'1250']);
+checkProvider('authoritative provider credit is read from pCredit',$balance===['ok'=>true,'credit'=>1250.0]);
+$capacity=Sms::capacityFromCredit($balance,200,100);
+checkProvider('independent floor counts for saved Persian and English tariffs',$capacity['credit']===1250.0&&$capacity['count_fa']===6&&$capacity['count_en']===12&&$capacity['currency']==='ریال'&&$capacity['status']==='ok'&&is_int($capacity['checked_at']));
+$zero=Sms::capacityFromCredit(Sms::authoritativeCreditResponse((object)['GetCreditResult'=>0,'pCredit'=>0]),200,100);
+checkProvider('real zero is a valid provider balance',$zero['ok']&&$zero['credit']===0.0&&$zero['count_fa']===0&&$zero['count_en']===0);
+$missing=Sms::capacityFromCredit($balance,0,-10);
+checkProvider('unconfigured tariffs produce unknown counts rather than guessed counts',$missing['credit']===1250.0&&$missing['count_fa']===null&&$missing['count_en']===null);
+foreach([(object)['GetCreditResult'=>14],(object)['GetCreditResult'=>18,'pCredit'=>0],(object)['pCredit'=>'invalid'],(object)['pCredit'=>-1],(object)['pCredit'=>INF],(object)[]] as $i=>$resp){
+    $invalid=Sms::capacityFromCredit(Sms::authoritativeCreditResponse($resp),200,100);
+    checkProvider('unavailable provider response '.$i.' never becomes a real zero or an estimate',!$invalid['ok']&&$invalid['status']==='unavailable'&&$invalid['credit']===null&&$invalid['count_fa']===null&&$invalid['count_en']===null&&$invalid['checked_at']===null);
+}
+$disabled=Sms::capacityFromCredit(['ok'=>false,'status'=>'disabled','error'=>'private provider error'],200,100);
+checkProvider('disabled provider and internal errors are safely distinguished',$disabled['status']==='disabled'&&$disabled['credit']===null&&!array_key_exists('error',$disabled));

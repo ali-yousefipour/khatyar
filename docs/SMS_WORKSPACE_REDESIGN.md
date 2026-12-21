@@ -34,7 +34,11 @@ Focus: scoped focus-visible outline. Native controls provide hover and disabled 
 Run bash php/tools/build_panel_bundle.sh, node --check php/app/assets/panel.bundle.js and node php/tests/sms_workspace_ui_test.cjs. Verify each method with mocked SMS service before production. Existing workflow builds on main; branch changes need a separate build gate. No production SMS should be sent during testing.
 
 ## Backlog
-Dedicated accessible contact drawer, provider-backed sender metadata, role-safe credit and exact estimates, cross-tab history integration, saved groups/tags, pattern and scheduling contracts, browser/mobile visual and interaction testing.
+Dedicated accessible contact drawer, provider-backed sender metadata, exact provider-billed estimates, cross-tab history integration, saved groups/tags, pattern and scheduling contracts, browser/mobile visual and interaction testing.
+
+## Panel credit and remaining capacity
+
+The send workspace has a shared credit card above the method tabs. It uses the authenticated, web-session-only `GET /api/sms/web/capacity` guarded by the same SMS permission as web sending; admin settings keep `/api/admin/sms/capacity`. Both return `credit` (rial), `cost_fa`, `cost_en`, `count_fa`, `count_en`, `checked_at` (Unix seconds) and `status` (`ok`, `disabled`, `unavailable`). Responses are private and not cached. The actual SOAP balance field is required for this view: missing balance, invalid data or provider failure are not displayed as zero. Each count is floor(balance / saved per-part tariff), separately for Persian and English; an unset tariff yields null, not a guessed value. These are estimates of single SMS parts, not a promise of recipients or provider billing. Queued messages, multipart texts and other consumers share the account balance. The card reads when opened, on manual refresh and once after sending (with a short delay); it does not add a recurring provider poll. The existing Android and queue dispatch credit contracts are unchanged.
 
 ## Web bulk dispatch operations
 - `GET /api/sms/web/operations/{id}` returns the authenticated sender's queued, sent, failed, unknown and invalid counts. Registration is not proof of delivery. Per-recipient acceptance/failure is recorded in sms_log; the durable recipient table also distinguishes unknown provider outcomes from explicit failures.

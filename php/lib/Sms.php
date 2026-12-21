@@ -243,18 +243,62 @@ class Sms
      * اعتبار باقی‌مانده (ریال).
      * GetCredit(pUsername,pPassword) → GetCreditResult(long) + pCredit(long)
      */
-    public static function credit()
+    public static function credit(bool $authoritativeOnly = false)
     {
-        if (!self::isEnabled()) return ['ok' => false, 'error' => 'سرویس پیامک فعال نیست'];
+        if (!self::isEnabled()) return ['ok' => false, 'status' => 'disabled', 'error' => 'سرویس پیامک فعال نیست'];
         try {
             $client = self::client();
             $resp = $client->GetCredit(['pUsername' => self::user(), 'pPassword' => self::pass()]);
+            if ($authoritativeOnly) return self::authoritativeCreditResponse($resp);
+            // Preserve the legacy credit contract for installed clients and dispatch.
             $credit = isset($resp->pCredit) ? (float)$resp->pCredit : null;
             if ($credit === null && isset($resp->GetCreditResult)) $credit = (float)$resp->GetCreditResult;
             return ['ok' => true, 'credit' => $credit];
         } catch (\Throwable $e) {
             return ['ok' => false, 'error' => $e->getMessage()];
         }
+    }
+
+    /** The WSDL exposes pCredit separately from the operation's result code. */
+    public static function authoritativeCreditResponse($resp): array
+    {
+        $amount = $resp->pCredit ?? null;
+        $code = $resp->GetCreditResult ?? null;
+        if (!is_numeric($amount) || !is_finite((float)$amount) || (float)$amount < 0
+            || ($code !== null && (!is_numeric($code) || (float)$code > 0))) {
+            return ['ok'=>false, 'error'=>'دریافت اعتبار واقعی پنل پیامک ناموفق بود'];
+        }
+        return ['ok'=>true, 'credit'=>(float)$amount];
+    }
+
+    /** A capacity is a count of single billable SMS parts, not recipients. */
+    public static function capacityFromCredit(array $result, int $costFa, int $costEn): array
+    {
+        $costFa=max(0,$costFa); $costEn=max(0,$costEn);
+        $raw=$result['credit']??null;
+        $ok=!empty($result['ok']) && is_numeric($raw) && is_finite((float)$raw) && (float)$raw>=0;
+        $credit=$ok?(float)$raw:null;
+        $count=static function(int $cost) use ($credit) {
+            if ($credit===null || $cost<=0) return null;
+            $parts=floor($credit/$cost);
+            return $parts>=PHP_INT_MAX?PHP_INT_MAX:(int)$parts;
+        };
+        return [
+            'ok'=>$ok,
+            'status'=>$ok?'ok':(($result['status']??'')==='disabled'?'disabled':'unavailable'),
+            'credit'=>$credit, 'currency'=>'ریال',
+            'cost_fa'=>$costFa, 'cost_en'=>$costEn,
+            'count_fa'=>$count($costFa), 'count_en'=>$count($costEn),
+            'checked_at'=>$ok?time():null,
+        ];
+    }
+
+    public static function capacity(): array
+    {
+        // Match the same saved per-part tariff used by web bulk dispatch.
+        $fa=(int)self::cfg('sms_cost_fa',0);
+        $en=(int)self::cfg('sms_cost_en',0);
+        return self::capacityFromCredit(self::credit(true),$fa,$en);
     }
 
     /**
