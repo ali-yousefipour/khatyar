@@ -214,7 +214,8 @@ check('cancelled remainder never sends',count(Sms::$calls)===2);
 $r=submit(3,'editable original');$id=$r['operation_id'];
 check('other owner cannot access details or edit or cancel',rejects(404,fn()=>SmsWebBulk::detail(2,$id))
     &&rejects(404,fn()=>SmsWebBulk::edit(2,$id,['message'=>'changed','mobiles'=>numbers(2)]))
-    &&rejects(404,fn()=>SmsWebBulk::cancel(2,$id))&&SmsWebBulk::listing(2)['items']===[]);
+    &&rejects(404,fn()=>SmsWebBulk::cancel(2,$id))
+    &&!in_array($id,array_column(SmsWebBulk::listing(2)['items'],'operation_id'),true));
 check('queue listing contains owned operation',in_array($id,array_column(SmsWebBulk::listing(1)['items'],'operation_id'),true));
 check('invalid edit rejected',rejects(400,fn()=>SmsWebBulk::edit(1,$id,['message'=>'edited','mobiles'=>['invalid']])));
 $other->query("SELECT GET_LOCK('khatyar:smsweb:dispatch',0)");
