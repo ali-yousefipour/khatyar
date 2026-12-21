@@ -51,17 +51,20 @@ class Sms
         ];
     }
 
+    private static $requestClients=[];
+
     private static function client()
     {
         if (!class_exists('SoapClient')) {
             throw new \Exception('افزونهٔ SOAP در سرور فعال نیست (php-soap).');
         }
-        $opts = self::baseOptions();
         $wsdl = self::cfg('sms_wsdl', self::DEFAULT_WSDL);
+        if (isset(self::$requestClients[$wsdl])) return self::$requestClients[$wsdl];
+        $opts = self::baseOptions();
 
         // تلاش اول: WSDL تنظیم‌شده/پیش‌فرض (آنلاین)
         try {
-            return new \SoapClient($wsdl, $opts);
+            return self::$requestClients[$wsdl]=new \SoapClient($wsdl, $opts);
         } catch (\Throwable $e) {
             $online_err = $e->getMessage();
         }
@@ -70,7 +73,7 @@ class Sms
         if (is_file(self::LOCAL_WSDL)) {
             try {
                 $opts['location'] = self::LIVE_ENDPOINT;
-                return new \SoapClient(self::LOCAL_WSDL, $opts);
+                return self::$requestClients[$wsdl]=new \SoapClient(self::LOCAL_WSDL, $opts);
             } catch (\Throwable $e2) {
                 throw new \Exception('اتصال به وب‌سرویس پیامک ناموفق بود: ' . ($online_err ?? $e2->getMessage()));
             }

@@ -9,6 +9,7 @@ class SmsWebBulk
 {
     const CHANNEL = 'sms_web_bulk';
     const BATCH = 50;
+    const PACE_MS = 5500;
     const CANCELLED = 'cancelled_by_user';
     const CREDIT_LOCK = 'khatyar:smsweb:dispatch';
 
@@ -309,11 +310,12 @@ class SmsWebBulk
 
     private static function counts(array $rows): array
     {
-        $result=['sent'=>0,'failed'=>0,'unknown'=>0,'cancelled'=>0,'pending'=>0,'processing'=>0,'queued'=>0,'total'=>0,'attempted'=>0];
+        $result=['sent'=>0,'failed'=>0,'unknown'=>0,'cancelled'=>0,'pending'=>0,'processing'=>0,'queued'=>0,'total'=>0,'attempted'=>0,'retryable'=>0];
         foreach ($rows as $row) {
             $n=(int)$row['n']; $result['total']+=$n;
             $key=$row['state']==='failed' && ($row['error']??null)===self::CANCELLED ? 'cancelled' : $row['state'];
             $result[$key]+=$n;
+            $result['retryable']+=(int)($row['retryable']??0);
         }
         $result['queued']=$result['pending']+$result['processing'];
         return $result;
@@ -321,7 +323,8 @@ class SmsWebBulk
 
     private static function countRows(int $id): array
     {
-        return Db::all("SELECT state,CASE WHEN error='cancelled_by_user' THEN error ELSE NULL END error,COUNT(*) n
+        return Db::all("SELECT state,CASE WHEN error='cancelled_by_user' THEN error ELSE NULL END error,COUNT(*) n,
+            SUM(CASE WHEN state='failed' AND provider_id IS NULL AND (error IS NULL OR error<>'cancelled_by_user') THEN 1 ELSE 0 END) retryable
             FROM sms_web_recipients WHERE operation_id=? GROUP BY state,CASE WHEN error='cancelled_by_user' THEN error ELSE NULL END",[$id]);
     }
 
@@ -347,7 +350,8 @@ class SmsWebBulk
         $ids=array_column($ops,'id');
         $marks=implode(',',array_fill(0,count($ids),'?'));
         $grouped=[];
-        foreach (Db::all("SELECT operation_id,state,CASE WHEN error='cancelled_by_user' THEN error ELSE NULL END error,COUNT(*) n
+        foreach (Db::all("SELECT operation_id,state,CASE WHEN error='cancelled_by_user' THEN error ELSE NULL END error,COUNT(*) n,
+            SUM(CASE WHEN state='failed' AND provider_id IS NULL AND (error IS NULL OR error<>'cancelled_by_user') THEN 1 ELSE 0 END) retryable
             FROM sms_web_recipients WHERE operation_id IN ($marks) GROUP BY operation_id,state,CASE WHEN error='cancelled_by_user' THEN error ELSE NULL END",$ids) as $row)
             $grouped[$row['operation_id']][]=$row;
         $attempts=array_column(Db::all("SELECT target_id,COALESCE(SUM(attempts),0) n FROM delivery_queue WHERE channel='sms_web_bulk'
@@ -398,6 +402,67 @@ class SmsWebBulk
             Db::run("UPDATE sms_web_recipients SET state='failed',error=? WHERE operation_id=? AND state='pending'",[self::CANCELLED,$id]);
             Db::run("UPDATE delivery_queue SET status='cancelled',last_error=?,updated_at=NOW() WHERE channel='sms_web_bulk' AND target_id=? AND status='pending'",[self::CANCELLED,$id]);
         });
+    }
+
+    /** Explicit operator retry of definitively failed recipients only.
+     * Existing accepted/unknown/cancelled rows and every prior sms_log entry
+     * remain intact. The new batches have fresh job IDs and attempt budgets.
+     */
+    public static function retryFailed(array $user,int $id,array $body): array
+    {
+        if (!_can_send_sms($user)) throw new SmsWebBulkError('شما اجازه ارسال پیامک ندارید',403);
+        $uid=(int)$user['id']; $token=$body['idempotency_key']??null;
+        if (!is_string($token) || !preg_match('/^[a-f0-9]{32}$/D',$token))
+            throw new SmsWebBulkError('شناسه یکتای درخواست نامعتبر است',400);
+        $expected=filter_var($body['expected_attempted']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
+        if ($expected===false) throw new SmsWebBulkError('نسخه وضعیت عملیات نامعتبر است',400);
+        // ':' is deliberately outside the original submit key alphabet.
+        $key='retry:'.$token; $requeued=0; $skipped=0; $duplicate=false;
+        $status=self::manage($uid,$id,function($op,$status) use($user,$uid,$id,$key,$expected,&$requeued,&$skipped,&$duplicate){
+            $old=Db::one("SELECT operation_id FROM sms_web_request_keys WHERE user_id=? AND request_key=?",[$uid,$key]);
+            if ($old) {
+                if ((int)$old['operation_id']!==$id) throw new SmsWebBulkError('شناسه درخواست برای عملیات دیگری استفاده شده است',409);
+                $duplicate=true; return;
+            }
+            if ($status['queued'] || $status['attempted']!==$expected)
+                throw new SmsWebBulkError('وضعیت عملیات تغییر کرده است؛ صف را تازه‌سازی کنید و پس از پایان پردازش دوباره تلاش کنید.',409);
+            if (!Sms::isEnabled()) throw new SmsWebBulkError('سرویس پیامک فعال نیست',400);
+            $rows=Db::all("SELECT mobile,driver_id FROM sms_web_recipients WHERE operation_id=? AND state='failed'
+                AND provider_id IS NULL AND (error IS NULL OR error<>?) ORDER BY mobile",[$id,self::CANCELLED]);
+            if (!$rows) throw new SmsWebBulkError('پیامک ناموفق قطعی برای ارسال مجدد وجود ندارد',409);
+            // The original driver association is retained. Never turn a driver
+            // into a manual recipient when their scope or mobile has changed.
+            $ids=array_values(array_unique(array_filter(array_column($rows,'driver_id'))));$allowed=[];
+            foreach (array_chunk($ids,500) as $chunk)
+                foreach (self::drivers(user_line_ids($user),$chunk) as $row) $allowed[$row['id']]=$row;
+            $eligible=[];
+            foreach ($rows as $row) {
+                $driver=$row['driver_id'];
+                if ($driver && (!isset($allowed[$driver]) || self::normalise($allowed[$driver]['mobile'])!==$row['mobile'])) {
+                    $skipped++;continue;
+                }
+                $eligible[]=$row['mobile'];
+            }
+            $requeued=count($eligible);
+            if (!$requeued) throw new SmsWebBulkError('هیچ گیرنده ناموفق دارای شماره و دسترسی معتبر برای ارسال مجدد وجود ندارد',409);
+            if (!self::quota($uid,$requeued,true)) throw new SmsWebBulkError('سهمیه روزانه پیامک برای ارسال مجدد کافی نیست',400);
+            self::checkCredit([['message'=>$op['body'],'count'=>$requeued]],true);
+            $lastRecipient=(int)(Db::one("SELECT COALESCE(MAX(batch_no),-1) n FROM sms_web_recipients WHERE operation_id=?",[$id])['n']??-1);
+            $lastJob=(int)(Db::one("SELECT COALESCE(MAX(CAST(to_value AS UNSIGNED)),-1) n FROM delivery_queue
+                WHERE channel='sms_web_bulk' AND target_id=?",[$id])['n']??-1);
+            $first=max($lastRecipient,$lastJob)+1;
+            foreach (array_chunk($eligible,self::BATCH) as $offset=>$mobiles) {
+                $batch=$first+$offset;$marks=implode(',',array_fill(0,count($mobiles),'?'));
+                $n=Db::exec("UPDATE sms_web_recipients SET batch_no=?,state='pending',error=NULL
+                    WHERE operation_id=? AND state='failed' AND provider_id IS NULL AND (error IS NULL OR error<>?) AND mobile IN ($marks)",
+                    array_merge([$batch,$id,self::CANCELLED],$mobiles));
+                if ($n!==count($mobiles)) throw new RuntimeException('Web SMS retry recipient claim lost');
+                Db::run("INSERT INTO delivery_queue(channel,target_type,target_id,to_value,title,status,attempts,max_attempts,next_attempt_at)
+                    VALUES('sms_web_bulk','sms_web_operation',?,?,?,'pending',0,3,NOW())",[$id,(string)$batch,'Web SMS retry']);
+            }
+            Db::run("INSERT INTO sms_web_request_keys(user_id,request_key,operation_id) VALUES(?,?,?)",[$uid,$key,$id]);
+        });
+        return $status+['requeued'=>$requeued,'skipped_recipients'=>$skipped,'duplicate'=>$duplicate];
     }
 
     public static function edit(int $uid,int $id,array $body): array
@@ -577,7 +642,7 @@ class SmsWebBulk
         self::ensure();
         $lock=self::CREDIT_LOCK;
         if ((int)(Db::one('SELECT GET_LOCK(?,0) acquired',[$lock])['acquired']??0)!==1)
-            return ['ok'=>true,'skipped'=>'already_running'];
+            return ['ok'=>true,'skipped'=>'already_running','retry_after_ms'=>self::PACE_MS];
         try {
             $job=Db::one("SELECT * FROM delivery_queue WHERE channel='sms_web_bulk' AND status='processing'
                 AND updated_at<DATE_SUB(NOW(),INTERVAL 5 MINUTE)".($operationId!==null?' AND target_id=?':'')." ORDER BY id LIMIT 1",$operationId!==null?[$operationId]:[]);
@@ -585,16 +650,16 @@ class SmsWebBulk
                 self::ensure();
                 $op=Db::one("SELECT * FROM sms_web_operations WHERE id=?",[(int)$job['target_id']]);
                 self::finish($job,$op,self::outcomes(self::batchRows($job),['state'=>'unknown','error'=>'اجرای قبلی بدون پاسخ قطعی متوقف شد']));
-                return ['ok'=>true,'recovered_unknown'=>1];
+                return ['ok'=>true,'recovered_unknown'=>1,'retry_after_ms'=>self::PACE_MS];
             }
             // Allow one batch per cron invocation and at least five seconds
             // between web batches, even if admin and cron triggers overlap.
             if (Db::one("SELECT id FROM delivery_queue WHERE channel='sms_web_bulk'
-                AND ((status='processing' AND (updated_at IS NULL OR updated_at>=DATE_SUB(NOW(),INTERVAL 5 MINUTE))) OR updated_at>=DATE_SUB(NOW(),INTERVAL 5 SECOND)) LIMIT 1"))
-                return ['ok'=>true,'skipped'=>'rate_limit'];
+                AND ((status='processing' AND (updated_at IS NULL OR updated_at>=DATE_SUB(NOW(),INTERVAL 5 MINUTE))) OR (attempts>0 AND updated_at>=DATE_SUB(NOW(),INTERVAL 5 SECOND))) LIMIT 1"))
+                return ['ok'=>true,'skipped'=>'rate_limit','retry_after_ms'=>self::PACE_MS];
             $job=Db::one("SELECT * FROM delivery_queue WHERE channel='sms_web_bulk' AND status='pending'
                 AND attempts<max_attempts AND next_attempt_at<=NOW()".($operationId!==null?' AND target_id=?':'')." ORDER BY id LIMIT 1",$operationId!==null?[$operationId]:[]);
-            if (!$job) return ['ok'=>true,'processed'=>0];
+            if (!$job) return ['ok'=>true,'processed'=>0,'retry_after_ms'=>10000];
             self::ensure();
             $op=Db::one("SELECT * FROM sms_web_operations WHERE id=?",[(int)$job['target_id']]);
             if (!$op) throw new RuntimeException('Missing web SMS operation');
@@ -605,7 +670,7 @@ class SmsWebBulk
                     [(int)$job['target_id'],(int)$job['to_value']]);
                 return true;
             });
-            if (!$claimed) return ['ok'=>true,'skipped'=>'claim_lost'];
+            if (!$claimed) return ['ok'=>true,'skipped'=>'claim_lost','retry_after_ms'=>self::PACE_MS];
             $rows=self::batchRows($job);
             $u=Db::one("SELECT u.*,r.is_admin FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=? AND u.is_active=1",[$op['user_id']]);
             $blocked=[]; $valid=[]; $abortReason=null;
@@ -642,15 +707,18 @@ class SmsWebBulk
             if (($response['state']??'')==='rate_limited' && !$blocked && (int)$job['attempts']+1<(int)$job['max_attempts']) {
                 // Only a documented explicit rejection is safe to retry.
                 self::defer($job);
-                return ['ok'=>true,'deferred'=>1];
+                return ['ok'=>true,'deferred'=>1,'retry_after_ms'=>10000];
             }
             if (($response['state']??'')==='rate_limited') $response['state']='failed';
             $results=array_merge($blocked,self::outcomes($valid,$response));
             self::finish($job,$op,$results,$abortReason);
             $sent=array_column(array_filter($results,static fn($r)=>$r['state']==='sent'),'mobile');
-            Sms::mirrorWebBatch($sent,$op['body']);
-            return ['ok'=>true,'processed'=>count($results),'sent'=>count($sent),
+            $result=['ok'=>true,'processed'=>count($results),'sent'=>count($sent),'retry_after_ms'=>self::PACE_MS,
                 'credit_rejected'=>!empty($response['credit_rejected']) || ($response['code']??null)===14];
         } finally { Db::one('SELECT RELEASE_LOCK(?) released',[$lock]); }
+        // The authoritative SMS outcome is committed already. Do not hold the
+        // SMS credit/dispatch lock during optional messenger network calls.
+        Sms::mirrorWebBatch($sent,$op['body']);
+        return $result;
     }
 }

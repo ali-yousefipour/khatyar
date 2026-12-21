@@ -1720,6 +1720,11 @@ route('POST', '/api/sms/web/operations/{id}/cancel', function($p,$b,$u){
   try { return SmsWebBulk::cancel((int)$u['id'],(int)$p['id']); }
   catch (SmsWebBulkError $e) { Http::error($e->getMessage(),$e->getCode()); }
 });
+route('POST', '/api/sms/web/operations/{id}/retry-failed', function($p,$b,$u){
+  if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک وب ندارید.',403);
+  try { return SmsWebBulk::retryFailed($u,(int)$p['id'],$b); }
+  catch (SmsWebBulkError $e) { Http::error($e->getMessage(),$e->getCode()); }
+});
 route('POST', '/api/sms/web/operations/{id}/process', function($p,$b,$u){
   if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک وب ندارید.',403);
   try {

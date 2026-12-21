@@ -31,7 +31,10 @@ class Sms {
         self::$calls[]=$mobiles;
         return array_shift(self::$responses)??['state'=>'individual','ids'=>array_map(fn($m)=>'1'.$m,$mobiles)];
     }
-    static function mirrorWebBatch($mobiles,$body){}
+    static function mirrorWebBatch($mobiles,$body){
+        if ((int)(Db::one("SELECT IS_FREE_LOCK(?) free_lock",[SmsWebBulk::CREDIT_LOCK])['free_lock']??0)!==1)
+            throw new LogicException("Optional messenger calls must not hold the SMS dispatch lock");
+    }
 }
 function _can_send_sms($u){return !empty($u['is_admin']) || !empty($u['can_send_sms']);}
 function user_line_ids($u){return !empty($u['is_admin'])?null:[1,2];}
@@ -242,5 +245,65 @@ check('edited content reaches worker',drain($id,2)['sent']===2&&end(Sms::$calls)
 $r=submit(1,'cancel entire');$id=$r['operation_id'];
 check('cancel entire operation',SmsWebBulk::cancel(1,$id)['cancelled']===1);
 check('repeat cancellation idempotent',SmsWebBulk::cancel(1,$id)['cancelled']===1);
-check('cancelled campaign can be intentionally recreated',submit(1,'cancel entire')['operation_id']!==$id);
+$recreated=submit(1,'cancel entire');
+check('cancelled campaign can be intentionally recreated',$recreated['operation_id']!==$id);
+SmsWebBulk::cancel(1,$recreated['operation_id']);
+// Retry the same operation without resending successes, ambiguous responses,
+// or user-cancelled rows. Use fresh durable jobs, not the old failed job.
+Sms::$credit=100000000;Sms::$calls=[];Sms::$responses=[];
+$r=submit(51,'mixed retry fixture');$id=$r['operation_id'];ready();
+$ids=array_fill(0,50,'123456');$ids[1]=null;$ids[2]=null;$ids[3]=null;
+$states=array_fill(0,50,'sent');$states[1]='failed';$states[2]='unknown';$states[3]='failed';
+Sms::$responses=[['state'=>'individual','ids'=>$ids,'recipient_states'=>$states,'error'=>'mixed fixture']];
+SmsWebBulk::processOne($id);$stat=SmsWebBulk::cancel(1,$id);
+check('mixed terminal states and retryable count',$stat['sent']===47&&$stat['failed']===2&&$stat['unknown']===1&&$stat['cancelled']===1&&$stat['retryable']===2);
+$listed=array_values(array_filter(SmsWebBulk::listing(1)['items'],fn($item)=>$item['operation_id']===$id))[0];
+check('retryable count is owner-scoped in listing',$listed['retryable']===2);
+$retry=['idempotency_key'=>bin2hex(random_bytes(16)),'expected_attempted'=>$stat['attempted']];
+$retryCall=fn($body=null)=>SmsWebBulk::retryFailed($user,$id,$body??$retry);
+check('retry owner denied',rejects(404,fn()=>SmsWebBulk::retryFailed($otherUser,$id,$retry)));
+check('invalid retry key denied',rejects(400,fn()=>$retryCall(['idempotency_key'=>'bad','expected_attempted'=>$stat['attempted']])));
+$counts=creditTableCounts();Sms::$credit=1;
+check('retry insufficient credit leaves all durable state unchanged',rejects(402,$retryCall)&&creditTableCounts()===$counts&&SmsWebBulk::status(1,$id)['retryable']===2);
+Sms::$credit=100000000;$used=(int)Db::one("SELECT COUNT(*) n FROM sms_log WHERE sent_by=1")['n'];
+Db::run("INSERT INTO app_settings VALUES('sms_daily_limit',?)",[json_encode($used)]);
+check('retry respects daily quota',rejects(400,$retryCall)&&creditTableCounts()===$counts);
+Db::run("DELETE FROM app_settings WHERE `key`='sms_daily_limit'");
+$other->query("SELECT GET_LOCK('khatyar:smsweb:dispatch',0)");
+check('retry cannot race active dispatch',rejects(409,$retryCall));$other->query("SELECT RELEASE_LOCK('khatyar:smsweb:dispatch')");
+$beforeLogs=(int)Db::one("SELECT COUNT(*) n FROM sms_log WHERE body='mixed retry fixture'")['n'];
+$requeued=$retryCall();
+check('explicit retry preserves original operation total and history',$requeued['operation_id']===$id&&$requeued['requeued']===2
+    &&$requeued['queued']===2&&$requeued['total']===51&&$requeued['sent']===47&&$requeued['unknown']===1&&$requeued['cancelled']===1
+    &&$requeued['retryable']===0&&$requeued['attempted']===$stat['attempted']);
+check('same retry request key does not enqueue twice',$retryCall()['duplicate']&&SmsWebBulk::status(1,$id)['queued']===2);
+check('new retry while operation active denied',rejects(409,fn()=>$retryCall(['idempotency_key'=>bin2hex(random_bytes(16)),'expected_attempted'=>$stat['attempted']])));
+$jobs=Db::all("SELECT to_value,status,attempts FROM delivery_queue WHERE channel='sms_web_bulk' AND target_id=? ORDER BY id",[$id]);
+check('retry creates fresh batch without resetting original attempts',count($jobs)===3&&(int)$jobs[2]['to_value']===2&&$jobs[2]['status']==='pending'&&(int)$jobs[2]['attempts']===0);
+$done=drain($id,51);
+check('retry dispatches only the two definitively failed recipients',$done['sent']===49&&$done['unknown']===1&&$done['cancelled']===1&&$done['failed']===0
+    &&count(Sms::$calls)===2&&Sms::$calls[1]===['09120000002','09120000004']);
+check('retry records new attempts while preserving audit log',(int)Db::one("SELECT COUNT(*) n FROM sms_log WHERE body='mixed retry fixture'")['n']===$beforeLogs+2);
+check('late duplicate retry stays idempotent after completion',$retryCall()['duplicate']&&count(Sms::$calls)===2);
+check('stale second tab cannot requeue with old attempt count',rejects(409,fn()=>$retryCall(['idempotency_key'=>bin2hex(random_bytes(16)),'expected_attempted'=>$stat['attempted']])));
+// An unauthorized driver must not be converted into a freely editable manual number.
+Db::run("UPDATE vehicles SET line_id=1 WHERE id=1");
+$restricted=submit(0,'retry permission fixture',null,[1],[]);
+Sms::$responses=[['state'=>'failed','error'=>'provider rejected']];
+$restrictedId=$restricted['operation_id'];$restrictedStat=drain($restrictedId,1);
+Db::run("UPDATE vehicles SET line_id=3 WHERE id=1");
+$restrictedKey=['idempotency_key'=>bin2hex(random_bytes(16)),'expected_attempted'=>$restrictedStat['attempted']];
+check('retry revalidates driver scope',rejects(409,fn()=>SmsWebBulk::retryFailed($user,$restrictedId,$restrictedKey))
+    &&SmsWebBulk::status(1,$restrictedId)['failed']===1);
+Db::run("UPDATE vehicles SET line_id=1 WHERE id=1");
+check('retry of restored driver retains association',SmsWebBulk::retryFailed($user,$restrictedId,$restrictedKey)['requeued']===1);
+check('restored recipient sends after retry',drain($restrictedId,1)['sent']===1);
+// Newly queued (never attempted) jobs must not cause a synthetic five-second
+// cooldown. Actual provider attempts still enforce at least five seconds.
+ready();$fast=submit(51,'pace fixture');$fastId=$fast['operation_id'];
+$first=SmsWebBulk::processOne($fastId);
+check('new queue entry does not falsely throttle first batch',$first['sent']===50&&$first['retry_after_ms']===SmsWebBulk::PACE_MS);
+$hold=SmsWebBulk::processOne($fastId);
+check('provider pacing remains enforced after actual attempts',$hold['skipped']==='rate_limit'&&$hold['retry_after_ms']>=5000);
+check('paced remaining recipient drains',drain($fastId,51)['sent']===51);
 check('no live SMS provider used',true);
