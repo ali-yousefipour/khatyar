@@ -76,14 +76,11 @@ class DeliveryQueue {
       $payload = json_decode($r['payload'] ?? '{}', true) ?: [];
       if (!is_array($payload)) $payload=[];
       $guardedSms = $r['channel']==='sms' && class_exists('SmsWebBulk') && SmsWebBulk::guardedLegacyPayload($payload);
-      if ($guardedSms) {
-        // A manual fallback send must have a unique claim before credit checking.
-        if (Db::exec("UPDATE delivery_queue SET status='processing', attempts=attempts+1, updated_at=NOW()
-            WHERE id=? AND status IN ('pending','failed') AND attempts<max_attempts
-            AND (next_attempt_at IS NULL OR next_attempt_at<=NOW())",[(int)$r['id']])!==1) continue;
-      } else {
-        Db::run("UPDATE delivery_queue SET status='processing', attempts=attempts+1, updated_at=NOW() WHERE id=?", [(int)$r['id']]);
-      }
+      // A parallel cron may have claimed or completed this snapshot already.
+      // Never call an external provider unless this worker won the conditional update.
+      if (Db::exec("UPDATE delivery_queue SET status='processing', attempts=attempts+1, updated_at=NOW()
+          WHERE id=? AND status IN ('pending','failed') AND attempts<max_attempts
+          AND (next_attempt_at IS NULL OR next_attempt_at<=NOW())",[(int)$r['id']])!==1) continue;
       $out['processed']++;
       $ok=false; $err=null;
       try {

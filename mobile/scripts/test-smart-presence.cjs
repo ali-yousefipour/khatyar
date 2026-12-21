@@ -42,6 +42,7 @@ const vm=require('node:vm');
   };
   const scheduleKey='local-plan',ctx=vm.createContext({
     NativeModules:{KhatyarRadio:bridge},Platform:{OS:'android'},AppState:{currentState:'active'},AsyncStorage,
+    localPresenceCompletions:async()=>({}),
     localAttendanceSession:async uid=>uid===owner?session:null,
     cachedPresencePolicy:async uid=>uid===owner?policy:null,
     PRESENCE_LOCAL_SCHEDULE_KEY:scheduleKey,

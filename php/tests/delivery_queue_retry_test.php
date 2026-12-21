@@ -1,6 +1,11 @@
 <?php
 require __DIR__.'/../lib/DeliveryQueue.php';
 class Db {
+ static $claimed=true;
+ static function exec($q,$p=[]){
+   if(!str_contains($q,"status IN ('pending','failed')")||!str_contains($q,'next_attempt_at<=NOW()'))throw new LogicException('Unsafe claim');
+   self::run($q,$p);return self::$claimed?1:0;
+ }
  static $writes=[],$fail=false,$rows=null;
  static function run($q,$p=[]){self::$writes[]=[$q,$p];return true;}
  static function all($q,$p=[]){if(self::$fail)throw new RuntimeException('fixture');if(!str_contains($q,'attempts < max_attempts'))throw new LogicException('Retry cap missing');return self::$rows??[['id'=>1,'channel'=>'bale','to_value'=>'fixture','title'=>'test','body'=>'body','payload'=>'{}','target_type'=>'test','target_id'=>1,'attempts'=>2]];}
@@ -23,6 +28,9 @@ Db::$rows=[
  ['id'=>11,'channel'=>'sms','to_value'=>'fixture2','title'=>'','body'=>'body','payload'=>'{}','target_type'=>'test','target_id'=>2,'attempts'=>0],
  ['id'=>12,'channel'=>'bale','to_value'=>'fixture3','title'=>'test','body'=>'body','payload'=>'{}','target_type'=>'test','target_id'=>3,'attempts'=>0],
 ];
+Db::$claimed=false;$lost=DeliveryQueue::process();
+verifyQueue('worker losing the claim cannot send or count stale jobs',Sms::$calls===0&&$lost['processed']===0);
+Db::$claimed=true;
 Db::$writes=[];$r=DeliveryQueue::process();
 verifyQueue('provider credit refusal is terminal and stops subsequent SMS in this invocation',
     $r['credit_rejected']&&Sms::$calls===1&&$r['processed']===2&&$r['failed']===2

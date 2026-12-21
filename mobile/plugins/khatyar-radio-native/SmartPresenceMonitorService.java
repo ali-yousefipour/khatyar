@@ -43,7 +43,8 @@ public final class SmartPresenceMonitorService extends Service implements Locati
     for(int i=0;i<a.length()&&i<48;i++){
       JSONObject o=a.optJSONObject(i);if(o==null)continue;long ts=o.optLong("ts");if(ts<=0)continue;
       SmartPresenceEngine.Slot x=new SmartPresenceEngine.Slot(ts,Math.max(3,Math.min(10,o.optInt("window_minutes",defaultWindow))));
-      x.issued=o.optBoolean("issued")||(importPlan&&ts<=wall());x.done=o.optBoolean("done")||(importPlan&&x.issued);
+      if(importPlan)SmartPresenceEngine.restore(x,o.optBoolean("issued"),o.optBoolean("done"),wall());
+      else {x.issued=o.optBoolean("issued");x.done=o.optBoolean("done");}
       x.notified=o.optBoolean("notified");x.reason=o.optInt("reason");result.add(x);
     }
     return result;
