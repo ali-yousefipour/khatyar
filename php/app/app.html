@@ -284,10 +284,385 @@ const appAllowed=k=>k==='Dashboard'||(Array.isArray(APP_ALLOWED)&&(APP_ALLOWED.i
 const routeAlias={
   PresentList:'present',ActivityReport:'activity',ExpInsurance:'expInsurance',ExpTaxi:'expTaxi',ExpOplic:'expOplic',TeamReport:'team',InboxReports:'inbox',OfficialPresence:'official',Messages:'messages',Notifications:'notifications',Forms:'forms',Reports:'reports',Search:'search',CheckIn:'checkin',Radio:'radio',Help:'help',Profile:'profile',PastNotices:'pastNotices',ReportDetail:'reportDetail'
 };
-function webPlaceholder(key,label){const screen=async()=>{chrome(true,label,'back');return `<div class="card"><h3>${esc(label)}</h3><p class="muted" style="margin-top:8px">این بخش در نسخه وب با همان نام و دسترسی نسخه اندروید ارائه شده است. رابط اختصاصی این بخش در حال تکمیل است.</p></div>`};screen.isPlaceholder=true;return screen;}
+function webPlaceholder(key,label){const screen=async()=>{chrome(true,label,'back');return `<div class="card"><h3>${esc(label)}</h3><p class="muted" style="margin-top:8px">این بخش هنوز در وب فعال نیست. لطفاً از برنامه اندروید استفاده کنید.</p></div>`};screen.isPlaceholder=true;return screen;}
 
 // ---- screens ----
+const appDigits=faToEn;
+const appProfileRules=(()=>{
+/**
+ * Pure conditional evaluator shared by dynamic Android profile fields.
+ * The PHP backend repeats every authorization/required check before save.
+ */
+const isEmpty=value=>value==null||value===''||(Array.isArray(value)&&value.length===0);
+const number=value=>{
+  if(typeof value==='number')return Number.isFinite(value)?value:null;
+  const digits=String(value??'').replace(/[۰-۹]/g,c=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(c))).replace(/[٠-٩]/g,c=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(c)));
+  if(!/^-?\d+(?:\.\d+)?$/.test(digits.trim()))return null;
+  return Number(digits);
+};
+const jalali=value=>{
+  if(typeof value!=='string')return null;
+  const digits=value.replace(/[۰-۹]/g,c=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(c)))
+    .replace(/[٠-٩]/g,c=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(c))).replaceAll('/','-');
+  const match=/^(1[34]\d{2})-(\d{2})-(\d{2})$/.exec(digits);
+  if(!match)return null;
+  const month=Number(match[2]),day=Number(match[3]);
+  if(month<1||month>12||day<1||day>(month<=6?31:30))return null;
+  return digits;
+};
+function profileRuleMatches(rule,values){
+  if(!rule||typeof rule!=='object')return false;
+  if(Array.isArray(rule.all))return rule.all.length>0&&rule.all.every(r=>profileRuleMatches(r,values));
+  if(Array.isArray(rule.any))return rule.any.length>0&&rule.any.some(r=>profileRuleMatches(r,values));
+  const actual=values?.[rule.field],wanted=rule.value;
+  switch(rule.op){
+    case 'empty':return isEmpty(actual);
+    case 'not_empty':return !isEmpty(actual);
+    case 'true':return actual===true||actual===1||actual==='1';
+    case 'false':return actual===false||actual===0||actual==='0'||isEmpty(actual);
+    case 'eq':return !isEmpty(actual)&&actual!==null&&wanted!==null&&
+      typeof actual!=='object'&&typeof wanted!=='object'&&String(actual)===String(wanted);
+    case 'neq':return isEmpty(actual)||actual===null||wanted===null||
+      typeof actual==='object'||typeof wanted==='object'||String(actual)!==String(wanted);
+    case 'contains':return Array.isArray(actual)?actual.includes(wanted):String(actual??'').includes(String(wanted??''));
+    case 'not_contains':return Array.isArray(actual)?!actual.includes(wanted):!String(actual??'').includes(String(wanted??''));
+    case 'in':
+    case 'not_in':{
+      if(!Array.isArray(wanted))return false;
+      const options=wanted.map(String),selected=Array.isArray(actual)?actual.map(String):(isEmpty(actual)?[]:String(actual).split('|'));
+      const found=selected.some(option=>options.includes(option));
+      return rule.op==='in'?found:!found;
+    }
+    case 'gt':case 'gte':case 'lt':case 'lte':{
+      const a=number(actual),b=number(wanted);
+      if(a===null||b===null)return false;
+      return rule.op==='gt'?a>b:rule.op==='gte'?a>=b:rule.op==='lt'?a<b:a<=b;
+    }
+    case 'date_between':case 'date_outside':{
+      const v=jalali(actual),a=jalali(wanted?.[0]),b=jalali(wanted?.[1]);
+      if(!v||!a||!b||a>b)return false;
+      const inside=v>=a&&v<=b;
+      return rule.op==='date_between'?inside:!inside;
+    }
+    default:return false;
+  }
+}
+function profileFieldState(field,values){
+  const state={visible:field.visible!==false&&field.android_visible!==false,enabled:field.enabled!==false,required:!!field.required,readonly:!!field.readonly};
+  for(const rule of field.rules||[]){
+    if(!profileRuleMatches(rule.when,values))continue;
+    switch(rule.action){
+      case 'show':state.visible=true;break;
+      case 'hide':state.visible=false;break;
+      case 'enable':state.enabled=true;break;
+      case 'disable':state.enabled=false;break;
+      case 'require':state.required=true;break;
+      case 'optional':state.required=false;break;
+      case 'readonly':state.readonly=true;break;
+      case 'editable':state.readonly=false;break;
+    }
+  }
+  if(field.android_visible===false)state.visible=false;
+  if(!state.visible||!state.enabled||state.readonly)state.required=false;
+  return state;
+}
+function profileCanEdit(field,identity){
+  const userId=Number(identity?.id)||0,roleId=Number(identity?.role_id)||0;
+  const denyUsers=Array.isArray(field?.deny_users)?field.deny_users.map(Number):[];
+  const denyRoles=Array.isArray(field?.deny_roles)?field.deny_roles.map(Number):[];
+  if(denyUsers.includes(userId)||denyRoles.includes(roleId))return false;
+  const users=Array.isArray(field?.edit_users)?field.edit_users.map(Number):[];
+  const roles=Array.isArray(field?.edit_roles)?field.edit_roles.map(Number):[];
+  if(!users.length&&!roles.length)return true;
+  return (userId>0&&users.includes(userId))||(roleId>0&&roles.includes(roleId));
+}
+function profileSchemaCustomFields(schema){
+  return (schema?.sections||[]).flatMap(s=>s.fields||[])
+    .filter(f=>f?.binding==='custom'&&Number.isSafeInteger(Number(f.custom_field_id))&&Number(f.custom_field_id)>0);
+}
+return {profileFieldState,profileCanEdit};
+})();
+async function editMyProfile(){
+  chrome(true,'ویرایش اطلاعات من','back');
+  if(!appAllowed('EditProfile'))throw Error('دسترسی به اطلاعات پرسنلی فعال نیست.');
+  const owner=USER.id, generation=_renderGeneration;
+  const active=()=>generation===_renderGeneration&&USER?.id===owner;
+  const read=async()=>{
+    const [p,extra,form]=await Promise.all(['/me/full-profile','/my/custom-fields','/my/user-profile-form'].map(path=>api(path,{cache:'no-store'})));
+    if(!owner||Number(p?.id)!==Number(owner)||!Array.isArray(extra)||!Array.isArray(form?.schema?.sections)||!Number.isInteger(form.version))throw Error('اطلاعات حساب معتبر نیست.');
+    return {p,extra,form};
+  };
+  const {p,extra,form}=await read();
+  if(!active())return '';
+  const allowed=p.profile_edit_allowed===true&&form.profile_edit_allowed===true;
+  const system=['mobile','email','national_code','children_count','birth_date','marital_status','address'];
+  const custom=new Map(extra.map(x=>['cf_'+x.id,x]));
+  const values={...p,...Object.fromEntries(extra.map(x=>['cf_'+x.id,x.value]))};
+  const fields=form.schema.sections.flatMap(s=>s.fields||[]).filter(f=>
+    f.binding==='system'?system.includes(f.key):f.binding==='custom'&&custom.has(f.key)&&f.key==='cf_'+f.custom_field_id
+  ).filter(f=>!['image','file','repeater','calculated','heading','divider','description'].includes(f.type));
+  const clean=(f,v)=>{
+    let str=String(v??'').trim();
+    if(['mobile','phone','number','date','national_id','iban','account','card','time'].includes(f.type))str=appDigits(str);
+    return f.type==='date'?str.replaceAll('/','-'):str;
+  };
+  tmp._after=()=>{
+    if(!active())return;
+    const root=document.getElementById('myProfileForm'),save=root.querySelector('button'),notice=root.querySelector('p');
+    const zoneButton=document.getElementById('zoneOptions');
+    zoneButton.onclick=async()=>{
+      zoneButton.disabled=true;
+      try{
+        const z=await api('/me/zone-options');
+        if(!active())return;
+        if(!z.enabled){zoneButton.textContent='تغییر منطقه فعال نیست';return;}
+        const select=document.createElement('select');select.className='inp';
+        select.add(new Option('انتخاب منطقه',''));
+        for(const x of z.zones)select.add(new Option(x.name,String(x.id),false,Number(x.id)===Number(p.zone_id)));
+        zoneButton.before(select);zoneButton.textContent='ثبت منطقه و بازرسان';zoneButton.disabled=false;
+        zoneButton.onclick=async()=>{
+          const id=Number(select.value);
+          if(!active()||!id||id===Number(p.zone_id))return;
+          zoneButton.disabled=select.disabled=true;
+          try{
+            const r=await api('/me/zone-inspectors?zone_id='+id);
+            if(!active()||!confirm('ثبت منطقه '+select.selectedOptions[0].text+' با بازرسان تعیین‌شده؟'))return;
+            const receipt=await POST('/me/zone-select',{zone_id:id,chief_inspector_id:r.chief?.id||null,inspector_ids:(r.inspectors||[]).map(x=>Number(x.id))});
+            if(!receipt?.ok)throw Error('تغییر منطقه تأیید نشد.');
+            if(active()){p.zone_id=id;document.getElementById('profileZone').textContent=select.selectedOptions[0].text;document.getElementById('profileInspectors').textContent=[r.chief?.name,...(r.inspectors||[]).map(x=>x.name)].filter(Boolean).join('، ');toast('منطقه ذخیره شد');}
+          }catch(e){if(active())toast(e.message);}
+          finally{zoneButton.disabled=select.disabled=false;}
+        };
+      }catch(e){zoneButton.disabled=false;if(active())toast(e.message);}
+    };
+    const controls=fields.map(f=>{
+      const label=document.createElement('label'),caption=document.createElement('span');
+      label.className='label';label.style.display='block';
+      const list=['select','radio','multiselect','boolean','checkbox'].includes(f.type);
+      const el=document.createElement(list?'select':f.type==='textarea'?'textarea':'input');
+      el.className='inp';el.name=f.key;el.dir='auto';
+      const before=clean(f,values[f.key]);
+      if(list){
+        el.multiple=f.type==='multiselect';
+        if(!el.multiple)el.add(new Option('انتخاب کنید',''));
+        const options=['boolean','checkbox'].includes(f.type)?['0','1']:f.options||[];
+        for(const v of options){
+          const title=['boolean','checkbox'].includes(f.type)?(v==='1'?'بله':'خیر'):v;
+          el.add(new Option(title,v,false,before.split('|').includes(v)));
+        }
+      }else{
+        if(f.type==='email')el.type='email';
+        if(['number','mobile','national_id','phone'].includes(f.type))el.inputMode='numeric';
+        if(f.type==='date')el.placeholder='۱۳۷۰/۰۱/۰۱';
+        el.value=before;
+      }
+      label.append(caption,el);root.insertBefore(label,notice);
+      return {el,label,f,caption,initial:el.multiple?Array.from(el.selectedOptions,x=>x.value).join('|'):el.value};
+    });
+    const refresh=()=>{
+      const changed={};
+      for(const {el,f,initial} of controls){
+        const v=el.multiple?Array.from(el.selectedOptions,x=>x.value).join('|'):el.value;
+        values[f.key]=v===initial?(f.binding==='custom'?custom.get(f.key).value:p[f.key]):clean(f,v);
+      }
+      for(const {el,f,label,caption} of controls){
+        const state=appProfileRules.profileFieldState(f,values);
+        label.style.display=state.visible?'block':'none';
+        el.disabled=!allowed||!state.visible||!state.enabled||state.readonly||!appProfileRules.profileCanEdit(f,p)||
+          (f.binding==='custom'&&custom.get(f.key).user_editable!==true);
+        el.required=!el.disabled&&state.required;
+        caption.textContent=f.label+(el.required?' *':'');
+        const old=f.binding==='custom'?custom.get(f.key).value:p[f.key];
+        if(!el.disabled&&clean(f,values[f.key])!==clean(f,old))changed[f.key]=clean(f,values[f.key]);
+      }
+      save.disabled=!Object.keys(changed).length;
+      return changed;
+    };
+    root.oninput=refresh;root.onchange=refresh;refresh();
+    root.onsubmit=async event=>{
+      event.preventDefault();
+      if(!active()||root.inert||!allowed)return;
+      const changed=refresh();
+      if(save.disabled||!root.reportValidity())return;
+      root.inert=true;notice.textContent='در حال ذخیره…';
+      let accepted=false;
+      try{
+        const receipt=await api('/me/complete-profile',{method:'PUT',body:JSON.stringify({form_version:form.version,values:changed})});
+        if(receipt?.ok!==true||receipt.version!==form.version||receipt.saved_fields!==Object.keys(changed).length)throw Error('رسید ذخیره معتبر نیست.');
+        accepted=true;_clearApiCache();
+        if(!active())return;
+        const fresh=await read();
+        if(!active())return;
+        const after={...fresh.p,...Object.fromEntries(fresh.extra.map(x=>['cf_'+x.id,x.value]))};
+        if(fields.some(f=>Object.hasOwn(changed,f.key)&&clean(f,after[f.key])!==changed[f.key]))throw Error();
+        USER.email=fresh.p.email;USER.mobile=fresh.p.mobile;store.set('user',JSON.stringify(USER));
+        toast('تغییرات ذخیره و بررسی شد');nav('Profile');
+      }catch(e){
+        if(!active())return;
+        notice.textContent=accepted?'سرور ثبت را تأیید کرد اما بازخوانی تأیید نشد. اطلاعات را دوباره دریافت کنید.':e.message;
+        root.inert=false;
+        if(accepted){root.oninput=root.onchange=null;save.disabled=true;root.onsubmit=e=>e.preventDefault();}
+      }
+    };
+  };
+  return `<section class="card"><b>${esc([p.first_name,p.last_name].join(' '))}</b><div class="muted" id="profileZone">${esc(p.zone_path||p.zone_name)}</div>
+    <div class="muted" id="profileInspectors">${esc(p.zone_chief_inspector_name)} ${esc((p.zone_inspectors||[]).map(x=>x.name).join('، '))}</div>
+    <button type="button" id="zoneOptions" class="btn ghost" ${allowed?'':'hidden disabled'}>بررسی امکان تغییر منطقه</button>
+    <form id="myProfileForm"><p role="status">${allowed?'':'مدیر سامانه ویرایش را غیرفعال کرده است.'}</p>
+    <button class="btn" type="submit" disabled ${allowed?'':'hidden'}>ذخیره تغییرات</button></form>
+    <button class="btn ghost" onclick="render()">بازخوانی اطلاعات</button></section>`;
+}
+async function appSms(){
+  chrome(true,'ارسال پیامک','back');
+  const generation=_renderGeneration,owner=USER.id;
+  const active=()=>generation===_renderGeneration&&USER?.id===owner;
+  if(!appAllowed('Sms')||!(USER.can_send_sms||USER.is_admin))throw Error('مجوز ارسال پیامک ندارید.');
+  const [cfg,lines,quota]=await Promise.all([api('/sms/config'),api('/sms/web/lines'),api('/my/sms-quota').catch(()=>null)]);
+  if(!active())return '';
+  tmp._after=()=>{
+    if(!active())return;
+    const by=id=>document.getElementById('sms-'+id);
+    const compose=by('compose'),queue=by('queue'),send=by('send'),status=by('status'),msg=by('msg');
+    const numbers=v=>appDigits(v).split(/[\s،,;؛]+/).filter(Boolean).map(x=>x.replace(/^\+?98(?=9\d{9}$)/,'0').replace(/^9(?=\d{9}$)/,'09'));
+    const valid=v=>/^09\d{9}$/.test(v);
+    let revision=0,rows=[],timer,ready=true,run=0,editing=0,last='',key='';
+    const recipients=()=>new Set([...rows.map(x=>numbers(x.mobile)[0]),...numbers(by('manual').value)].filter(valid));
+    const count=()=>{
+      const n=recipients().size;
+      send.disabled=!ready||!n||!msg.value.trim();
+      send.textContent=(editing?'ذخیره تغییرات برای ':'ارسال به ')+n.toLocaleString('fa-IR')+' شماره';
+    };
+    by('query').oninput=()=>{
+      const words=appDigits(by('query').value).trim().split(/\s+/);
+      for(const label of by('lines').children)label.hidden=!words.every(w=>appDigits(label.textContent).includes(w));
+    };
+    by('lines').onchange=()=>{
+      const id=++revision;
+      clearTimeout(timer);rows=[];status.textContent='';
+      const ids=Array.from(by('lines').querySelectorAll(':checked'),el=>el.value);
+      ready=!ids.length;count();
+      if(ready)return;
+      status.textContent='در حال دریافت گیرندگان…';
+      timer=setTimeout(async()=>{
+        if(!active()||revision!==id)return;
+        try{
+          const data=await api('/sms/web/drivers?line_ids='+encodeURIComponent(ids.join(','))+'&role='+encodeURIComponent(by('role').value));
+          if(!active()||revision!==id)return;
+          rows=data.filter(x=>valid(numbers(x.mobile)[0]));ready=true;status.textContent='';count();
+        }catch(e){if(active()&&revision===id)status.textContent=e.message;}
+      },320);
+    };
+    by('role').onchange=by('lines').onchange;
+    by('tpl').onchange=()=>{const t=cfg.templates[by('tpl').value];msg.value=typeof t==='string'?t:t?.body||t?.text||t?.message||'';count();};
+    msg.oninput=by('manual').oninput=count;
+    const report=r=>'پذیرفته‌شده توسط پنل '+r.sent+'، در صف '+r.queued+'، ناموفق '+r.failed+'، نامشخص '+r.unknown+'، لغو '+r.cancelled+'، نامعتبر '+r.invalid;
+    const path=id=>'/sms/web/operations/'+id;
+    const track=async r=>{
+      const token=++run,id=Number(r.operation_id),dialog=by('progress');
+      if(!r.ok||!Number.isSafeInteger(id)||id<=0||!(r.total>0))throw Error('رسید عملیات معتبر نیست.');
+      dialog.showModal();
+      while(active()&&dialog.open&&token===run){
+        const percent=Math.floor(100*(r.total-r.queued)/r.total);
+        by('bar').value=percent;by('details').textContent=percent+'٪ — '+report(r);
+        if(!r.queued)break;
+        await new Promise(resolve=>setTimeout(resolve,Math.max(5500,Number(r.worker?.retry_after_ms)||0)));
+        if(!active()||!dialog.open||token!==run)return;
+        try{
+          r=await POST(path(id)+'/process',{});
+          if(!r.ok||Number(r.operation_id)!==id||!r.total)throw Error();
+        }catch{by('details').textContent='وضعیت به‌روز نشد. عملیات را از صف پیگیری کنید.';break;}
+      }
+    };
+    const list=async()=>{
+      const token=++run;
+      compose.hidden=true;queue.hidden=false;queue.textContent='دریافت صف…';
+      try{
+        const {items}=await api('/sms/web/operations');
+        if(!active()||token!==run)return;
+        queue.textContent=items.length?'':'صف خالی است.';
+        for(const item of items){
+          const card=document.createElement('div'),id=Number(item.operation_id);
+          card.className='card';card.textContent=item.body;
+          const info=document.createElement('p');info.textContent=report(item);card.append(info);
+          const action=(title,fn)=>{
+            const btn=document.createElement('button');btn.className='btn ghost';btn.textContent=title;
+            btn.onclick=async()=>{btn.disabled=true;try{await fn();}catch(e){toast(e.message);}finally{btn.disabled=false;}};
+            card.append(btn);
+          };
+          if(item.queued)action('پیگیری ارسال',()=>track({...item,ok:true}));
+          if(item.pending)action('لغو باقیمانده',async()=>{
+            if(confirm('باقیمانده ارسال لغو شود؟')){await POST(path(id)+'/cancel',{});if(active())await list();}
+          });
+          if(!cfg.templates_only&&item.pending===item.total&&!item.attempted)action('ویرایش',async()=>{
+            const d=await api(path(id)+'/detail');
+            if(!active()||token!==run)return;
+            if(!d?.ok||d.pending!==d.total||d.attempted)throw Error('ارسال شروع شده است.');
+            editing=id;revision++;rows=[];ready=true;by('picker').hidden=true;
+            by('manual').value=d.mobiles.join(' ');msg.value=d.body;compose.hidden=false;queue.hidden=true;count();
+          });
+          queue.append(card);
+        }
+      }catch(e){queue.textContent=e.message;}
+    };
+    by('progress').onclose=()=>{if(active())list();};
+    by('queueTab').onclick=list;
+    by('new').onclick=()=>{if(editing)return render();run++;compose.hidden=false;queue.hidden=true;};
+    send.onclick=async()=>{
+      const mobiles=numbers(by('manual').value);
+      if(!active()||send.disabled||compose.inert)return;
+      if(mobiles.some(x=>!valid(x))){status.textContent='شماره دستی نامعتبر است.';return;}
+      if(!confirm(send.textContent+'؟'))return;
+      compose.inert=true;by('queueTab').disabled=by('new').disabled=true;
+      const data={driver_ids:rows.map(x=>x.id),mobiles,message:msg.value.trim()};
+      try{
+        if(editing){
+          const d=await api(path(editing),{method:'PUT',body:JSON.stringify(data)});
+          if(!d.ok)throw Error('ویرایش تأیید نشد.');
+          if(active()){toast('عملیات ویرایش شد');render();}
+          return;
+        }
+        const fingerprint=JSON.stringify(data);
+        if(last!==fingerprint){key=crypto.randomUUID();last=fingerprint;}
+        const r=await POST('/sms/web/send',{...data,idempotency_key:key});
+        if(!active())return;
+        if(!r.ok||!r.operation_id||!r.total)throw Error('رسید ارسال معتبر نیست.');
+        last='';by('manual').value=msg.value=by('tpl').value='';
+        by('lines').querySelectorAll('input').forEach(el=>el.checked=false);rows=[];count();
+        await track(r);
+      }catch(e){status.textContent=e.message+' وضعیت را در صف بررسی کنید.';}
+      finally{compose.inert=false;by('queueTab').disabled=by('new').disabled=false;}
+    };
+    count();
+  };
+  return `<div class="row"><button class="btn ghost" id="sms-new">پیام جدید</button><button class="btn ghost" id="sms-queueTab">صف ارسال</button></div>
+    <section id="sms-compose" class="card">
+    ${quota?.remaining_today!=null?'<p>مانده سهمیه امروز '+esc(quota.remaining_today)+'</p>':''}
+    <div id="sms-picker"><select class="inp" id="sms-role" aria-label="گروه راننده"><option value="">همه</option><option value="beneficiary">بهره‌بردار</option><option value="helper">کمکی</option><option value="driver">راننده</option></select><input class="inp" id="sms-query" placeholder="جستجوی کد، مبدأ یا مقصد خط">
+    <div id="sms-lines" style="max-height:180px;overflow:auto">${lines.map(l=>`<label><input type="checkbox" value="${Number(l.id)}"> ${esc([l.code,l.origin,l.destination].join(" "))}<br></label>`).join("")}</div></div>
+    <label>شماره‌های دستی<textarea class="inp" id="sms-manual" dir="ltr" placeholder="09…"></textarea></label>
+    <select class="inp" id="sms-tpl"><option value="">انتخاب قالب</option>${cfg.templates.map((t,i)=>`<option value="${i}">${esc(typeof t==="string"?t:t.title||t.text||t.message||i+1)}</option>`).join("")}</select>
+    <label>متن پیامک<textarea id="sms-msg" class="inp" rows="4" ${cfg.templates_only?"readonly":""}></textarea></label>
+    <p role="status" id="sms-status"></p><button class="btn" id="sms-send" disabled>ارسال</button></section>
+    <section hidden id="sms-queue"></section>
+    <dialog id="sms-progress" class="card" style="max-width:90vw"><b>پیشرفت ارسال پیامک</b><p id="sms-details" role="status"></p><progress id="sms-bar" max="100"></progress><form method="dialog"><button class="btn ghost">بازگشت به صف</button></form></dialog>`;
+}
+async function mySmsHistory(){
+  chrome(true,'پیامک‌های ارسالی من','back');
+  if(!appAllowed('MySms'))throw Error('دسترسی به سوابق پیامک فعال نیست.');
+  const records=await api('/my/sms-log');
+  if(!Array.isArray(records))throw Error('سوابق پیامک دریافت نشد.');
+  return `<label class="label">وضعیت تحویل در ۲۰۰ پیام اخیر
+    <select class="inp" onchange="for(const el of document.querySelectorAll('[data-delivery]'))el.hidden=!!this.value&&el.dataset.delivery!==this.value">
+    <option value="">همه</option><option value="1">تحویل‌شده</option><option value="2">تحویل‌نشده</option><option value="0">در انتظار وضعیت</option></select></label>
+    ${records.map(row=>{
+      const state=[1,2].includes(Number(row.delivery_code))?Number(row.delivery_code):0;
+      return `<details class="card" data-delivery="${state}"><summary><b dir="ltr">${esc(row.to_mobile)}</b> · ${['در انتظار وضعیت','تحویل‌شده','تحویل‌نشده'][state]}<div class="muted">${esc(row.created_at)}</div></summary><p>${esc(row.body)}</p></details>`;
+    }).join('')||'<p>سابقه‌ای وجود ندارد.</p>'}`;
+}
 const screens={
+  mysms:mySmsHistory,
+  editprofile:editMyProfile,
+  sms:appSms,
   forgot:async()=>{ chrome(false); return `<div class="center"><div><div class="lg">ت</div><h3 style="margin-top:14px">بازیابی رمز عبور</h3><p class="muted">نام کاربری (کد ملی) خود را وارد کنید؛ کد بازیابی به موبایل ثبت‌شده پیامک می‌شود.</p></div></div>
     <label class="label">نام کاربری (کد ملی)</label><input class="inp" id="fu" inputmode="numeric">
     <div id="ferr" style="color:var(--muted);font-size:12.5px;margin-top:8px;text-align:center"></div>
@@ -490,8 +865,7 @@ const screens={
         <div><b style="font-size:16px">${esc(USER.name)}</b><div style="opacity:.85;font-size:13px">${esc(USER.role)}</div></div></div>
       <label class="label">خطوط زیر نظر شما</label><div id="mylines" class="card" style="padding:10px"><span class="muted">در حال بارگذاری…</span></div>
       <label class="label">عکس پروفایل</label><input type="file" accept="image/*" onchange="uploadPhoto(this)">
-      <label class="label">ایمیل (برای بازیابی رمز)</label><input class="inp" id="em" dir="ltr" value="${esc(USER.email||'')}">
-      <button class="btn ghost" onclick="saveEmail()">ذخیرهٔ ایمیل</button>
+      ${appAllowed('EditProfile')?`<button class="btn" onclick="nav('EditProfile')">ویرایش اطلاعات من</button>`:''}
       <label class="label">اندازهٔ فونت برنامه</label>
       <div class="row" style="gap:8px">
         <button class="btn ghost" style="flex:1" onclick="setFont(-1)">کوچک‌تر −</button>
@@ -633,7 +1007,6 @@ async function submitForm(){
 async function pickReportImg(inp){ const f=inp.files[0]; if(!f)return; await loadLimits(); if(!checkFile('reports',f)){inp.value='';return;} tmp.reportImg={name:f.name,data:await compressImg(f)}; document.getElementById('rimg').textContent='پیوست: '+f.name; }
 async function submitReport(){ const sub=document.getElementById('rsub').value, body=document.getElementById('rbody').value; if(!sub||!body)return toast('موضوع و متن لازم است');
   try{ await POST('/reports',{subject:sub,body,attachment_name:tmp.reportImg?.name,attachment_data:tmp.reportImg?.data}); tmp.reportImg=null; toast('گزارش ارسال شد'); nav('dashboard'); }catch(e){ toast(e.message); } }
-async function saveEmail(){ try{ await api('/me/profile',{method:'PUT',body:JSON.stringify({email:document.getElementById('em').value})}); USER.email=document.getElementById('em').value; store.set('user',JSON.stringify(USER)); toast('ایمیل ذخیره شد'); }catch(e){ toast(e.message);} }
 let _limits=null;
 async function loadLimits(){ if(_limits)return _limits; try{ _limits=await GET('/settings/public'); }catch(e){ _limits={}; } return _limits; }
 function checkFile(section,file){ const c=(_limits||{})['upload_'+section]||{}; if(c.max_mb && file.size>c.max_mb*1048576){ toast('حجم فایل بیش از حد مجاز ('+c.max_mb+' مگابایت) است'); return false; }
@@ -685,7 +1058,7 @@ function stopRadioTalk(cancel=false){const s=radioWebState;s.held=false;const st
 document.addEventListener('visibilitychange',()=>{if(current!=='radio')return;if(document.hidden)stopRadioWeb();else renderRadioWebTab(radioWebState.tab);});
 window.addEventListener('pagehide',stopRadioWeb);
 
-function androidCanShow(x){if(!appAllowed(x.route))return false;const admin=!!USER?.is_admin;const access={cultural:admin||!!APP_FEATURES.can_cultural,welfare:admin||!!APP_FEATURES.can_welfare,temp:admin||!!APP_FEATURES.can_manage_temp_drivers,schoolservice:SCHOOL_ACCESS};if(x.needs&&!access[x.needs])return false;if(['Sms','MySms'].includes(x.route)&&!USER?.can_send_sms)return false;return true;}
+function androidCanShow(x){if(!appAllowed(x.route))return false;const admin=!!USER?.is_admin;const access={cultural:admin||!!APP_FEATURES.can_cultural,welfare:admin||!!APP_FEATURES.can_welfare,temp:admin||!!APP_FEATURES.can_manage_temp_drivers,schoolservice:SCHOOL_ACCESS};if(x.needs&&!access[x.needs])return false;if(['Sms','MySms'].includes(x.route)&&!admin&&!USER?.can_send_sms)return false;return true;}
 function androidDashboardContext(){const generation=_renderGeneration,uid=USER?.id;const valid=()=>current==='dashboard'&&generation===_renderGeneration&&USER?.id===uid;GET('/me/full-profile').then(p=>{if(!valid())return;const zone=document.getElementById('android-zone'),chief=document.getElementById('android-chief');if(zone)zone.textContent=p.zone_name?'منطقه: '+p.zone_name:'';if(chief)chief.textContent=p.zone_chief_inspector_name?'سربازرس منطقه شما جناب آقای: '+p.zone_chief_inspector_name:'';}).catch(()=>{});GET('/weather.php').then(w=>{if(!valid()||!w.ok||!Number.isFinite(Number(w.temperature)))return;const e=document.getElementById('android-weather');if(e)e.textContent=toFa(Math.round(Number(w.temperature)))+'° · مشهد';}).catch(()=>{});}
 function androidIcon(name){const code=KH_ANDROID_NAV.icons[name]||KH_ANDROID_NAV.icons['view-grid-outline'];return '<span class="kh-icon" aria-hidden="true">'+String.fromCodePoint(code)+'</span>';}
 function androidAvatar(user){const p=String(user.photo||'');return p&&/^(https?:\/\/|\/)/.test(p)?`<img class="android-avatar" src="${esc(p)}" alt="عکس حساب کاربری">`:`<span class="android-avatar" aria-hidden="true">${esc(String(user.name||'؟').charAt(0))}</span>`;}

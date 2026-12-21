@@ -269,3 +269,16 @@ function queueFixture(row,send,confirmAnswer=true){
   assert.equal(q.values[0][0].sent,1,'prior accepted count retained in queue');
   console.log('SMS queue retry rendered controls, idempotent network retry and paced polling: PASS');
 })().catch(e=>{console.error(e);process.exitCode=1;});
+
+const androidSource=fs.readFileSync(path.join(__dirname,'../../mobile/src/screens/SmsScreen.js'),'utf8');
+const webAppSource=fs.readFileSync(path.join(__dirname,'../app/app.html'),'utf8');
+for (const client of [androidSource,webAppSource]) {
+  for(const key of ['/sms/web/drivers?line_ids=', '/sms/web/send','/sms/web/operations','idempotency_key','/process','/cancel','/detail','retry_after_ms','unknown','driver_ids'])
+    assert(client.includes(key),'shared queue '+key);
+  assert(!/totalCount\s*>\s*50/.test(client));
+}
+assert(!routes.includes('$mobiles = array_slice($mobiles, 0, 50);'));
+const appRules=fs.readFileSync(path.join(__dirname,'../../mobile/src/userProfileRules.js'),'utf8').trim().replaceAll('export function','function');
+assert(webAppSource.includes(appRules),'web rules must match Android exactly');
+for (const entry of ['editprofile:editMyProfile','sms:appSms','mysms:mySmsHistory']) assert(webAppSource.includes(entry));
+console.log('PASS app queue wiring, recipient cap removal and Android profile rule parity');

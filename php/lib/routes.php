@@ -1671,7 +1671,7 @@ route('GET', '/api/admin/bill-sms/report', function($p,$b,$u){
   return $rows;
 }, false, 1);
 
-// Web bulk uses its own contract; installed Android clients keep /api/sms/send unchanged.
+// The original web prefix is also used by queue-aware Android builds.
 require_once __DIR__.'/SmsWebBulk.php';
 // The account credit is visible only in the authorized web SMS workspace.
 route('GET', '/api/sms/web/capacity', function($p,$b,$u){
@@ -1680,7 +1680,7 @@ route('GET', '/api/sms/web/capacity', function($p,$b,$u){
   return Sms::capacity();
 });
 route('GET', '/api/sms/web/lines', function($p,$b,$u){
-  if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک وب ندارید.',403);
+  if (!in_array($u['device_type']??'', ['web','android'], true) || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک ندارید.',403);
   $scope=user_line_ids($u);
   if ($scope===[]) return [];
   if ($scope===null) return Db::all("SELECT id,code,origin,destination FROM `lines` ORDER BY code");
@@ -1688,36 +1688,36 @@ route('GET', '/api/sms/web/lines', function($p,$b,$u){
   return Db::all("SELECT id,code,origin,destination FROM `lines` WHERE id IN ($marks) ORDER BY code",$scope);
 });
 route('GET', '/api/sms/web/drivers', function($p,$b,$u){
-  if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک وب ندارید.',403);
+  if (!in_array($u['device_type']??'', ['web','android'], true) || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک ندارید.',403);
   try {
     $requested = ($_GET['line_ids'] ?? '') === '' ? [] : SmsWebBulk::ids(explode(',', $_GET['line_ids']));
     $scope = user_line_ids($u);
     if ($requested && is_array($scope) && array_diff($requested,$scope)) Http::error('خط غیرمجاز است',403);
-    return SmsWebBulk::drivers($requested ?: $scope);
+    return SmsWebBulk::drivers($requested ?: $scope,null,(string)($_GET['role']??''));
   } catch (SmsWebBulkError $e) { Http::error($e->getMessage(),$e->getCode()); }
 });
 route('POST', '/api/sms/web/send', function($p,$b,$u){
-  if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک وب ندارید.',403);
+  if (!in_array($u['device_type']??'', ['web','android'], true) || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک ندارید.',403);
   try { return SmsWebBulk::submit($u,$b); }
   catch (SmsWebBulkError $e) { Http::error($e->getMessage(),$e->getCode()); }
 });
 // Owner-scoped queue operations; never expose the general cron or its secret.
 route('GET', '/api/sms/web/operations', function($p,$b,$u){
-  if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک وب ندارید.',403);
+  if (!in_array($u['device_type']??'', ['web','android'], true) || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک ندارید.',403);
   return SmsWebBulk::listing((int)$u['id']);
 });
 route('GET', '/api/sms/web/operations/{id}/detail', function($p,$b,$u){
-  if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک وب ندارید.',403);
+  if (!in_array($u['device_type']??'', ['web','android'], true) || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک ندارید.',403);
   try { return SmsWebBulk::detail((int)$u['id'],(int)$p['id']); }
   catch (SmsWebBulkError $e) { Http::error($e->getMessage(),$e->getCode()); }
 });
 route('PUT', '/api/sms/web/operations/{id}', function($p,$b,$u){
-  if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک وب ندارید.',403);
+  if (!in_array($u['device_type']??'', ['web','android'], true) || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک ندارید.',403);
   try { return SmsWebBulk::edit((int)$u['id'],(int)$p['id'],$b); }
   catch (SmsWebBulkError $e) { Http::error($e->getMessage(),$e->getCode()); }
 });
 route('POST', '/api/sms/web/operations/{id}/cancel', function($p,$b,$u){
-  if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک وب ندارید.',403);
+  if (!in_array($u['device_type']??'', ['web','android'], true) || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک ندارید.',403);
   try { return SmsWebBulk::cancel((int)$u['id'],(int)$p['id']); }
   catch (SmsWebBulkError $e) { Http::error($e->getMessage(),$e->getCode()); }
 });
@@ -1727,7 +1727,7 @@ route('POST', '/api/sms/web/operations/{id}/retry-failed', function($p,$b,$u){
   catch (SmsWebBulkError $e) { Http::error($e->getMessage(),$e->getCode()); }
 });
 route('POST', '/api/sms/web/operations/{id}/process', function($p,$b,$u){
-  if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک وب ندارید.',403);
+  if (!in_array($u['device_type']??'', ['web','android'], true) || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک ندارید.',403);
   try {
     $uid=(int)$u['id']; $id=(int)$p['id'];
     $status=SmsWebBulk::status($uid,$id);
@@ -1737,7 +1737,7 @@ route('POST', '/api/sms/web/operations/{id}/process', function($p,$b,$u){
   } catch (SmsWebBulkError $e) { Http::error($e->getMessage(),$e->getCode()); }
 });
 route('GET', '/api/sms/web/operations/{id}', function($p,$b,$u){
-  if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک وب ندارید.',403);
+  if (!in_array($u['device_type']??'', ['web','android'], true) || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک ندارید.',403);
   try { return SmsWebBulk::status((int)$u['id'],(int)$p['id']); }
   catch (SmsWebBulkError $e) { Http::error($e->getMessage(),$e->getCode()); }
 });
@@ -1762,7 +1762,7 @@ route('POST', '/api/sms/send', function($p,$b,$u){
     foreach ($b['mobiles'] as $m) { $m = preg_replace('/\s+/', '', (string)$m); if ($m!=='') $mobiles[] = $m; }
   }
   $mobiles = array_values(array_unique(array_filter($mobiles)));
-  $mobiles = array_slice($mobiles, 0, 50);
+  if (count($mobiles)>50) Http::error('برای ارسال گروهی از صف ارسال نسخه جدید استفاده کنید. هیچ پیامی ارسال نشد.',422);
   if (!$mobiles) Http::error('گیرنده‌ای انتخاب نشده است',400);
   try {
     $res = ($u['device_type']??'')==='web'

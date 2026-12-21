@@ -1,6 +1,6 @@
 <?php
 /**
- * Durable web-only bulk SMS. Existing DeliveryQueue cron owns scheduling; the
+ * Durable web and Android bulk SMS. Existing DeliveryQueue cron owns scheduling; the
  * legacy SMS endpoint/provider retry semantics are deliberately unchanged.
  */
 class SmsWebBulkError extends RuntimeException {}
@@ -39,7 +39,7 @@ class SmsWebBulk
     }
 
     // Same two sources as the original line picker, restricted to authorized lines.
-    public static function drivers(?array $lines, ?array $ids = null): array
+    public static function drivers(?array $lines, ?array $ids = null, string $role = ''): array
     {
         if ($lines === [] || $ids === []) return [];
         $args = [];
@@ -60,6 +60,21 @@ class SmsWebBulk
                 WHERE v.line_id IN ($marks)
             ) members JOIN drivers d ON d.id=members.id";
             $args = array_merge($lines,$lines);
+        }
+        if ($role!=='') {
+            if (!$lines || !in_array($role,['driver','helper','beneficiary'],true))
+                throw new SmsWebBulkError('خط یا گروه راننده نامعتبر است',400);
+            $marks=implode(',',array_fill(0,count($lines),'?'));
+            $from="(SELECT DISTINCT vd.driver_id AS id FROM vehicles v JOIN vehicle_drivers vd ON vd.vehicle_id=v.id
+                WHERE v.line_id IN ($marks) AND vd.role=?";
+            $args=array_merge($lines,[$role]);
+            if ($role==='beneficiary') {
+                $from.=" UNION SELECT owner.id FROM vehicles v
+                    JOIN drivers owner ON owner.national_id=COALESCE(v.beneficiary_national_id,v.owner_national_id)
+                    WHERE v.line_id IN ($marks)";
+                $args=array_merge($args,$lines);
+            }
+            $from.=") members JOIN drivers d ON d.id=members.id";
         }
         if ($ids === null) {
             $where[] = "d.mobile IS NOT NULL AND d.mobile<>''";
@@ -515,6 +530,9 @@ class SmsWebBulk
         $key=$body['idempotency_key']??null;
         if (!is_string($key) || !preg_match('/^[A-Za-z0-9_-]{16,80}$/D',$key))
             throw new SmsWebBulkError('شناسه یکتای درخواست نامعتبر است',400);
+        // ':' cannot be supplied in client keys. Only authenticated session data
+        // can mark an operation as Android without altering legacy web keys.
+        if (($user['device_type']??'')==='android') $key='android:'.hash('sha256',$key);
         $ids=self::ids($body['driver_ids']??[]);
         $manual=$body['mobiles']??[];
         if (!is_array($manual)) throw new SmsWebBulkError('فهرست شماره‌ها نامعتبر است',400);
@@ -674,7 +692,8 @@ class SmsWebBulk
             $rows=self::batchRows($job);
             $u=Db::one("SELECT u.*,r.is_admin FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=? AND u.is_active=1",[$op['user_id']]);
             $blocked=[]; $valid=[]; $abortReason=null;
-            if (!$u || empty($u['allow_web']) || !_can_send_sms($u) || !Sms::isEnabled()) {
+            $permission=str_starts_with($op['request_key'],'android:')?'allow_android':'allow_web';
+            if (!$u || empty($u[$permission]) || !_can_send_sms($u) || !Sms::isEnabled()) {
                 $abortReason='دسترسی ارسال یا سرویس پیامک فعال نیست';
                 $blocked=self::outcomes($rows,['state'=>'failed','error'=>$abortReason]);
             } else {

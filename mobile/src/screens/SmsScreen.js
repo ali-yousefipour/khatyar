@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, View } from 'react-native';
+import { Alert, Modal, ScrollView, StyleSheet, View } from 'react-native';
 import { Text, TextInput, TouchableOpacity } from '../components/AppText';
 import { request } from '../api';
 import { C, FONT } from '../theme';
@@ -21,7 +21,7 @@ export default function SmsScreen() {
   const [tpls, setTpls] = useState([]);
   const [lines, setLines] = useState([]);
   const [selectedLines, setSelectedLines] = useState([]);
-  const [lineMobiles, setLineMobiles] = useState([]);
+  const [lineRows, setLineRows] = useState([]);
   const [manual, setManual] = useState([]);
   const [mInput, setMInput] = useState('');
   const [msg, setMsg] = useState('');
@@ -36,7 +36,7 @@ export default function SmsScreen() {
   useEffect(() => {
     Promise.all([
       request('/sms/config', { noStore: true }),
-      request('/my/lines', { noStore: true }),
+      request('/sms/web/lines', { noStore: true }),
       request('/my/sms-quota-v2', { noStore: true }).catch(() => null),
     ]).then(([cfg, l, q]) => {
       setTpls(Array.isArray(cfg?.templates) ? cfg.templates : []);
@@ -47,33 +47,64 @@ export default function SmsScreen() {
     }).catch(e => setError(e?.message || 'دریافت تنظیمات پیامک و خطوط ناموفق بود.')).finally(() => setLoading(false));
   }, []);
 
-  const toggleLine = async (id) => {
-    const serial = ++recipientRequest.current;
-    const key = String(id);
-    const next = selectedLines.includes(key)
-      ? selectedLines.filter((x) => x !== key)
-      : [...selectedLines, key];
-    setSelectedLines(next);
-    setLoadingRecipients(true);
-    try {
-      if (!next.length) {
-        setLineMobiles([]);
-        return;
-      }
-      const results = await Promise.all(next.map((lineId) =>
-        request('/sms/drivers-by-line?line_id=' + encodeURIComponent(lineId), { noStore: true })
-      ));
-      if (serial !== recipientRequest.current) return;
-      const mobiles = uniqueMobiles(results.flat().map((d) => d?.mobile || d?.phone || d?.mobile_number));
-      setLineMobiles(mobiles);
-      setError('');
-    } catch (e) {
-      if (serial === recipientRequest.current) { setLineMobiles([]); setError(e?.message || 'دریافت کامل مخاطبان خطوط ناموفق بود.'); }
-    } finally {
-      if (serial === recipientRequest.current) setLoadingRecipients(false);
-    }
+  const [editing,setEditing]=useState(0);
+  const [queue,setQueue]=useState(null);
+  const [progress,setProgress]=useState(null);
+  const [filter,setFilter]=useState('');
+  const lock=useRef(false),attempt=useRef({}),lineIds=useRef([]),lookup=useRef(null);
+  const mounted=useRef(true);
+  const options={noStore:true,queueIfOffline:false,forceNetwork:true,timeoutMs:60000};
+  const operation=id=>'/sms/web/operations/'+id;
+  const perform=async fn=>{
+    if(lock.current||!mounted.current)return;
+    lock.current=true;setBusy(true);
+    try{await fn();}
+    catch(e){if(mounted.current)Alert.alert('عملیات تأیید نشد',e.message+'\nوضعیت را در صف ارسال بررسی کنید.');}
+    finally{lock.current=false;if(mounted.current)setBusy(false);}
   };
-
+  const loadQueue=async()=>{
+    const response=await request('/sms/web/operations',options);
+    if(!response?.ok||!Array.isArray(response.items))throw Error('صف دریافت نشد.');
+    setQueue(response.items);
+  };
+  const summary=r=>'پذیرفته‌شده پنل '+faNum(r.sent)+'، در صف '+faNum(r.queued)+'، ناموفق '+faNum(r.failed)+'، نامشخص '+faNum(r.unknown)+'، لغو '+faNum(r.cancelled)+'، نامعتبر '+faNum(r.invalid);
+  useEffect(()=>{
+    mounted.current=true;
+    return ()=>{mounted.current=false;clearTimeout(lookup.current);recipientRequest.current++;};
+  },[]);
+  useEffect(()=>{
+    if(!progress?.queued)return;
+    let alive=true;
+    const timer=setTimeout(async()=>{
+      try{
+        const r=await request(operation(progress.operation_id)+'/process',{...options,method:'POST',body:{}});
+        if(!r?.ok||r.operation_id!==progress.operation_id||!r.total)throw Error();
+        if(alive)setProgress(r);
+      }catch{
+        if(alive){setProgress(null);Alert.alert('وضعیت دریافت نشد','عملیات را از صف ارسال پیگیری کنید.');}
+      }
+    },Math.max(5500,Number(progress.worker?.retry_after_ms)||0));
+    return ()=>{alive=false;clearTimeout(timer);};
+  },[progress]);
+  const selectLines=next=>{
+    const serial=++recipientRequest.current;
+    clearTimeout(lookup.current);
+    lineIds.current=next;setSelectedLines(next);setLineRows([]);setError('');
+    setLoadingRecipients(!!next.length);
+    if(!next.length)return;
+    lookup.current=setTimeout(async()=>{
+      try{
+        const data=await request('/sms/web/drivers?line_ids='+encodeURIComponent(next.join(',')),options);
+        if(serial===recipientRequest.current)setLineRows(data.filter(d=>normalizeMobile(d.mobile)));
+      }catch(e){if(serial===recipientRequest.current)setError(e.message||'دریافت مخاطبان ناموفق بود.');}
+      finally{if(serial===recipientRequest.current)setLoadingRecipients(false);}
+    },320);
+  };
+  const toggleLine=id=>{
+    const key=String(id),ids=lineIds.current;
+    selectLines(ids.includes(key)?ids.filter(x=>x!==key):[...ids,key]);
+  };
+  const clearDraft=()=>{setEditing(0);setManual([]);setMsg('');setMInput('');selectLines([]);};
   const addManual = () => {
     const mobile = normalizeMobile(mInput);
     if (!mobile) {
@@ -86,6 +117,7 @@ export default function SmsScreen() {
 
   const removeManual = (mobile) => setManual((prev) => prev.filter((x) => x !== mobile));
 
+  const lineMobiles=useMemo(()=>uniqueMobiles(lineRows.map(d=>d.mobile)),[lineRows]);
   const recipients = useMemo(() => uniqueMobiles([...lineMobiles, ...manual]), [lineMobiles, manual]);
   const totalCount = recipients.length;
   const panelCount = quota?.panel_credit?.sendable_count ?? quota?.panel_credit?.approx_count;
@@ -101,33 +133,27 @@ export default function SmsScreen() {
       return;
     }
     if (loadingRecipients || error) { Alert.alert('توجه', 'ابتدا دریافت کامل مخاطبان و تنظیمات پیامک را انجام دهید.'); return; }
-    if (totalCount > 50) { Alert.alert('محدودیت ارسال', 'در هر نوبت حداکثر ۵۰ شماره قابل ارسال است. گیرندگان را به گروه‌های کوچک‌تر تقسیم کنید.'); return; }
-    if (panelCount != null && totalCount > Number(panelCount)) {
+    if (!editing && panelCount != null && totalCount > Number(panelCount)) {
       Alert.alert('اعتبار ناکافی', `تعداد گیرندگان (${faNum(totalCount)}) از ظرفیت فعلی پنل (${faNum(panelCount)} پیامک) بیشتر است.`);
       return;
     }
-    Alert.alert('تأیید ارسال', `ارسال پیامک به ${faNum(totalCount)} شماره؟`, [
+    Alert.alert(editing?'تأیید ویرایش':'تأیید ارسال', `${editing?"ویرایش پیامک برای":"ارسال پیامک به"} ${faNum(totalCount)} شماره؟`, [
       { text: 'انصراف', style: 'cancel' },
-      { text: 'ارسال', onPress: async () => {
-        setBusy(true);
-        try {
-          const r = await request('/sms/send', {
-            method: 'POST', queueIfOffline: false,
-            body: { driver_ids: [], mobiles: recipients, message: msg.trim() },
-          });
-          if (!r?.ok) throw new Error('سرور ارسال پیامک را تأیید نکرد.');
-          Alert.alert('انجام شد', `پیامک به ${faNum(r?.sent || 0)} شماره ارسال شد.`);
-          setSelectedLines([]);
-          setLineMobiles([]);
-          setManual([]);
-          const fresh = await request('/my/sms-quota-v2').catch(() => null);
-          if (fresh) setQuota(fresh);
-        } catch (e) {
-          Alert.alert('خطا', e?.message || 'ارسال پیامک ناموفق بود.');
-        } finally {
-          setBusy(false);
-        }
-      } },
+      { text: 'تأیید', onPress: () => perform(async()=>{
+        const body={driver_ids:lineRows.map(d=>d.id),mobiles:editing?recipients:manual,message:msg.trim()};
+        const fingerprint=JSON.stringify(body);
+        if(attempt.current.fingerprint!==fingerprint)attempt.current={fingerprint,key:'app_'+Date.now()+'_'+Math.random().toString(36).slice(2)};
+        const r=await request(editing?operation(editing):'/sms/web/send',{
+          ...options,method:editing?'PUT':'POST',body:editing?body:{...body,idempotency_key:attempt.current.key}
+        });
+        if(!r?.ok||!r.operation_id||!r.total)throw Error('رسید عملیات معتبر نیست.');
+        attempt.current={};
+        if(!mounted.current)return;
+        clearDraft();
+        if(editing){Alert.alert('ویرایش ثبت شد');await loadQueue();}
+        else setProgress(r);
+        request('/my/sms-quota-v2',options).then(q=>{if(mounted.current)setQuota(q);}).catch(()=>{});
+      }) },
     ]);
   };
 
@@ -136,7 +162,36 @@ export default function SmsScreen() {
   return (
     <ScrollView style={s.wrap} contentContainerStyle={s.content} persistentScrollbar>
       <View style={s.hero}><View style={s.heroRow}><MaterialCommunityIcons name="message-text-fast-outline" size={27} color="#f3d99f"/><Text style={s.heroTitle}>ارسال پیامک به رانندگان</Text></View><Text style={s.heroSub}>انتخاب خطوط، قالب پیام و گیرندگان</Text></View>
-      {!!error && <View style={s.errorBox}><Text style={s.errorText}>{error}</Text><TouchableOpacity accessibilityRole="button" style={s.retry} onPress={() => { setError(''); setLoading(true); Promise.all([request('/sms/config', { noStore: true }), request('/my/lines', { noStore: true })]).then(([cfg,l]) => { setTpls(Array.isArray(cfg?.templates) ? cfg.templates : []); setTplOnly(!!cfg?.templates_only); setLines(Array.isArray(l) ? l : []); }).catch(e => setError(e?.message || 'دریافت تنظیمات ناموفق بود.')).finally(() => setLoading(false)); }}><Text style={s.retryText}>تلاش مجدد</Text></TouchableOpacity></View>}
+      <Modal transparent animationType="fade" visible={!!progress} onRequestClose={()=>setProgress(null)}>
+        <View style={{flex:1,justifyContent:'center',backgroundColor:'#0008',padding:22}}>
+          <View style={{backgroundColor:'white',borderRadius:16,padding:18,gap:14}}>
+            <Text style={s.label}>پیشرفت ارسال پیامک</Text>
+            {!!progress&&<><Text style={s.label}>{faNum(Math.floor(100*(progress.total-progress.queued)/progress.total))}٪</Text>
+              <Text style={s.hint}>{summary(progress)}</Text></>}
+            <TouchableOpacity style={s.sendButton} onPress={()=>{setProgress(null);perform(loadQueue);}}><Text style={s.sendText}>بازگشت به صف</Text></TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+      <View style={s.linesRow}>
+        <TouchableOpacity style={s.lineChip} disabled={busy} onPress={()=>{if(editing)clearDraft();setQueue(null);}}><Text style={s.lineText}>پیام جدید</Text></TouchableOpacity>
+        <TouchableOpacity style={s.lineChip} disabled={busy} onPress={()=>perform(loadQueue)}><Text style={s.lineText}>صف ارسال</Text></TouchableOpacity>
+      </View>
+      {queue?<View>
+        {!queue.length&&<Text style={s.hint}>صف خالی است.</Text>}
+        {queue.map(item=><View style={s.creditBox} key={item.operation_id}>
+          <Text style={s.creditText}>{item.body}</Text><Text style={s.capacityText}>{summary(item)}</Text>
+          {!!item.queued&&<TouchableOpacity style={s.lineChip} onPress={()=>setProgress(item)}><Text style={s.lineText}>پیگیری ارسال</Text></TouchableOpacity>}
+          {!!item.pending&&<TouchableOpacity style={s.lineChip} onPress={()=>Alert.alert('لغو باقیمانده ارسال؟','',[{text:'خیر'},{text:'لغو ارسال',onPress:()=>perform(async()=>{
+            await request(operation(item.operation_id)+'/cancel',{...options,method:'POST',body:{}});await loadQueue();
+          })}])}><Text style={s.lineText}>لغو باقیمانده</Text></TouchableOpacity>}
+          {!tplOnly&&item.pending===item.total&&!item.attempted&&<TouchableOpacity style={s.lineChip} onPress={()=>perform(async()=>{
+            const d=await request(operation(item.operation_id)+'/detail',options);
+            if(!d?.ok||d.pending!==d.total)throw Error('ارسال شروع شده است.');
+            clearDraft();setManual(d.mobiles);setMsg(d.body);setEditing(item.operation_id);setQueue(null);
+          })}><Text style={s.lineText}>ویرایش</Text></TouchableOpacity>}
+        </View>)}
+      </View>:<View pointerEvents={busy?'none':'auto'}>
+      {!!error && <View style={s.errorBox}><Text style={s.errorText}>{error}</Text><TouchableOpacity accessibilityRole="button" style={s.retry} onPress={() => { if(lineIds.current.length){selectLines(lineIds.current);return;} setError(''); setLoading(true); Promise.all([request('/sms/config', { noStore: true }), request('/sms/web/lines', { noStore: true })]).then(([cfg,l]) => { setTpls(Array.isArray(cfg?.templates) ? cfg.templates : []); setTplOnly(!!cfg?.templates_only); setLines(Array.isArray(l) ? l : []); }).catch(e => setError(e?.message || 'دریافت تنظیمات ناموفق بود.')).finally(() => setLoading(false)); }}><Text style={s.retryText}>تلاش مجدد</Text></TouchableOpacity></View>}
       {quota && (
         <View style={s.creditBox}>
           <Text style={s.creditTitle}>اعتبار پنل پیامک</Text>
@@ -188,19 +243,20 @@ export default function SmsScreen() {
 
       <View style={s.sectionHeader}>
         <Text style={s.label}>گیرندگان: {faNum(totalCount)} شماره</Text>
-        <TouchableOpacity onPress={() => { recipientRequest.current += 1; setLoadingRecipients(false); setSelectedLines([]); setLineMobiles([]); setManual([]); setError(''); }}>
+        <TouchableOpacity onPress={() => { recipientRequest.current += 1; setLoadingRecipients(false); setSelectedLines([]); setLineRows([]); setManual([]); setError(''); }}>
           <Text style={s.clear}>پاک‌کردن</Text>
         </TouchableOpacity>
       </View>
 
       <Text style={s.hint}>انتخاب مخاطبین فقط از طریق خط‌ها:</Text>
+      <TextInput style={s.input} placeholder="جستجوی خط یا مقصد" value={filter} onChangeText={setFilter}/>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.linesScroll} contentContainerStyle={s.linesRow}>
-        {lines.map((line) => {
+        {lines.filter(l=>enNum(filter).trim().split(/\s+/).every(word=>enNum([l.code,l.origin,l.destination].join(' ')).includes(word))).map((line) => {
           const id = String(line.id);
           const on = selectedLines.includes(id);
           return (
             <TouchableOpacity key={id} style={[s.lineChip, on && s.lineChipOn]} onPress={() => toggleLine(line.id)}>
-              <Text style={[s.lineText, on && s.lineTextOn]}>خط {faNum(line.code)}</Text>
+              <Text style={[s.lineText, on && s.lineTextOn]}>خط {faNum(line.code)} {line.destination}</Text>
             </TouchableOpacity>
           );
         })}
@@ -229,8 +285,9 @@ export default function SmsScreen() {
       )}
 
       <TouchableOpacity style={[s.sendButton, (busy || loadingRecipients || !!error) && s.disabledButton]} disabled={busy || loadingRecipients || !!error} onPress={send} accessibilityRole="button">
-        <Text style={s.sendText}>{busy ? 'در حال ارسال…' : `ارسال به ${faNum(totalCount)} شماره`}</Text>
+        <Text style={s.sendText}>{busy ? 'در حال ثبت…' : editing ? 'ذخیره تغییرات' : `ارسال به ${faNum(totalCount)} شماره`}</Text>
       </TouchableOpacity>
+      </View>}
     </ScrollView>
   );
 }
