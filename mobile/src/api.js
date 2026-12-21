@@ -141,7 +141,7 @@ function capacityError(now=Date.now()){
 async function fetchTimeout(url,opts={},ms=25000,transport=null){
   const ctrl=new AbortController(),epoch=userCacheEpoch;
   const gate=fetchTimeout._gate||(fetchTimeout._gate={active:0,normal:0,queue:[]});
-  const urgent=/\/(?:session\/[^/?]+|auth\/[^/?]+|my\/(?:checkin|checkout|presence-check|app-items))(?:[/?]|$)/.test(String(url));
+  const urgent=/\/(?:session\/[^/?]+|auth\/[^/?]+|my\/(?:checkin|checkout|presence-check|app-items)|attendance|search)(?:[/?]|$)/.test(String(url));
   let id,release=null,transportStartedAt=null,httpStatus=0;
   // Keep one of four central HTTP slots available for attendance or auth.
   // Native radio transport is separate; this is not a server-wide limit.
@@ -652,10 +652,19 @@ function isTransientPresenceDeliveryFailure(path,method,queueable,forceNetwork,s
   // client_uuid is retried from disk rather than issuing an immediate second POST.
   return !responseReceived && !Number(error?.status);
 }
+const isDriverAttendanceWrite=(path,method='POST')=>String(method).toUpperCase()==='POST'&&(path==='/attendance'||path==='/attendance/exit');
+function validateDriverAttendanceReceipt(path,body,result){
+  if(!Number.isSafeInteger(Number(result?.id))||Number(result.id)<=0||result?.ok===false||
+    (result?.client_uuid&&result.client_uuid!==body?.client_uuid)||
+    (result?.driver_id!=null&&Number(result.driver_id)!==Number(body?.driver_id))||
+    (path==='/attendance/exit'&&Number(body?.attendance_id)>0&&Number(result.id)!==Number(body.attendance_id)))
+    throw Object.assign(new Error('رسید معتبر حضور راننده دریافت نشد؛ درخواست برای تطبیق محفوظ است.'),{status:502});
+  return {...result,ok:true};
+}
 function isQueueableWrite(path,method){if(!['POST','PUT','PATCH','DELETE'].includes(String(method).toUpperCase()))return false;const p=String(path||'');if(/^\/session\//.test(p)||/^\/auth\//.test(p)||p.includes('radio-api-v2.php'))return false;return true}
 function eventBody(body){const now=Date.now();if(body&&typeof body==='object'&&!Array.isArray(body))return{...body,client_uuid:body.client_uuid||`q_${now.toString(36)}_${Math.random().toString(36).slice(2,10)}`,client_time:body.client_time||now,client_timestamp_ms:body.client_timestamp_ms||now};return body}
-async function queueWrite(path,body,method,error=null){const b=eventBody(body);const delay=Number(error?.retryAfterMs||0),retryAt=Number.isSafeInteger(delay)&&delay>0?Date.now()+delay:0;await enqueue({path,body:b,method,type:path,client_uuid:b?.client_uuid,client_time:b?.client_time,...(retryAt?{server_retry_at:retryAt,next_attempt_at:retryAt}:{})});return{queued:true,ok:true,id:b?.client_uuid||`queued_${Date.now()}`,client_uuid:b?.client_uuid,client_time:b?.client_time}}
-async function requestImpl(path,{method='GET',body,auth=true,retry=true,noStore=false,timeoutMs,queueIfOffline=true,forceNetwork=false,headers:requestHeaders=null,returnValidator=false}={}){const readEpoch=userCacheEpoch,readAttendanceEpoch=attendanceMutationEpoch.current,upper=String(method||'GET').toUpperCase(),headers={'content-type':'application/json',...(noStore?{'cache-control':'no-store, no-cache'}:{})};const conditionalTag=requestHeaders&&typeof requestHeaders==='object'?Object.entries(requestHeaders).find(([key])=>String(key).toLowerCase()==='if-none-match')?.[1]:null;if(typeof conditionalTag==='string'&&conditionalTag.length<=512)headers['If-None-Match']=conditionalTag;setLastApi({path,method:upper,started_at:new Date().toISOString()});if(auth&&accessToken){headers.Authorization=`Bearer ${accessToken}`;headers['X-Access-Token']=accessToken;}const cachePath=String(path)==='/my/shift-schedule'?'/my/shift-schedule?scope=current-month':'cache:'+path;const cacheKey=cachePath.startsWith('cache:')?cachePath:'cache:'+cachePath,hasImagePayload=body!==undefined&&containsEmbeddedImage(body),effectiveTimeout=timeoutMs||(hasImagePayload?60000:undefined),queueable=queueIfOffline&&isQueueableWrite(path,upper),sendBody=queueable?eventBody(body):body;let responseReceived=false,responseStatus=0;const startedMs=Date.now(),ensureSameAccount=()=>{if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');};try{if(queueable&&!forceNetwork){let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isConnected:true}}if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(net?.isConnected===false)return queueWrite(path,sendBody,upper)}const res=path==='/my/presence-check'&&upper==='POST'&&sendBody?.selfie&&sendBody?.vehicles_photo ? await sendPresenceJpegMultipart(path,sendBody,headers,effectiveTimeout||45000,ensureSameAccount) : sendBody!==undefined&&containsEmbeddedImage(sendBody) ? await sendImagePayloadMultipart(path,upper,sendBody,headers,effectiveTimeout||45000,ensureSameAccount) : await fetchTimeout(`${apiBase()}${path}`,{method:upper,headers,body:sendBody!==undefined?JSON.stringify(sendBody):undefined},effectiveTimeout);responseReceived=true;responseStatus=res.status;if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(readEpoch===userCacheEpoch)latestApiObservation={ok:res.ok||res.status===304,latency_ms:Date.now()-startedMs,status:res.status,observed_at:Date.now()};if(res.status===304&&upper==='GET')return{notModified:true,etag:res.headers?.get?.('etag')||headers['If-None-Match']||''};if(res.status===401&&auth&&retry&&((accessToken&&headers.Authorization&&headers.Authorization!=='Bearer '+accessToken)||await refreshAccess())){if(readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');return request(path,{method:upper,body:sendBody,auth,retry:false,noStore,timeoutMs,queueIfOffline,forceNetwork,headers:requestHeaders,returnValidator});}const data=await decodeApiResponse(res,{write:['POST','PUT','PATCH','DELETE'].includes(upper)});if(path==='/my/requests'&&upper==='POST'&&sendBody?.type==='manual'&&!(Number.isSafeInteger(Number(data?.id))&&Number(data.id)>0))throw Object.assign(new Error('رسید ثبت تردد دستی معتبر نیست.'),{status:502});if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(upper==='GET'&&(!noStore||forceNetwork&&String(path)==='/my/shift-schedule?scope=current-month'&&Array.isArray(data?.days))&&readEpoch===userCacheEpoch&&(!isAttendanceRead(path)||readAttendanceEpoch===attendanceMutationEpoch.current)){memCache[cacheKey]=data;const write=AsyncStorage.setItem(cacheKey,JSON.stringify({t:Date.now(),data})).catch(()=>{});pendingCacheWrites.add(write);write.finally(()=>pendingCacheWrites.delete(write)).catch(()=>{})}return returnValidator&&upper==='GET'?{data,etag:res.headers?.get?.('etag')||''}:data}catch(e){
+async function queueWrite(path,body,method,error=null,expectedOwnerId=null){const b=eventBody(body);const delay=Number(error?.retryAfterMs||0),retryAt=Number.isSafeInteger(delay)&&delay>0?Date.now()+delay:0;await enqueue({path,body:b,method,type:path,client_uuid:b?.client_uuid,client_time:b?.client_time,...(expectedOwnerId?{expected_owner_user_id:expectedOwnerId}:{}),...(retryAt?{server_retry_at:retryAt,next_attempt_at:retryAt}:{})});return{queued:true,ok:true,id:b?.client_uuid||`queued_${Date.now()}`,client_uuid:b?.client_uuid,client_time:b?.client_time}}
+async function requestImpl(path,{method='GET',body,auth=true,retry=true,noStore=false,timeoutMs,queueIfOffline=true,forceNetwork=false,headers:requestHeaders=null,returnValidator=false}={}){const readEpoch=userCacheEpoch,readAttendanceEpoch=attendanceMutationEpoch.current,upper=String(method||'GET').toUpperCase(),headers={'content-type':'application/json',...(noStore?{'cache-control':'no-store, no-cache'}:{})};const conditionalTag=requestHeaders&&typeof requestHeaders==='object'?Object.entries(requestHeaders).find(([key])=>String(key).toLowerCase()==='if-none-match')?.[1]:null;if(typeof conditionalTag==='string'&&conditionalTag.length<=512)headers['If-None-Match']=conditionalTag;setLastApi({path,method:upper,started_at:new Date().toISOString()});if(auth&&accessToken){headers.Authorization=`Bearer ${accessToken}`;headers['X-Access-Token']=accessToken;}const cachePath=String(path)==='/my/shift-schedule'?'/my/shift-schedule?scope=current-month':'cache:'+path;const cacheKey=cachePath.startsWith('cache:')?cachePath:'cache:'+cachePath,hasImagePayload=body!==undefined&&containsEmbeddedImage(body),effectiveTimeout=timeoutMs||(hasImagePayload?60000:undefined),queueable=queueIfOffline&&isQueueableWrite(path,upper),sendBody=queueable?eventBody(body):body;let responseReceived=false,responseStatus=0;const startedMs=Date.now(),ensureSameAccount=()=>{if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');};let driverOwnerId=null;try{if(queueable&&isDriverAttendanceWrite(path,upper)){driverOwnerId=(await readVerifiedUser().catch(()=>null))?.id;if(!driverOwnerId||readEpoch!==userCacheEpoch)throw Object.assign(new Error('نشست مالک ثبت حضور تأیید نشد.'),{status:401});}if(queueable&&!forceNetwork){let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isConnected:true}}if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(net?.isConnected===false)return queueWrite(path,sendBody,upper,null,driverOwnerId)}const res=path==='/my/presence-check'&&upper==='POST'&&sendBody?.selfie&&sendBody?.vehicles_photo ? await sendPresenceJpegMultipart(path,sendBody,headers,effectiveTimeout||45000,ensureSameAccount) : sendBody!==undefined&&containsEmbeddedImage(sendBody) ? await sendImagePayloadMultipart(path,upper,sendBody,headers,effectiveTimeout||45000,ensureSameAccount) : await fetchTimeout(`${apiBase()}${path}`,{method:upper,headers,body:sendBody!==undefined?JSON.stringify(sendBody):undefined},effectiveTimeout);responseReceived=true;responseStatus=res.status;if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(readEpoch===userCacheEpoch)latestApiObservation={ok:res.ok||res.status===304,latency_ms:Date.now()-startedMs,status:res.status,observed_at:Date.now()};if(res.status===304&&upper==='GET')return{notModified:true,etag:res.headers?.get?.('etag')||headers['If-None-Match']||''};if(res.status===401&&auth&&retry&&((accessToken&&headers.Authorization&&headers.Authorization!=='Bearer '+accessToken)||await refreshAccess())){if(readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');return request(path,{method:upper,body:sendBody,auth,retry:false,noStore,timeoutMs,queueIfOffline,forceNetwork,headers:requestHeaders,returnValidator});}let data=await decodeApiResponse(res,{write:['POST','PUT','PATCH','DELETE'].includes(upper)});if(isDriverAttendanceWrite(path,upper))data=validateDriverAttendanceReceipt(path,sendBody,data);if(path==='/my/requests'&&upper==='POST'&&sendBody?.type==='manual'&&!(Number.isSafeInteger(Number(data?.id))&&Number(data.id)>0))throw Object.assign(new Error('رسید ثبت تردد دستی معتبر نیست.'),{status:502});if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(upper==='GET'&&(!noStore||forceNetwork&&String(path)==='/my/shift-schedule?scope=current-month'&&Array.isArray(data?.days))&&readEpoch===userCacheEpoch&&(!isAttendanceRead(path)||readAttendanceEpoch===attendanceMutationEpoch.current)){memCache[cacheKey]=data;const write=AsyncStorage.setItem(cacheKey,JSON.stringify({t:Date.now(),data})).catch(()=>{});pendingCacheWrites.add(write);write.finally(()=>pendingCacheWrites.delete(write)).catch(()=>{})}return returnValidator&&upper==='GET'?{data,etag:res.headers?.get?.('etag')||''}:data}catch(e){
     if(auth&&readEpoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');
     if(readEpoch===userCacheEpoch&&(!responseReceived||responseStatus>=200&&responseStatus<300))latestApiObservation={ok:false,latency_ms:Date.now()-startedMs,status:Number(e?.status)||responseStatus||0,observed_at:Date.now()};
     if(e?.capacityPaused)responseStatus=Number(e.status)||503;
@@ -667,6 +676,10 @@ async function requestImpl(path,{method='GET',body,auth=true,retry=true,noStore=
       // enqueue() writes image data URIs as app-owned files. Only acknowledge
       // queued=true after that durable write succeeds.
       return await queueWrite(path,sendBody,upper,e);
+    }
+    if(queueable&&isDriverAttendanceWrite(path,upper)&&driverOwnerId&&
+      (!responseReceived&&!Number(e?.status)||responseStatus===408||responseStatus===429||responseStatus===409&&Number(e?.retryAfterMs||0)>0||responseStatus>=500&&responseStatus<=599)){
+      return await queueWrite(path,sendBody,upper,e,driverOwnerId);
     }
     // No HTTP response does not imply the server did not commit the write.
     // Only attendance endpoints are safe to replay: the backend persists a
@@ -936,7 +949,33 @@ export async function submitDurableReport(body){
     return {...queued,needsReview:['rejected','needs_reconciliation'].includes(item.delivery_status)};
   }
 }
-export async function postOrQueue(path,body,type=null,opts={}){const eventMs=Date.now(),sendBody=body&&typeof body==='object'&&!Array.isArray(body)?{...body,client_uuid:body.client_uuid||`q_${eventMs.toString(36)}_${Math.random().toString(36).slice(2,10)}`,client_time:body.client_time||eventMs,client_timestamp_ms:body.client_timestamp_ms||eventMs}:body;let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isInternetReachable:true}}if(net?.isConnected===false){await enqueue({path,body:sendBody,type:type||path,client_uuid:sendBody?.client_uuid,client_time:eventMs});return{queued:true,ok:true,id:sendBody?.client_uuid,client_time:eventMs,client_uuid:sendBody?.client_uuid}}return request(path,{method:'POST',body:sendBody,timeoutMs:opts.timeoutMs,queueIfOffline:true,forceNetwork:path==='/my/checkin'||path==='/my/checkout'})}
+// Persist the operation before any network activity, including when online.
+export async function submitDurableDriverAttendance(path,body){
+  const epoch=userCacheEpoch,owner=await readVerifiedUser();
+  const same=()=>{if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');};
+  same();if(!owner?.id||!isDriverAttendanceWrite(path))throw new Error('نشست مالک ثبت حضور تأیید نشد.');
+  const payload=eventBody(body);
+  if(!Number.isSafeInteger(Number(payload?.driver_id))||Number(payload.driver_id)<=0)throw new Error('شناسه راننده نامعتبر است.');
+  if(path==='/attendance/exit'&&!(Number.isSafeInteger(Number(payload.attendance_id))&&Number(payload.attendance_id)>0))throw new Error('شناسه جلسه حضور مشخص نیست.');
+  await enqueue({path,body:payload,method:'POST',type:path==='/attendance'?'driver_entry':'driver_exit',client_uuid:payload.client_uuid,client_time:payload.client_time,expected_owner_user_id:owner.id});
+  same();
+  const queued={ok:true,queued:true,client_uuid:payload.client_uuid,client_time:payload.client_time};
+  try{
+    const net=await Network.getNetworkStateAsync().catch(()=>null);
+    same();if(net?.isConnected===false)return queued;
+    const result=await retryQueuedRequest(payload.client_uuid);
+    same();return validateDriverAttendanceReceipt(path,payload,result);
+  }catch(error){
+    same();const item=(await pendingOfflineItems()).find(x=>x.client_uuid===payload.client_uuid&&String(x.owner_user_id)===String(owner.id));same();
+    if(!item){
+      const receipt=await fetchDeliveryReceipt({path,body:payload,client_uuid:payload.client_uuid,owner_user_id:owner.id});
+      same();if(receipt)return validateDriverAttendanceReceipt(path,payload,receipt);
+      throw new Error('رسید حضور قابل تأیید نیست.');
+    }
+    return {...queued,needsReview:['rejected','needs_reconciliation','manual_retry'].includes(item.delivery_status),error:item.last_error||error?.message};
+  }
+}
+export async function postOrQueue(path,body,type=null,opts={}){if(isDriverAttendanceWrite(path))return submitDurableDriverAttendance(path,body);const epoch=userCacheEpoch,eventMs=Date.now(),sendBody=body&&typeof body==='object'&&!Array.isArray(body)?{...body,client_uuid:body.client_uuid||`q_${eventMs.toString(36)}_${Math.random().toString(36).slice(2,10)}`,client_time:body.client_time||eventMs,client_timestamp_ms:body.client_timestamp_ms||eventMs}:body;let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isInternetReachable:true}}if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(net?.isConnected===false){await enqueue({path,body:sendBody,type:type||path,client_uuid:sendBody?.client_uuid,client_time:eventMs});return{queued:true,ok:true,id:sendBody?.client_uuid,client_time:eventMs,client_uuid:sendBody?.client_uuid}}return request(path,{method:'POST',body:sendBody,timeoutMs:opts.timeoutMs,queueIfOffline:true,forceNetwork:path==='/my/checkin'||path==='/my/checkout'})}
 export async function hasPendingAttendanceCheckin(userId){return (await pendingOfflineItems()).some(item=>item.path==='/my/checkin'&&Number(item.owner_user_id)===Number(userId));}
 export async function hasPendingAttendanceCheckout(userId){if(!Number(userId))return false;return (await pendingOfflineItems()).some(item=>item.path==='/my/checkout'&&Number(item.owner_user_id)===Number(userId));}
 export async function hasPendingCheckoutForSession(userId,open){
@@ -1002,7 +1041,7 @@ async function fetchDeliveryReceipt(item){
     if(data?.ok!==true||typeof data.found!=='boolean'||data.found&&!(Number.isSafeInteger(Number(data.receipt?.id))&&Number(data.receipt.id)>0&&data.receipt.ok===true))throw Object.assign(new Error('رسید تردد دستی نامعتبر است.'),{status:502});
     return data.found?data.receipt:null;
   }
-  const kind=({'/my/checkin':'checkin','/my/checkout':'checkout','/my/presence-check':'presence','/checklist/durable':'checklist'})[item.path];
+  const kind=({'/my/checkin':'checkin','/my/checkout':'checkout','/my/presence-check':'presence','/checklist/durable':'checklist','/attendance':'driver_entry','/attendance/exit':'driver_exit'})[item.path];
   if(!kind)return null;
   const uuid=kind==='presence'?item.body?.request_id:item.body?.client_uuid||item.client_uuid;
   if(!uuid)return null;
@@ -1015,6 +1054,7 @@ async function fetchDeliveryReceipt(item){
   const data=await request(url,{noStore:true,forceNetwork:true,queueIfOffline:false,timeoutMs:12000});
   if(data?.ok!==true||typeof data.found!=='boolean')throw Object.assign(new Error('پاسخ تطبیق رسید نامعتبر است.'),{status:502});
   if(data.found&&data.receipt?.ok!==true)throw Object.assign(new Error('رسید تطبیق نامعتبر است.'),{status:502});
+  if(data.found&&isDriverAttendanceWrite(item.path))return validateDriverAttendanceReceipt(item.path,{...item.body,client_uuid:item.body?.client_uuid||item.client_uuid},data.receipt);
   return data.found?data.receipt:null;
 }
 async function sendPersistedQueueItem(item,forceNetwork=true,{reconcileOnly=false}={}) {
@@ -1027,6 +1067,7 @@ async function sendPersistedQueueItem(item,forceNetwork=true,{reconcileOnly=fals
   const epoch=userCacheEpoch;
   let body=item.body||{},result=null;
   if(/^\/driver-photos\/\d+$/.test(item.path))body={...body,client_uuid:item.client_uuid};
+  if(isDriverAttendanceWrite(item.path))body={...body,client_uuid:body.client_uuid||item.client_uuid,...(!body.client_time&&!body.client_timestamp_ms?{client_time:item.client_time||item.queued_at}:{})};
   if(reconcileOnly||Number(item.attempts||0)>0||item.delivery_status==='needs_reconciliation'||item.delivery_status==='sending'){
     try{result=await fetchDeliveryReceipt(item);}
     catch(error){if(error?.status!==404||reconcileOnly)throw error;}
@@ -1062,6 +1103,7 @@ async function sendPersistedQueueItem(item,forceNetwork=true,{reconcileOnly=fals
   // A malformed or unrelated 2xx response must not discard telemetry either.
   if(['/locations','/activity/telemetry','/activity/vpn-status','/activity/device-health'].includes(item.path)&&result?.ok!==true)
     throw Object.assign(new Error('رسید معتبر پایش از سرور دریافت نشد؛ درخواست در صف حفظ شد.'),{status:502});
+  if(isDriverAttendanceWrite(item.path))result=validateDriverAttendanceReceipt(item.path,body,result);
   // A completed HTTP request is not by itself a durable attendance ACK.
   // Never discard a queued operation without the corresponding server result.
   if(item.path==='/my/checkin' && !(result?.ok===true && Number(result?.id)>0))

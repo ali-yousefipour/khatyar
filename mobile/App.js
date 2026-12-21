@@ -42,7 +42,7 @@ import * as Network from 'expo-network';
 import { request, flushQueuedRequests, loadMobileBootstrap } from './src/api';
 import {applyBootstrapConfig} from './src/appconfig';
 import {SUBSCRIPTION_STATUS_CACHE_MS,SUBSCRIPTION_OFFLINE_TTL_MS,isSubscriptionSnapshotUsable,normalizeSubscriptionStatus,subscriptionAllowsAccess,subscriptionSnapshotSavedAt} from './src/subscriptionGate';
-import {refreshSearchCache} from './src/linecache';
+import {refreshSearchCache,scheduleSearchCacheRefresh} from './src/linecache';
 import LoginScreen from './src/screens/LoginScreen';
 import DashboardScreen from './src/screens/DashboardScreen';
 const CustomFieldsScreen=lazyScreen(() => require('./src/screens/CustomFieldsScreen').default);
@@ -280,8 +280,8 @@ function SchoolServicePreloader(){
       }
     };
     refresh().catch(()=>{});
-    let netSub=null,wasReachable=null;
-    try{netSub=Network.addNetworkStateListener(s=>{const reachable=s?.isInternetReachable===true;if(!alive)return;const recovered=reachable&&wasReachable===false;wasReachable=reachable;if(recovered&&Date.now()-lastNetworkRefreshAt>=15*60*1000){lastNetworkRefreshAt=Date.now();refresh().catch(()=>{});}});}catch(_){}
+    let netSub=null,wasReachable=null,wasConnected=null;
+    try{netSub=Network.addNetworkStateListener(s=>{const reachable=s?.isInternetReachable===true;if(!alive)return;const connected=s?.isConnected===true;if(connected&&wasConnected===false)scheduleSearchCacheRefresh().catch(()=>{});wasConnected=connected;const recovered=reachable&&wasReachable===false;wasReachable=reachable;if(recovered&&Date.now()-lastNetworkRefreshAt>=15*60*1000){lastNetworkRefreshAt=Date.now();refresh().catch(()=>{});}});}catch(_){}
     return()=>{alive=false;try{netSub?.remove()}catch(_){}};
   },[user?.id]);return null;
 }

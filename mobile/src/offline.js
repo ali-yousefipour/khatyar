@@ -331,6 +331,7 @@ function isTemporaryDeliveryFailure(error){
 // Preserve FIFO within each dependent attendance stream while ensuring a
 // backlog of large report images cannot delay an employee's clock-in/out.
 // Presence proof follows attendance receipts, other writes remain FIFO.
+const isDriverAttendance=item=>item?.path==='/attendance'||item?.path==='/attendance/exit';
 function orderedReplayItems(queue){
   // Attendance must precede large report uploads, but successive sessions
   // still require chronological FIFO. In particular, an earlier checkout
@@ -350,8 +351,9 @@ function orderedReplayItems(queue){
     }
   }
   return [...attendance,
+    ...queue.filter(isDriverAttendance),
     ...queue.filter(item=>item?.path==='/my/presence-check'),
-    ...queue.filter(item=>item?.path!=='/my/checkin'&&item?.path!=='/my/checkout'&&item?.path!=='/my/presence-check'&&!/^\/(?:locations|activity\/)/.test(item.path)),
+    ...queue.filter(item=>item?.path!=='/my/checkin'&&item?.path!=='/my/checkout'&&item?.path!=='/my/presence-check'&&!isDriverAttendance(item)&&!/^\/(?:locations|activity\/)/.test(item.path)),
     ...queue.filter(item=>/^\/(?:locations|activity\/)/.test(item.path))];
 }
 let portraitFlush=null,lastPortraitFlush=0;
@@ -398,13 +400,18 @@ export async function flush(send,{force=false,paths=null,reconcileConflicts=fals
           if(!reconcileConflicts)break;attendanceBlocked=true;continue;
         }
       }
+      if(isDriverAttendance(item)){
+        const outstanding=await pending();
+        const index=outstanding.findIndex(other=>other.client_uuid===item.client_uuid);
+        if(index<0||outstanding.slice(0,index).some(other=>isDriverAttendance(other)&&String(other.owner_user_id)===String(item.owner_user_id)&&String(other.body?.driver_id)===String(item.body?.driver_id)))continue;
+      }
       const attempts=Number(item.attempts||0),last=Number(item.last_attempt_at||0);
       // Portraits have their own bounded retry policy; explicit manual retry remains available.
       // Exhausted automatic retries stay on disk; only an explicit per-item
       // retry may resume them. Avoid endless retries during server incidents.
       if(attempts>=MAX_AUTOMATIC_DELIVERY_ATTEMPTS){if(attendance){if(!reconcileConflicts)break;attendanceBlocked=true;}continue;}
       const now=Date.now();const blocked=['rejected','needs_reconciliation'].includes(item.delivery_status);const next=Number(item.next_attempt_at||0)||(last?last+Math.min(15*60*1000,Math.max(30*1000,attempts*30*1000)):0);const canReconcile=reconcileConflicts&&item.delivery_status==='needs_reconciliation'&&
-        (['/my/checkin','/my/checkout','/my/presence-check','/checklist/durable'].includes(item.path)||item.path==='/my/requests'&&item.body?.type==='manual'||['/reports','/official-visits'].includes(item.path)&&Number(item.body?.image_receipt_version)===1)&&
+        (['/my/checkin','/my/checkout','/my/presence-check','/checklist/durable','/attendance','/attendance/exit'].includes(item.path)||item.path==='/my/requests'&&item.body?.type==='manual'||['/reports','/official-visits'].includes(item.path)&&Number(item.body?.image_receipt_version)===1)&&
         !serverRetryPending(item,now)&&(force||Number(item.reconcile_after||0)<=now);
       if(canReconcile){
         if(attempted>=policy.batch)break;attempted++;
@@ -464,6 +471,11 @@ export async function retryOne(clientUuid,send,config={},portraitWorker=false){
         String(other.owner_user_id)===String(item.owner_user_id)&&
         String(other.client_uuid)===String(item.body.checkin_client_uuid)))
         throw new Error('ابتدا باید رسید ثبت ورود مرتبط با این خروج از سرور دریافت شود.');
+    }
+    if(isDriverAttendance(item)){
+      const index=queue.findIndex(other=>other.client_uuid===item.client_uuid);
+      if(queue.slice(0,index).some(other=>isDriverAttendance(other)&&String(other.owner_user_id)===String(item.owner_user_id)&&String(other.body?.driver_id)===String(item.body?.driver_id)))
+        throw new Error('ابتدا ثبت حضور یا خروج قبلی همین راننده را تعیین تکلیف کنید.');
     }
     if(item.path==='/my/checkin'||item.path==='/my/checkout'){
       const ordered=orderedReplayItems(queue.filter(other=>String(other.owner_user_id)===String(item.owner_user_id)));

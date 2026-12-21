@@ -86,6 +86,19 @@ $scoped=$search([],[],['id'=>3,'is_admin'=>0,'line_ids'=>[3]]);
 if(count($scoped['lines'])!==1||count($scoped['drivers'])!==1||count($scoped['vehicles'])!==1)throw new RuntimeException('Assigned user cache should use only assigned lines');
 foreach(Db::$calls as $call)if($call[0]==='all'&&str_contains($call[1],'SELECT DISTINCT d.id'))if($call[2]!==[3,3,3])throw new RuntimeException('Assigned user query escaped line scope');
 
+// The versioned paginated contract keeps the legacy validator distinct,
+ // validates offset/snapshot, and retains authorization on every page.
+$_GET=['batch'=>'1'];Db::reset();
+$page=$search([],[],['id'=>3,'is_admin'=>0,'line_ids'=>[3]]);
+if(!array_key_exists('next_offset',$page)||$page['next_offset']!==null||$page['etag']===$scoped['etag'])throw new RuntimeException('Batch validator/terminal page invalid');
+foreach(Db::$calls as $call)if($call[0]==='all'&&(str_contains($call[1],'SELECT DISTINCT d.id')||str_contains($call[1],'SELECT v.id')))if(!str_contains($call[1],'LIMIT 751 OFFSET 0'))throw new RuntimeException('Batch query must be bounded');
+$_GET=['batch'=>'1','offset'=>'750','snapshot'=>$page['etag']];Db::reset();
+$next=$search([],[],['id'=>3,'is_admin'=>0,'line_ids'=>[3]]);
+if($next['etag']!==$page['etag'])throw new RuntimeException('Next page changed validator');
+$_GET['snapshot']='wrong';try{$search([],[],['id'=>3,'is_admin'=>0,'line_ids'=>[3]]);throw new RuntimeException('Wrong snapshot accepted');}catch(RuntimeException $e){if($e->getCode()!==409)throw $e;}
+$_GET=['batch'=>'1','offset'=>'-1'];try{$search([],[],['id'=>3,'is_admin'=>0,'line_ids'=>[3]]);throw new RuntimeException('Bad offset accepted');}catch(RuntimeException $e){if($e->getCode()!==422)throw $e;}
+$_GET=[];
+
 $start=strpos($source,"route('GET', '/api/media'");
 $end=strpos($source,'function _live_location_sql',$start);
 if($start===false||$end===false)throw new RuntimeException('Media route boundaries not found');

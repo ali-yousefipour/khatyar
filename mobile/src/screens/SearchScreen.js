@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { View, StyleSheet, Alert, ScrollView, Keyboard, useWindowDimensions } from 'react-native';
 import { Text, TextInput, TouchableOpacity } from '../components/AppText';
-import { refreshSearchCache, offlineSearch, readSearchCacheEntry } from '../linecache';
+import { refreshSearchCache, lookupTaxiOrDriver, readSearchCacheEntry } from '../linecache';
 import { C, FONT } from '../theme';
 import { enNum } from '../num';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
@@ -26,6 +26,7 @@ export default function SearchScreen({ navigation, route }) {
   const [nid, setNid] = useState('');
   const [p1, setP1] = useState(''); const [p3, setP3] = useState(''); const p3ref = useRef(null);
   const [busy, setBusy] = useState(false);
+  const searchLock=useRef(false);
   const scrollRef = useRef(null), formTop = useRef(0), keyboardVisible = useRef(false);
   const revealSearchForm = () => {
     if (keyboardVisible.current) scrollRef.current?.scrollTo({ y: formTop.current, animated: true });
@@ -56,25 +57,23 @@ export default function SearchScreen({ navigation, route }) {
       if (v.length !== 10) return Alert.alert('توجه', 'کد ملی ۱۰ رقمی را کامل وارد کنید.');
       term = v;
     }
+    if(searchLock.current)return;
+    searchLock.current=true;
     Keyboard.dismiss();
     setBusy(true);
     try {
-      let found = await offlineSearch(term);
-      // A cache miss is the only time a lookup asks the server. The request is
-      // conditional, so unchanged imported data returns 304 without payload.
-      if (!found.length) {
-        await refreshSearchCache(true);
-        found = await offlineSearch(term);
-        if (!found.length && !(await readSearchCacheEntry())) throw new Error('نسخهٔ آفلاین اطلاعات موجود نیست و تازه‌سازی از سرور هم انجام نشد. اتصال را بررسی و دوباره تلاش کنید.');
-      }
-      if (!found.length) { Alert.alert('یافت نشد', 'در آخرین اطلاعات ذخیره‌شده برای خطوط مجاز شما موردی پیدا نشد.'); return; }
-      const first = kind === 'plate' ? (found.find(item => item.offline_type === 'vehicle') || found[0]) : (found.find(item => item.offline_type !== 'vehicle') || found[0]);
-      if (first.offline_type === 'vehicle') navigation.navigate('Vehicle', { vehicle: normalizeVehicle(first), drivers: normalizeArray(first.drivers), offline: true });
-      else navigation.navigate('Driver', { driver: normalizeDriver(first) || {}, vehicle: normalizeVehicle(first.vehicle), warnings: normalizeArray(first.warnings), temp_lines: normalizeArray(first.temp_lines), offline: true });
+      const {source,item}=await lookupTaxiOrDriver(term,kind);
+      if(source==='offline'){
+        if(item.offline_type==='vehicle')navigation.navigate('Vehicle',{vehicle:normalizeVehicle(item),drivers:normalizeArray(item.drivers),offline:true});
+        else navigation.navigate('Driver',{driver:normalizeDriver(item)||{},vehicle:normalizeVehicle(item.vehicle),warnings:normalizeArray(item.warnings),temp_lines:normalizeArray(item.temp_lines),offline:true});
+      }else if(item.type==='vehicle')navigation.navigate('Vehicle',{vehicle:normalizeVehicle(item.vehicle),drivers:normalizeArray(item.drivers),offline:false});
+      else navigation.navigate('Driver',{driver:normalizeDriver(item.driver)||{},vehicle:normalizeVehicle(item.vehicle),warnings:normalizeArray(item.warnings),temp_lines:normalizeArray(item.temp_lines),offline:false});
       setNid(''); setP1(''); setP3('');
     } catch (e) {
-      Alert.alert('جستجو انجام نشد', e?.message || 'اطلاعات آفلاین در دسترس نیست و اتصال سرور نیز برقرار نشد.');
-    } finally { setBusy(false); }
+      if(Number(e?.status)===404)Alert.alert('یافت نشد','در اطلاعات مجاز سرور موردی با این مشخصات پیدا نشد.');
+      else if([401,403,422].includes(Number(e?.status)))Alert.alert('جستجو انجام نشد',e.message);
+      else {const cached=await readSearchCacheEntry().catch(()=>null);Alert.alert('ارتباط با سرور برقرار نشد',cached?'در نسخه ذخیره‌شده موردی یافت نشد و استعلام آنلاین ناموفق بود. پس از اتصال دوباره تلاش کنید.':'نسخه آفلاین در دسترس نیست و استعلام آنلاین نیز ناموفق بود. اتصال را بررسی کنید.');}
+    } finally { searchLock.current=false;setBusy(false); }
   }
 
   return (
