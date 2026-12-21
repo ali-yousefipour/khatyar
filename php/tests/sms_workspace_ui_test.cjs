@@ -223,3 +223,49 @@ assert(noPicker.strings.includes('هیچ خطی انتخاب نشده'));
 assert(renderLinePicker(['700'],'',true,{loading:true}).nodes.filter(n=>n.type==='input'&&n.props.type==='checkbox').every(n=>n.props.disabled));
 assert(renderLinePicker(['700'],'',true,{error:'خطای دریافت'}).strings.includes('خطای دریافت'));
 console.log('SMS line picker compiled rendering, selection, persistent chips, search, remove, all, empty, loading and error: PASS');
+
+// Queue manual retry and server-paced poll contracts.
+assert(src.includes("SEND('POST','/sms/web/operations/'+encodeURIComponent(id)+'/retry-failed',body)"));
+const retryRoute=routes.indexOf("route('POST', '/api/sms/web/operations/{id}/retry-failed'");
+assert(retryRoute>=0&&routes.slice(retryRoute,retryRoute+500).includes('_can_send_sms($u)')&&routes.slice(retryRoute,retryRoute+500).includes('SmsWebBulk::retryFailed($u'));
+const progressSource=section.slice(section.indexOf('function SmsWebProgress('),section.indexOf('function SmsWebQueue('));
+assert(!progressSource.includes('db.smsWebStatus(id)'),'process returns authoritative status; no redundant status GET');
+assert(progressSource.includes('smsWebPollDelay(next.worker)'));
+const delayStart=bundle.indexOf('function smsWebPollDelay('),delayEnd=bundle.indexOf('function SmsWebProgress(',delayStart);
+const pollDelay=new Function(bundle.slice(delayStart,delayEnd)+';return smsWebPollDelay')();
+assert.equal(pollDelay({retry_after_ms:5500}),5500);
+assert.equal(pollDelay({retry_after_ms:10000}),10000);
+assert.equal(pollDelay({retry_after_ms:1}),10000,'legacy or invalid hints use conservative delay');
+assert.equal(pollDelay({retry_after_ms:999999}),30000);
+assert.equal(pollDelay(undefined),10000);
+assert(/panel\.bundle\.js\?v=[^"]+sms-retry-20261221/.test(html));
+const queueStart=bundle.indexOf('function SmsWebQueue('),queueEnd=bundle.indexOf('function SmsCustomList(',queueStart);
+const queueCode=bundle.slice(queueStart,queueEnd);
+const failedRow={operation_id:23,body:'test',total:5,sent:1,failed:2,retryable:2,unknown:1,cancelled:1,pending:0,processing:0,queued:0,attempted:2};
+function queueFixture(row,send,confirmAnswer=true){
+  const values=[[row],false,'',null,null,false,''],refs=[],calls=[];let i=0,j=0;
+  const React={createElement:(type,props,...children)=>({type,props:props||{},children})};
+  const db={smsWebRetryFailed:async(id,request)=>{calls.push([id,{...request}]);return send(id,request);}};
+  const component=new Function('React','useState','useRef','useEffect','db','fa','crypto','confirm','SmsWebProgress','Modal',queueCode+';return SmsWebQueue')(
+    React,()=>{const k=i++;return [values[k],v=>{values[k]=typeof v==='function'?v(values[k]):v;}]},
+    v=>{const k=j++;return refs[k]||(refs[k]={current:v});},()=>{},db,n=>String(n),require('node:crypto').webcrypto,()=>confirmAnswer,()=>null,()=>null);
+  function buttons(){i=0;j=0;const found=[];function walk(n){if(Array.isArray(n))return n.forEach(walk);if(!n||typeof n!=='object')return;if(n.type==='button')found.push(n);(n.children||[]).forEach(walk);}walk(component({active:true}));return found;}
+  function retryButton(){return buttons().find(n=>String(n.children[0]).includes('ارسال مجدد ناموفق‌ها'));}
+  return {values,calls,retryButton};
+}
+(async()=>{
+  const send=async()=>({ok:true,operation_id:23,queued:2,pending:2,requeued:2,retryable:0,sent:1,unknown:1,cancelled:1});
+  const no=queueFixture({...failedRow,retryable:0},send);
+  assert(!no.retryButton());
+  assert(!queueFixture({...failedRow,queued:1},send).retryButton(),'cannot retry ongoing operation');
+  const declined=queueFixture(failedRow,send,false);await declined.retryButton().props.onClick();assert.equal(declined.calls.length,0);
+  let attempts=0;const q=queueFixture(failedRow,async()=>{if(++attempts===1)throw Error('network');return send();});
+  await q.retryButton().props.onClick();assert.equal(q.values[2],'network');
+  await q.retryButton().props.onClick();assert.equal(q.calls.length,2);
+  assert.deepEqual(q.calls[0],q.calls[1],'same idempotency key retained after ambiguous request failure');
+  assert.equal(q.calls[0][1].expected_attempted,2);
+  assert.match(q.calls[0][1].idempotency_key,/^[a-f0-9]{32}$/);
+  assert.equal(q.values[4].queued,2,'progress opens immediately on retry registration');
+  assert.equal(q.values[0][0].sent,1,'prior accepted count retained in queue');
+  console.log('SMS queue retry rendered controls, idempotent network retry and paced polling: PASS');
+})().catch(e=>{console.error(e);process.exitCode=1;});

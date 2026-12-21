@@ -327,6 +327,7 @@ const db = {
   smsWebDetail: id=>GET('/sms/web/operations/'+encodeURIComponent(id)+'/detail',{ttl:0}),
   smsWebEdit: (id,body)=>SEND('PUT','/sms/web/operations/'+encodeURIComponent(id),body),
   smsWebCancel: id=>SEND('POST','/sms/web/operations/'+encodeURIComponent(id)+'/cancel',{}),
+  smsWebRetryFailed: (id,body)=>SEND('POST','/sms/web/operations/'+encodeURIComponent(id)+'/retry-failed',body),
   smsWebProcess: async id=>{
     const r=await _fetchWithAuth(API_BASE+'/sms/web/operations/'+encodeURIComponent(id)+'/process',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});
     const v=await _readJsonResponse(r);
@@ -11652,6 +11653,10 @@ function smsWebKey(ref,driverIds,mobiles,message){
 function smsWebResultText(r){
   return "عملیات "+fa(r.operation_id)+" ثبت شد: "+fa(r.queued||0)+" در صف، "+fa(r.sent||0)+" ارسال موفق، "+fa(r.failed||0)+" ناموفق، "+fa(r.cancelled||0)+" لغوشده، "+fa(r.unknown||0)+" نامشخص"+(r.invalid?"، "+fa(r.invalid)+" شماره نامعتبر":"")+(r.duplicate?" (درخواست قبلاً ثبت شده است)":"")+".";
 }
+function smsWebPollDelay(worker){
+  const ms=Number(worker?.retry_after_ms);
+  return Number.isFinite(ms)&&ms>=5500?Math.min(30000,ms):10000;
+}
 function SmsWebProgress({initial,onClose,onUpdate,onCreditChanged,autoStart=true}){
   const [status,setStatus]=useState(initial),[error,setError]=useState(""),[retry,setRetry]=useState(0),[open,setOpen]=useState(true);
   const id=initial.operation_id;
@@ -11662,22 +11667,16 @@ function SmsWebProgress({initial,onClose,onUpdate,onCreditChanged,autoStart=true
     setError("");
     const poll=async()=>{
       try{
-        // Read authoritative status, then ask the owner-scoped worker to run
-        // one bounded batch if cron has not completed the campaign.
-        let next=await db.smsWebStatus(id);
+        // The owner-scoped process endpoint already reads authoritative
+        // status and processes at most one bounded batch. Avoid a redundant GET.
+        const next=await db.smsWebProcess(id);
         if(!active)return;
-        if(!next?.ok||Number(next.operation_id)!==Number(id))throw new Error("وضعیت عملیات معتبر نیست");
+        if(!next?.ok||Number(next.operation_id)!==Number(id))throw new Error("وضعیت پردازش معتبر نیست");
         setStatus(next);updateRef.current?.(next);
-        if(Number(next.queued)>0){
-          next=await db.smsWebProcess(id);
-          if(!active)return;
-          if(!next?.ok||Number(next.operation_id)!==Number(id))throw new Error("وضعیت پردازش معتبر نیست");
-          setStatus(next);updateRef.current?.(next);
-          if(Number(next.queued)>0)timer=setTimeout(poll,10000);
-        }
+        if(Number(next.queued)>0)timer=setTimeout(poll,smsWebPollDelay(next.worker));
       }catch(e){if(active)setError(e.message||"دریافت وضعیت ارسال ناموفق بود");}
     };
-    if(Number(status.queued)>0||retry>0)timer=setTimeout(poll,retry>0?0:1000);
+    if(Number(status.queued)>0||retry>0)timer=setTimeout(poll,retry>0?0:250);
     return()=>{active=false;clearTimeout(timer);};
   },[id,retry,open,autoStart]);
   const total=Number(status.total)||0,queued=Number(status.queued)||0;
@@ -11707,15 +11706,37 @@ function SmsWebProgress({initial,onClose,onUpdate,onCreditChanged,autoStart=true
   </Modal>;
 }
 function SmsWebQueue({active,onCreditChanged}){
-  const [items,setItems]=useState([]),[loading,setLoading]=useState(false),[error,setError]=useState(""),[edit,setEdit]=useState(null),[progress,setProgress]=useState(null),[busy,setBusy]=useState(false);
-  const serial=useRef(0);
+  const [items,setItems]=useState([]),[loading,setLoading]=useState(false),[error,setError]=useState(""),[edit,setEdit]=useState(null),[progress,setProgress]=useState(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
+  const serial=useRef(0),retryKeys=useRef({}),retryInFlight=useRef(false);
   const load=async()=>{const seq=++serial.current;setLoading(true);setError("");try{const r=await db.smsWebQueue();if(seq===serial.current)setItems(r.items||[]);}catch(e){if(seq===serial.current)setError(e.message||"دریافت صف ناموفق بود");}finally{if(seq===serial.current)setLoading(false);}};
   useEffect(()=>{if(active)load();return()=>{serial.current++;};},[active]);
   const change=async row=>{setBusy(true);setError("");try{const r=await db.smsWebDetail(row.operation_id);if(!r.pending||r.pending!==r.total||r.attempted)throw new Error("ارسال آغاز شده و ویرایش دیگر مجاز نیست");setEdit({...r,numbers:r.mobiles.join("\n")});}catch(e){setError(e.message);}finally{setBusy(false);}};
   const save=async()=>{if(!edit||busy)return;setBusy(true);setError("");try{await db.smsWebEdit(edit.operation_id,{message:edit.body,mobiles:smsMobileTokens(edit.numbers)});setEdit(null);await load();}catch(e){setError(e.message);}finally{setBusy(false);}};
   const cancel=async row=>{if(busy||!confirm("لغو "+fa(row.pending)+" گیرنده در انتظار؟ پیامک‌های ارسال‌شده قابل بازگشت نیستند."))return;setBusy(true);setError("");try{await db.smsWebCancel(row.operation_id);await load();}catch(e){setError(e.message);}finally{setBusy(false);}};
+  const retryFailed=async row=>{
+    if(busy||retryInFlight.current||row.queued||!row.retryable)return;
+    if(!confirm("ارسال مجدد "+fa(row.retryable)+" پیامک ناموفق قطعی با همان متن و گیرنده؟ موارد موفق، لغوشده و نامشخص ارسال نمی‌شوند. اعتبار و سهمیه دوباره بررسی می‌شود."))return;
+    retryInFlight.current=true;setBusy(true);setError("");setNotice("");
+    const id=row.operation_id;
+    try{
+      let request=retryKeys.current[id];
+      if(!request||request.expected_attempted!==Number(row.attempted)){
+        request={idempotency_key:Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join(""),expected_attempted:Number(row.attempted)||0};
+        retryKeys.current[id]=request;
+      }
+      const next=await db.smsWebRetryFailed(id,request);
+      if(!next?.ok||Number(next.operation_id)!==Number(id))throw new Error("ثبت ارسال مجدد تأیید نشد");
+      delete retryKeys.current[id];
+      setItems(prev=>prev.map(item=>item.operation_id===id?{...item,...next}:item));
+      setNotice(next.duplicate?"درخواست ارسال مجدد قبلاً ثبت شده است.":fa(next.requeued||0)+" پیامک به صف بازگشت"+(next.skipped_recipients?"؛ "+fa(next.skipped_recipients)+" مورد به علت تغییر شماره یا دسترسی کنار گذاشته شد.":"."));
+      if(next.queued)setProgress(next);
+      onCreditChanged?.();
+    }catch(e){setError(e.message||"ثبت ارسال مجدد ناموفق بود؛ دوباره تلاش کنید.");}
+    finally{retryInFlight.current=false;setBusy(false);}
+  };
   return <div dir="rtl">
-    <div className="row" style={{justifyContent:"space-between",flexWrap:"wrap",gap:8}}><div><h4>صف ارسال پیامک</h4><p className="muted">عملیات حساب شما؛ ویرایش متن و شماره‌ها فقط پیش از اولین تلاش ارسال و لغو برای گیرندگان در انتظار امکان‌پذیر است.</p></div><button type="button" className="btn g" disabled={loading||busy} onClick={load}>تازه‌سازی</button></div>
+    <div className="row" style={{justifyContent:"space-between",flexWrap:"wrap",gap:8}}><div><h4>صف ارسال پیامک</h4><p className="muted">عملیات حساب شما؛ ویرایش فقط پیش از نخستین ارسال، لغو برای موارد در انتظار و ارسال مجدد برای ناموفق‌های قطعی پس از پایان پردازش ممکن است.</p></div><button type="button" className="btn g" disabled={loading||busy} onClick={load}>تازه‌سازی</button></div>
+    {notice&&<p role="status" className="sms-sender-info">{notice}</p>}
     {error&&!edit&&<p role="alert" className="workspace-inline-error">{error}</p>}
     {loading&&<p role="status">در حال دریافت صف…</p>}
     {!loading&&!items.length&&<p className="muted">عملیاتی ثبت نشده است.</p>}
@@ -11724,7 +11745,10 @@ function SmsWebQueue({active,onCreditChanged}){
         <div className="row" style={{justifyContent:"space-between",gap:8,flexWrap:"wrap"}}><strong>عملیات {fa(row.operation_id)}</strong><span className="muted">{fa(row.created_at)}</span></div>
         <p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{row.body}</p>
         <p className="muted">کل: {fa(row.total)} | انتظار: {fa(row.pending)} | در حال پردازش: {fa(row.processing)} | موفق: {fa(row.sent)} | ناموفق: {fa(row.failed)} | لغو: {fa(row.cancelled)} | نامشخص: {fa(row.unknown)}</p>
+        {!!row.unknown&&<p className="muted">موارد نامشخص به‌دلیل احتمال ثبت پیامک در پنل، مجدداً ارسال نمی‌شوند.</p>}
+        {!!row.retryable&&!!row.queued&&<p className="muted">پس از پایان پردازش، ارسال مجدد ناموفق‌ها در دسترس است.</p>}
         <div className="row" style={{gap:8,flexWrap:"wrap"}}>
+          {!row.queued&&!!row.retryable&&<button type="button" className="btn p" disabled={busy||loading} onClick={()=>retryFailed(row)}>ارسال مجدد ناموفق‌ها ({fa(row.retryable)})</button>}
           {!!row.queued&&<button type="button" className="btn p" disabled={busy} onClick={()=>setProgress(row)}>ادامه پردازش و نمایش درصد</button>}
           {!!row.pending&&row.pending===row.total&&!row.attempted&&<button type="button" className="btn g" disabled={busy} onClick={()=>change(row)}>ویرایش</button>}
           {!!row.pending&&<button type="button" className="btn g" disabled={busy} onClick={()=>cancel(row)}>لغو باقیمانده</button>}

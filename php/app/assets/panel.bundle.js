@@ -524,6 +524,7 @@ const db = {
     smsWebDetail: id => GET('/sms/web/operations/' + encodeURIComponent(id) + '/detail', { ttl: 0 }),
     smsWebEdit: (id, body) => SEND('PUT', '/sms/web/operations/' + encodeURIComponent(id), body),
     smsWebCancel: id => SEND('POST', '/sms/web/operations/' + encodeURIComponent(id) + '/cancel', {}),
+    smsWebRetryFailed: (id, body) => SEND('POST', '/sms/web/operations/' + encodeURIComponent(id) + '/retry-failed', body),
     smsWebProcess: async (id) => {
         const r = await _fetchWithAuth(API_BASE + '/sms/web/operations/' + encodeURIComponent(id) + '/process', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
         const v = await _readJsonResponse(r);
@@ -21367,6 +21368,10 @@ function smsWebKey(ref, driverIds, mobiles, message) {
 function smsWebResultText(r) {
     return "عملیات " + fa(r.operation_id) + " ثبت شد: " + fa(r.queued || 0) + " در صف، " + fa(r.sent || 0) + " ارسال موفق، " + fa(r.failed || 0) + " ناموفق، " + fa(r.cancelled || 0) + " لغوشده، " + fa(r.unknown || 0) + " نامشخص" + (r.invalid ? "، " + fa(r.invalid) + " شماره نامعتبر" : "") + (r.duplicate ? " (درخواست قبلاً ثبت شده است)" : "") + ".";
 }
+function smsWebPollDelay(worker) {
+    const ms = Number(worker === null || worker === void 0 ? void 0 : worker.retry_after_ms);
+    return Number.isFinite(ms) && ms >= 5500 ? Math.min(30000, ms) : 10000;
+}
 function SmsWebProgress({ initial, onClose, onUpdate, onCreditChanged, autoStart = true }) {
     var _a;
     const [status, setStatus] = useState(initial), [error, setError] = useState(""), [retry, setRetry] = useState(0), [open, setOpen] = useState(true);
@@ -21379,28 +21384,19 @@ function SmsWebProgress({ initial, onClose, onUpdate, onCreditChanged, autoStart
         let active = true, timer;
         setError("");
         const poll = async () => {
-            var _a, _b;
+            var _a;
             try {
-                // Read authoritative status, then ask the owner-scoped worker to run
-                // one bounded batch if cron has not completed the campaign.
-                let next = await db.smsWebStatus(id);
+                // The owner-scoped process endpoint already reads authoritative
+                // status and processes at most one bounded batch. Avoid a redundant GET.
+                const next = await db.smsWebProcess(id);
                 if (!active)
                     return;
                 if (!(next === null || next === void 0 ? void 0 : next.ok) || Number(next.operation_id) !== Number(id))
-                    throw new Error("وضعیت عملیات معتبر نیست");
+                    throw new Error("وضعیت پردازش معتبر نیست");
                 setStatus(next);
                 (_a = updateRef.current) === null || _a === void 0 ? void 0 : _a.call(updateRef, next);
-                if (Number(next.queued) > 0) {
-                    next = await db.smsWebProcess(id);
-                    if (!active)
-                        return;
-                    if (!(next === null || next === void 0 ? void 0 : next.ok) || Number(next.operation_id) !== Number(id))
-                        throw new Error("وضعیت پردازش معتبر نیست");
-                    setStatus(next);
-                    (_b = updateRef.current) === null || _b === void 0 ? void 0 : _b.call(updateRef, next);
-                    if (Number(next.queued) > 0)
-                        timer = setTimeout(poll, 10000);
-                }
+                if (Number(next.queued) > 0)
+                    timer = setTimeout(poll, smsWebPollDelay(next.worker));
             }
             catch (e) {
                 if (active)
@@ -21408,7 +21404,7 @@ function SmsWebProgress({ initial, onClose, onUpdate, onCreditChanged, autoStart
             }
         };
         if (Number(status.queued) > 0 || retry > 0)
-            timer = setTimeout(poll, retry > 0 ? 0 : 1000);
+            timer = setTimeout(poll, retry > 0 ? 0 : 250);
         return () => { active = false; clearTimeout(timer); };
     }, [id, retry, open, autoStart]);
     const total = Number(status.total) || 0, queued = Number(status.queued) || 0;
@@ -21450,8 +21446,8 @@ function SmsWebProgress({ initial, onClose, onUpdate, onCreditChanged, autoStart
             React.createElement("button", { type: "button", className: "btn p", onClick: close }, queued > 0 ? "بستن و مراجعه به صف ارسال" : "بستن")));
 }
 function SmsWebQueue({ active, onCreditChanged }) {
-    const [items, setItems] = useState([]), [loading, setLoading] = useState(false), [error, setError] = useState(""), [edit, setEdit] = useState(null), [progress, setProgress] = useState(null), [busy, setBusy] = useState(false);
-    const serial = useRef(0);
+    const [items, setItems] = useState([]), [loading, setLoading] = useState(false), [error, setError] = useState(""), [edit, setEdit] = useState(null), [progress, setProgress] = useState(null), [busy, setBusy] = useState(false), [notice, setNotice] = useState("");
+    const serial = useRef(0), retryKeys = useRef({}), retryInFlight = useRef(false);
     const load = async () => { const seq = ++serial.current; setLoading(true); setError(""); try {
         const r = await db.smsWebQueue();
         if (seq === serial.current)
@@ -21502,12 +21498,47 @@ function SmsWebQueue({ active, onCreditChanged }) {
     finally {
         setBusy(false);
     } };
+    const retryFailed = async (row) => {
+        if (busy || retryInFlight.current || row.queued || !row.retryable)
+            return;
+        if (!confirm("ارسال مجدد " + fa(row.retryable) + " پیامک ناموفق قطعی با همان متن و گیرنده؟ موارد موفق، لغوشده و نامشخص ارسال نمی‌شوند. اعتبار و سهمیه دوباره بررسی می‌شود."))
+            return;
+        retryInFlight.current = true;
+        setBusy(true);
+        setError("");
+        setNotice("");
+        const id = row.operation_id;
+        try {
+            let request = retryKeys.current[id];
+            if (!request || request.expected_attempted !== Number(row.attempted)) {
+                request = { idempotency_key: Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join(""), expected_attempted: Number(row.attempted) || 0 };
+                retryKeys.current[id] = request;
+            }
+            const next = await db.smsWebRetryFailed(id, request);
+            if (!(next === null || next === void 0 ? void 0 : next.ok) || Number(next.operation_id) !== Number(id))
+                throw new Error("ثبت ارسال مجدد تأیید نشد");
+            delete retryKeys.current[id];
+            setItems(prev => prev.map(item => item.operation_id === id ? { ...item, ...next } : item));
+            setNotice(next.duplicate ? "درخواست ارسال مجدد قبلاً ثبت شده است." : fa(next.requeued || 0) + " پیامک به صف بازگشت" + (next.skipped_recipients ? "؛ " + fa(next.skipped_recipients) + " مورد به علت تغییر شماره یا دسترسی کنار گذاشته شد." : "."));
+            if (next.queued)
+                setProgress(next);
+            onCreditChanged === null || onCreditChanged === void 0 ? void 0 : onCreditChanged();
+        }
+        catch (e) {
+            setError(e.message || "ثبت ارسال مجدد ناموفق بود؛ دوباره تلاش کنید.");
+        }
+        finally {
+            retryInFlight.current = false;
+            setBusy(false);
+        }
+    };
     return React.createElement("div", { dir: "rtl" },
         React.createElement("div", { className: "row", style: { justifyContent: "space-between", flexWrap: "wrap", gap: 8 } },
             React.createElement("div", null,
                 React.createElement("h4", null, "\u0635\u0641 \u0627\u0631\u0633\u0627\u0644 \u067E\u06CC\u0627\u0645\u06A9"),
-                React.createElement("p", { className: "muted" }, "\u0639\u0645\u0644\u06CC\u0627\u062A \u062D\u0633\u0627\u0628 \u0634\u0645\u0627\u061B \u0648\u06CC\u0631\u0627\u06CC\u0634 \u0645\u062A\u0646 \u0648 \u0634\u0645\u0627\u0631\u0647\u200C\u0647\u0627 \u0641\u0642\u0637 \u067E\u06CC\u0634 \u0627\u0632 \u0627\u0648\u0644\u06CC\u0646 \u062A\u0644\u0627\u0634 \u0627\u0631\u0633\u0627\u0644 \u0648 \u0644\u063A\u0648 \u0628\u0631\u0627\u06CC \u06AF\u06CC\u0631\u0646\u062F\u06AF\u0627\u0646 \u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u0627\u0645\u06A9\u0627\u0646\u200C\u067E\u0630\u06CC\u0631 \u0627\u0633\u062A.")),
+                React.createElement("p", { className: "muted" }, "\u0639\u0645\u0644\u06CC\u0627\u062A \u062D\u0633\u0627\u0628 \u0634\u0645\u0627\u061B \u0648\u06CC\u0631\u0627\u06CC\u0634 \u0641\u0642\u0637 \u067E\u06CC\u0634 \u0627\u0632 \u0646\u062E\u0633\u062A\u06CC\u0646 \u0627\u0631\u0633\u0627\u0644\u060C \u0644\u063A\u0648 \u0628\u0631\u0627\u06CC \u0645\u0648\u0627\u0631\u062F \u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 \u0648 \u0627\u0631\u0633\u0627\u0644 \u0645\u062C\u062F\u062F \u0628\u0631\u0627\u06CC \u0646\u0627\u0645\u0648\u0641\u0642\u200C\u0647\u0627\u06CC \u0642\u0637\u0639\u06CC \u067E\u0633 \u0627\u0632 \u067E\u0627\u06CC\u0627\u0646 \u067E\u0631\u062F\u0627\u0632\u0634 \u0645\u0645\u06A9\u0646 \u0627\u0633\u062A.")),
             React.createElement("button", { type: "button", className: "btn g", disabled: loading || busy, onClick: load }, "\u062A\u0627\u0632\u0647\u200C\u0633\u0627\u0632\u06CC")),
+        notice && React.createElement("p", { role: "status", className: "sms-sender-info" }, notice),
         error && !edit && React.createElement("p", { role: "alert", className: "workspace-inline-error" }, error),
         loading && React.createElement("p", { role: "status" }, "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0635\u0641\u2026"),
         !loading && !items.length && React.createElement("p", { className: "muted" }, "\u0639\u0645\u0644\u06CC\u0627\u062A\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A."),
@@ -21533,7 +21564,13 @@ function SmsWebQueue({ active, onCreditChanged }) {
                 fa(row.cancelled),
                 " | \u0646\u0627\u0645\u0634\u062E\u0635: ",
                 fa(row.unknown)),
+            !!row.unknown && React.createElement("p", { className: "muted" }, "\u0645\u0648\u0627\u0631\u062F \u0646\u0627\u0645\u0634\u062E\u0635 \u0628\u0647\u200C\u062F\u0644\u06CC\u0644 \u0627\u062D\u062A\u0645\u0627\u0644 \u062B\u0628\u062A \u067E\u06CC\u0627\u0645\u06A9 \u062F\u0631 \u067E\u0646\u0644\u060C \u0645\u062C\u062F\u062F\u0627\u064B \u0627\u0631\u0633\u0627\u0644 \u0646\u0645\u06CC\u200C\u0634\u0648\u0646\u062F."),
+            !!row.retryable && !!row.queued && React.createElement("p", { className: "muted" }, "\u067E\u0633 \u0627\u0632 \u067E\u0627\u06CC\u0627\u0646 \u067E\u0631\u062F\u0627\u0632\u0634\u060C \u0627\u0631\u0633\u0627\u0644 \u0645\u062C\u062F\u062F \u0646\u0627\u0645\u0648\u0641\u0642\u200C\u0647\u0627 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0627\u0633\u062A."),
             React.createElement("div", { className: "row", style: { gap: 8, flexWrap: "wrap" } },
+                !row.queued && !!row.retryable && React.createElement("button", { type: "button", className: "btn p", disabled: busy || loading, onClick: () => retryFailed(row) },
+                    "\u0627\u0631\u0633\u0627\u0644 \u0645\u062C\u062F\u062F \u0646\u0627\u0645\u0648\u0641\u0642\u200C\u0647\u0627 (",
+                    fa(row.retryable),
+                    ")"),
                 !!row.queued && React.createElement("button", { type: "button", className: "btn p", disabled: busy, onClick: () => setProgress(row) }, "\u0627\u062F\u0627\u0645\u0647 \u067E\u0631\u062F\u0627\u0632\u0634 \u0648 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0631\u0635\u062F"),
                 !!row.pending && row.pending === row.total && !row.attempted && React.createElement("button", { type: "button", className: "btn g", disabled: busy, onClick: () => change(row) }, "\u0648\u06CC\u0631\u0627\u06CC\u0634"),
                 !!row.pending && React.createElement("button", { type: "button", className: "btn g", disabled: busy, onClick: () => cancel(row) }, "\u0644\u063A\u0648 \u0628\u0627\u0642\u06CC\u0645\u0627\u0646\u062F\u0647"))))),
