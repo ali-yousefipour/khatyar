@@ -1,4 +1,4 @@
--- Radio v2 Phase 1A: configuration and administrator MFA schema.
+-- Radio v2 Phase 1A: configuration schema; administrator MFA is intentionally out of scope.
 -- MySQL 8 / MariaDB. Apply explicitly; never run DDL from an HTTP request.
 CREATE TABLE IF NOT EXISTS mobile_config (
   config_key VARCHAR(100) NOT NULL,
@@ -24,17 +24,6 @@ CREATE TABLE IF NOT EXISTS mobile_config_audit (
   PRIMARY KEY (id),
   KEY idx_mobile_config_audit_key_time (config_key, created_at),
   KEY idx_mobile_config_audit_actor_time (actor_id, created_at)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE IF NOT EXISTS admin_2fa (
-  user_id BIGINT UNSIGNED NOT NULL,
-  secret_ciphertext VARBINARY(512) NOT NULL,
-  backup_codes_json JSON NOT NULL,
-  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  verified_at DATETIME NULL,
-  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  PRIMARY KEY (user_id),
-  KEY idx_admin_2fa_verified (verified_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 INSERT INTO mobile_config (config_key, config_value, classification, description)

@@ -62,7 +62,7 @@ function issueTokens($uid, $dev, $dtype, $idleId=null) {
     if(!$identity['web_idle'])Http::error('ایجاد نشست امن مرورگر ممکن نیست؛ دوباره تلاش کنید.',503);
   }
   return [
-    'access'  => Jwt::sign($identity+['t'=>'a'], $c['jwt_secret'], $c['access_ttl']),
+    'access'  => Jwt::sign($identity+['t'=>'a'], $c['jwt_secret'], $dtype === 'web' ? (int)($c['web_access_ttl'] ?? 8 * 3600) : $c['access_ttl']),
     'refresh' => Jwt::sign($identity+['t'=>'r'], $c['jwt_secret'], $c['refresh_ttl']),
   ];
 }

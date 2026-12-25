@@ -2,7 +2,7 @@ name: PHP Attendance and Radio Regression
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/radio-v2-overhaul]
     paths:
       - 'php/lib/Http.php'
       - 'php/app/station-wizard-api.php'
@@ -53,7 +53,21 @@ on:
       - 'php/tests/panel_settings_recovery_test.cjs'
       - '.github/workflows/deploy-php.yml'
       - 'php/migrations/20261121_attendance_action_receipts.sql'
+      - 'php/migrations/20261225_radio_v2_config.sql'
+      - 'php/migrations/down/20261225_radio_v2_config.down.sql'
+      - 'php/config.php'
+      - 'php/lib/Jwt.php'
+      - 'php/tests/radio_v2_schema_test.php'
+      - 'php/tests/radio_v2_session_security_test.php'
+      - 'docs/radio-v2-phase-1a-rollback.md'
       - '.github/workflows/php-attendance-radio-qa.yml'
+      - 'php/migrations/20261225_radio_v2_config.sql'
+      - 'php/migrations/down/20261225_radio_v2_config.down.sql'
+      - 'php/config.php'
+      - 'php/lib/Jwt.php'
+      - 'php/tests/radio_v2_schema_test.php'
+      - 'php/tests/radio_v2_session_security_test.php'
+      - 'docs/radio-v2-phase-1a-rollback.md'
   pull_request:
     paths:
       - 'php/lib/AttendanceGate.php'
@@ -104,6 +118,10 @@ jobs:
       - name: PHP syntax verification
         run: |
           php -l php/lib/routes.php
+          php -l php/config.php
+          php -l php/lib/Jwt.php
+          php -l php/tests/radio_v2_schema_test.php
+          php -l php/tests/radio_v2_session_security_test.php
           php -l php/lib/AttendanceGate.php
           php -l php/tests/attendance_shift_gate_test.php
           php -l php/tests/shift_handover_test.php
@@ -119,6 +137,11 @@ jobs:
           php -l php/tests/mysql_hotpath_schema_guard_test.php
           php -l php/tests/attendance_read_ddl_guard_test.php
           php -l php/tests/api_periodic_audit_filter_test.php
+      - name: Radio v2 schema and session security contracts
+        run: |
+          php php/tests/radio_v2_schema_test.php
+          php php/tests/radio_v2_session_security_test.php
+          php php/tests/login_policy_test.php
       - name: Attendance shift gate regression
         run: php php/tests/attendance_shift_gate_test.php
       - name: Work shift regression
