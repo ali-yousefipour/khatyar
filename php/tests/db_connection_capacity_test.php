@@ -20,9 +20,11 @@ assertCapacity(strpos($db,'$attempt >= 1')!==false,'bounded retry');
 assertCapacity(strpos($db,'throw self::$capacityFailure')!==false,'request-local failure guard');
 $entry=file_get_contents(__DIR__.'/../app/index.php');
 assertCapacity(strpos($entry,'Db::pdo(false)')!==false,'health must not retry');
-foreach(['radio-api.php','radio-api-v2.php','radio-admin-api.php'] as $path){
+$legacyRadio=file_get_contents(__DIR__.'/../app/radio-api.php');
+assertCapacity(is_string($legacyRadio)&&str_contains($legacyRadio,"require __DIR__ . '/radio-api-v2.php';"),'legacy radio entry delegates to canonical API');
+foreach(['radio-api-v2.php','radio-admin-api.php'] as $path){
   $s=file_get_contents(__DIR__.'/../app/'.$path);
-  assertCapacity(strpos($s,'Db::installApiExceptionHandler')!==false,'JSON error handling: '.$path);
+  assertCapacity(is_string($s)&&strpos($s,'Db::installApiExceptionHandler')!==false,'JSON error handling: '.$path);
 }
 assertCapacity(preg_match('/^[a-f0-9]{24}$/D',Db::requestAuditId())===1,'opaque correlation ID');
 assertCapacity(Db::requestAuditId()===Db::requestAuditId(),'same request correlation ID');
