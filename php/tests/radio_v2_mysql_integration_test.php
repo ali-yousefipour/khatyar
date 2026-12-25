@@ -6,6 +6,28 @@ $user=getenv('RADIO_V2_TEST_USER')?:'root';
 $pass=getenv('RADIO_V2_TEST_PASS')?:'';
 if($dsn==='')throw new RuntimeException('RADIO_V2_TEST_DSN is required');
 $pdo=new PDO($dsn,$user,$pass,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+
+final class HttpTestException extends RuntimeException {
+  public function __construct(string $message,public int $status){parent::__construct($message);}
+}
+final class Http {
+  public static function error(string $message,int $status=400): never {throw new HttpTestException($message,$status);}
+}
+final class Db {
+  private static PDO $connection;
+  public static function connect(PDO $pdo): void {self::$connection=$pdo;}
+  public static function pdo(): PDO {return self::$connection;}
+  public static function all(string $sql,array $params=[]): array {
+    $q=self::pdo()->prepare($sql);$q->execute($params);return $q->fetchAll();
+  }
+  public static function one(string $sql,array $params=[]): ?array {
+    $q=self::pdo()->prepare($sql);$q->execute($params);$row=$q->fetch();return $row===false?null:$row;
+  }
+  public static function run(string $sql,array $params=[]): PDOStatement {
+    $q=self::pdo()->prepare($sql);$q->execute($params);return $q;
+  }
+}
+Db::connect($pdo);
 $root=dirname(__DIR__);
 function runSqlFile(PDO $pdo,string $path): void {
   $sql=file_get_contents($path);
@@ -21,7 +43,11 @@ function tableExists(PDO $pdo,string $table): bool {
   $q->execute([$table]);return (int)$q->fetchColumn()===1;
 }
 function expect(bool $ok,string $message): void {if(!$ok)throw new RuntimeException($message);}
-$tables=['mobile_config_proposals','mobile_config_admin_limits','mobile_config_audit','mobile_config','admin_2fa'];
+function expectHttp(callable $fn,int $status,string $message): void {
+  try{$fn();}catch(HttpTestException $e){expect($e->status===$status,$message.' (wrong HTTP status)');return;}
+  throw new RuntimeException($message.' (request unexpectedly succeeded)');
+}
+$tables=['notifications','push_tokens','users','roles','mobile_config_proposals','mobile_config_admin_limits','mobile_config_audit','mobile_config','admin_2fa'];
 try{
   runSqlFile($pdo,$root.'/migrations/20261225_radio_v2_config.sql');
   foreach(['mobile_config','mobile_config_audit','mobile_config_admin_limits','mobile_config_proposals'] as $table)
@@ -32,6 +58,54 @@ try{
   runSqlFile($pdo,$root.'/migrations/20261225_radio_v2_config.sql');
   $q=$pdo->query("SELECT config_value FROM mobile_config WHERE config_key='radio.poll_interval_min_sec'");
   expect((string)$q->fetchColumn()==='45','Reapplying migration overwrote an operator value');
+
+  $pdo->exec('CREATE TABLE roles(id BIGINT UNSIGNED PRIMARY KEY,is_admin TINYINT NOT NULL) ENGINE=InnoDB');
+  $pdo->exec('CREATE TABLE users(id BIGINT UNSIGNED PRIMARY KEY,role_id BIGINT UNSIGNED NOT NULL,is_active TINYINT NOT NULL) ENGINE=InnoDB');
+  $pdo->exec('CREATE TABLE notifications(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,user_id BIGINT UNSIGNED NOT NULL,title VARCHAR(255) NOT NULL,body TEXT NOT NULL,data JSON NULL) ENGINE=InnoDB');
+  $pdo->exec('CREATE TABLE push_tokens(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,user_id BIGINT UNSIGNED NOT NULL,token VARCHAR(255) NULL) ENGINE=InnoDB');
+  $pdo->exec('INSERT INTO roles(id,is_admin) VALUES(1,1),(2,0)');
+  $pdo->exec('INSERT INTO users(id,role_id,is_active) VALUES(1,1,1),(2,1,1),(3,2,1)');
+  require_once $root.'/lib/MobileConfigValidator.php';
+  require_once $root.'/lib/MobileConfigAdmin.php';
+
+  $admin1=['id'=>1,'is_admin'=>1];$admin2=['id'=>2,'is_admin'=>1];
+  $draft=MobileConfigAdmin::draft($admin1,['key'=>'protected_windows.margin_minutes','value'=>20,'reason'=>'Integration test change']);
+  $proposalId=(int)$draft['id'];
+  expect($draft['status']==='draft','Sensitive proposal was not created');
+  $validation=MobileConfigAdmin::validateProposal($admin2,['id'=>$proposalId]);
+  expect($validation['valid']===true,'Valid sensitive proposal failed validation');
+  expectHttp(fn()=>MobileConfigAdmin::approve($admin1,['id'=>$proposalId]),403,'Proposer must not approve own proposal');
+  MobileConfigAdmin::approve($admin2,['id'=>$proposalId],['reason'=>'Independent review']);
+  expectHttp(fn()=>MobileConfigAdmin::publishProposal($admin1,['id'=>$proposalId]),403,'Proposer must not publish the proposal');
+  $published=MobileConfigAdmin::publishProposal($admin2,['id'=>$proposalId]);
+  expect($published['status']==='published'&&$published['version']===2,'Approved proposal did not publish');
+  $value=Db::one("SELECT config_value FROM mobile_config WHERE config_key='protected_windows.margin_minutes'");
+  expect((int)json_decode($value['config_value'],true)===20,'Published sensitive value mismatch');
+  $rolled=MobileConfigAdmin::rollbackProposal($admin1,['id'=>$proposalId],['reason'=>'Integration rollback']);
+  expect($rolled['status']==='rolled_back'&&$rolled['version']===3,'Sensitive rollback failed');
+  $value=Db::one("SELECT config_value FROM mobile_config WHERE config_key='protected_windows.margin_minutes'");
+  expect((int)json_decode($value['config_value'],true)===15,'Rollback did not restore prior value');
+
+  $draft2=MobileConfigAdmin::draft($admin1,['key'=>'retention.default_days','value'=>45,'reason'=>'Reject path test']);
+  MobileConfigAdmin::reject($admin2,['id'=>(int)$draft2['id']],['reason'=>'Rejected by integration test']);
+  $proposalRows=MobileConfigAdmin::proposals($admin1)['items'];
+  expect(count($proposalRows)===2&&$proposalRows[0]['status']==='rejected','Reject lifecycle failed');
+
+  $saved=MobileConfigAdmin::save($admin1,['key'=>'radio.poll_interval_min_sec','value'=>50,'expected_version'=>2,'reason'=>'Operational integration update']);
+  expect($saved['published']===true&&$saved['version']===3,'Operational config update failed');
+  $removed=MobileConfigAdmin::remove($admin1,['key'=>'radio.poll_trigger_debounce_sec'],['expected_version'=>1,'reason'=>'Operational integration delete']);
+  expect($removed['deleted']===true,'Operational config delete failed');
+
+  $limits1=Db::one('SELECT changes_count,publishes_count FROM mobile_config_admin_limits WHERE actor_id=1 AND limit_day=CURRENT_DATE');
+  $limits2=Db::one('SELECT changes_count,publishes_count FROM mobile_config_admin_limits WHERE actor_id=2 AND limit_day=CURRENT_DATE');
+  expect((int)$limits1['changes_count']===4&&(int)$limits1['publishes_count']===2,'Proposer/direct-change rate limits were counted incorrectly');
+  expect((int)$limits2['changes_count']===0&&(int)$limits2['publishes_count']===1,'Sensitive publication must not double-count changes');
+  expect((int)Db::one('SELECT COUNT(*) AS n FROM notifications')['n']===6,'Sensitive lifecycle notifications were not persisted');
+  $audit=MobileConfigAdmin::audit($admin1)['items'];
+  $actions=array_column($audit,'action');
+  foreach(['create','approve','publish','rollback','reject','delete'] as $action)
+    expect(in_array($action,$actions,true),'Missing audit action '.$action);
+
   runSqlFile($pdo,$root.'/migrations/down/20261226_remove_admin_2fa.down.sql');
   expect(tableExists($pdo,'admin_2fa'),'Legacy rollback schema setup failed');
   runSqlFile($pdo,$root.'/migrations/20261226_remove_admin_2fa.sql');
@@ -39,7 +113,7 @@ try{
   runSqlFile($pdo,$root.'/migrations/down/20261225_radio_v2_config.down.sql');
   foreach(['mobile_config_proposals','mobile_config_admin_limits','mobile_config_audit','mobile_config'] as $table)
     expect(!tableExists($pdo,$table),'Rollback did not drop '.$table);
-  echo "PASS Radio v2 MySQL migration, idempotency, 2FA cleanup and rollback integration\\n";
+  echo "PASS Radio v2 MySQL migration, Dual Approval lifecycle, notifications, rate limits and rollback integration\n";
 } finally {
   foreach($tables as $table)$pdo->exec('DROP TABLE IF EXISTS `'.$table.'`');
 }
