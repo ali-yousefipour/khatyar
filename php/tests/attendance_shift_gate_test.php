@@ -192,5 +192,6 @@ $auditMeta=json_decode((string)Db::$writes[0][1][2],true);
 expectSame('audit stores canonical reason','no_shift_and_no_auto',$auditMeta['reason']??null);
 expectSame('audit stores decision source','open_attendance',$auditMeta['source']??null);
 expectSame('audit stores allowed decision',true,$auditMeta['allowed']??null);
-expectSame('audit stores shift identity',null,$auditMeta['shift_id']??'missing');
+expectSame('audit includes shift identity key',true,array_key_exists('shift_id',$auditMeta));
+expectSame('audit stores null shift identity',null,$auditMeta['shift_id']);
 expectSame('audit excludes raw punch timestamp',false,array_key_exists('timestamp',$auditMeta));
