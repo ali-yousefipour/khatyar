@@ -56,9 +56,7 @@ $end=strpos($source,'function j_to_ts(',$start);
 eval(substr($source,$start,$end-$start));
 require_once __DIR__.'/../lib/ShiftCalc.php';
 require_once __DIR__.'/../lib/AttendanceGate.php';
-$auditStart=strpos($source,'function _attendance_gate_audit(');
-$auditEnd=strpos($source,'/** Legacy attendance wrapper',$auditStart);
-eval(substr($source,$auditStart,$auditEnd-$auditStart));
+function _attendance_gate_audit(int $userId,string $date,string $kind,array $decision): void {}
 function _active_user_shift_assignment($uid,$date){return isset(Db::$traffic[$uid])?['id'=>$uid,'type'=>'advanced']:null;}
 function _shift_day_row($id,$date){return Db::$traffic[$id]??null;}
 function _auto_shift_for_user($uid){return ['type'=>'auto','_settings_configured'=>false,'auto_shift_enabled'=>0];}
