@@ -33,6 +33,11 @@ assert.ok(v2.includes("s.revoked_at IS NULL"),'Signed audio must reject revoked 
 assert.ok(v2.includes("$u['__radio_dt']=$dt;$u['__radio_device_id']=$deviceId;")||v2.includes("radio_audio_url($id,(int)$u['id'],$u)"),'Audio URL generation must carry authenticated device context');
 assert.ok(legacy.includes("require __DIR__ . '/radio-api-v2.php'"),'Legacy endpoint must delegate to the secured API');
 assert.doesNotMatch(legacy,/radio_user\(|radio_error\(|SELECT .*radio_channels/i,'Legacy endpoint must not retain a second authorization implementation');
+for(const source of [plugin,android]){assert.ok(source.includes('POLL_MIN_MS = 30000L'),'Native poll policy must include POLL_MIN_MS = 30000L');}
+for(const source of [plugin,android]){assert.ok(source.includes('DOZE_POLL_MS = 120000L'),'Native poll policy must include DOZE_POLL_MS = 120000L');}
+for(const source of [plugin,android]){assert.ok(source.includes('POLL_TRIGGER_DEBOUNCE_MS = 5000L'),'Native poll policy must include POLL_TRIGGER_DEBOUNCE_MS = 5000L');}
+for(const source of [plugin,android]){assert.ok(source.includes('requestImmediatePoll("network_available")'),'Native poll policy must include requestImmediatePoll("network_available")');}
+for(const source of [plugin,android]){assert.ok(source.includes('PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED'),'Native poll policy must include PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED');}
 for(const source of [plugin,android]){assert.ok(source.includes('expectedSession')&&source.includes('expectedUser')&&source.includes('expectedRefresh.equals(prefs.getString("refreshToken",""))'),'Native token rotation must reject stale session/account responses');}
 for(const source of [plugin,android]){assert.ok(source.includes('refreshAccessToken()'),'Native service must renew expired access tokens without JavaScript');assert.ok(source.includes('/session/renew'),'Native service must use the canonical session renewal endpoint');assert.ok(source.includes('refreshToken'),'Native service must persist the rotated refresh token');}
 for(const source of [plugin,android])assert.doesNotMatch(source,/putLong\("sessionStartedAt", serviceStartedAt\)\.putBoolean\("initialized", false\)/,'Service restart must preserve the unread radio cursor');
@@ -41,4 +46,8 @@ assert.ok(plugin.includes('lastId = getPrefs().getLong("lastId", 0L);'),'Native 
 assert.ok(nativeModule.includes('getStoredTokens'),'Native module must expose rotated credentials to app startup');
 assert.ok(context.includes('khatyarRadioTokenRefreshed'),'Native token rotation must update the React Native session');
 assert.ok(auth.includes('restoreNativeRadioTokens()'),'App startup must recover a newer token rotated while JS was suspended');
-console.log('PASS radio shift gate: foreground/background/locked-screen native paths, audio focus, checkout invalidation and re-check-in recovery');
+assert.equal(plugin,android,'Native plugin and checked-in Android source must remain byte-identical');
+assert.match(plugin,/Math\\.random\\(\\)\\*\\(POLL_MAX_MS-POLL_MIN_MS\\+1L\\)/,'Every poll schedule must use fresh 30-60 second jitter');
+assert.match(plugin,/if\\(pm!=null&&\\(!pm\\.isInteractive\\(\\)\\|\\|\\(Build\\.VERSION\\.SDK_INT>=23&&pm\\.isDeviceIdleMode\\(\\)\\)\\)\\)/,'Polling must defer while screen-off or in Doze');
+assert.match(plugin,/Math\\.min\\(POLL_BACKOFF_MAX_MS,POLL_MIN_MS\\*\\(1L<<\\(failures-1\\)\\)\\)/,'Poll failures must use exponential backoff capped at five minutes');
+console.log('PASS radio shift gate: native poll jitter, Doze deferral, event debounce, exponential backoff, session race guard and byte-identical mirrors');
