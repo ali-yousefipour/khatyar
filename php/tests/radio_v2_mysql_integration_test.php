@@ -91,8 +91,8 @@ try{
   $proposalRows=MobileConfigAdmin::proposals($admin1)['items'];
   expect(count($proposalRows)===2&&$proposalRows[0]['status']==='rejected','Reject lifecycle failed');
 
-  $saved=MobileConfigAdmin::save($admin1,['key'=>'radio.poll_interval_min_sec','value'=>50,'expected_version'=>2,'reason'=>'Operational integration update']);
-  expect($saved['published']===true&&$saved['version']===3,'Operational config update failed');
+  $saved=MobileConfigAdmin::save($admin1,['key'=>'radio.poll_interval_min_sec','value'=>50,'expected_version'=>1,'reason'=>'Operational integration update']);
+  expect($saved['published']===true&&$saved['version']===2,'Operational config update failed');
   $removed=MobileConfigAdmin::remove($admin1,['key'=>'radio.poll_trigger_debounce_sec'],['expected_version'=>1,'reason'=>'Operational integration delete']);
   expect($removed['deleted']===true,'Operational config delete failed');
 
