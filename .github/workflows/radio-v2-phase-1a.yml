@@ -80,17 +80,10 @@ jobs:
           node-version: '22.13.1'
           cache: npm
           cache-dependency-path: mobile/package-lock.json
-      - name: Reconcile lockfile and install mobile dependencies
-        run: |
-          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Install committed mobile lockfile
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Radio v2 client config contract
         run: node scripts/test-radio-v2-config.cjs
-      - uses: actions/upload-artifact@v4
-        with:
-          name: radio-v2-mobile-lockfile
-          path: mobile/package-lock.json
-          if-no-files-found: error
   schema-contract:
     runs-on: ubuntu-latest
     steps:

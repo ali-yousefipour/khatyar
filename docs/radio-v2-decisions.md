@@ -31,3 +31,7 @@ Operational configuration may use direct administrator publication subject to va
 - Admin routes enforce the existing `is_admin` gate.
 
 The application uses signed JWTs and server-side device/idle leases, not PHP `$_SESSION`; therefore PHP `session_regenerate_id()` is not applicable. A new browser lease ID is generated at login instead.
+
+## Legal review gate
+- A proposal that sets `receipt.audit_days` to 365 must include a non-empty legal-review reference (ticket or document ID, up to 255 characters).
+- The reference is stored with the proposal and shown to the reviewing administrator. Dual Approval does not replace legal review.
