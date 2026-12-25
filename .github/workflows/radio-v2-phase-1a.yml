@@ -1,0 +1,35 @@
+name: Radio v2 Phase 1A
+on:
+  pull_request:
+    branches: [fix/radio-background-session-api]
+    paths:
+      - 'php/migrations/**'
+      - 'php/lib/MobileConfig.php'
+      - 'php/tests/radio_v2_*'
+      - 'php/app/assets/radio-v2-2fa.js'
+      - 'docs/radio-v2-phase-1a-rollback.md'
+      - '.github/workflows/radio-v2-phase-1a.yml'
+  push:
+    branches: [feat/radio-v2-overhaul]
+    paths:
+      - 'php/migrations/**'
+      - 'php/lib/MobileConfig.php'
+      - 'php/tests/radio_v2_*'
+      - 'php/app/assets/radio-v2-2fa.js'
+      - 'docs/radio-v2-phase-1a-rollback.md'
+      - '.github/workflows/radio-v2-phase-1a.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  schema-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+      - name: PHP syntax
+        run: php -l php/tests/radio_v2_schema_test.php
+      - name: Schema and rollback contract
+        run: php php/tests/radio_v2_schema_test.php
