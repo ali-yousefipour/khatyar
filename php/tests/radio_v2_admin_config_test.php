@@ -2,7 +2,7 @@
 $routes=file_get_contents(__DIR__.'/../lib/routes.php');
 $admin=file_get_contents(__DIR__.'/../lib/MobileConfigAdmin.php');
 $schema=file_get_contents(__DIR__.'/../migrations/20261225_radio_v2_config.sql');
-foreach(["route('GET', '/api/admin/mobile/config'","route('POST', '/api/admin/mobile/config'","route('DELETE', '/api/admin/mobile/config/{key}'"] as $route)
+foreach(["route('GET', '/api/admin/mobile-config'","route('POST', '/api/admin/mobile-config'","route('DELETE', '/api/admin/mobile-config/{key}'"] as $route)
   assertAdminConfig(str_contains($routes,$route),'Missing admin route '.$route);
 assertAdminConfig(str_contains($admin,'empty($user[\'is_admin\'])'),'Admin role check missing');
 assertAdminConfig(str_contains($admin,'mobile_config_audit'),'Audit writes missing');
