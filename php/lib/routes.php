@@ -3108,6 +3108,25 @@ route('GET', '/api/my/checkin-config', function($p,$b,$u){
   return ['lines'=>$lines, 'open'=>$open];
 });
 
+/** Persist the canonical attendance decision for audit without changing punch data. */
+function _attendance_gate_audit(int $userId,string $date,string $kind,array $decision): void {
+  try {
+    Db::run('INSERT INTO activity_logs(user_id,event,meta) VALUES(?,?,?)',[
+      $userId,
+      'attendance_gate_decision',
+      json_encode([
+        'date'=>$date,
+        'kind'=>$kind,
+        'allowed'=>(bool)($decision['allowed']??false),
+        'reason'=>$decision['reason']??'unknown',
+        'shift_id'=>$decision['shift_id']??null,
+        'source'=>$decision['source']??null,
+      ],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)
+    ]);
+  } catch(Throwable $e) {
+    error_log('Attendance gate audit write failed: '.$e->getMessage());
+  }
+}
 /** Legacy attendance wrapper delegates all policy decisions to AttendanceGate. */
 function _attendance_calendar_traffic_result($userId,$date,$timestamp,$kind,$entryTs=null): array {
   $decision=AttendanceGate::decide(
@@ -3125,6 +3144,7 @@ function _attendance_calendar_traffic_result($userId,$date,$timestamp,$kind,$ent
       return !empty($auto['_settings_configured'])?$auto:null;
     }
   );
+  _attendance_gate_audit((int)$userId,(string)$date,(string)$kind,$decision);
   return [
     'ok'=>$decision['allowed'],
     'allowed'=>$decision['allowed'],
