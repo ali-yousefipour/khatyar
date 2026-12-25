@@ -12,7 +12,7 @@ const php=read('php/lib/RadioShiftGate.php');
 const v2=read('php/app/radio-api-v2.php');
 const legacy=read('php/app/radio-api.php');
 for(const [name,source] of [['Expo native service',plugin],['checked-in Android service',android]]){
-  for(const snippet of ['private volatile boolean accessDenied = true','revokeRadioAccess()','pendingAudioUrls.clear()','releasePlayer();','__RADIO_FORBIDDEN__','code == 403','radioAuthorized()','FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK','PowerManager.PARTIAL_WAKE_LOCK','acquireAudioFocus()','releaseAudioFocus()','START_STICKY','isAppInForeground()']){
+  for(const snippet of ['private volatile boolean accessDenied = true','revokeRadioAccess()','pendingAudioUrls.clear()','releasePlayer();','__RADIO_FORBIDDEN__','code == 403','radioAuthorized()','FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK','PowerManager.PARTIAL_WAKE_LOCK','acquireAudioFocus()','releaseAudioFocus()','START_STICKY','isAppInForeground()','registerNetworkCallback()','registerDefaultNetworkCallback(networkCallback)','unregisterNetworkCallback(networkCallback)','networkAvailable','default network lost; pausing native radio poll','native radio poll failed; retry scheduled']){
     // Check whitespace-insensitively; both native variants must fail closed.
     const normalized=s=>s.replace(/\s+/g,'');
     assert.ok(normalized(source).includes(normalized(snippet)),name+' is missing '+snippet);
