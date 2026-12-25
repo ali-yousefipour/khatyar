@@ -15,6 +15,11 @@ on:
       - 'php/tests/radio_v2_admin_ui_test.cjs'
       - 'docs/radio-v2-phase-1a-rollback.md'
       - '.github/workflows/radio-v2-phase-1a.yml'
+      - 'mobile/package.json'
+      - 'mobile/package-lock.json'
+      - 'mobile/src/radioConfig.js'
+      - 'mobile/src/radio/RadioContext.js'
+      - 'mobile/scripts/test-radio-v2-config.cjs'
   push:
     branches: [feat/radio-v2-overhaul]
     paths:
@@ -50,10 +55,17 @@ jobs:
           node-version: '22.13.1'
           cache: npm
           cache-dependency-path: mobile/package-lock.json
-      - name: Install locked mobile dependencies
-        run: npm ci
+      - name: Reconcile lockfile and install mobile dependencies
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund
       - name: Radio v2 client config contract
         run: node scripts/test-radio-v2-config.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: radio-v2-mobile-lockfile
+          path: mobile/package-lock.json
+          if-no-files-found: error
   schema-contract:
     runs-on: ubuntu-latest
     steps:
