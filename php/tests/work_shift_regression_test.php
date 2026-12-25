@@ -57,6 +57,7 @@ class Db {
   static $dayRow=null;
   static $auto=['from_jdate'=>'1404-01-01','to_jdate'=>'1404-01-31'];
   static $attendance=[];
+  static $activityLogs=[];
   static $approvedRequests=[];
   static $failApprovedRequests=false;
   static $liveStaff=[];
@@ -108,7 +109,7 @@ class Db {
     if(isset(self::$byUser[$params[0]??0]))return self::$byUser[$params[0]];
     return self::$explicit?[self::$explicit]:[];
   }
-  static function run($query,$params=[]){}
+  static function run($query,$params=[]){if(str_contains($query,'INSERT INTO activity_logs'))self::$activityLogs[]=$params;}
   static function one($query,$params=[]){
     if(str_contains($query,'FROM shift_days'))return self::$dayRow;
     if(str_contains($query,'FROM users WHERE id=? AND is_active=1'))return ['id'=>1,'name'=>'Fixture','pcode'=>1,'device_model'=>null,'work_policy_id'=>null];
@@ -153,6 +154,9 @@ Db::$substitute=false;Db::$byUser=[];
 class Http {static function error($message,$status){throw new RuntimeException($message,$status);}}
 function _shift_day_row($shiftId,$date){return Db::$dayRow;}
 require_once __DIR__.'/../lib/AttendanceGate.php';
+$logStart=strpos($source,'function _attendance_gate_audit(');
+$logEnd=strpos($source,'/** Legacy attendance wrapper',$logStart);
+eval(substr($source,$logStart,$logEnd-$logStart));
 function _attendance_calendar_traffic_result($userId,$date,$timestamp,$kind,$entryTs=null): array {
   $decision=AttendanceGate::decide((int)$userId,(string)$date,(int)$timestamp,(string)$kind,
     $entryTs===null?null:(int)$entryTs,
@@ -164,6 +168,7 @@ function _attendance_calendar_traffic_result($userId,$date,$timestamp,$kind,$ent
       $auto=_auto_shift_for_user((int)$uid);
       return !empty($auto['_settings_configured'])?$auto:null;
     });
+  _attendance_gate_audit((int)$userId,(string)$date,(string)$kind,$decision);
   return ['ok'=>$decision['allowed'],'allowed'=>$decision['allowed'],
     'reason'=>$decision['message']??$decision['reason'],'reason_code'=>$decision['reason'],
     'message'=>$decision['message']??null,'source'=>$decision['source']??null,
@@ -201,6 +206,15 @@ function _attendance_checkout_traffic($userId,$eventAt,$checkIn,bool $asExceptio
   }
 }
 same('production attendance wrapper delegates to canonical policy',true,str_contains($source,'AttendanceGate::decide('));
+Db::$explicit=null;Db::$auto=null;Db::$activityLogs=[];
+$GLOBALS['autoGate']=['_settings_configured'=>false,'auto_shift_enabled'=>0,'checkin_any_time'=>0,'allowed_checkin_from'=>null,'allowed_checkin_to'=>null];
+$auditDecision=_attendance_calendar_traffic_result(1,$date,strtotime($base.'10:00:00'),'in');
+same('no-shift gate allows open attendance',true,$auditDecision['allowed']);
+same('no-shift gate reason retained','no_shift_and_no_auto',$auditDecision['reason_code']);
+same('no-shift gate decision persisted to audit log',1,count(Db::$activityLogs));
+same('audit log event name','attendance_gate_decision',Db::$activityLogs[0][1]);
+$auditMeta=json_decode(Db::$activityLogs[0][2],true);
+same('audit log stores canonical reason','no_shift_and_no_auto',$auditMeta['reason']);
 $GLOBALS['autoGate']=['auto_shift_enabled'=>1,'checkin_any_time'=>0,'allowed_checkin_from'=>'08:00','allowed_checkin_to'=>'09:00'];
 Db::$explicit=['id'=>44,'shift_id'=>44,'type'=>'simple','weekly'=>json_encode([(string)ShiftCalc::jweekday($date)=>[['s'=>'08:00','e'=>'16:00','es'=>'07:30','ls'=>'08:30','ee'=>'15:30','le'=>'16:30']]])];
 same('simple assigned day applies configured entry window',null,_attendance_checkin_traffic(1,$base.'08:00:00'));
