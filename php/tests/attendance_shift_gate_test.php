@@ -121,7 +121,6 @@ foreach ([$r] as $decision) {
     expectSame('decision exposes shift_id key',true,array_key_exists('shift_id',$decision));
 }
 
-echo "Attendance shift gate regression: all scenarios passed.\n";
 
 $disabledAuto=$auto;
 $disabledAuto['auto_shift_enabled']=0;
@@ -195,3 +194,5 @@ expectSame('audit stores allowed decision',true,$auditMeta['allowed']??null);
 expectSame('audit includes shift identity key',true,array_key_exists('shift_id',$auditMeta));
 expectSame('audit stores null shift identity',null,$auditMeta['shift_id']);
 expectSame('audit excludes raw punch timestamp',false,array_key_exists('timestamp',$auditMeta));
+
+echo "Attendance shift gate regression: all scenarios passed.\n";
