@@ -23,7 +23,8 @@ function decideGate(?array $shift, ?array $auto, int $timestamp, string $kind='i
     );
 }
 
-$at=strtotime('2026-10-17 10:00:00');
+$base=ShiftCalc::jdateToTs('1405-07-25');
+$at=$base+10*3600;
 $auto=['type'=>'auto','shift_id'=>0,'_settings_configured'=>true,'auto_shift_enabled'=>1,'checkin_any_time'=>0,'allowed_checkin_from'=>'08:00','allowed_checkin_to'=>'09:00'];
 
 $order=[];
@@ -45,7 +46,7 @@ expectSame('auto outside reason','outside_shift',$r['reason']);
 expectSame('auto shift id',0,$r['shift_id']);
 
 $order=[];
-$r=decideGate(null,$auto,strtotime('2026-10-17 08:30:00'),'in',false,$order);
+$r=decideGate(null,$auto,$base+8*3600+30*60,'in',false,$order);
 expectSame('no shift with auto allows inside range',true,$r['allowed']);
 expectSame('auto inside reason','within_shift',$r['reason']);
 
@@ -53,7 +54,7 @@ $weekday=(string)ShiftCalc::jweekday('1405-07-25');
 $segment=['s'=>'09:00','e'=>'17:00','es'=>'08:30','ls'=>'09:30','ee'=>'16:30','le'=>'17:30'];
 $simple=['id'=>11,'shift_id'=>11,'type'=>'simple','weekly'=>json_encode([$weekday=>[$segment]])];
 $order=[];
-$r=AttendanceGate::decide(7,'1405-07-25',strtotime('2026-10-17 10:00:00'),'in',null,
+$r=AttendanceGate::decide(7,'1405-07-25',$base+10*3600,'in',null,
     static function($d)use(&$order){$order[]='holiday';return ['is_official_holiday'=>false];},
     static function($u,$d)use(&$order,$simple){$order[]='shift';return $simple;},
     static function($id,$d)use(&$order){$order[]='day';return null;},
@@ -62,14 +63,14 @@ expectSame('assigned simple shift denies outside configured limits',false,$r['al
 expectSame('assigned shift outside reason','outside_shift',$r['reason']);
 expectSame('assigned shift does not fall back to auto',['holiday','shift'],$order);
 
-$r=AttendanceGate::decide(7,'1405-07-25',strtotime('2026-10-17 09:00:00'),'in',null,
+$r=AttendanceGate::decide(7,'1405-07-25',$base+9*3600,'in',null,
     static fn($d)=>['is_official_holiday'=>false],static fn($u,$d)=>$simple,static fn($id,$d)=>null,static fn($u,$d,$s)=>$auto);
 expectSame('assigned simple shift allows inside configured limits',true,$r['allowed']);
 expectSame('assigned shift inside reason','within_shift',$r['reason']);
 expectSame('assigned shift id',11,$r['shift_id']);
 
 $advanced=['id'=>12,'shift_id'=>12,'type'=>'advanced'];
-$r=AttendanceGate::decide(7,'1405-07-25',strtotime('2026-10-17 20:00:00'),'in',null,
+$r=AttendanceGate::decide(7,'1405-07-25',$base+20*3600,'in',null,
     static fn($d)=>['is_official_holiday'=>true],static fn($u,$d)=>$advanced,
     static fn($id,$d)=>['segments'=>[['s'=>'09:00','e'=>'17:00','es'=>'08:30','ls'=>'09:30','ee'=>'16:30','le'=>'17:30']],'is_off'=>0,'day_config'=>[]],
     static fn($u,$d,$s)=>$auto);
@@ -83,7 +84,7 @@ $r=AttendanceGate::decide(7,'1405-07-25',strtotime('2026-10-17 10:00:00'),'in',n
 expectSame('advanced off-day uses Auto Shift fallback',false,$r['allowed']);
 expectSame('advanced off-day fallback reason','outside_shift',$r['reason']);
 
-$r=decideGate(null,$auto,strtotime('2026-10-17 23:00:00'),'out');
+$r=decideGate(null,$auto,$base+23*3600,'out');
 expectSame('auto shift checkout remains unrestricted',true,$r['allowed']);
 expectSame('auto checkout reason','auto_shift_checkout_unrestricted',$r['reason']);
 
