@@ -17,6 +17,19 @@ route('GET', '/api/mobile/config', static function() {
   require_once __DIR__.'/MobileConfig.php';
   return MobileConfig::publicPayload();
 }, true);
+route('GET', '/api/admin/mobile/config', static function($p,$b,$u) {
+  require_once __DIR__.'/MobileConfigAdmin.php';
+  return MobileConfigAdmin::list($u);
+}, false, 3);
+route('POST', '/api/admin/mobile/config', static function($p,$b,$u) {
+  require_once __DIR__.'/MobileConfigAdmin.php';
+  return MobileConfigAdmin::save($u,is_array($b)?$b:[]);
+}, false, 3);
+route('DELETE', '/api/admin/mobile/config/{key}', static function($p,$b,$u) {
+  require_once __DIR__.'/MobileConfigAdmin.php';
+  return MobileConfigAdmin::remove($u,$p,is_array($b)?$b:[]);
+}, false, 3);
+
 
 
 

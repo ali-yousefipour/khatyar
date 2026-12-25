@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS mobile_config_audit (
   classification ENUM('operational','sensitive','invariant') NOT NULL,
   actor_id BIGINT UNSIGNED NOT NULL,
   change_reason VARCHAR(500) NOT NULL DEFAULT '',
+  action ENUM('create','update','delete','approve','reject','publish','rollback') NOT NULL DEFAULT 'publish',
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   KEY idx_mobile_config_audit_key_time (config_key, created_at),
@@ -36,3 +37,11 @@ VALUES
  ('radio.telemetry.retention_days', '30', 'sensitive', 'Aggregated telemetry retention'),
  ('radio.feature.enabled', 'false', 'invariant', 'Global feature gate; remains disabled until deployment approval')
 ON DUPLICATE KEY UPDATE config_key=VALUES(config_key);
+
+CREATE TABLE IF NOT EXISTS mobile_config_admin_limits (
+  actor_id BIGINT UNSIGNED NOT NULL,
+  limit_day DATE NOT NULL,
+  changes_count SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  publishes_count SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  PRIMARY KEY (actor_id, limit_day)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
