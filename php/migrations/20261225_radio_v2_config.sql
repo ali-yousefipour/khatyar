@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS mobile_config_audit (
 
 INSERT INTO mobile_config (config_key, config_value, classification, description)
 VALUES
+ ('radio.feature.enabled', 'false', 'invariant', 'Global feature gate; remains disabled until deployment approval'),
  ('radio.poll_interval_min_sec', '30', 'operational', 'Minimum radio poll interval in seconds'),
  ('radio.poll_interval_max_sec', '60', 'operational', 'Maximum radio poll interval in seconds'),
  ('radio.poll_doze_interval_sec', '120', 'operational', 'Radio poll interval while in Doze'),

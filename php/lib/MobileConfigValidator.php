@@ -1,6 +1,7 @@
 <?php
 final class MobileConfigValidator {
   private const RULES=[
+    'radio.feature.enabled'=>['type'=>'bool','class'=>'invariant'],
     'radio.poll_interval_min_sec'=>['type'=>'int','min'=>15,'max'=>300,'class'=>'operational'],
     'radio.poll_interval_max_sec'=>['type'=>'int','min'=>30,'max'=>600,'class'=>'operational'],
     'radio.poll_doze_interval_sec'=>['type'=>'int','min'=>60,'max'=>600,'class'=>'operational'],
@@ -57,6 +58,7 @@ final class MobileConfigValidator {
       $rule=self::RULES[$key]??null;
       if(!$rule){$errors[$key]='Unknown configuration key';continue;}
       if(($rule['baseline']??false)&&(!is_int($value)||$value<=0)){$errors[$key]='A measured production baseline is required';continue;}
+      if(($rule['class']??'')==='invariant'){$errors[$key]='Invariant configuration is not editable';continue;}
       $type=$rule['type'];$valid=match($type){
         'int'=>is_int($value),
         'positive_int'=>is_int($value)&&$value>0,
@@ -103,9 +105,13 @@ final class MobileConfigValidator {
     }
     $out=[];
     foreach($groups as $g){
-      $start=$g['start_hour']*60-$margin;$end=($g['end_hour']+1)*60+$margin;
+      $start=$g['start_hour']*60-$margin;$end=$g['end_hour']*60+$margin;
+      $wraps=$start<0||$end>=1440;
+      $start=($start%1440+1440)%1440;$end=($end%1440+1440)%1440;
       $fmt=static fn($m)=>sprintf('%02d:%02d',intdiv($m,60),$m%60);
-      $out[]=['start'=>$fmt(max(0,$start)),'end'=>$fmt(min(1440,$end))];
+      $window=['start'=>$fmt($start),'end'=>$fmt($end)];
+      if($wraps)$window['wraps_day']=true;
+      $out[]=$window;
     }
     return $out;
   }

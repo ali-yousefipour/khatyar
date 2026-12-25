@@ -18,6 +18,8 @@ $bad=MobileConfigValidator::validate(['protected_windows.windows_computed'=>[]])
 assertRadioValidation(!$bad['valid'],'Computed windows must be read-only');
 $bad=MobileConfigValidator::validate(['api.rate_limit_global_per_minute'=>null]);
 assertRadioValidation(!$bad['valid'],'Rate limit requires measured baseline');
+$bad=MobileConfigValidator::validate(['radio.feature.enabled'=>true]);
+assertRadioValidation(!$bad['valid'],'Invariant feature flag must not be editable');
 $bad=MobileConfigValidator::validate(['retention.cleanup_window_end'=>'02:00'],['retention.cleanup_window_start'=>'03:00']);
 assertRadioValidation(!$bad['valid'],'Cleanup window dependency failed');
 $windows=MobileConfigValidator::computeProtectedWindows([7,9,13,14,17,21,23],15);
