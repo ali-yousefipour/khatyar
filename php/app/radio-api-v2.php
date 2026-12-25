@@ -26,6 +26,7 @@ function au(){
    WHERE u.id=? LIMIT 1",$args);
  if(!$u||!(int)$u['is_active'])re('کاربر نامعتبر است',401);
  if(!in_array($dt,['web','android'],true)||empty($u['allow_'.$dt]))re('دسترسی این دستگاه غیرفعال شده است',403);
+ if(!empty($u['must_change_pw']))re('برای ادامه ابتدا رمز عبور پیش‌فرض را تغییر دهید',403);
  $s=$u['__radio_session_uid']===null?null:['device_id'=>$u['__radio_session_device'],'revoked_at'=>$u['__radio_session_revoked']];
  unset($u['__radio_session_uid'],$u['__radio_session_device'],$u['__radio_session_revoked']);
  $unlimitedRole=$dt==='web'&&in_array($u['role_title']??'',['مدیر کل','رییس اداره بازرسی','نیروی اداری ارشد'],true);
