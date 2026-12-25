@@ -19,17 +19,21 @@ class Db {
   }
 }
 $CONFIG=['jwt_secret'=>'radio-fixture-test-secret-not-production'];
-foreach(['radio-api-v2.php'=>'au','radio-api.php'=>'radio_user'] as $file=>$fn){
-  $src=file_get_contents(__DIR__.'/../app/'.$file);
-  $start=strpos($src,'function '.$fn.'(){');$end=strpos($src,"\n}",$start);
-  check($start!==false&&$end!==false,'real auth function');eval(substr($src,$start,$end+2-$start));
+$legacy=file_get_contents(__DIR__.'/../app/radio-api.php');
+check(is_string($legacy)&&str_contains($legacy,"require __DIR__ . '/radio-api-v2.php';"),'legacy entry delegates to canonical radio API');
+$file='radio-api-v2.php';$fn='au';
+$srcPath=__DIR__.'/../app/'.$file;
+$src=is_file($srcPath)?file_get_contents($srcPath):false;
+check(is_string($src),'canonical auth source missing');
+$start=strpos($src,'function '.$fn.'(){');$end=$start===false?false:strpos($src,"\n}",$start);
+check($start!==false&&$end!==false,'canonical auth function missing');eval(substr($src,$start,$end+2-$start));
   $claims=['sub'=>7,'dt'=>'android','device_id'=>'radio-fixture-device'];
   foreach(['r','media','sc'] as $purpose){
     Db::$calls=[];Http::$token=Jwt::sign($claims+['t'=>$purpose],$CONFIG['jwt_secret'],60);
     try{$fn();throw new LogicException('invalid purpose accepted');}catch(Denied $e){check($e->getCode()===401&&Db::$calls===[],'wrong-purpose token rejected before SQL');}
   }
   Http::$token=Jwt::sign($claims+['t'=>'a'],$CONFIG['jwt_secret'],60);
-  foreach(['active'=>401,'allowed'=>403,'session'=>401,'revoked'=>401] as $field=>$status){
+  foreach(['active'=>401,'allowed'=>403,'session'=>401,'revoked'=>401,'password'=>403] as $field=>$status){
     $old=Db::${$field};Db::${$field}=!$old;Db::$calls=[];
     try{$fn();throw new LogicException('denial missed: '.$field);}catch(Denied $e){check($e->getCode()===$status&&count(Db::$calls)===1,'correct denial and query budget: '.$field);}
     finally{Db::${$field}=$old;}
