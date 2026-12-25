@@ -61,13 +61,6 @@ on:
       - 'php/tests/radio_v2_session_security_test.php'
       - 'docs/radio-v2-phase-1a-rollback.md'
       - '.github/workflows/php-attendance-radio-qa.yml'
-      - 'php/migrations/20261225_radio_v2_config.sql'
-      - 'php/migrations/down/20261225_radio_v2_config.down.sql'
-      - 'php/config.php'
-      - 'php/lib/Jwt.php'
-      - 'php/tests/radio_v2_schema_test.php'
-      - 'php/tests/radio_v2_session_security_test.php'
-      - 'docs/radio-v2-phase-1a-rollback.md'
   pull_request:
     paths:
       - 'php/lib/AttendanceGate.php'
@@ -103,6 +96,13 @@ on:
       - 'php/tests/radio_admin_live_test.cjs'
       - 'php/lib/RadioShiftGate.php'
       - 'php/tests/radio*.php'
+      - 'php/migrations/20261225_radio_v2_config.sql'
+      - 'php/migrations/down/20261225_radio_v2_config.down.sql'
+      - 'php/config.php'
+      - 'php/lib/Jwt.php'
+      - 'php/tests/radio_v2_schema_test.php'
+      - 'php/tests/radio_v2_session_security_test.php'
+      - 'docs/radio-v2-phase-1a-rollback.md'
       - '.github/workflows/php-attendance-radio-qa.yml'
   workflow_dispatch:
 
