@@ -113,6 +113,15 @@ try{
   foreach(['create','approve','publish','rollback','reject','delete'] as $action)
     expect(in_array($action,$actions,true),'Missing audit action '.$action);
 
+
+  Db::run("UPDATE mobile_config_admin_limits SET changes_count=10 WHERE actor_id=1 AND limit_day=CURRENT_DATE");
+  expectHttp(fn()=>MobileConfigAdmin::save($admin1,['key'=>'radio.poll_interval_max_sec','value'=>70,'expected_version'=>1,'reason'=>'Change limit boundary']),429,'Daily change limit must reject the 11th change');
+
+  $limitDraft=MobileConfigAdmin::draft($admin2,['key'=>'protected_windows.margin_minutes','value'=>25,'reason'=>'Publish limit boundary']);
+  MobileConfigAdmin::approve($admin1,['id'=>(int)$limitDraft['id']],['reason'=>'Independent review']);
+  Db::run("UPDATE mobile_config_admin_limits SET publishes_count=5 WHERE actor_id=1 AND limit_day=CURRENT_DATE");
+  expectHttp(fn()=>MobileConfigAdmin::publishProposal($admin1,['id'=>(int)$limitDraft['id']]),429,'Daily publish limit must reject the 6th publication');
+
   runSqlFile($pdo,$root.'/migrations/down/20261226_remove_admin_2fa.down.sql');
   expect(tableExists($pdo,'admin_2fa'),'Legacy rollback schema setup failed');
   runSqlFile($pdo,$root.'/migrations/20261226_remove_admin_2fa.sql');
