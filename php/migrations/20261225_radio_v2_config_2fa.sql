@@ -1,0 +1,49 @@
+-- Radio v2 Phase 1A: configuration and administrator MFA schema.
+-- MySQL 8 / MariaDB. Apply explicitly; never run DDL from an HTTP request.
+CREATE TABLE IF NOT EXISTS mobile_config (
+  config_key VARCHAR(100) NOT NULL,
+  config_value JSON NOT NULL,
+  classification ENUM('operational','sensitive','invariant') NOT NULL,
+  description VARCHAR(255) NOT NULL DEFAULT '',
+  version BIGINT UNSIGNED NOT NULL DEFAULT 1,
+  updated_by BIGINT UNSIGNED NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (config_key),
+  KEY idx_mobile_config_classification (classification)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS mobile_config_audit (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  config_key VARCHAR(100) NOT NULL,
+  old_value JSON NULL,
+  new_value JSON NOT NULL,
+  classification ENUM('operational','sensitive','invariant') NOT NULL,
+  actor_id BIGINT UNSIGNED NOT NULL,
+  change_reason VARCHAR(500) NOT NULL DEFAULT '',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_mobile_config_audit_key_time (config_key, created_at),
+  KEY idx_mobile_config_audit_actor_time (actor_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS admin_2fa (
+  user_id BIGINT UNSIGNED NOT NULL,
+  secret_ciphertext VARBINARY(512) NOT NULL,
+  backup_codes_json JSON NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  verified_at DATETIME NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (user_id),
+  KEY idx_admin_2fa_verified (verified_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+INSERT INTO mobile_config (config_key, config_value, classification, description)
+VALUES
+ ('radio.long_poll.enabled', 'true', 'operational', 'Enable bounded long polling for radio sessions'),
+ ('radio.long_poll.timeout_seconds', '25', 'operational', 'Long-poll request timeout'),
+ ('radio.poll.interval_seconds', '45', 'operational', 'Fallback radio polling interval'),
+ ('radio.poll.jitter_percent', '20', 'operational', 'Randomized polling jitter'),
+ ('radio.session.max_idle_seconds', '86400', 'sensitive', 'Maximum radio session idle duration'),
+ ('radio.telemetry.retention_days', '30', 'sensitive', 'Aggregated telemetry retention'),
+ ('radio.feature.enabled', 'false', 'invariant', 'Global feature gate; remains disabled until deployment approval')
+ON DUPLICATE KEY UPDATE config_key=VALUES(config_key);
