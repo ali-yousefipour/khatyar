@@ -50,6 +50,7 @@ function expectHttp(callable $fn,int $status,string $message): void {
 $tables=['notifications','push_tokens','users','roles','mobile_config_proposals','mobile_config_admin_limits','mobile_config_audit','mobile_config','admin_2fa'];
 try{
   runSqlFile($pdo,$root.'/migrations/20261225_radio_v2_config.sql');
+  runSqlFile($pdo,$root.'/migrations/20261227_mobile_config_legal_review_reference.sql');
   foreach(['mobile_config','mobile_config_audit','mobile_config_admin_limits','mobile_config_proposals'] as $table)
     expect(tableExists($pdo,$table),'Migration did not create '.$table);
   $q=$pdo->query("SELECT config_value FROM mobile_config WHERE config_key='radio.poll_interval_min_sec'");
@@ -111,6 +112,7 @@ try{
   expect(tableExists($pdo,'admin_2fa'),'Legacy rollback schema setup failed');
   runSqlFile($pdo,$root.'/migrations/20261226_remove_admin_2fa.sql');
   expect(!tableExists($pdo,'admin_2fa'),'Forward migration did not remove admin_2fa');
+  runSqlFile($pdo,$root.'/migrations/down/20261227_mobile_config_legal_review_reference.down.sql');
   runSqlFile($pdo,$root.'/migrations/down/20261225_radio_v2_config.down.sql');
   foreach(['mobile_config_proposals','mobile_config_admin_limits','mobile_config_audit','mobile_config'] as $table)
     expect(!tableExists($pdo,$table),'Rollback did not drop '.$table);

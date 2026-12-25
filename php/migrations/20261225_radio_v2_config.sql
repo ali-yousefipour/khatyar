@@ -99,7 +99,6 @@ CREATE TABLE IF NOT EXISTS mobile_config_proposals (
   status ENUM('draft','approved','rejected','published','rolled_back') NOT NULL DEFAULT 'draft',
   change_reason VARCHAR(500) NOT NULL,
   review_reason VARCHAR(500) NULL,
-  legal_review_reference VARCHAR(255) NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   reviewed_at DATETIME NULL,
   published_at DATETIME NULL,

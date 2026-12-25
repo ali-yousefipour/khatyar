@@ -12,11 +12,12 @@ This runbook covers the Radio v2 configuration/audit schema and forward-only rem
 ## Procedure
 1. Stop deployment and prevent new configuration writes.
 2. Verify the backup can be restored in an isolated database.
-3. Execute `php/migrations/down/20261225_radio_v2_config.down.sql` against the intended database only.
-4. If the 2FA-removal migration was applied and the previous release requires the legacy schema, execute `php/migrations/down/20261226_remove_admin_2fa.down.sql` only after a verified backup.
-5. Verify `mobile_config`, `mobile_config_audit`, `mobile_config_proposals`, and `mobile_config_admin_limits` are absent.
-6. Restore the prior application release.
-7. Run the API smoke tests and inspect PHP/MySQL error logs.
+3. Execute `php/migrations/down/20261227_mobile_config_legal_review_reference.down.sql` if the additive legal-reference migration was applied.
+4. Execute `php/migrations/down/20261225_radio_v2_config.down.sql` against the intended database only.
+5. If the 2FA-removal migration was applied and the previous release requires the legacy schema, execute `php/migrations/down/20261226_remove_admin_2fa.down.sql` only after a verified backup.
+6. Verify `mobile_config`, `mobile_config_audit`, `mobile_config_proposals`, and `mobile_config_admin_limits` are absent.
+7. Restore the prior application release.
+8. Run the API smoke tests and inspect PHP/MySQL error logs.
 
 ## Local rollback verification
 Run the migration, execute the down script, then run the migration and down script again against a disposable MySQL database. The sequence must complete without errors. Do not run this sequence against production.

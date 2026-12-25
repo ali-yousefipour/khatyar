@@ -1,0 +1,1 @@
+ALTER TABLE mobile_config_proposals DROP COLUMN legal_review_reference;
