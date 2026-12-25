@@ -78,3 +78,11 @@ VALUES
  ('receipt.idempotency_guard_days', '31', 'invariant', 'Minimum idempotency guard retention'),
  ('receipt.audit_days', '365', 'sensitive', 'Receipt audit retention; legal review required')
 ON DUPLICATE KEY UPDATE config_value=VALUES(config_value),classification=VALUES(classification),description=VALUES(description);
+
+CREATE TABLE IF NOT EXISTS mobile_config_admin_limits (
+  actor_id BIGINT UNSIGNED NOT NULL,
+  limit_day DATE NOT NULL,
+  changes_count SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  publishes_count SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+  PRIMARY KEY (actor_id, limit_day)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
