@@ -77,7 +77,7 @@ VALUES
  ('receipt.failed_days', '90', 'sensitive', 'Failed receipt retention'),
  ('receipt.idempotency_guard_days', '31', 'invariant', 'Minimum idempotency guard retention'),
  ('receipt.audit_days', '365', 'sensitive', 'Receipt audit retention; legal review required')
-ON DUPLICATE KEY UPDATE config_value=VALUES(config_value),classification=VALUES(classification),description=VALUES(description);
+ON DUPLICATE KEY UPDATE config_key=VALUES(config_key);
 
 CREATE TABLE IF NOT EXISTS mobile_config_admin_limits (
   actor_id BIGINT UNSIGNED NOT NULL,

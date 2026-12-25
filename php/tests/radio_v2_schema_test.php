@@ -11,3 +11,8 @@ assertRadioV2(str_contains($down,'DROP TABLE IF EXISTS mobile_config_audit'),'Au
 assertRadioV2(str_contains($down,'DROP TABLE IF EXISTS mobile_config'),'Config rollback missing');
 assertRadioV2(!str_contains($down,'admin_2fa'),'2FA rollback reference must be absent');
 echo "PASS Radio v2 config schema and rollback contract\n";
+
+$remove2fa=file_get_contents(__DIR__.'/../migrations/20261226_remove_admin_2fa.sql');
+$restore2fa=file_get_contents(__DIR__.'/../migrations/down/20261226_remove_admin_2fa.down.sql');
+assertRadioV2(str_contains($remove2fa,'DROP TABLE IF EXISTS admin_2fa'),'Forward 2FA cleanup migration missing');
+assertRadioV2(str_contains($restore2fa,'CREATE TABLE IF NOT EXISTS admin_2fa'),'2FA cleanup rollback schema missing');
