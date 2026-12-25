@@ -1,6 +1,6 @@
 // Radio history is intentionally limited to the latest three messages from responsible officials; live polling handles playback separately.
 import {subscribePunch} from '../attendanceState';
-import React,{createContext,useContext,useEffect,useMemo,useRef,useState}from'react';import{Alert,AppState,DeviceEventEmitter,NativeModules}from'react-native';import AsyncStorage from'@react-native-async-storage/async-storage';import NetInfo from'@react-native-community/netinfo';import * as SecureStore from'expo-secure-store';import * as FileSystem from'expo-file-system/legacy';import{createAudioPlayer,useAudioPlayer,useAudioRecorder,setAudioModeAsync,getRecordingPermissionsAsync,requestRecordingPermissionsAsync}from'expo-audio';import * as Notifications from'expo-notifications';import{request,onAccessTokenChanged}from'../api';import{apiBase}from'../config';import{useAuth}from'../auth';
+import React,{createContext,useContext,useEffect,useMemo,useRef,useState}from'react';import{Alert,AppState,DeviceEventEmitter,NativeModules}from'react-native';import AsyncStorage from'@react-native-async-storage/async-storage';import NetInfo from'@react-native-community/netinfo';import * as SecureStore from'expo-secure-store';import * as FileSystem from'expo-file-system/legacy';import{createAudioPlayer,useAudioPlayer,useAudioRecorder,setAudioModeAsync,getRecordingPermissionsAsync,requestRecordingPermissionsAsync}from'expo-audio';import * as Notifications from'expo-notifications';import{request,onAccessTokenChanged,setTokens}from'../api';import{apiBase}from'../config';import{useAuth}from'../auth';
 const RadioContext=createContext(null),KEY_ENABLED='khatyar.radio.enabled',KEY_CHANNEL='khatyar.radio.channel',KEY_VOLUME_PTT='khatyar.radio.volume_ptt',DEFAULT_TALK_MS=25000,MIN_TALK_MS=1500,PTT_RELEASE_GRACE_MS=500,NATIVE=NativeModules?.KhatyarRadio;
 const RECORDING_OPTIONS={extension:'.m4a',sampleRate:8000,numberOfChannels:1,bitRate:12000,android:{extension:'.m4a',outputFormat:'mpeg4',audioEncoder:'aac',sampleRate:8000,numberOfChannels:1,bitRate:12000},ios:{extension:'.m4a',outputFormat:'mpeg4aac',audioQuality:0,linearPCMBitDepth:16,linearPCMIsBigEndian:false,linearPCMIsFloat:false,sampleRate:8000,bitRate:12000},web:{mimeType:'audio/webm',bitsPerSecond:12000}};
 const extractChannels=r=>{const a=Array.isArray(r)?r:(Array.isArray(r?.channels)?r.channels:Array.isArray(r?.data?.channels)?r.data.channels:Array.isArray(r?.items)?r.items:Array.isArray(r?.data?.items)?r.data.items:[]);return a.filter(x=>x&&x.id!=null).map(x=>({...x,id:Number(x.id)}));};
@@ -43,17 +43,18 @@ const syncVolumePttNative=async(value)=>{try{if(NATIVE?.setVolumePttEnabled)awai
 const syncNative=async(overrides={})=>{
   if(!NATIVE||!user?.id||(resyncingRef.current&&!overrides.initialized))return;
   const generation=overrides.generation??sessionRef.current;
-  try{const token=await SecureStore.getItemAsync('access');if(generation!==sessionRef.current||!mountedRef.current)return;
+  try{const [token,refreshToken]=await Promise.all([SecureStore.getItemAsync('access'),SecureStore.getItemAsync('refresh')]);if(generation!==sessionRef.current||!mountedRef.current)return;
     const cid=Number(overrides.channelId??channelRef.current),ch=channelsRef.current.find(x=>Number(x.id)===cid),nextEnabled=overrides.enabled??enabledRef.current;
     const nextVolumePtt=overrides.volumePttEnabled??(volumePttRef.current&&nextEnabled);
     const cursor=overrides.lastMessageId??(listenAllRef.current?listenAllLastIdRef.current:lastIdRef.current);
-    await NATIVE.configure(token||'',apiBase(),Number(user.id),cid,nextEnabled,cursor,overrides.listenAll??listenAllRef.current);
+    await NATIVE.configure(token||'',refreshToken||'',apiBase(),Number(user.id),cid,nextEnabled,cursor,overrides.listenAll??listenAllRef.current);
     if(generation!==sessionRef.current)return;
     if(NATIVE.setChannelInfo)await NATIVE.setChannelInfo(cid,String(ch?.name||ch?.title||`کانال ${cid}`));
     if(NATIVE.setUserInfo)await NATIVE.setUserInfo(String(user?.name||user?.full_name||[user?.first_name,user?.last_name].filter(Boolean).join(' ')).trim(),String(user?.role_title||user?.role_name||user?.position_name||user?.position||user?.role||'').trim(),shiftStartedAtRef.current);
     await syncVolumePttNative(nextVolumePtt);
   }catch(error){if(overrides.initialized)throw error;}
 };
+useEffect(()=>{if(!NATIVE)return;const sub=DeviceEventEmitter.addListener('khatyarRadioTokenRefreshed',event=>{if(event?.access&&event?.refresh)setTokens(event.access,event.refresh).catch(()=>{});});return()=>{try{sub.remove()}catch(_){}}},[]);
 // A refreshed access token must reach the Android foreground service too.
 // Otherwise its native poller keeps using the expired token after JS has recovered.
 useEffect(()=>{if(!user?.id||!NATIVE)return;return onAccessTokenChanged(token=>{if(token&&mountedRef.current&&enabledRef.current&&readyRef.current&&!resyncingRef.current)syncNative({initialized:true}).catch(()=>{});});},[user?.id,enabled,channelId,volumePttEnabled]);
