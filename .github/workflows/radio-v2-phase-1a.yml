@@ -10,7 +10,9 @@ on:
       - 'php/lib/MobileConfigValidator.php'
       - 'php/lib/MobileConfig.php'
       - 'php/lib/routes.php'
-      - 'php/app/assets/radio-v2-2fa.js'
+      - 'php/app/radio-v2-config.html'
+      - 'php/app/assets/radio-v2-config.js'
+      - 'php/tests/radio_v2_admin_ui_test.cjs'
       - 'docs/radio-v2-phase-1a-rollback.md'
       - '.github/workflows/radio-v2-phase-1a.yml'
   push:
@@ -19,13 +21,39 @@ on:
       - 'php/migrations/**'
       - 'php/lib/MobileConfig.php'
       - 'php/tests/radio_v2_*'
-      - 'php/app/assets/radio-v2-2fa.js'
+      - 'php/app/radio-v2-config.html'
+      - 'php/app/assets/radio-v2-config.js'
+      - 'php/tests/radio_v2_admin_ui_test.cjs'
       - 'docs/radio-v2-phase-1a-rollback.md'
       - '.github/workflows/radio-v2-phase-1a.yml'
+      - 'php/lib/MobileConfigAdmin.php'
+      - 'php/lib/MobileConfigValidator.php'
+      - 'php/lib/routes.php'
+      - 'mobile/package.json'
+      - 'mobile/package-lock.json'
+      - 'mobile/src/radioConfig.js'
+      - 'mobile/src/radio/RadioContext.js'
+      - 'mobile/scripts/test-radio-v2-config.cjs'
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  mobile-config-contract:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.13.1'
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - name: Install locked mobile dependencies
+        run: npm ci
+      - name: Radio v2 client config contract
+        run: node scripts/test-radio-v2-config.cjs
   schema-contract:
     runs-on: ubuntu-latest
     steps:
