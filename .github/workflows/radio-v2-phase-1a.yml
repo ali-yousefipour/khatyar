@@ -41,7 +41,7 @@ on:
       - 'mobile/scripts/test-radio-v2-config.cjs'
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 jobs:
   mysql-integration:
     runs-on: ubuntu-latest
@@ -69,6 +69,8 @@ jobs:
           RADIO_V2_TEST_PASS: radio-v2-test
         run: php php/tests/radio_v2_mysql_integration_test.php
   mobile-config-contract:
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     defaults:
       run:
