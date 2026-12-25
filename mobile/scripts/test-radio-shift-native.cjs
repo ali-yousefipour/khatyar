@@ -35,6 +35,9 @@ assert.ok(legacy.includes("require __DIR__ . '/radio-api-v2.php'"),'Legacy endpo
 assert.doesNotMatch(legacy,/radio_user\(|radio_error\(|SELECT .*radio_channels/i,'Legacy endpoint must not retain a second authorization implementation');
 for(const source of [plugin,android]){assert.ok(source.includes('expectedSession')&&source.includes('expectedUser')&&source.includes('expectedRefresh.equals(prefs.getString("refreshToken",""))'),'Native token rotation must reject stale session/account responses');}
 for(const source of [plugin,android]){assert.ok(source.includes('refreshAccessToken()'),'Native service must renew expired access tokens without JavaScript');assert.ok(source.includes('/session/renew'),'Native service must use the canonical session renewal endpoint');assert.ok(source.includes('refreshToken'),'Native service must persist the rotated refresh token');}
+for(const source of [plugin,android])assert.doesNotMatch(source,/putLong\("sessionStartedAt", serviceStartedAt\)\.putBoolean\("initialized", false\)/,'Service restart must preserve the unread radio cursor');
+assert.ok(nativeModule.includes('putBoolean("initialized",false).putLong("sessionVersion"'),'Account/channel changes must still reset the native radio cursor');
+assert.ok(plugin.includes('lastId = getPrefs().getLong("lastId", 0L);'),'Native service must restore the persisted unread radio cursor');
 assert.ok(nativeModule.includes('getStoredTokens'),'Native module must expose rotated credentials to app startup');
 assert.ok(context.includes('khatyarRadioTokenRefreshed'),'Native token rotation must update the React Native session');
 assert.ok(auth.includes('restoreNativeRadioTokens()'),'App startup must recover a newer token rotated while JS was suspended');
