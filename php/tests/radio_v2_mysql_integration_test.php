@@ -68,6 +68,10 @@ try{
   $pdo->exec('INSERT INTO users(id,role_id,is_active) VALUES(1,1,1),(2,1,1),(3,2,1)');
   require_once $root.'/lib/MobileConfigValidator.php';
   require_once $root.'/lib/MobileConfigAdmin.php';
+  require_once $root.'/lib/MobileConfig.php';
+  $publicConfig=MobileConfig::publicPayload();
+  expect($publicConfig['minimum_client_schema_version']===1,'Sensitive minimum client schema metadata was not exposed');
+  expect(!array_key_exists('retention.default_days',$publicConfig['config'])&&!array_key_exists('receipt.audit_days',$publicConfig['config']),'Sensitive config leaked to mobile clients');
 
   $admin1=['id'=>1,'is_admin'=>1];$admin2=['id'=>2,'is_admin'=>1];
   expectHttp(fn()=>MobileConfigAdmin::draft($admin1,['key'=>'receipt.audit_days','value'=>365,'reason'=>'Legal gate test']),422,'365-day receipt audit requires legal review reference');
@@ -88,10 +92,11 @@ try{
   $value=Db::one("SELECT config_value FROM mobile_config WHERE config_key='protected_windows.margin_minutes'");
   expect((int)json_decode($value['config_value'],true)===15,'Rollback did not restore prior value');
 
-  $draft2=MobileConfigAdmin::draft($admin1,['key'=>'retention.default_days','value'=>45,'reason'=>'Reject path test']);
+  $draft2=MobileConfigAdmin::draft($admin1,['key'=>'receipt.audit_days','value'=>365,'reason'=>'Legal review reference integration test','legal_review_reference'=>'LEGAL-REVIEW-123']);
   MobileConfigAdmin::reject($admin2,['id'=>(int)$draft2['id']],['reason'=>'Rejected by integration test']);
   $proposalRows=MobileConfigAdmin::proposals($admin1)['items'];
   expect(count($proposalRows)===2&&$proposalRows[0]['status']==='rejected','Reject lifecycle failed');
+  expect($proposalRows[0]['legal_review_reference']==='LEGAL-REVIEW-123','Legal review reference was not persisted');
 
   $saved=MobileConfigAdmin::save($admin1,['key'=>'radio.poll_interval_min_sec','value'=>50,'expected_version'=>1,'reason'=>'Operational integration update']);
   expect($saved['published']===true&&$saved['version']===2,'Operational config update failed');
