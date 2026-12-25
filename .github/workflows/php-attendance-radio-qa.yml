@@ -120,6 +120,8 @@ jobs:
           php -l php/lib/routes.php
           php -l php/config.php
           php -l php/lib/Jwt.php
+          php -l php/lib/MobileConfig.php
+          php -l php/tests/radio_v2_config_endpoint_test.php
           php -l php/tests/radio_v2_schema_test.php
           php -l php/tests/radio_v2_session_security_test.php
           php -l php/lib/AttendanceGate.php
@@ -141,6 +143,7 @@ jobs:
         run: |
           php php/tests/radio_v2_schema_test.php
           php php/tests/radio_v2_session_security_test.php
+          php php/tests/radio_v2_config_endpoint_test.php
           php php/tests/login_policy_test.php
       - name: Attendance shift gate regression
         run: php php/tests/attendance_shift_gate_test.php
