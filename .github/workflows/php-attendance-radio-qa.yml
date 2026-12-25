@@ -60,6 +60,7 @@ on:
       - 'php/lib/routes.php'
       - 'php/tests/attendance_shift_gate_test.php'
       - 'php/tests/work_shift_regression_test.php'
+      - 'php/tests/shift_handover_test.php'
       - 'php/lib/Http.php'
       - 'php/app/station-wizard-api.php'
       - 'php/app/station-capture-report.php'
@@ -105,6 +106,8 @@ jobs:
           php -l php/lib/routes.php
           php -l php/lib/AttendanceGate.php
           php -l php/tests/attendance_shift_gate_test.php
+          php -l php/tests/shift_handover_test.php
+          php -l php/tests/work_shift_regression_test.php
           php -l php/lib/RadioShiftGate.php
           php -l php/app/radio-api.php
           php -l php/app/radio-api-v2.php
