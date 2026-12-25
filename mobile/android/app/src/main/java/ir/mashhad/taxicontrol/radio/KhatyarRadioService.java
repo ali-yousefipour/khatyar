@@ -186,6 +186,7 @@ public final class KhatyarRadioService extends Service {
         });
       }
       if (networkAvailable) handler.postDelayed(this, POLL_MS);
+      else if (!networkCallbackRegistered) handler.postDelayed(this, 30000L);
     }
   };
 
