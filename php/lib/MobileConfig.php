@@ -19,7 +19,10 @@ final class MobileConfig {
       $stamp=(string)($row['updated_at']??'');
       if($stamp!==''&&($updatedAt===null||$stamp>$updatedAt))$updatedAt=$stamp;
     }
-    $minimum=(int)($config['config.minimum_client_schema_version']??1);
+    $minimumRow=Db::one("SELECT config_value FROM mobile_config WHERE config_key='config.minimum_client_schema_version' LIMIT 1");
+    $minimumValue=$minimumRow?json_decode((string)$minimumRow['config_value'],true):1;
+    if(!is_int($minimumValue)||$minimumValue<1)throw new RuntimeException('Invalid minimum client schema version');
+    $minimum=$minimumValue;
     $audit=Db::one("SELECT COALESCE(MAX(id),0) AS config_version FROM mobile_config_audit WHERE classification='operational'");
     $configVersion=(int)($audit['config_version']??0);
     $canonical=json_encode(['schema_version'=>self::SCHEMA_VERSION,'config_version'=>$configVersion,'minimum_client_schema_version'=>$minimum,'config'=>$config,'versions'=>$versions],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
@@ -29,8 +32,7 @@ final class MobileConfig {
     header('Vary: Authorization, Accept-Encoding');
     $clientTag=trim((string)($_SERVER['HTTP_IF_NONE_MATCH']??''));
     if($clientTag!==''&&in_array($etag,array_map('trim',explode(',',$clientTag)),true)){
-      http_response_code(304);
-      return null;
+      Http::notModified($etag);
     }
     $issued=time();
     return [
