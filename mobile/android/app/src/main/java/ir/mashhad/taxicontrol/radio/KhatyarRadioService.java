@@ -119,16 +119,20 @@ public final class KhatyarRadioService extends Service {
       @Override public void onReceive(Context context,Intent intent){
         if(intent==null)return;
         String action=intent.getAction();
-        if(Intent.ACTION_USER_PRESENT.equals(action)||Intent.ACTION_SCREEN_ON.equals(action)
+        if(Intent.ACTION_SCREEN_OFF.equals(action)||isPowerRestrictedForPolling()){
+          handler.removeCallbacks(poller);
+          handler.postDelayed(poller,DOZE_POLL_MS);
+          android.util.Log.i("KhatyarRadio","radio poll deferred by screen-off/Doze power state");
+        }else if(Intent.ACTION_USER_PRESENT.equals(action)||Intent.ACTION_SCREEN_ON.equals(action)
             ||PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED.equals(action)){
-          if(!isPowerRestrictedForPolling())requestImmediatePoll("power_state:"+action);
-          else android.util.Log.i("KhatyarRadio","radio poll deferred by screen-off/Doze power state");
+          requestImmediatePoll("power_state:"+action);
         }
       }
     };
     IntentFilter filter=new IntentFilter();
     filter.addAction(Intent.ACTION_USER_PRESENT);
     filter.addAction(Intent.ACTION_SCREEN_ON);
+    filter.addAction(Intent.ACTION_SCREEN_OFF);
     if(Build.VERSION.SDK_INT>=23)filter.addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED);
     try{registerReceiver(powerStateReceiver,filter);}catch(Throwable error){powerStateReceiver=null;android.util.Log.w("KhatyarRadio","power state receiver registration failed",error);}
   }
