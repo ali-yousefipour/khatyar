@@ -13,21 +13,25 @@ const APP_VERSION = '2.0.48'; // نسخهٔ اپ اندروید — با هر ت
 const PUBLISHED_APP_VERSION = '2.0.48';
 
 /* Radio v2 public, client-safe configuration. Sensitive and invariant values are never exposed. */
-route('GET', '/api/mobile/config', static function() {
+route('GET', '/api/mobile/config', static function($p,$b,$u) {
   require_once __DIR__.'/MobileConfig.php';
   return MobileConfig::publicPayload();
-}, true);
-route('GET', '/api/admin/mobile/config', static function($p,$b,$u) {
+}, false);
+route('GET', '/api/admin/mobile-config', static function($p,$b,$u) {
   require_once __DIR__.'/MobileConfigAdmin.php';
   return MobileConfigAdmin::list($u);
 }, false, 3);
-route('POST', '/api/admin/mobile/config', static function($p,$b,$u) {
+route('POST', '/api/admin/mobile-config', static function($p,$b,$u) {
   require_once __DIR__.'/MobileConfigAdmin.php';
   return MobileConfigAdmin::save($u,is_array($b)?$b:[]);
 }, false, 3);
-route('DELETE', '/api/admin/mobile/config/{key}', static function($p,$b,$u) {
+route('DELETE', '/api/admin/mobile-config/{key}', static function($p,$b,$u) {
   require_once __DIR__.'/MobileConfigAdmin.php';
   return MobileConfigAdmin::remove($u,$p,is_array($b)?$b:[]);
+}, false, 3);
+route('GET', '/api/admin/mobile-config/audit', static function($p,$b,$u) {
+  require_once __DIR__.'/MobileConfigAdmin.php';
+  return MobileConfigAdmin::audit($u);
 }, false, 3);
 
 

@@ -52,6 +52,17 @@ final class MobileConfigAdmin {
       return ['ok'=>true,'key'=>$key,'version'=>(int)$old['version']+1,'published'=>true];
     }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
   }
+  public static function audit(array $user): array {
+    self::actor($user);
+    $rows=Db::all("SELECT id,config_key,old_value,new_value,classification,actor_id,change_reason,action,created_at
+      FROM mobile_config_audit ORDER BY id DESC LIMIT 100");
+    foreach($rows as &$row){
+      $row['old_value']=self::decode($row['old_value']??null);
+      $row['new_value']=self::decode($row['new_value']??null);
+    }
+    unset($row);
+    return ['items'=>$rows];
+  }
   public static function remove(array $user,array $params,array $body): array {
     $actor=self::actor($user);
     $key=trim((string)($params['key']??''));

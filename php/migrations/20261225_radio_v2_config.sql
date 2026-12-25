@@ -35,6 +35,7 @@ VALUES
  ('radio.poll.jitter_percent', '20', 'operational', 'Randomized polling jitter'),
  ('radio.session.max_idle_seconds', '86400', 'sensitive', 'Maximum radio session idle duration'),
  ('radio.telemetry.retention_days', '30', 'sensitive', 'Aggregated telemetry retention'),
+ ('config.minimum_client_schema_version', '1', 'operational', 'Minimum supported mobile config schema version'),
  ('radio.feature.enabled', 'false', 'invariant', 'Global feature gate; remains disabled until deployment approval')
 ON DUPLICATE KEY UPDATE config_key=VALUES(config_key);
 

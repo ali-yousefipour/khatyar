@@ -1,34 +1,46 @@
 <?php
 final class MobileConfig {
+  public const SCHEMA_VERSION=1;
   public static function publicPayload(): ?array {
     $rows=Db::all("SELECT config_key,config_value,version,updated_at
       FROM mobile_config
       WHERE classification='operational'
+        AND config_key NOT LIKE 'retention.%'
+        AND config_key NOT LIKE 'api.rate_limit_%'
+        AND config_key NOT LIKE 'receipt.%'
       ORDER BY config_key ASC");
-    $config=[];
-    $versions=[];
-    $updatedAt=null;
+    $config=[];$versions=[];$updatedAt=null;
     foreach($rows as $row){
       $key=(string)($row['config_key']??'');
       if($key===''||!preg_match('/^[a-z][a-z0-9_.-]{1,99}$/D',$key))continue;
-      $raw=$row['config_value']??null;
-      $value=is_string($raw)?json_decode($raw,true):$raw;
+      $value=json_decode((string)($row['config_value']??''),true);
       if(json_last_error()!==JSON_ERROR_NONE)throw new RuntimeException('Invalid mobile config JSON for '.$key);
-      $config[$key]=$value;
-      $versions[$key]=(int)($row['version']??1);
+      $config[$key]=$value;$versions[$key]=(int)($row['version']??1);
       $stamp=(string)($row['updated_at']??'');
       if($stamp!==''&&($updatedAt===null||$stamp>$updatedAt))$updatedAt=$stamp;
     }
-    $canonical=json_encode(['config'=>$config,'versions'=>$versions],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+    $minimum=(int)($config['config.minimum_client_schema_version']??1);
+    $audit=Db::one("SELECT COALESCE(MAX(id),0) AS config_version FROM mobile_config_audit WHERE classification='operational'");
+    $configVersion=(int)($audit['config_version']??0);
+    $canonical=json_encode(['schema_version'=>self::SCHEMA_VERSION,'config_version'=>$configVersion,'minimum_client_schema_version'=>$minimum,'config'=>$config,'versions'=>$versions],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
     $etag='"'.hash('sha256',$canonical).'"';
     header('ETag: '.$etag);
-    header('Cache-Control: public, max-age=60, must-revalidate');
-    header('Vary: Accept-Encoding');
+    header('Cache-Control: private, max-age=60, must-revalidate');
+    header('Vary: Authorization, Accept-Encoding');
     $clientTag=trim((string)($_SERVER['HTTP_IF_NONE_MATCH']??''));
     if($clientTag!==''&&in_array($etag,array_map('trim',explode(',',$clientTag)),true)){
       http_response_code(304);
       return null;
     }
-    return ['version'=>substr($etag,1,-1),'updated_at'=>$updatedAt,'config'=>$config];
+    $issued=time();
+    return [
+      'schema_version'=>self::SCHEMA_VERSION,
+      'config_version'=>$configVersion,
+      'issued_at'=>gmdate('c',$issued),
+      'expires_at'=>gmdate('c',$issued+3600),
+      'minimum_client_schema_version'=>$minimum,
+      'updated_at'=>$updatedAt,
+      'config'=>$config
+    ];
   }
 }
