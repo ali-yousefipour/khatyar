@@ -535,7 +535,10 @@ public final class KhatyarRadioService extends Service {
         long id = m.optLong("id", 0L); if(id<=lastId)continue;lastId = id;
         if (m.optLong("sender_id", 0L) == userId) continue;
         String audio = m.optString("audio_url", "");
-        if (!audio.isEmpty() && !isAppInForeground()) enqueueRemote(audio, token);
+        if (!audio.isEmpty() && !isAppInForeground()) {
+          android.util.Log.i("KhatyarRadio","radio audio received; enqueueing playback messageId="+id);
+          enqueueRemote(audio, token);
+        }
       }
       p.edit().putLong("lastId", lastId).apply();
       }
@@ -600,6 +603,7 @@ public final class KhatyarRadioService extends Service {
             ||!expectedRefresh.equals(prefs.getString("refreshToken","")))return null;
         prefs.edit().putString("token",access).putString("refreshToken",nextRefresh).apply();
       }
+      android.util.Log.i("KhatyarRadio","background token renewal succeeded; session guard accepted");
       Intent update=new Intent(KhatyarRadioModule.ACTION_TOKEN_REFRESHED);
       update.setPackage(getPackageName());update.putExtra("access",access);update.putExtra("refresh",nextRefresh);sendBroadcast(update);
       return access;
@@ -751,7 +755,7 @@ public final class KhatyarRadioService extends Service {
       player.setDataSource(this, android.net.Uri.parse(audioUrl), headers);
       final long playbackSession=getPrefs().getLong("sessionVersion",0L);
       player.setOnCompletionListener(mp -> { synchronized (KhatyarRadioService.this) { if(!radioAuthorized()||player!=mp||getPrefs().getLong("sessionVersion",0L)!=playbackSession)return;playRadioSfx(false,true); releasePlayer(); playNextRemote(); } });
-      player.setOnErrorListener((mp, what, extra) -> { synchronized (KhatyarRadioService.this) { if(destroyed||player!=mp||getPrefs().getLong("sessionVersion",0L)!=playbackSession)return true; releasePlayer(); playNextRemote(); } return true; });
+      player.setOnErrorListener((mp, what, extra) -> { synchronized (KhatyarRadioService.this) { if(destroyed||player!=mp||getPrefs().getLong("sessionVersion",0L)!=playbackSession)return true; android.util.Log.w("KhatyarRadio","radio audio playback failed what="+what+" extra="+extra); releasePlayer(); playNextRemote(); } return true; });
       player.setOnPreparedListener(mp -> {
         if(destroyed||player!=mp||getPrefs().getLong("sessionVersion",0L)!=playbackSession)return;
         try {
@@ -764,7 +768,7 @@ public final class KhatyarRadioService extends Service {
           RadioSfxPlayer.play(this,"receive_leadin",played->handler.post(()->{
             synchronized(KhatyarRadioService.this){
               if(!radioAuthorized()||player!=mp||getPrefs().getLong("sessionVersion",0L)!=preparedSession)return;
-              try{ensureMaxMediaVolume();mp.start();}catch(RuntimeException error){releasePlayer();playNextRemote();}
+              try{ensureMaxMediaVolume();mp.start();android.util.Log.i("KhatyarRadio","radio audio playback started");}catch(RuntimeException error){android.util.Log.w("KhatyarRadio","radio audio playback start failed",error);releasePlayer();playNextRemote();}
             }
           }));
         } catch (Throwable ignored) {
@@ -772,7 +776,7 @@ public final class KhatyarRadioService extends Service {
         }
       });
       player.prepareAsync();
-    } catch (Throwable ignored) { releasePlayer(); }
+    } catch (Throwable error) { android.util.Log.w("KhatyarRadio","radio audio player setup failed",error);releasePlayer(); }
   }
 
   @Override public void onDestroy() {
