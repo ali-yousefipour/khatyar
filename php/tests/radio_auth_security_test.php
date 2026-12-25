@@ -5,6 +5,7 @@ function check($ok,$message){if(!$ok)throw new RuntimeException($message);}
 class Denied extends RuntimeException{}
 function e($m,$s=400){throw new Denied($m,$s);}
 function radio_error($m,$s=400){e($m,$s);}
+function re($m,$s=400){e($m,$s);}
 class Http{static $token;static function bearer(){return self::$token;}}
 class Db{static $count=0;static $revoked=false;static $allowed=true;static $password=false;static function one($sql,$args){self::$count++;if(str_contains($sql,'LEFT JOIN user_sessions')){check($args===['web','device-test',1],'exact joined signed device');return ['id'=>1,'is_active'=>1,'allow_web'=>self::$allowed,'allow_android'=>1,'must_change_pw'=>self::$password,'first_name'=>'Test','role_title'=>'admin','__radio_session_uid'=>1,'__radio_session_device'=>'device-test','__radio_session_revoked'=>self::$revoked?'2026-01-01':null];}if(str_contains($sql,'user_sessions')){check(count($args)===3&&$args[2]==='device-test','exact signed device');return ['device_id'=>$args[2],'revoked_at'=>self::$revoked?'2026-01-01':null];}return ['id'=>1,'is_active'=>1,'allow_web'=>self::$allowed,'allow_android'=>1,'must_change_pw'=>self::$password,'first_name'=>'Test','role_title'=>'admin'];}}
 $CONFIG=['jwt_secret'=>'synthetic-test-secret-not-production'];
