@@ -227,10 +227,11 @@ same('disabled auto shift leaves no-schedule day open',null,_attendance_checkin_
 $GLOBALS['autoGate']=['auto_shift_enabled'=>1,'checkin_any_time'=>0,'allowed_checkin_from'=>'08:00','allowed_checkin_to'=>'09:00'];
 $holidayGregorian=jalali_to_gregorian(1405,1,24);
 $holidayAt=sprintf('%04d-%02d-%02d 20:00:00',$holidayGregorian[0],$holidayGregorian[1],$holidayGregorian[2]);
+$GLOBALS['officialHolidayDate']='1405-01-24';
 Db::$explicit=['id'=>46,'shift_id'=>46,'type'=>'advanced'];
 Db::$dayRow=['segments'=>[['s'=>'08:00','e'=>'16:00','es'=>'07:30','ls'=>'08:30','ee'=>'15:30','le'=>'16:30']],'is_off'=>0,'day_config'=>[]];
 same('official holiday bypasses assigned shift restriction',null,_attendance_checkin_traffic(1,$holidayAt));
-unset($GLOBALS['autoGate']);
+unset($GLOBALS['officialHolidayDate'],$GLOBALS['autoGate']);
 Db::$explicit=['id'=>4,'shift_id'=>4,'type'=>'advanced','from_jdate'=>null,'to_jdate'=>null];
 Db::$dayRow=['day_config'=>['type'=>'floating','traffic_start'=>'09:00','traffic_end'=>'17:00']];
 try{
