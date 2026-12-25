@@ -25,10 +25,9 @@ $assert(str_contains($android, "getenv('KHATYAR_RADIO_LONG_POLL')!=='1'"), 'Long
 $assert(str_contains($android, "radio_rules_prefetch(array_column(\$rows,'id'))"), 'Channel listing must prefetch access rules');
 $assert(str_contains($android, 'SELECT channel_id,$column v FROM $table WHERE channel_id IN ($marks)'), 'Channel rules must be loaded in batches');
 
-$assert(!str_contains($legacy, "radio_setup();\n\$u=radio_user(); radio_cleanup_locks();"), 'Legacy radio still runs DDL and cleanup on every GET');
-$assert(!str_contains($legacy, 'radio_setup('), 'Legacy channel creation must not reseed or create schema');
-$assert(str_contains($legacy, "if(\$method==='POST'&&\$op==='take')radio_cleanup_locks();"), 'Legacy cleanup should not run on every poll');
-$assert(str_contains($legacy, 'Db::releaseIdle();readfile($p);'), 'Legacy audio download holds DB connection');
+$assert(str_contains($legacy, "require __DIR__ . '/radio-api-v2.php';"), 'Legacy entry point delegates to canonical V2 API');
+$assert(!preg_match('/CREATE TABLE|ALTER TABLE/i',$legacy), 'Legacy entry point must not execute schema DDL');
+$assert(str_contains($android, 'Db::releaseIdle();readfile($p);'), 'Canonical audio download releases DB connection before streaming');
 $assert(str_contains($android, "\$op==='bootstrap'&&\$method==='POST'"), 'Unified startup route missing');
 $assert(str_contains($android, 'AS latest_id'), 'Channel cursor query must be batched');
 echo "PASS radio GETs do not execute DDL or per-poll audit writes; guarded live polling preserved\n";
