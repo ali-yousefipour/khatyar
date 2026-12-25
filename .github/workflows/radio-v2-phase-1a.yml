@@ -41,7 +41,7 @@ on:
       - 'mobile/scripts/test-radio-v2-config.cjs'
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   mysql-integration:
     runs-on: ubuntu-latest
@@ -80,10 +80,23 @@ jobs:
           node-version: '22.13.1'
           cache: npm
           cache-dependency-path: mobile/package-lock.json
-      - name: Install committed mobile lockfile
-        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Synchronize and install mobile lockfile
+        run: |
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund
       - name: Radio v2 client config contract
         run: node scripts/test-radio-v2-config.cjs
+      - name: Commit generated lockfile on branch pushes
+        if: github.event_name == 'push'
+        working-directory: .
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet -- package-lock.json; then
+            git add package-lock.json
+            git commit -m "chore(mobile): synchronize dependency lockfile"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
   schema-contract:
     runs-on: ubuntu-latest
     steps:

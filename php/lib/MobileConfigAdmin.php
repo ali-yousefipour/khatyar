@@ -110,6 +110,8 @@ final class MobileConfigAdmin {
       $p=Db::one("SELECT * FROM mobile_config_proposals WHERE id=? FOR UPDATE",[$id]);
       if(!$p)Http::error('درخواست تغییر یافت نشد',404);
       if((int)$p['proposer_id']===$actor)Http::error('پیشنهاددهنده اجازه تأیید تغییر خودش را ندارد',403);
+      if($p['config_key']==='receipt.audit_days'&&(int)json_decode((string)$p['proposed_value'],true)===365&&empty($p['legal_review_reference']))
+        Http::error('تأیید حقوقی برای دورهٔ ۳۶۵ روزه ثبت نشده است',422);
       if($p['status']!=='draft')Http::error('وضعیت درخواست قابل تأیید نیست',409);
       $locked=self::lockConfigRows();
       $current=$locked['rows'][$p['config_key']]??null;
@@ -148,6 +150,8 @@ final class MobileConfigAdmin {
     try{
       $p=Db::one("SELECT * FROM mobile_config_proposals WHERE id=? FOR UPDATE",[$id]);
       if(!$p)Http::error('درخواست تغییر یافت نشد',404);
+      if($p['config_key']==='receipt.audit_days'&&(int)json_decode((string)$p['proposed_value'],true)===365&&empty($p['legal_review_reference']))
+        Http::error('تأیید حقوقی برای دورهٔ ۳۶۵ روزه ثبت نشده است',422);
       if($p['status']!=='approved'||(int)$p['approver_id']!==$actor)Http::error('انتشار فقط توسط مدیر تأییدکننده مجاز است',403);
       $locked=self::lockConfigRows();
       $current=$locked['rows'][$p['config_key']]??null;
