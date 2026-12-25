@@ -18,6 +18,7 @@ final class MobileConfigAdmin {
     return ['items'=>$rows];
   }
   public static function save(array $user,array $body): array {
+    require_once __DIR__.'/MobileConfigValidator.php';
     $actor=self::actor($user);
     $key=trim((string)($body['key']??''));
     $reason=trim((string)($body['reason']??''));
@@ -28,6 +29,11 @@ final class MobileConfigAdmin {
     $current=Db::one("SELECT classification FROM mobile_config WHERE config_key=? LIMIT 1",[$key]);
     if(!$current)Http::error('کلید تنظیمات از قبل تعریف نشده است',404);
     $classification=(string)$current['classification'];
+    $allRows=Db::all('SELECT config_key,config_value FROM mobile_config');
+    $currentValues=[];
+    foreach($allRows as $row)$currentValues[$row['config_key']]=json_decode((string)$row['config_value'],true);
+    $validation=MobileConfigValidator::validate([$key=>$body['value']],$currentValues);
+    if(!$validation['valid'])Http::error('مقدار تنظیمات معتبر نیست: '.json_encode($validation['errors'],JSON_UNESCAPED_UNICODE),422);
     if($classification==='invariant')Http::error('تنظیم invariant قابل تغییر نیست',403);
     if($classification==='sensitive')Http::error('این تنظیم فقط از مسیر Dual Approval قابل انتشار است',409);
     $json=json_encode($body['value'],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
