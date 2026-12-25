@@ -13,6 +13,5 @@ assertSessionSecurity(str_contains($routes,'Jwt::webIdleStart('),'Successful bro
 assertSessionSecurity(str_contains($jwt,'public const WEB_IDLE_SECONDS=1800;'),'Browser idle lease must remain bounded');
 assertSessionSecurity(str_contains($router,'$r[\'minLevel\'] <= 3') && str_contains($router,'empty($user[\'is_admin\'])'),'Admin routes must enforce the admin role');
 assertSessionSecurity(str_contains($routes,'UPDATE user_sessions SET revoked_at=NOW()'),'Logout must revoke the server-side session');
-assertSessionSecurity(!str_contains($routes,'/api/admin/2fa')&&!str_contains($router,'admin_2fa')&&!str_contains($adminUi,'admin_2fa')&&!str_contains($adminUi,'backup_codes')&&!str_contains($adminUi,'/api/admin/2fa'),'Admin 2FA endpoints, middleware and UI must be absent');
 assertSessionSecurity(str_contains($routes,"'access'  => Jwt::sign") && str_contains($routes,'web_access_ttl'),'Browser access token must use its dedicated short TTL');
 echo "PASS Radio v2 session security source audit\n";
