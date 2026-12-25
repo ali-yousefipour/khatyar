@@ -10,6 +10,13 @@ final class MobileConfigAdmin {
     return $value;
   }
 
+  private static function notifyAdmins(int $actor,string $title,string $body,array $data=[]): void {
+    try{
+      $rows=Db::all("SELECT id FROM users WHERE is_admin=1 AND id<>?",[$actor]);
+      $ids=array_values(array_filter(array_map(static fn($row)=>(int)($row['id']??0),$rows)));
+      if($ids)Push::notify($ids,$title,$body,$data+['type'=>'radio_config_change']);
+    }catch(Throwable $e){error_log('radio config admin notification failed: '.get_class($e));}
+  }
   private static function values(): array {
     $rows=Db::all("SELECT config_key,config_value FROM mobile_config");
     $values=[];
@@ -60,6 +67,7 @@ final class MobileConfigAdmin {
       $proposal=self::proposal($id);
       self::auditProposal($proposal,$actor,'create',$reason);
       $db->commit();
+      self::notifyAdmins($actor,'پیشنهاد تنظیمات حساس Radio v2','یک تغییر حساس برای بررسی مدیر دوم ثبت شد: '.$key,['config_key'=>$key,'proposal_id'=>$id,'status'=>'draft']);
       return ['ok'=>true,'id'=>$id,'status'=>'draft','base_version'=>(int)$current['version']];
     }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
   }
@@ -99,7 +107,9 @@ final class MobileConfigAdmin {
       $reason=trim((string)($body['reason']??'تأیید مدیر دوم'));
       Db::run("UPDATE mobile_config_proposals SET status='approved',approver_id=?,review_reason=?,reviewed_at=NOW() WHERE id=?",[$actor,$reason,$id]);
       $p=self::proposal($id);self::auditProposal($p,$actor,'approve',$reason);
-      $db->commit();return ['ok'=>true,'id'=>$id,'status'=>'approved','approver_id'=>$actor];
+      $db->commit();
+      self::notifyAdmins($actor,'تأیید پیشنهاد تنظیمات Radio v2','پیشنهاد '.$p['config_key'].' تأیید شد و در انتظار انتشار است.',['config_key'=>$p['config_key'],'proposal_id'=>$id,'status'=>'approved']);
+      return ['ok'=>true,'id'=>$id,'status'=>'approved','approver_id'=>$actor];
     }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
   }
   public static function reject(array $user,array $params,array $body): array {
@@ -113,7 +123,9 @@ final class MobileConfigAdmin {
       if($p['status']!=='draft')Http::error('وضعیت درخواست قابل رد نیست',409);
       Db::run("UPDATE mobile_config_proposals SET status='rejected',approver_id=?,review_reason=?,reviewed_at=NOW() WHERE id=?",[$actor,$reason,$id]);
       $p=self::proposal($id);self::auditProposal($p,$actor,'reject',$reason);
-      $db->commit();return ['ok'=>true,'id'=>$id,'status'=>'rejected'];
+      $db->commit();
+      self::notifyAdmins($actor,'رد پیشنهاد تنظیمات Radio v2','پیشنهاد '.$p['config_key'].' رد شد.',['config_key'=>$p['config_key'],'proposal_id'=>$id,'status'=>'rejected']);
+      return ['ok'=>true,'id'=>$id,'status'=>'rejected'];
     }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
   }
   public static function publishProposal(array $user,array $params): array {
@@ -134,6 +146,7 @@ final class MobileConfigAdmin {
       Db::run("UPDATE mobile_config_proposals SET status='published',published_at=NOW() WHERE id=?",[$id]);
       $p=self::proposal($id);self::auditProposal($p,$actor,'publish',(string)$p['change_reason']);
       $db->commit();
+      self::notifyAdmins($actor,'انتشار تنظیمات حساس Radio v2','تغییر حساس '.$p['config_key'].' منتشر شد.',['config_key'=>$p['config_key'],'proposal_id'=>$id,'status'=>'published']);
       return ['ok'=>true,'id'=>$id,'status'=>'published','version'=>(int)$current['version']+1];
     }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
   }
@@ -149,7 +162,9 @@ final class MobileConfigAdmin {
       Db::run("UPDATE mobile_config SET config_value=?,version=version+1,updated_by=?,updated_at=NOW() WHERE config_key=?",[$old,$actor,$p['config_key']]);
       Db::run("UPDATE mobile_config_proposals SET status='rolled_back',rolled_back_at=NOW() WHERE id=?",[$id]);
       Db::run("INSERT INTO mobile_config_audit(config_key,old_value,new_value,classification,actor_id,change_reason,action) VALUES(?,?,?,?,?,?, 'rollback')",[$p['config_key'],$p['proposed_value'],$old,$p['classification'],$actor,trim((string)($body['reason']??'Rollback'))]);
-      $db->commit();return ['ok'=>true,'id'=>$id,'status'=>'rolled_back','version'=>(int)$current['version']+1];
+      $db->commit();
+      self::notifyAdmins($actor,'بازگشت تنظیمات Radio v2','تغییر '.$p['config_key'].' بازگردانی شد.',['config_key'=>$p['config_key'],'proposal_id'=>$id,'status'=>'rolled_back']);
+      return ['ok'=>true,'id'=>$id,'status'=>'rolled_back','version'=>(int)$current['version']+1];
     }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
   }
   public static function list(array $user): array {
