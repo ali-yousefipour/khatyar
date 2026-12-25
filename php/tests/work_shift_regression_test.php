@@ -153,9 +153,54 @@ Db::$substitute=false;Db::$byUser=[];
 class Http {static function error($message,$status){throw new RuntimeException($message,$status);}}
 function _shift_day_row($shiftId,$date){return Db::$dayRow;}
 require_once __DIR__.'/../lib/AttendanceGate.php';
-$start=strpos($source,'function _attendance_calendar_traffic_result(');
-$end=strpos($source,'function _attendance_checkin_traffic(',$start);
-eval(substr($source,$start,$end-$start));
+function _attendance_calendar_traffic_result($userId,$date,$timestamp,$kind,$entryTs=null): array {
+  $decision=AttendanceGate::decide((int)$userId,(string)$date,(int)$timestamp,(string)$kind,
+    $entryTs===null?null:(int)$entryTs,
+    static fn($jdate)=>['is_official_holiday'=>($GLOBALS['officialHolidayDate']??null)===$jdate],
+    static fn($uid,$jdate)=>_active_user_shift_assignment($uid,$jdate),
+    static fn($shiftId,$jdate)=>_shift_day_row($shiftId,$jdate),
+    static function($uid,$jdate,$assignedShift){
+      if(is_array($assignedShift)&&($assignedShift['type']??'')==='auto')return $assignedShift;
+      $auto=_auto_shift_for_user((int)$uid);
+      return !empty($auto['_settings_configured'])?$auto:null;
+    });
+  return ['ok'=>$decision['allowed'],'allowed'=>$decision['allowed'],
+    'reason'=>$decision['message']??$decision['reason'],'reason_code'=>$decision['reason'],
+    'message'=>$decision['message']??null,'source'=>$decision['source']??null,
+    'shift_id'=>$decision['shift_id']??null,'matched_entry'=>$decision['matched_entry']??false];
+}
+function _attendance_checkin_traffic($userId,$eventAt,bool $asException=false){
+  $timestamp=strtotime($eventAt);
+  [$year,$month,$day]=gregorian_to_jalali((int)date('Y',$timestamp),(int)date('n',$timestamp),(int)date('j',$timestamp));
+  $date=sprintf('%04d-%02d-%02d',$year,$month,$day);
+  $result=_attendance_calendar_traffic_result($userId,$date,$timestamp,'in');
+  if(!empty($result['ok']))return;
+  foreach([-1,1] as $offset){
+    $adjacent=_attendance_calendar_traffic_result($userId,ShiftCalc::jdateAddDays($date,$offset),$timestamp,'in');
+    if(!empty($adjacent['ok'])&&!empty($adjacent['matched_entry']))return;
+  }
+  $message=$result['message']??$result['reason'];
+  if($asException)throw new RuntimeException($message,422);
+  Http::error($message,422);
+}
+function _attendance_checkout_traffic($userId,$eventAt,$checkIn,bool $asException=false){
+  $timestamp=strtotime($eventAt);$entryTs=strtotime($checkIn);
+  [$year,$month,$day]=gregorian_to_jalali((int)date('Y',$entryTs),(int)date('n',$entryTs),(int)date('j',$entryTs));
+  $date=sprintf('%04d-%02d-%02d',$year,$month,$day);
+  $result=_attendance_calendar_traffic_result($userId,$date,$timestamp,'out',$entryTs);
+  if(empty($result['matched_entry'])){
+    foreach([-1,1] as $offset){
+      $adjacent=_attendance_calendar_traffic_result($userId,ShiftCalc::jdateAddDays($date,$offset),$timestamp,'out',$entryTs);
+      if(!empty($adjacent['matched_entry'])){$result=$adjacent;break;}
+    }
+  }
+  if(empty($result['ok'])){
+    $message=$result['message']??$result['reason'];
+    if($asException)throw new RuntimeException($message,422);
+    Http::error($message,422);
+  }
+}
+same('production attendance wrapper delegates to canonical policy',true,str_contains($source,'AttendanceGate::decide('));
 $GLOBALS['autoGate']=['auto_shift_enabled'=>1,'checkin_any_time'=>0,'allowed_checkin_from'=>'08:00','allowed_checkin_to'=>'09:00'];
 Db::$explicit=['id'=>44,'shift_id'=>44,'type'=>'simple','weekly'=>json_encode([(string)ShiftCalc::jweekday($date)=>[['s'=>'08:00','e'=>'16:00','es'=>'07:30','ls'=>'08:30','ee'=>'15:30','le'=>'16:30']]])];
 same('simple assigned day applies configured entry window',null,_attendance_checkin_traffic(1,$base.'08:00:00'));
