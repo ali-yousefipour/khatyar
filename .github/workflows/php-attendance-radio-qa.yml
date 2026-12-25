@@ -39,7 +39,10 @@ on:
       - 'php/tests/public_stats_load_test.php'
       - 'php/tests/radio_entry_settings_load_test.cjs'
       - 'mobile/src/radio/RadioContext.js'
+      - 'mobile/src/radioConfig.js'
+      - 'mobile/scripts/test-radio-v2-config.cjs'
       - 'mobile/scripts/test-radio-connection-recovery.cjs'
+      - 'mobile/scripts/test-radio-v2-config.cjs'
       - 'php/tests/radio_admin_load_budget_test.php'
       - 'php/tests/radio_admin_live_test.cjs'
       - 'php/app/radio-api-v2.php'
@@ -201,4 +204,5 @@ jobs:
           php -l php/tests/direct_api_entrypoint_test.php
           python3 php/tests/attendance_load_probe_guard_test.py
           node mobile/scripts/test-radio-connection-recovery.cjs
+          node mobile/scripts/test-radio-v2-config.cjs
           node mobile/scripts/test-radio-shift-native.cjs

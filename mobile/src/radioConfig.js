@@ -1,0 +1,115 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import {AppState,DeviceEventEmitter} from 'react-native';
+import {request} from './api';
+
+const KEY='radio_v2_config_v1';
+const CLIENT_SCHEMA_VERSION=1;
+const DEFAULTS={
+  'radio.poll_interval_min_sec':30,
+  'radio.poll_interval_max_sec':60,
+  'radio.poll_doze_interval_sec':120,
+  'radio.poll_trigger_debounce_sec':5,
+  'radio.poll_backoff_max_sec':300,
+  'radio.poll_resume_jitter_min_sec':30,
+  'radio.poll_resume_jitter_max_sec':60,
+  'protected_windows.enabled':true,
+  'protected_windows.timezone':'Asia/Tehran',
+  'protected_windows.attendance_hours':[7,9,13,14,17,21,23],
+  'protected_windows.margin_minutes':15,
+  'protected_windows.resume_jitter_min_sec':30,
+  'protected_windows.resume_jitter_max_sec':60
+};
+const MAX_STALE_MS=7*24*60*60*1000;
+let memory=null,etag='',fetchedAt=0,configVersion=0,inFlight=null,epoch=0;
+const listeners=new Set();
+const validObject=v=>!!v&&typeof v==='object'&&!Array.isArray(v);
+const validEtag=v=>typeof v==='string'&&/^"[a-f0-9]{64}"$/.test(v);
+function normalizePayload(payload){
+  if(!validObject(payload)||!validObject(payload.config))throw new Error('Invalid config payload');
+  if(!Number.isInteger(payload.schema_version)||payload.schema_version>CLIENT_SCHEMA_VERSION)throw new Error('Unsupported config schema');
+  if(!Number.isInteger(payload.minimum_client_schema_version)||payload.minimum_client_schema_version>CLIENT_SCHEMA_VERSION)throw new Error('Client schema is below server minimum');
+  if(!Number.isInteger(payload.config_version)||payload.config_version<0)throw new Error('Invalid config version');
+  const next={...DEFAULTS};
+  for(const [key,value] of Object.entries(payload.config)){
+    if(Object.prototype.hasOwnProperty.call(DEFAULTS,key))next[key]=value;
+  }
+  if(typeof next['protected_windows.enabled']!=='boolean')throw new Error('Invalid protected windows flag');
+  if(!Array.isArray(next['protected_windows.attendance_hours'])||next['protected_windows.attendance_hours'].some(h=>!Number.isInteger(h)||h<0||h>23))throw new Error('Invalid protected hours');
+  const min=next['radio.poll_interval_min_sec'],max=next['radio.poll_interval_max_sec'];
+  if(!Number.isInteger(min)||!Number.isInteger(max)||min<15||max>600||min>=max)throw new Error('Invalid radio poll range');
+  return {config:next,configVersion:payload.config_version,schemaVersion:payload.schema_version};
+}
+function publish(value){memory=value.config;configVersion=value.configVersion;fetchedAt=Date.now();for(const fn of listeners){try{fn(memory)}catch(_){}}return memory;}
+async function restore(){
+  try{
+    const raw=await AsyncStorage.getItem(KEY);if(!raw)return null;
+    const saved=JSON.parse(raw);
+    const value=normalizePayload(saved.payload);
+    const at=Number(saved.fetched_at)||0;
+    if(!at||Date.now()-at>MAX_STALE_MS)return null;
+    etag=validEtag(saved.etag)?saved.etag:'';
+    fetchedAt=at;configVersion=value.configVersion;memory=value.config;
+    return memory;
+  }catch(_){return null;}
+}
+export async function getRadioConfig(){return memory||{...DEFAULTS};}
+export function subscribeRadioConfig(listener){if(typeof listener!=='function')return()=>{};listeners.add(listener);return()=>listeners.delete(listener);}
+export function computeProtectedWindows(config=memory||DEFAULTS){
+  const hours=[...(config['protected_windows.attendance_hours']||DEFAULTS['protected_windows.attendance_hours'])].sort((a,b)=>a-b);
+  const margin=Number(config['protected_windows.margin_minutes']??15),groups=[];
+  for(const hour of hours){
+    const last=groups.length-1;
+    if(last>=0&&hour===groups[last].endHour+1)groups[last].endHour=hour;
+    else groups.push({startHour:hour,endHour:hour});
+  }
+  const pad=n=>String(n).padStart(2,'0');
+  return groups.map(g=>{
+    const start=(g.startHour*60-margin+1440)%1440,end=(g.endHour*60+margin+1440)%1440;
+    return {start:pad(Math.floor(start/60))+':'+pad(start%60),
+      end:pad(Math.floor(end/60))+':'+pad(end%60),wrapsDay:start>end};
+  });
+}
+export async function refreshRadioConfig(force=false){
+  if(inFlight)return inFlight;
+  const now=Date.now();
+  if(!force&&memory&&now-fetchedAt<6*60*60*1000)return memory;
+  const requestEpoch=epoch;
+  const task=(async()=>{
+    if(!memory)await restore();
+    if(requestEpoch!==epoch)return getRadioConfig();
+    try{
+      const response=await request('/mobile/config',{noStore:true,forceNetwork:true,returnValidator:true,timeoutMs:10000,headers:etag?{'If-None-Match':etag}:null});
+      if(requestEpoch!==epoch)return getRadioConfig();
+      if(response?.notModified){
+        if(!memory||!etag||response.etag!==etag)throw new Error('Config ETag mismatch');
+        fetchedAt=Date.now();
+        await AsyncStorage.setItem(KEY,JSON.stringify({payload:{schema_version:CLIENT_SCHEMA_VERSION,minimum_client_schema_version:CLIENT_SCHEMA_VERSION,config_version:configVersion,config:memory},fetched_at:fetchedAt,etag}));
+        return memory;
+      }
+      const value=normalizePayload(response?.data);
+      if(value.configVersion<configVersion)throw new Error('Config version rollback rejected');
+      const nextTag=validEtag(response?.etag)?response.etag:'';
+      publish(value);etag=nextTag;
+      await AsyncStorage.setItem(KEY,JSON.stringify({payload:response.data,fetched_at:fetchedAt,etag}));
+      return memory;
+    }catch(error){
+      if(memory&&Date.now()-fetchedAt<=MAX_STALE_MS)return memory;
+      return {...DEFAULTS};
+    }
+  })();
+  inFlight=task;
+  try{return await task;}finally{if(inFlight===task)inFlight=null;}
+}
+export function startRadioConfigSync(){
+  let active=true;
+  const sync=()=>{if(active)refreshRadioConfig().catch(()=>{});};
+  sync();
+  const timer=setInterval(sync,6*60*60*1000);
+  const appState=AppState.addEventListener('change',state=>{if(state==='active')sync();});
+  const force=DeviceEventEmitter.addListener('radio-config-force-refresh',()=>refreshRadioConfig(true).catch(()=>{}));
+  return ()=>{active=false;clearInterval(timer);appState.remove();force.remove();epoch++;};
+}
+export function clearRadioConfigCache(){
+  epoch++;memory=null;etag='';fetchedAt=0;configVersion=0;inFlight=null;
+  return AsyncStorage.removeItem(KEY).catch(()=>{});
+}
