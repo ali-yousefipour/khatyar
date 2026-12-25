@@ -49,8 +49,9 @@ verify(strpos($v2,'kh_radio_shift_require($u);')!==false,'V2 voice guard missing
 verify(strpos($v2,"'poll-all','archive','responsible-recent'")!==false,'Poll and archive routes must be guarded');
 verify(strpos($v2,"?radio_audio_signed_user():au();")!==false,'Signed audio must resolve scoped user before dispatch');
 verify(strpos($v2,"if(\$op==='audio'&&\$method==='GET'){kh_radio_shift_require(\$u);")!==false,'Signed audio needs shift check after user resolution');
-verify(strpos($legacy,'kh_radio_shift_require($u)')!==false,'Legacy voice guard missing');
-verify(strpos($legacy,'lock_until<DATE_SUB(NOW(),INTERVAL 30 SECOND)')!==false,'Legacy cleanup preserves upload grace');
+verify(str_contains($legacy,"require __DIR__ . '/radio-api-v2.php';"),'Legacy entry point delegates to canonical V2 API');
+verify(strpos($v2,'kh_radio_shift_require($u)')!==false,'Canonical V2 API enforces the voice guard');
+verify(strpos($v2,'lock_until<DATE_SUB(NOW(),INTERVAL 30 SECOND)')!==false,'Canonical V2 cleanup preserves upload grace');
 verify(strpos($v2,'AS upload_window_valid')!==false,'V2 checks upload lease against DB time');
 verify(strpos($v2,'AS active_lease')!==false,'V2 checks take lease against DB time');
 verify(strpos($v2,'COALESCE(MAX(id),0)+1 n FROM radio_messages')===false,'Radio IDs must never use MAX(id)+1');
