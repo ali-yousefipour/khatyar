@@ -54,6 +54,7 @@ $start=strpos($source,'function gregorian_to_jalali(');
 $end=strpos($source,'function j_to_ts(',$start);
 eval(substr($source,$start,$end-$start));
 require_once __DIR__.'/../lib/ShiftCalc.php';
+require_once __DIR__.'/../lib/AttendanceGate.php';
 function _active_user_shift_assignment($uid,$date){return isset(Db::$traffic[$uid])?['id'=>$uid,'type'=>'advanced']:null;}
 function _shift_day_row($id,$date){return Db::$traffic[$id]??null;}
 $start=strpos($source,'function _attendance_calendar_traffic_result(');
