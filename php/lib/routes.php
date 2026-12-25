@@ -12,6 +12,13 @@ const APP_VERSION = '2.0.48'; // نسخهٔ اپ اندروید — با هر ت
 // Public update fallback must only advance after a signed APK is published.
 const PUBLISHED_APP_VERSION = '2.0.48';
 
+/* Radio v2 public, client-safe configuration. Sensitive and invariant values are never exposed. */
+route('GET', '/api/mobile/config', static function() {
+  require_once __DIR__.'/MobileConfig.php';
+  return MobileConfig::publicPayload();
+}, true);
+
+
 
 /* Phase 7.8 — زمان واقعی ثبت کلاینت برای عملیات آفلاین/آنلاین */
 function _app_en_digits($s){
