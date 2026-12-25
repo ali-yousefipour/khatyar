@@ -17,12 +17,14 @@ import java.io.File;
 
 public final class KhatyarRadioModule extends ReactContextBaseJavaModule {
   public static final String EVENT_PTT="khatyarRadioPTT";
+  public static final String EVENT_TOKEN_REFRESHED="khatyarRadioTokenRefreshed";
+  public static final String ACTION_TOKEN_REFRESHED="ir.mashhad.taxicontrol.radio.TOKEN_REFRESHED";
   public static final String ACTION_PTT="ir.mashhad.taxicontrol.radio.PTT";
   private final ReactApplicationContext context;
   private static volatile ReactApplicationContext sharedContext;
   private OutgoingRadioRecorder outgoingRecorder;
-  private final BroadcastReceiver receiver=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent i){if(!ACTION_PTT.equals(i.getAction()))return;WritableMap map=Arguments.createMap();map.putString("source",i.getStringExtra("source"));map.putBoolean("down",i.getBooleanExtra("down",false));emit(EVENT_PTT,map);}};
-  public KhatyarRadioModule(ReactApplicationContext context){super(context);this.context=context;sharedContext=context;IntentFilter f=new IntentFilter(ACTION_PTT);if(Build.VERSION.SDK_INT>=33)context.registerReceiver(receiver,f,Context.RECEIVER_NOT_EXPORTED);else context.registerReceiver(receiver,f);}
+  private final BroadcastReceiver receiver=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent i){if(ACTION_TOKEN_REFRESHED.equals(i.getAction())){WritableMap map=Arguments.createMap();map.putString("access",i.getStringExtra("access"));map.putString("refresh",i.getStringExtra("refresh"));emit(EVENT_TOKEN_REFRESHED,map);return;}if(!ACTION_PTT.equals(i.getAction()))return;WritableMap map=Arguments.createMap();map.putString("source",i.getStringExtra("source"));map.putBoolean("down",i.getBooleanExtra("down",false));emit(EVENT_PTT,map);}};
+  public KhatyarRadioModule(ReactApplicationContext context){super(context);this.context=context;sharedContext=context;IntentFilter f=new IntentFilter(ACTION_PTT);f.addAction(ACTION_TOKEN_REFRESHED);if(Build.VERSION.SDK_INT>=33)context.registerReceiver(receiver,f,Context.RECEIVER_NOT_EXPORTED);else context.registerReceiver(receiver,f);}
   @NonNull @Override public String getName(){return "KhatyarRadio";}
   @ReactMethod public void startPresenceAlarm(double deadlineMs,Promise promise){try{PresenceAlarmService.start(context,(long)deadlineMs);promise.resolve(true);}catch(Exception error){promise.resolve(false);}}
   @ReactMethod public void stopPresenceAlarm(){PresenceAlarmService.stop(context);}
@@ -48,11 +50,11 @@ public final class KhatyarRadioModule extends ReactContextBaseJavaModule {
 
   @ReactMethod public void setUserInfo(String fullName,String role,String shiftStartedAt,Promise promise){try{Context app=context.getApplicationContext();android.content.SharedPreferences p=app.getSharedPreferences(KhatyarRadioService.PREFS,Context.MODE_PRIVATE);p.edit().putString("userName",fullName==null?"":fullName.trim()).putString("userRole",role==null?"":role.trim()).putString("shiftStartedAt",shiftStartedAt==null?"":shiftStartedAt.trim()).apply();if(p.getBoolean("enabled",false)&&p.getLong("channelId",0L)>0L&&!p.getString("token","").isEmpty()){Intent refresh=new Intent(app,KhatyarRadioService.class).setAction(KhatyarRadioService.ACTION_REFRESH_NOTIFICATION);if(Build.VERSION.SDK_INT>=26)app.startForegroundService(refresh);else app.startService(refresh);}promise.resolve(true);}catch(Throwable e){promise.reject("RADIO_NATIVE",e);}}
   @ReactMethod public void setChannelInfo(double channelId,String channelName,Promise promise){try{context.getSharedPreferences(KhatyarRadioService.PREFS,Context.MODE_PRIVATE).edit().putLong("channelId",(long)channelId).putString("channelName",channelName==null?"":channelName.trim()).apply();promise.resolve(true);}catch(Throwable e){promise.reject("RADIO_NATIVE",e);}}
-  @ReactMethod public void configure(String token,String baseUrl,double userId,double channelId,boolean enabled,double lastMessageId,boolean listenAll,Promise promise){
+  @ReactMethod public void configure(String token,String refreshToken,String baseUrl,double userId,double channelId,boolean enabled,double lastMessageId,boolean listenAll,Promise promise){
     try{synchronized(KhatyarRadioService.class){
       Context app=context.getApplicationContext();android.content.SharedPreferences preferences=app.getSharedPreferences(KhatyarRadioService.PREFS,Context.MODE_PRIVATE);
       boolean changed=preferences.getLong("channelId",0L)!=(long)channelId||preferences.getLong("userId",0L)!=(long)userId||preferences.getBoolean("listenAll",false)!=listenAll||(!preferences.getBoolean("enabled",false)&&enabled);
-      android.content.SharedPreferences.Editor editor=preferences.edit().putString("token",token==null?"":token).putString("baseUrl",baseUrl==null?"":baseUrl).putLong("userId",(long)userId).putLong("channelId",(long)channelId).putBoolean("enabled",enabled).putBoolean("listenAll",listenAll);
+      android.content.SharedPreferences.Editor editor=preferences.edit().putString("token",token==null?"":token).putString("refreshToken",refreshToken==null?"":refreshToken).putString("baseUrl",baseUrl==null?"":baseUrl).putLong("userId",(long)userId).putLong("channelId",(long)channelId).putBoolean("enabled",enabled).putBoolean("listenAll",listenAll);
       if(changed)editor.putLong("lastId",Math.max(0L,(long)lastMessageId)).putBoolean("initialized",false).putLong("sessionVersion",preferences.getLong("sessionVersion",0L)+1L);
       editor.apply();
       if(changed)app.stopService(new Intent(app,KhatyarRadioService.class));
@@ -61,6 +63,7 @@ public final class KhatyarRadioModule extends ReactContextBaseJavaModule {
     }}catch(Throwable error){promise.reject("RADIO_NATIVE",error);}
   }
   @ReactMethod public void stop(Promise promise){try{synchronized(KhatyarRadioService.class){Context app=context.getApplicationContext();android.content.SharedPreferences preferences=app.getSharedPreferences(KhatyarRadioService.PREFS,Context.MODE_PRIVATE);preferences.edit().putBoolean("enabled",false).putLong("sessionVersion",preferences.getLong("sessionVersion",0L)+1L).apply();app.stopService(new Intent(app,KhatyarRadioService.class));promise.resolve(true);}}catch(Throwable error){promise.reject("RADIO_NATIVE",error);}}
+  @ReactMethod public void getStoredTokens(Promise promise){try{android.content.SharedPreferences p=context.getApplicationContext().getSharedPreferences(KhatyarRadioService.PREFS,Context.MODE_PRIVATE);WritableMap map=Arguments.createMap();map.putBoolean("enabled",p.getBoolean("enabled",false));map.putString("accessToken",p.getString("token",""));map.putString("refreshToken",p.getString("refreshToken",""));map.putDouble("userId",(double)p.getLong("userId",0L));promise.resolve(map);}catch(Throwable e){promise.resolve(null);}}
   @ReactMethod public void openBatteryOptimizationSettings(Promise promise){
     try{
       Intent intent=new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
