@@ -17,3 +17,8 @@ assertDualApproval(str_contains($admin,'rateLimitLocked($actor,true,false)'),'Pu
 assertDualApproval(str_contains($admin,'rollbackProposal'),'Rollback handler missing');
 function assertDualApproval($ok,$message){if(!$ok)throw new RuntimeException($message);}
 echo "PASS Radio v2 Dual Approval proposal lifecycle contract\n";
+
+$removeStart=strpos($admin,'public static function remove');
+$configLock=strpos($admin,'$locked=self::lockConfigRows();',$removeStart);
+$limitLock=strpos($admin,'INSERT INTO mobile_config_admin_limits',$removeStart);
+assertDualApproval($configLock!==false&&$limitLock!==false&&$configLock<$limitLock,'Delete must follow the same config-before-rate-limit lock order');

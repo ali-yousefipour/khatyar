@@ -257,14 +257,15 @@ final class MobileConfigAdmin {
     if($reason===''||mb_strlen($reason)>500)Http::error('دلیل حذف الزامی است',422);
     $db=Db::pdo();$db->beginTransaction();
     try{
+      $locked=self::lockConfigRows();
+      $old=$locked['rows'][$key]??null;
+      if(!$old)Http::error('تنظیمات یافت نشد',404);
       Db::run("INSERT INTO mobile_config_admin_limits(actor_id,limit_day,changes_count,publishes_count)
         VALUES(?,CURRENT_DATE,0,0) ON DUPLICATE KEY UPDATE actor_id=VALUES(actor_id)",[$actor]);
       $limits=Db::one("SELECT changes_count,publishes_count FROM mobile_config_admin_limits
         WHERE actor_id=? AND limit_day=CURRENT_DATE FOR UPDATE",[$actor]);
       if((int)$limits['changes_count']>=10)Http::error('سقف روزانه ۱۰ تغییر تنظیمات تکمیل شده است',429);
       if((int)$limits['publishes_count']>=5)Http::error('سقف روزانه ۵ انتشار تنظیمات تکمیل شده است',429);
-      $old=Db::one("SELECT config_value,classification,version FROM mobile_config WHERE config_key=? FOR UPDATE",[$key]);
-      if(!$old)Http::error('تنظیمات یافت نشد',404);
       if((int)$old['version']!==(int)$expectedVersion)Http::error('نسخه تنظیمات تغییر کرده است؛ فهرست را تازه‌سازی کنید',409);
       if($old['classification']!=='operational')Http::error('تنظیمات sensitive یا invariant قابل حذف مستقیم نیست',403);
       $json=(string)$old['config_value'];
