@@ -86,6 +86,10 @@ public final class KhatyarRadioService extends Service {
     retryAt=android.os.SystemClock.elapsedRealtime()+Math.min(60000L,POLL_MS<<failures)+(long)(Math.random()*1000);
   }
   private final AtomicBoolean pollInFlight = new AtomicBoolean(false);
+  private volatile boolean networkAvailable = true;
+  private volatile boolean networkCallbackRegistered = false;
+  private android.net.ConnectivityManager connectivityManager;
+  private android.net.ConnectivityManager.NetworkCallback networkCallback;
   private MediaSession mediaSession;
   private MediaPlayer player;
   private Equalizer radioEqualizer;
@@ -164,6 +168,14 @@ public final class KhatyarRadioService extends Service {
   private final Runnable poller = new Runnable() {
     @Override public void run() {
       if (destroyed) return;
+      if (!networkAvailable && !networkCallbackRegistered) {
+        try { networkAvailable = connectivityManager != null && connectivityManager.getActiveNetwork() != null; }
+        catch (Throwable ignored) {}
+      }
+      if (!networkAvailable) {
+        if (!networkCallbackRegistered) handler.postDelayed(this, 30000L);
+        return;
+      }
       if (!isAppInForeground() && android.os.SystemClock.elapsedRealtime()>=retryAt && pollInFlight.compareAndSet(false, true)) {
         io.execute(() -> {
           try {
@@ -173,7 +185,7 @@ public final class KhatyarRadioService extends Service {
           finally { pollInFlight.set(false); }
         });
       }
-      handler.postDelayed(this, POLL_MS);
+      if (networkAvailable) handler.postDelayed(this, POLL_MS);
     }
   };
 
@@ -194,6 +206,8 @@ public final class KhatyarRadioService extends Service {
     // ForegroundServiceDidNotStartInTimeException.
     createNotificationChannel();
     startForegroundCompat();
+    registerNetworkCallback();
+    android.util.Log.i("KhatyarRadio", "foreground radio service created");
     setupMediaSession();
     // Build the richer PTT notification only after Android has acknowledged
     // the foreground service; RemoteViews can be slow on some devices.
@@ -218,6 +232,38 @@ public final class KhatyarRadioService extends Service {
   }
 
   private android.content.SharedPreferences getPrefs() { return getSharedPreferences(PREFS, MODE_PRIVATE); }
+
+  private void registerNetworkCallback() {
+    try {
+      connectivityManager = (android.net.ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
+      if (connectivityManager == null) { networkAvailable = false; return; }
+      networkCallback = new android.net.ConnectivityManager.NetworkCallback() {
+        @Override public void onAvailable(android.net.Network network) {
+          networkAvailable = true;
+          failures = 0;
+          retryAt = 0L;
+          android.util.Log.i("KhatyarRadio", "default network available; resuming native radio poll");
+          handler.removeCallbacks(poller);
+          handler.post(poller);
+        }
+        @Override public void onLost(android.net.Network network) {
+          if (connectivityManager != null && connectivityManager.getActiveNetwork() != null) return;
+          networkAvailable = false;
+          handler.removeCallbacks(poller);
+          android.util.Log.w("KhatyarRadio", "default network lost; pausing native radio poll");
+        }
+      };
+      connectivityManager.registerDefaultNetworkCallback(networkCallback);
+      networkCallbackRegistered = true;
+      networkAvailable = connectivityManager.getActiveNetwork() != null;
+      android.util.Log.i("KhatyarRadio", networkAvailable ? "network callback registered: online" : "network callback registered: offline");
+    } catch (Throwable error) {
+      networkCallbackRegistered = false;
+      try { networkAvailable = connectivityManager != null && connectivityManager.getActiveNetwork() != null; }
+      catch (Throwable ignored) { networkAvailable = false; }
+      android.util.Log.w("KhatyarRadio", "network callback registration failed; using bounded fallback polling", error);
+    }
+  }
 
   private void createNotificationChannel() {
     if (Build.VERSION.SDK_INT >= 26) {
@@ -446,7 +492,7 @@ public final class KhatyarRadioService extends Service {
       if(initializing)endpoint+="&initialize=1";
        else endpoint+="&wait_ms=3500";
       android.net.ConnectivityManager cm=(android.net.ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
-      if(cm!=null && cm.getActiveNetwork()==null){retryAt=0L;failures=0;return;}
+      if(cm!=null && cm.getActiveNetwork()==null){networkAvailable=false;android.util.Log.w("KhatyarRadio","poll skipped: no active network");return;}
       String body = get(endpoint, token);
       synchronized(KhatyarRadioService.class){
       if(destroyed||p.getLong("sessionVersion",0L)!=sessionVersion||p.getLong("channelId",0L)!=channel||p.getLong("userId",0L)!=userId||p.getBoolean("listenAll",false)!=listenAll||!p.getBoolean("enabled",false)||!token.equals(p.getString("token","")))return;
@@ -470,6 +516,7 @@ public final class KhatyarRadioService extends Service {
       if(!root.optBoolean("ok",false) || (initializing ? !root.has("last_message_id") : root.optJSONArray("messages")==null)){
         backoff(); return;
       }
+      if(failures>0)android.util.Log.i("KhatyarRadio","native radio poll recovered after transient failures="+failures);
       failures=0;retryAt=0L;
       accessDenied = false;
       JSONArray messages = root.optJSONArray("messages");
@@ -490,7 +537,7 @@ public final class KhatyarRadioService extends Service {
       }
       p.edit().putLong("lastId", lastId).apply();
       }
-    } catch (Throwable ignored) { backoff(); }
+    } catch (Throwable error) { backoff();android.util.Log.w("KhatyarRadio","native radio poll failed; retry scheduled",error); }
   }
 
   private long messageTimeMillis(JSONObject m) {
@@ -535,7 +582,8 @@ public final class KhatyarRadioService extends Service {
       byte[] form=("refresh="+URLEncoder.encode(expectedRefresh,"UTF-8")).getBytes("UTF-8");
       c.setFixedLengthStreamingMode(form.length);
       try(OutputStream out=c.getOutputStream()){out.write(form);}
-      if(c.getResponseCode()!=200)return null;
+      int renewCode=c.getResponseCode();
+      if(renewCode!=200){android.util.Log.w("KhatyarRadio","background token renewal returned HTTP "+renewCode);return null;}
       StringBuilder body=new StringBuilder();
       try(BufferedReader reader=new BufferedReader(new InputStreamReader(c.getInputStream(),"UTF-8"))){String line;while((line=reader.readLine())!=null)body.append(line);}
       JSONObject result=new JSONObject(body.toString());
@@ -581,7 +629,7 @@ public final class KhatyarRadioService extends Service {
       if (code < 200 || code >= 300) return null;
       BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), "UTF-8")); StringBuilder out = new StringBuilder(); String line;
       while ((line = r.readLine()) != null) out.append(line); r.close(); return out.toString();
-    } catch (Throwable e) { return null; } finally { if (c != null) c.disconnect(); }
+    } catch (Throwable e) { android.util.Log.w("KhatyarRadio","radio HTTP request failed: "+e.getClass().getSimpleName(),e);return null; } finally { if (c != null) c.disconnect(); }
   }
 
   private synchronized void enqueueRemote(String audioUrl, String token) {
@@ -727,6 +775,9 @@ public final class KhatyarRadioService extends Service {
 
   @Override public void onDestroy() {
     destroyed = true; accessDenied = true; handler.removeCallbacksAndMessages(null); io.shutdownNow();
+    if(connectivityManager!=null&&networkCallback!=null){try{connectivityManager.unregisterNetworkCallback(networkCallback);}catch(Throwable error){android.util.Log.w("KhatyarRadio","network callback unregister failed",error);}}
+    networkCallback=null;networkCallbackRegistered=false;networkAvailable=false;
+    android.util.Log.i("KhatyarRadio","foreground radio service destroyed");
     if (mediaSession != null) { try { mediaSession.setActive(false); mediaSession.release(); } catch (Throwable ignored) {} mediaSession = null; }
     synchronized(this){pendingAudioUrls.clear();releasePlayer();}
     super.onDestroy();
