@@ -80,7 +80,7 @@ public final class KhatyarRadioService extends Service {
   }
   private static synchronized void finishNativePoll(){receiving=false;}
   private volatile long retryAt;
-  private int failures;
+  private volatile int failures;
   private void backoff(){
     failures=Math.min(5,failures+1);
     retryAt=android.os.SystemClock.elapsedRealtime()+Math.min(60000L,POLL_MS<<failures)+(long)(Math.random()*1000);
