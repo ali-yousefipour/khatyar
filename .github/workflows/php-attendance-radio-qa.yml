@@ -125,6 +125,7 @@ jobs:
           php -l php/lib/Jwt.php
           php -l php/lib/MobileConfig.php
           php -l php/lib/MobileConfigAdmin.php
+          php -l php/tests/radio_v2_dual_approval_test.php
           php -l php/lib/MobileConfigValidator.php
           php -l php/tests/radio_v2_validation_test.php
           php -l php/tests/radio_v2_admin_config_test.php
@@ -152,6 +153,7 @@ jobs:
           php php/tests/radio_v2_session_security_test.php
           php php/tests/radio_v2_config_endpoint_test.php
           php php/tests/radio_v2_admin_config_test.php
+          php php/tests/radio_v2_dual_approval_test.php
           php php/tests/radio_v2_validation_test.php
           php php/tests/login_policy_test.php
       - name: Attendance shift gate regression

@@ -9,6 +9,149 @@ final class MobileConfigAdmin {
     if(json_last_error()!==JSON_ERROR_NONE)throw new RuntimeException('Invalid stored mobile config JSON');
     return $value;
   }
+
+  private static function values(): array {
+    $rows=Db::all("SELECT config_key,config_value FROM mobile_config");
+    $values=[];
+    foreach($rows as $row)$values[$row['config_key']]=json_decode((string)$row['config_value'],true);
+    return $values;
+  }
+  private static function rateLimitLocked(int $actor,bool $publish): void {
+    Db::run("INSERT INTO mobile_config_admin_limits(actor_id,limit_day,changes_count,publishes_count)
+      VALUES(?,CURRENT_DATE,0,0) ON DUPLICATE KEY UPDATE actor_id=VALUES(actor_id)",[$actor]);
+    $limits=Db::one("SELECT changes_count,publishes_count FROM mobile_config_admin_limits
+      WHERE actor_id=? AND limit_day=CURRENT_DATE FOR UPDATE",[$actor]);
+    if((int)$limits['changes_count']>=10)Http::error('سقف روزانه ۱۰ تغییر تنظیمات تکمیل شده است',429);
+    if($publish&&(int)$limits['publishes_count']>=5)Http::error('سقف روزانه ۵ انتشار تنظیمات تکمیل شده است',429);
+    Db::run("UPDATE mobile_config_admin_limits SET changes_count=changes_count+1,publishes_count=publishes_count+?
+      WHERE actor_id=? AND limit_day=CURRENT_DATE",[$publish?1:0,$actor]);
+  }
+  private static function proposal(int $id): array {
+    $row=Db::one("SELECT * FROM mobile_config_proposals WHERE id=? LIMIT 1",[$id]);
+    if(!$row)Http::error('درخواست تغییر یافت نشد',404);
+    return $row;
+  }
+  private static function auditProposal(array $proposal,int $actor,string $action,string $reason): void {
+    Db::run("INSERT INTO mobile_config_audit(config_key,old_value,new_value,classification,actor_id,change_reason,action)
+      VALUES(?,?,?,?,?,?,?)",[
+        $proposal['config_key'],$proposal['previous_value'],$proposal['proposed_value'],
+        $proposal['classification'],$actor,$reason,$action
+      ]);
+  }
+  public static function draft(array $user,array $body): array {
+    $actor=self::actor($user);require_once __DIR__.'/MobileConfigValidator.php';
+    $key=trim((string)($body['key']??''));$reason=trim((string)($body['reason']??''));
+    if(!preg_match('/^[a-z][a-z0-9_.-]{1,99}$/D',$key))Http::error('کلید تنظیمات معتبر نیست',422);
+    if($reason===''||mb_strlen($reason)>500)Http::error('دلیل تغییر الزامی است',422);
+    if(!array_key_exists('value',$body))Http::error('مقدار تنظیمات الزامی است',422);
+    $json=json_encode($body['value'],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+    if(strlen($json)>16384)Http::error('حجم مقدار تنظیمات بیش از حد مجاز است',413);
+    $db=Db::pdo();$db->beginTransaction();
+    try{
+      $current=Db::one("SELECT config_value,classification,version FROM mobile_config WHERE config_key=? FOR UPDATE",[$key]);
+      if(!$current)Http::error('کلید تنظیمات از قبل تعریف نشده است',404);
+      if($current['classification']!=='sensitive')Http::error('Dual Approval فقط برای تنظیمات Sensitive است',409);
+      $validation=MobileConfigValidator::validate([$key=>$body['value']],self::values());
+      if(!$validation['valid'])Http::error('مقدار پیشنهادی معتبر نیست: '.json_encode($validation['errors'],JSON_UNESCAPED_UNICODE),422);
+      self::rateLimitLocked($actor,false);
+      Db::run("INSERT INTO mobile_config_proposals(config_key,proposed_value,previous_value,classification,proposer_id,base_version,status,change_reason)
+        VALUES(?,?,?,?,?,?,'draft',?)",[$key,$json,$current['config_value'],$current['classification'],$actor,(int)$current['version'],$reason]);
+      $id=(int)$db->lastInsertId();
+      $proposal=self::proposal($id);
+      self::auditProposal($proposal,$actor,'create',$reason);
+      $db->commit();
+      return ['ok'=>true,'id'=>$id,'status'=>'draft','base_version'=>(int)$current['version']];
+    }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+  }
+  public static function validateProposal(array $user,array $params): array {
+    self::actor($user);require_once __DIR__.'/MobileConfigValidator.php';
+    $p=self::proposal((int)($params['id']??0));
+    if($p['status']!=='draft')Http::error('فقط Draft قابل اعتبارسنجی است',409);
+    $current=Db::one("SELECT version FROM mobile_config WHERE config_key=? LIMIT 1",[$p['config_key']]);
+    if(!$current||(int)$current['version']!==(int)$p['base_version'])Http::error('نسخه تنظیمات تغییر کرده است؛ Draft قدیمی است',409);
+    $value=json_decode((string)$p['proposed_value'],true);
+    $result=MobileConfigValidator::validate([$p['config_key']=>$value],self::values());
+    return ['id'=>(int)$p['id'],'valid'=>$result['valid'],'errors'=>$result['errors']];
+  }
+  public static function preview(array $user,array $params): array {
+    self::actor($user);$p=self::proposal((int)($params['id']??0));
+    $current=Db::one("SELECT config_value,version FROM mobile_config WHERE config_key=? LIMIT 1",[$p['config_key']]);
+    return ['id'=>(int)$p['id'],'status'=>$p['status'],'key'=>$p['config_key'],
+      'current_value'=>json_decode((string)($current['config_value']??'null'),true),
+      'proposed_value'=>json_decode((string)$p['proposed_value'],true),
+      'base_version'=>(int)$p['base_version'],'current_version'=>(int)($current['version']??0),
+      'proposer_id'=>(int)$p['proposer_id'],'approver_id'=>$p['approver_id']?(int)$p['approver_id']:null,
+      'change_reason'=>$p['change_reason']];
+  }
+  public static function approve(array $user,array $params,array $body=[]): array {
+    $actor=self::actor($user);$id=(int)($params['id']??0);
+    $db=Db::pdo();$db->beginTransaction();
+    try{
+      $p=Db::one("SELECT * FROM mobile_config_proposals WHERE id=? FOR UPDATE",[$id]);
+      if(!$p)Http::error('درخواست تغییر یافت نشد',404);
+      if((int)$p['proposer_id']===$actor)Http::error('پیشنهاددهنده اجازه تأیید تغییر خودش را ندارد',403);
+      if($p['status']!=='draft')Http::error('وضعیت درخواست قابل تأیید نیست',409);
+      $current=Db::one("SELECT version FROM mobile_config WHERE config_key=? FOR UPDATE",[$p['config_key']]);
+      if(!$current||(int)$current['version']!==(int)$p['base_version'])Http::error('نسخه تنظیمات تغییر کرده است؛ Draft قدیمی است',409);
+      require_once __DIR__.'/MobileConfigValidator.php';
+      $validation=MobileConfigValidator::validate([$p['config_key']=>json_decode((string)$p['proposed_value'],true)],self::values());
+      if(!$validation['valid'])Http::error('مقدار پیشنهادی معتبر نیست',422);
+      $reason=trim((string)($body['reason']??'تأیید مدیر دوم'));
+      Db::run("UPDATE mobile_config_proposals SET status='approved',approver_id=?,review_reason=?,reviewed_at=NOW() WHERE id=?",[$actor,$reason,$id]);
+      $p=self::proposal($id);self::auditProposal($p,$actor,'approve',$reason);
+      $db->commit();return ['ok'=>true,'id'=>$id,'status'=>'approved','approver_id'=>$actor];
+    }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+  }
+  public static function reject(array $user,array $params,array $body): array {
+    $actor=self::actor($user);$id=(int)($params['id']??0);$reason=trim((string)($body['reason']??''));
+    if($reason===''||mb_strlen($reason)>500)Http::error('دلیل رد درخواست الزامی است',422);
+    $db=Db::pdo();$db->beginTransaction();
+    try{
+      $p=Db::one("SELECT * FROM mobile_config_proposals WHERE id=? FOR UPDATE",[$id]);
+      if(!$p)Http::error('درخواست تغییر یافت نشد',404);
+      if((int)$p['proposer_id']===$actor)Http::error('پیشنهاددهنده اجازه رد یا تأیید تغییر خودش را ندارد',403);
+      if($p['status']!=='draft')Http::error('وضعیت درخواست قابل رد نیست',409);
+      Db::run("UPDATE mobile_config_proposals SET status='rejected',approver_id=?,review_reason=?,reviewed_at=NOW() WHERE id=?",[$actor,$reason,$id]);
+      $p=self::proposal($id);self::auditProposal($p,$actor,'reject',$reason);
+      $db->commit();return ['ok'=>true,'id'=>$id,'status'=>'rejected'];
+    }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+  }
+  public static function publishProposal(array $user,array $params): array {
+    $actor=self::actor($user);$id=(int)($params['id']??0);require_once __DIR__.'/MobileConfigValidator.php';
+    $db=Db::pdo();$db->beginTransaction();
+    try{
+      $p=Db::one("SELECT * FROM mobile_config_proposals WHERE id=? FOR UPDATE",[$id]);
+      if(!$p)Http::error('درخواست تغییر یافت نشد',404);
+      if($p['status']!=='approved'||(int)$p['approver_id']!==$actor)Http::error('انتشار فقط توسط مدیر تأییدکننده مجاز است',403);
+      $current=Db::one("SELECT config_value,version,classification FROM mobile_config WHERE config_key=? FOR UPDATE",[$p['config_key']]);
+      if(!$current||(int)$current['version']!==(int)$p['base_version'])Http::error('نسخه تنظیمات تغییر کرده است؛ انتشار متوقف شد',409);
+      $value=json_decode((string)$p['proposed_value'],true);
+      $validation=MobileConfigValidator::validate([$p['config_key']=>$value],self::values());
+      if(!$validation['valid'])Http::error('مقدار پیشنهادی دیگر معتبر نیست',422);
+      self::rateLimitLocked($actor,true);
+      $json=(string)$p['proposed_value'];
+      Db::run("UPDATE mobile_config SET config_value=?,version=version+1,updated_by=?,updated_at=NOW() WHERE config_key=?",[$json,$actor,$p['config_key']]);
+      Db::run("UPDATE mobile_config_proposals SET status='published',published_at=NOW() WHERE id=?",[$id]);
+      $p=self::proposal($id);self::auditProposal($p,$actor,'publish',(string)$p['change_reason']);
+      $db->commit();
+      return ['ok'=>true,'id'=>$id,'status'=>'published','version'=>(int)$current['version']+1];
+    }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+  }
+  public static function rollbackProposal(array $user,array $params,array $body=[]): array {
+    $actor=self::actor($user);$id=(int)($params['id']??0);$db=Db::pdo();$db->beginTransaction();
+    try{
+      $p=Db::one("SELECT * FROM mobile_config_proposals WHERE id=? FOR UPDATE",[$id]);
+      if(!$p)Http::error('درخواست تغییر یافت نشد',404);
+      if($p['status']!=='published')Http::error('فقط تغییر منتشرشده قابل بازگشت است',409);
+      $current=Db::one("SELECT version FROM mobile_config WHERE config_key=? FOR UPDATE",[$p['config_key']]);
+      if(!$current||(int)$current['version']!==(int)$p['base_version']+1)Http::error('تنظیمات بعد از این انتشار تغییر کرده است؛ Rollback خودکار امن نیست',409);
+      $old=(string)($p['previous_value']??'null');
+      Db::run("UPDATE mobile_config SET config_value=?,version=version+1,updated_by=?,updated_at=NOW() WHERE config_key=?",[$old,$actor,$p['config_key']]);
+      Db::run("UPDATE mobile_config_proposals SET status='rolled_back',rolled_back_at=NOW() WHERE id=?",[$id]);
+      $p=self::proposal($id);self::auditProposal($p,$actor,'rollback',(string)($body['reason']??'Rollback'));
+      $db->commit();return ['ok'=>true,'id'=>$id,'status'=>'rolled_back','version'=>(int)$current['version']+1];
+    }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+  }
   public static function list(array $user): array {
     self::actor($user);
     $rows=Db::all("SELECT config_key,config_value,classification,description,version,updated_by,updated_at

@@ -86,3 +86,26 @@ CREATE TABLE IF NOT EXISTS mobile_config_admin_limits (
   publishes_count SMALLINT UNSIGNED NOT NULL DEFAULT 0,
   PRIMARY KEY (actor_id, limit_day)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS mobile_config_proposals (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  config_key VARCHAR(100) NOT NULL,
+  proposed_value JSON NOT NULL,
+  previous_value JSON NULL,
+  classification ENUM('operational','sensitive','invariant') NOT NULL,
+  proposer_id BIGINT UNSIGNED NOT NULL,
+  approver_id BIGINT UNSIGNED NULL,
+  base_version BIGINT UNSIGNED NOT NULL,
+  status ENUM('draft','approved','rejected','published','rolled_back') NOT NULL DEFAULT 'draft',
+  change_reason VARCHAR(500) NOT NULL,
+  review_reason VARCHAR(500) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  reviewed_at DATETIME NULL,
+  published_at DATETIME NULL,
+  rolled_back_at DATETIME NULL,
+  PRIMARY KEY (id),
+  KEY idx_mobile_config_proposals_status_time (status,created_at),
+  KEY idx_mobile_config_proposals_key_time (config_key,created_at),
+  KEY idx_mobile_config_proposals_proposer (proposer_id,created_at),
+  KEY idx_mobile_config_proposals_approver (approver_id,reviewed_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

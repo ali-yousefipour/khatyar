@@ -29,6 +29,35 @@ route('DELETE', '/api/admin/mobile-config/{key}', static function($p,$b,$u) {
   require_once __DIR__.'/MobileConfigAdmin.php';
   return MobileConfigAdmin::remove($u,$p,is_array($b)?$b:[]);
 }, false, 3);
+
+route('POST', '/api/admin/mobile-config/draft', static function($p,$b,$u) {
+  require_once __DIR__.'/MobileConfigAdmin.php';
+  return MobileConfigAdmin::draft($u,is_array($b)?$b:[]);
+}, false, 3);
+route('POST', '/api/admin/mobile-config/{id}/validate', static function($p,$b,$u) {
+  require_once __DIR__.'/MobileConfigAdmin.php';
+  return MobileConfigAdmin::validateProposal($u,$p);
+}, false, 3);
+route('POST', '/api/admin/mobile-config/{id}/preview', static function($p,$b,$u) {
+  require_once __DIR__.'/MobileConfigAdmin.php';
+  return MobileConfigAdmin::preview($u,$p);
+}, false, 3);
+route('POST', '/api/admin/mobile-config/{id}/approve', static function($p,$b,$u) {
+  require_once __DIR__.'/MobileConfigAdmin.php';
+  return MobileConfigAdmin::approve($u,$p,is_array($b)?$b:[]);
+}, false, 3);
+route('POST', '/api/admin/mobile-config/{id}/reject', static function($p,$b,$u) {
+  require_once __DIR__.'/MobileConfigAdmin.php';
+  return MobileConfigAdmin::reject($u,$p,is_array($b)?$b:[]);
+}, false, 3);
+route('POST', '/api/admin/mobile-config/{id}/publish', static function($p,$b,$u) {
+  require_once __DIR__.'/MobileConfigAdmin.php';
+  return MobileConfigAdmin::publishProposal($u,$p);
+}, false, 3);
+route('POST', '/api/admin/mobile-config/{id}/rollback', static function($p,$b,$u) {
+  require_once __DIR__.'/MobileConfigAdmin.php';
+  return MobileConfigAdmin::rollbackProposal($u,$p,is_array($b)?$b:[]);
+}, false, 3);
 route('GET', '/api/admin/mobile-config/audit', static function($p,$b,$u) {
   require_once __DIR__.'/MobileConfigAdmin.php';
   return MobileConfigAdmin::audit($u);
