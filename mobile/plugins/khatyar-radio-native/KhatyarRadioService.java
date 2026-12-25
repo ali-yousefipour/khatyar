@@ -85,6 +85,7 @@ public final class KhatyarRadioService extends Service {
     failures=Math.min(5,failures+1);
     retryAt=android.os.SystemClock.elapsedRealtime()+Math.min(60000L,POLL_MS<<failures)+(long)(Math.random()*1000);
   }
+  private long offlineRetryDelay(){backoff();return Math.max(30000L,retryAt-android.os.SystemClock.elapsedRealtime());}
   private final AtomicBoolean pollInFlight = new AtomicBoolean(false);
   private volatile boolean networkAvailable = true;
   private volatile boolean networkCallbackRegistered = false;
@@ -173,7 +174,7 @@ public final class KhatyarRadioService extends Service {
         catch (Throwable ignored) {}
       }
       if (!networkAvailable) {
-        if (!networkCallbackRegistered) handler.postDelayed(this, 30000L);
+        if (!networkCallbackRegistered) handler.postDelayed(this, offlineRetryDelay());
         return;
       }
       if (!isAppInForeground() && android.os.SystemClock.elapsedRealtime()>=retryAt && pollInFlight.compareAndSet(false, true)) {
@@ -186,7 +187,7 @@ public final class KhatyarRadioService extends Service {
         });
       }
       if (networkAvailable) handler.postDelayed(this, POLL_MS);
-      else if (!networkCallbackRegistered) handler.postDelayed(this, 30000L);
+      else if (!networkCallbackRegistered) handler.postDelayed(this, offlineRetryDelay());
     }
   };
 
