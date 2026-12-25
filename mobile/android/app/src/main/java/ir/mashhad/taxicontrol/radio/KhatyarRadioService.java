@@ -90,7 +90,7 @@ public final class KhatyarRadioService extends Service {
   private volatile long lastPollAttemptAt;
   private BroadcastReceiver powerStateReceiver;
   private void backoff(){
-    failures=Math.min(4,failures+1);
+    failures=Math.min(5,failures+1);
     long exponential=Math.min(POLL_BACKOFF_MAX_MS,POLL_MIN_MS*(1L<<(failures-1)));
     retryAt=android.os.SystemClock.elapsedRealtime()+exponential+(long)(Math.random()*5001L);
     android.util.Log.w("KhatyarRadio","native radio poll backoff scheduled ms="+(retryAt-android.os.SystemClock.elapsedRealtime())+" failures="+failures);
