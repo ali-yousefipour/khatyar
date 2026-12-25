@@ -3147,8 +3147,6 @@ function _attendance_calendar_traffic_result($userId,$date,$timestamp,$kind,$ent
     $hasOverall=ShiftCalc::hm($cfg['traffic_start']??null)!==null&&ShiftCalc::hm($cfg['traffic_end']??null)!==null;
     if(!$segments&&!$hasOverall)
       return _attendance_auto_shift_traffic_result($userId,$timestamp,$kind);
-    if(!$segments&&($cfg['type']??'')!=='floating')
-      return _attendance_auto_shift_traffic_result($userId,$timestamp,$kind);
   }elseif($type==='simple'){
     $segments=ShiftCalc::daySegments($shift,$date,null);
     if(!$segments)
