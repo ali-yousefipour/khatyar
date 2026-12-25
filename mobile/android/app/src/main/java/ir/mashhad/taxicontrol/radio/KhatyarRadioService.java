@@ -36,6 +36,8 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLEncoder;
+import java.io.OutputStream;
 import java.text.ParsePosition;
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -239,7 +241,7 @@ public final class KhatyarRadioService extends Service {
   }
 
   private String jalaliToday() {
-    java.util.Calendar cal = java.util.Calendar.getInstance();
+    java.util.Calendar cal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Tehran"));
     // تاریخ شمسی مستقیماً هنگام هر refresh محاسبه می‌شود؛ به کش یا مقدار قدیمی وابسته نیست.
     int gy = cal.get(java.util.Calendar.YEAR);
     int gm = cal.get(java.util.Calendar.MONTH) + 1;
@@ -271,6 +273,20 @@ public final class KhatyarRadioService extends Service {
     return new int[]{jy, jm, jd};
   }
 
+  private String elapsedShift(String startedAt) {
+    if (startedAt == null || startedAt.trim().isEmpty()) return "شیفت فعال ثبت نشده";
+    try {
+      SimpleDateFormat parser = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US);
+      parser.setLenient(false);
+      parser.setTimeZone(java.util.TimeZone.getTimeZone("Asia/Tehran"));
+      Date start = parser.parse(startedAt.trim());
+      if (start == null) return "زمان شروع شیفت نامشخص";
+      long elapsedMinutes = (System.currentTimeMillis() - start.getTime()) / 60000L;
+      if (elapsedMinutes < 0 || elapsedMinutes > 24L * 60L) return "شیفت فعال ثبت نشده";
+      return "مدت شیفت: " + toPersianDigits(String.format(Locale.US, "%d:%02d", elapsedMinutes / 60, elapsedMinutes % 60));
+    } catch (Exception ignored) { return "زمان شروع شیفت نامشخص"; }
+  }
+
   private Notification buildRadioNotification() {
     boolean pttActive = getPrefs().getBoolean("notificationPttActive", false);
 
@@ -281,17 +297,23 @@ public final class KhatyarRadioService extends Service {
     String status = accessDenied ? "در انتظار تأیید حضور" : (pttActive ? "در حال صحبت" : "بی‌سیم متصل");
     String channelName = getPrefs().getString("channelName", "").trim();
     String role = getPrefs().getString("userRole", "").trim();
-    String info = (channelName.isEmpty() ? "کانال بی‌سیم" : "کانال: " + channelName)
-      + (role.isEmpty() ? "" : "  •  " + role);
-    String pttLabel = pttActive ? "پایان صحبت" : "شروع صحبت";
+    String fullName = getPrefs().getString("userName", "").trim();
+    String shift = elapsedShift(getPrefs().getString("shiftStartedAt", ""));
+    String channel = channelName.isEmpty() ? "کانال انتخاب نشده" : "کانال: " + channelName;
+    String info = channel + "  •  " + status;
+    String compactInfo = (fullName.isEmpty() ? "خطیار" : fullName) + " • " + (channelName.isEmpty() ? "بی‌سیم" : channelName);
+    String pttLabel = pttActive ? "پایان" : "PTT";
 
-    compact.setTextViewText(R.id.khatyar_notification_status, status);
-    compact.setTextViewText(R.id.khatyar_notification_info, info);
+    compact.setTextViewText(R.id.khatyar_notification_status, status + " • " + shift);
+    compact.setTextViewText(R.id.khatyar_notification_info, compactInfo);
     compact.setTextViewText(R.id.khatyar_notification_ptt_label, pttLabel);
     compact.setOnClickPendingIntent(R.id.khatyar_notification_ptt, ptt);
 
     expanded.setTextViewText(R.id.khatyar_notification_status, status);
     expanded.setTextViewText(R.id.khatyar_notification_info, info);
+    expanded.setTextViewText(R.id.khatyar_notification_date, "تاریخ امروز: " + jalaliToday());
+    expanded.setTextViewText(R.id.khatyar_notification_identity, (fullName.isEmpty() ? "کاربر خطیار" : fullName) + (role.isEmpty() ? "" : "  •  " + role));
+    expanded.setTextViewText(R.id.khatyar_notification_shift, shift);
     expanded.setTextViewText(R.id.khatyar_notification_ptt_label, pttLabel);
     expanded.setOnClickPendingIntent(R.id.khatyar_notification_ptt, ptt);
 
@@ -305,6 +327,9 @@ public final class KhatyarRadioService extends Service {
     compact.setTextColor(R.id.khatyar_notification_info, secondaryText);
     expanded.setTextColor(R.id.khatyar_notification_status, primaryText);
     expanded.setTextColor(R.id.khatyar_notification_info, secondaryText);
+    expanded.setTextColor(R.id.khatyar_notification_date, secondaryText);
+    expanded.setTextColor(R.id.khatyar_notification_identity, primaryText);
+    expanded.setTextColor(R.id.khatyar_notification_shift, secondaryText);
     expanded.setTextColor(R.id.khatyar_notification_brand, secondaryText);
     expanded.setTextColor(R.id.khatyar_notification_hint, secondaryText);
 
@@ -318,11 +343,13 @@ public final class KhatyarRadioService extends Service {
     NotificationCompat.Builder b = new NotificationCompat.Builder(this, CHANNEL)
       .setSmallIcon(getApplicationInfo().icon)
       .setContentTitle("خطیار • " + status)
-      .setContentText(info)
-      .setSubText("خطیار فعال و آماده‌به‌کار")
+      .setContentText(compactInfo + " • " + shift)
+      .setSubText(jalaliToday())
       .setCustomContentView(compact)
       .setCustomBigContentView(expanded)
       .setStyle(new NotificationCompat.DecoratedCustomViewStyle())
+      // Full name and shift details are sensitive on an unattended lock screen.
+      .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
       .setOngoing(true)
       .setOnlyAlertOnce(true)
       .setCategory(NotificationCompat.CATEGORY_SERVICE)
@@ -399,7 +426,9 @@ public final class KhatyarRadioService extends Service {
 
   private void pollOnce() {
     try {
-      // Native receiver polls only while the app is backgrounded; JS owns foreground updates.
+      // The React Native foreground poller owns live updates while the app is visible.
+      // Keep the native loop for background reception only; otherwise both
+      // clients hit the same radio endpoint on every tick.
       if (isAppInForeground()) return;
       android.content.SharedPreferences p = getPrefs();
       String token = p.getString("token", ""), base = p.getString("baseUrl", "");
@@ -490,13 +519,44 @@ public final class KhatyarRadioService extends Service {
     return 0L;
   }
 
-  private String get(String endpoint, String token) {
+  private String refreshAccessToken() {
+    HttpURLConnection c = null;
+    try {
+      String base=getPrefs().getString("baseUrl","");
+      String refresh=getPrefs().getString("refreshToken","");
+      if(base.isEmpty()||refresh.isEmpty())return null;
+      c=(HttpURLConnection)new URL(base.replaceAll("/+$","")+"/session/renew").openConnection();
+      c.setRequestMethod("POST");c.setConnectTimeout(7000);c.setReadTimeout(12000);c.setDoOutput(true);c.setUseCaches(false);
+      c.setRequestProperty("Accept","application/json");
+      c.setRequestProperty("Content-Type","application/x-www-form-urlencoded; charset=UTF-8");
+      byte[] form=("refresh="+URLEncoder.encode(refresh,"UTF-8")).getBytes("UTF-8");
+      c.setFixedLengthStreamingMode(form.length);
+      try(OutputStream out=c.getOutputStream()){out.write(form);}
+      if(c.getResponseCode()!=200)return null;
+      StringBuilder body=new StringBuilder();
+      try(BufferedReader reader=new BufferedReader(new InputStreamReader(c.getInputStream(),"UTF-8"))){String line;while((line=reader.readLine())!=null)body.append(line);}
+      JSONObject result=new JSONObject(body.toString());
+      String access=result.optString("access",""),nextRefresh=result.optString("refresh","");
+      if(access.isEmpty()||nextRefresh.isEmpty())return null;
+      getPrefs().edit().putString("token",access).putString("refreshToken",nextRefresh).apply();
+      Intent update=new Intent(KhatyarRadioModule.ACTION_TOKEN_REFRESHED);
+      update.setPackage(getPackageName());update.putExtra("access",access);update.putExtra("refresh",nextRefresh);sendBroadcast(update);
+      return access;
+    }catch(Throwable error){android.util.Log.w("KhatyarRadio","Background token renewal failed",error);return null;}
+    finally{if(c!=null)c.disconnect();}
+  }
+
+  private String get(String endpoint,String token){return get(endpoint,token,true);}
+  private String get(String endpoint, String token, boolean allowRefresh) {
     HttpURLConnection c = null;
     try {
       c = (HttpURLConnection)new URL(endpoint).openConnection(); c.setConnectTimeout(7000); c.setReadTimeout(12000); c.setUseCaches(false);
       c.setRequestProperty("Accept", "application/json"); if (token != null && !token.isEmpty()) c.setRequestProperty("Authorization", "Bearer " + token);
       int code = c.getResponseCode();
-      if(code==401)return "__RADIO_REFRESH__";
+      if(code==401){
+        if(allowRefresh){String renewed=refreshAccessToken();if(renewed!=null){c.disconnect();c=null;return get(endpoint,renewed,false);}}
+        return "__RADIO_REFRESH__";
+      }
       if (code == 403) {
         try(BufferedReader error=new BufferedReader(new InputStreamReader(c.getErrorStream(),"UTF-8"))){
           char[] buf=new char[4096];int size=0,n;
