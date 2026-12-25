@@ -33,6 +33,7 @@ assert.ok(v2.includes("s.revoked_at IS NULL"),'Signed audio must reject revoked 
 assert.ok(v2.includes("$u['__radio_dt']=$dt;$u['__radio_device_id']=$deviceId;")||v2.includes("radio_audio_url($id,(int)$u['id'],$u)"),'Audio URL generation must carry authenticated device context');
 assert.ok(legacy.includes("require __DIR__ . '/radio-api-v2.php'"),'Legacy endpoint must delegate to the secured API');
 assert.doesNotMatch(legacy,/radio_user\(|radio_error\(|SELECT .*radio_channels/i,'Legacy endpoint must not retain a second authorization implementation');
+for(const source of [plugin,android]){assert.ok(source.includes('expectedSession')&&source.includes('expectedUser')&&source.includes('expectedRefresh.equals(prefs.getString("refreshToken",""))'),'Native token rotation must reject stale session/account responses');}
 for(const source of [plugin,android]){assert.ok(source.includes('refreshAccessToken()'),'Native service must renew expired access tokens without JavaScript');assert.ok(source.includes('/session/renew'),'Native service must use the canonical session renewal endpoint');assert.ok(source.includes('refreshToken'),'Native service must persist the rotated refresh token');}
 assert.ok(nativeModule.includes('getStoredTokens'),'Native module must expose rotated credentials to app startup');
 assert.ok(context.includes('khatyarRadioTokenRefreshed'),'Native token rotation must update the React Native session');
