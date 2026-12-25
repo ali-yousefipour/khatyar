@@ -32,6 +32,13 @@ $r=decideGate(null,null,$at,'in',true,$order);
 expectSame('holiday allows outside every shift',true,$r['allowed']);
 expectSame('holiday reason','holiday',$r['reason']);
 expectSame('holiday is evaluated first',['holiday'],$order);
+expectSame('canonical Iran holiday source identifies official day',true,IranCalendar::isOfficialHoliday('1405-01-24'));
+$canonicalHoliday=AttendanceGate::decide(7,'1405-01-24',IranCalendar::toGregorian(1405,1,24)[0] ? strtotime(implode('-',IranCalendar::toGregorian(1405,1,24)).' 20:00:00') : $at,'in',null,
+    static fn($d)=>IranCalendar::day($d),static fn($u,$d)=>['id'=>88,'shift_id'=>88,'type'=>'advanced'],
+    static fn($id,$d)=>['segments'=>[['s'=>'08:00','e'=>'16:00','es'=>'07:30','ls'=>'08:30','ee'=>'15:30','le'=>'16:30']],'is_off'=>0,'day_config'=>[]],
+    static fn($u,$d,$s)=>null);
+expectSame('canonical official holiday overrides assigned schedule',true,$canonicalHoliday['allowed']);
+expectSame('canonical official holiday reason','holiday',$canonicalHoliday['reason']);
 
 $order=[];
 $r=decideGate(null,null,$at,'in',false,$order);
@@ -77,12 +84,26 @@ $r=AttendanceGate::decide(7,'1405-07-25',$base+20*3600,'in',null,
 expectSame('holiday overrides assigned shift',true,$r['allowed']);
 expectSame('holiday overrides assigned shift reason','holiday',$r['reason']);
 
-$r=AttendanceGate::decide(7,'1405-07-25',strtotime('2026-10-17 10:00:00'),'in',null,
+$r=AttendanceGate::decide(7,'1405-07-25',$base+10*3600,'in',null,
     static fn($d)=>['is_official_holiday'=>false],static fn($u,$d)=>$advanced,
     static fn($id,$d)=>['segments'=>[],'is_off'=>1,'day_config'=>[]],
     static fn($u,$d,$s)=>$auto);
 expectSame('advanced off-day uses Auto Shift fallback',false,$r['allowed']);
 expectSame('advanced off-day fallback reason','outside_shift',$r['reason']);
+
+$r=AttendanceGate::decide(7,'1405-07-25',$base+10*3600,'in',null,
+    static fn($d)=>['is_official_holiday'=>false],
+    static fn($u,$d)=>['id'=>13,'shift_id'=>13,'type'=>'simple','weekly'=>json_encode([])],
+    static fn($id,$d)=>null,
+    static fn($u,$d,$s)=>$auto);
+expectSame('simple day without segments falls back to Auto Shift',false,$r['allowed']);
+expectSame('simple no-schedule fallback reason','outside_shift',$r['reason']);
+
+$disabledAuto=$auto;
+$disabledAuto['auto_shift_enabled']=0;
+$r=decideGate(null,$disabledAuto,$base+23*3600,'in');
+expectSame('disabled Auto Shift leaves attendance open',true,$r['allowed']);
+expectSame('disabled Auto Shift reason','auto_shift_disabled_open',$r['reason']);
 
 $r=decideGate(null,$auto,$base+23*3600,'out');
 expectSame('auto shift checkout remains unrestricted',true,$r['allowed']);
