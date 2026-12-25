@@ -67,7 +67,8 @@
     "react-native-webview": "13.16.1",
     "react-native-worklets": "0.10.1",
     "react-native-wifi-reborn": "4.13.6",
-    "expo-asset": "~57.0.3"
+    "expo-asset": "~57.0.3",
+    "expo-sqlite": "~57.0.1"
   },
   "devDependencies": {
     "@babel/core": "^7.25.2",

@@ -1,4 +1,4 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as SQLite from 'expo-sqlite';
 import {AppState,DeviceEventEmitter} from 'react-native';
 import {request} from './api';
 
@@ -20,7 +20,12 @@ const DEFAULTS={
   'protected_windows.resume_jitter_max_sec':60
 };
 const MAX_STALE_MS=7*24*60*60*1000;
-let memory=null,etag='',fetchedAt=0,configVersion=0,inFlight=null,epoch=0;
+let memory=null,etag='',fetchedAt=0,configVersion=0,inFlight=null,epoch=0,dbPromise=null;
+async function getCacheDb(){
+ if(!dbPromise)dbPromise=SQLite.openDatabaseAsync('radio-v2-config.db').then(async db=>{await db.execAsync('CREATE TABLE IF NOT EXISTS radio_config_cache (id INTEGER PRIMARY KEY NOT NULL CHECK(id=1), payload TEXT NOT NULL, fetched_at INTEGER NOT NULL, etag TEXT NOT NULL)');return db;}).catch(error=>{dbPromise=null;throw error;});
+ return dbPromise;
+}
+async function persistCache(payload,at,tag){const db=await getCacheDb();await db.runAsync('INSERT INTO radio_config_cache(id,payload,fetched_at,etag) VALUES(1,?,?,?) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,fetched_at=excluded.fetched_at,etag=excluded.etag',JSON.stringify(payload),at,tag);}
 const listeners=new Set();
 const validObject=v=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const validEtag=v=>typeof v==='string'&&/^"[a-f0-9]{64}"$/.test(v);
@@ -42,9 +47,8 @@ function normalizePayload(payload){
 function publish(value){memory=value.config;configVersion=value.configVersion;fetchedAt=Date.now();for(const fn of listeners){try{fn(memory)}catch(_){}}return memory;}
 async function restore(){
   try{
-    const raw=await AsyncStorage.getItem(KEY);if(!raw)return null;
-    const saved=JSON.parse(raw);
-    const value=normalizePayload(saved.payload);
+    const db=await getCacheDb();const saved=await db.getFirstAsync('SELECT payload,fetched_at,etag FROM radio_config_cache WHERE id=1');if(!saved)return null;
+    const value=normalizePayload(JSON.parse(saved.payload));
     const at=Number(saved.fetched_at)||0;
     if(!at||Date.now()-at>MAX_STALE_MS)return null;
     etag=validEtag(saved.etag)?saved.etag:'';
@@ -83,14 +87,14 @@ export async function refreshRadioConfig(force=false){
       if(response?.notModified){
         if(!memory||!etag||response.etag!==etag)throw new Error('Config ETag mismatch');
         fetchedAt=Date.now();
-        await AsyncStorage.setItem(KEY,JSON.stringify({payload:{schema_version:CLIENT_SCHEMA_VERSION,minimum_client_schema_version:CLIENT_SCHEMA_VERSION,config_version:configVersion,config:memory},fetched_at:fetchedAt,etag}));
+        await persistCache({schema_version:CLIENT_SCHEMA_VERSION,minimum_client_schema_version:CLIENT_SCHEMA_VERSION,config_version:configVersion,config:memory},fetchedAt,etag);
         return memory;
       }
       const value=normalizePayload(response?.data);
       if(value.configVersion<configVersion)throw new Error('Config version rollback rejected');
       const nextTag=validEtag(response?.etag)?response.etag:'';
       publish(value);etag=nextTag;
-      await AsyncStorage.setItem(KEY,JSON.stringify({payload:response.data,fetched_at:fetchedAt,etag}));
+      await persistCache(response.data,fetchedAt,etag);
       return memory;
     }catch(error){
       if(memory&&Date.now()-fetchedAt<=MAX_STALE_MS)return memory;
@@ -111,5 +115,5 @@ export function startRadioConfigSync(){
 }
 export function clearRadioConfigCache(){
   epoch++;memory=null;etag='';fetchedAt=0;configVersion=0;inFlight=null;
-  return AsyncStorage.removeItem(KEY).catch(()=>{});
+  return getCacheDb().then(db=>db.runAsync('DELETE FROM radio_config_cache WHERE id=1')).catch(()=>{});
 }
