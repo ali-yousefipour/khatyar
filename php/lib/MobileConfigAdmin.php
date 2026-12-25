@@ -12,7 +12,8 @@ final class MobileConfigAdmin {
 
   private static function notifyAdmins(int $actor,string $title,string $body,array $data=[]): void {
     try{
-      $rows=Db::all("SELECT id FROM users WHERE is_admin=1 AND id<>?",[$actor]);
+      require_once __DIR__.'/Push.php';
+      $rows=Db::all("SELECT u.id FROM users u JOIN roles r ON r.id=u.role_id WHERE r.is_admin=1 AND u.is_active=1 AND u.id<>?",[$actor]);
       $ids=array_values(array_filter(array_map(static fn($row)=>(int)($row['id']??0),$rows)));
       if($ids)Push::notify($ids,$title,$body,$data+['type'=>'radio_config_change']);
     }catch(Throwable $e){error_log('radio config admin notification failed: '.get_class($e));}
