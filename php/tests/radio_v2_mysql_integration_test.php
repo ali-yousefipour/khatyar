@@ -10,9 +10,10 @@ $root=dirname(__DIR__);
 function runSqlFile(PDO $pdo,string $path): void {
   $sql=file_get_contents($path);
   if($sql===false)throw new RuntimeException('Cannot read '.$path);
+  $sql=preg_replace('/^\\s*--.*$/m','',$sql);
   foreach(preg_split('/;\\s*(?:\\r?\\n|$)/',trim($sql)) as $statement){
     $statement=trim($statement);
-    if($statement!==''&&!str_starts_with($statement,'--'))$pdo->exec($statement);
+    if($statement!=='')$pdo->exec($statement);
   }
 }
 function tableExists(PDO $pdo,string $table): bool {
