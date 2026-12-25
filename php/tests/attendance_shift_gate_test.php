@@ -163,3 +163,34 @@ expectDecision('assigned shift result has stable audit fields',$r,false,'outside
 
 $r=decideGate(null,null,$at,'in',true);
 expectDecision('holiday result has stable audit fields',$r,true,'holiday',null);
+
+
+// Exercise the production audit adapter without loading the API router or database.
+if (!class_exists('Db', false)) {
+    final class Db {
+        public static array $writes = [];
+        public static function run(string $sql, array $params = []): void {
+            self::$writes[] = [$sql, $params];
+        }
+    }
+}
+$routesSource=file_get_contents(__DIR__.'/../lib/routes.php');
+$auditStart=strpos($routesSource,'function _attendance_gate_audit(');
+$auditEnd=strpos($routesSource,'/** Legacy attendance wrapper', $auditStart);
+if($auditStart===false||$auditEnd===false)throw new RuntimeException('Canonical attendance audit adapter not found');
+eval(substr($routesSource,$auditStart,$auditEnd-$auditStart));
+Db::$writes=[];
+_attendance_gate_audit(7,'1405-07-25','in',[
+    'allowed'=>true,
+    'reason'=>'no_shift_and_no_auto',
+    'shift_id'=>null,
+    'source'=>'open_attendance',
+]);
+expectSame('open attendance is persisted to audit log',1,count(Db::$writes));
+expectSame('audit event name','attendance_gate_decision',Db::$writes[0][1][1]);
+$auditMeta=json_decode((string)Db::$writes[0][1][2],true);
+expectSame('audit stores canonical reason','no_shift_and_no_auto',$auditMeta['reason']??null);
+expectSame('audit stores decision source','open_attendance',$auditMeta['source']??null);
+expectSame('audit stores allowed decision',true,$auditMeta['allowed']??null);
+expectSame('audit stores shift identity',null,$auditMeta['shift_id']??'missing');
+expectSame('audit excludes raw punch timestamp',false,array_key_exists('timestamp',$auditMeta));
