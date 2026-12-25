@@ -12,6 +12,12 @@ function expectSame(string $label, $expected, $actual): void {
     }
     echo "PASS {$label}\n";
 }
+function expectDecision(string $label,array $decision,bool $allowed,string $reason,?int $shiftId=null): void {
+    expectSame($label.' allowed',$allowed,$decision['allowed']??null);
+    expectSame($label.' reason',$reason,$decision['reason']??null);
+    expectSame($label.' shift id',$shiftId,$decision['shift_id']??null);
+    expectSame($label.' reason populated',true,isset($decision['reason'])&&$decision['reason']!=='');
+}
 function decideGate(?array $shift, ?array $auto, int $timestamp, string $kind='in', bool $holiday=false, array &$order=[]): array {
     $date='1405-07-25';
     return AttendanceGate::decide(
@@ -116,3 +122,44 @@ foreach ([$r] as $decision) {
 }
 
 echo "Attendance shift gate regression: all scenarios passed.\n";
+
+$disabledAuto=$auto;
+$disabledAuto['auto_shift_enabled']=0;
+$r=decideGate(null,$disabledAuto,$at,'in');
+expectDecision('disabled auto shift remains open',$r,true,'auto_shift_disabled_open',0);
+
+$unboundedAuto=$auto;
+$unboundedAuto['checkin_any_time']=0;
+$unboundedAuto['allowed_checkin_from']=null;
+$unboundedAuto['allowed_checkin_to']=null;
+$r=decideGate(null,$unboundedAuto,$at,'in');
+expectDecision('enabled auto shift without configured window remains open',$r,true,'auto_shift_window_not_configured',0);
+
+$emptySimple=['id'=>13,'shift_id'=>13,'type'=>'simple','weekly'=>json_encode([$weekday=>[]])];
+$r=AttendanceGate::decide(7,'1405-07-25',$at,'in',null,
+    static fn($d)=>['is_official_holiday'=>false],static fn($u,$d)=>$emptySimple,
+    static fn($id,$d)=>null,static fn($u,$d,$s)=>$auto);
+expectDecision('simple day without schedule falls back to auto',$r,false,'outside_shift',0);
+
+$r=AttendanceGate::decide(7,'1405-07-25',$at,'in',null,
+    static fn($d)=>['is_official_holiday'=>false],static fn($u,$d)=>$advanced,
+    static fn($id,$d)=>null,static fn($u,$d,$s)=>$auto);
+expectDecision('missing advanced day falls back to auto',$r,false,'outside_shift',0);
+
+$overallDay=['segments'=>[],'is_off'=>0,'day_config'=>['traffic_start'=>'08:00','traffic_end'=>'09:00']];
+$r=AttendanceGate::decide(7,'1405-07-25',$at,'in',null,
+    static fn($d)=>['is_official_holiday'=>false],static fn($u,$d)=>$advanced,
+    static fn($id,$d)=>$overallDay,static fn($u,$d,$s)=>$auto);
+expectDecision('advanced overall traffic window is enforced',$r,false,'outside_shift',12);
+
+$r=decideGate(null,null,$at,'out');
+expectDecision('no shift and no auto checkout is open',$r,true,'no_shift_and_no_auto',null);
+
+$r=decideGate(null,$auto,$at,'out');
+expectDecision('auto shift checkout keeps legacy unrestricted policy',$r,true,'auto_shift_checkout_unrestricted',0);
+
+$r=decideGate($simple,$auto,$at,'in');
+expectDecision('assigned shift result has stable audit fields',$r,false,'outside_shift',11);
+
+$r=decideGate(null,null,$at,'in',true);
+expectDecision('holiday result has stable audit fields',$r,true,'holiday',null);
