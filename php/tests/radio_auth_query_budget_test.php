@@ -39,6 +39,5 @@ check($start!==false&&$end!==false,'canonical auth function missing');eval(subst
     finally{Db::${$field}=$old;}
   }
   Db::$calls=[];$u=$fn();check($u['id']===7&&count(Db::$calls)===1,'valid session uses one read');
-  check(!isset($u['__radio_session_uid'],$u['__radio_session_revoked']),'session aliases removed');
-}
+  check(!isset($u['__radio_session_uid'],$u['__radio_session_device'],$u['__radio_session_revoked']),'session aliases removed');
 echo "PASS radio authentication: one query per valid/denied session, signed device scope, revoked session and token purpose\n";
