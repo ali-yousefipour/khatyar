@@ -41,6 +41,8 @@ jobs:
           php -l php/lib/MobileConfigValidator.php
           php -l php/tests/radio_v2_schema_test.php
           php -l php/tests/radio_v2_dual_approval_test.php
+          node --check php/app/assets/radio-v2-config.js
+          node --check php/tests/radio_v2_admin_ui_test.cjs
       - name: Schema and rollback contract
         run: |
           php php/tests/radio_v2_schema_test.php
@@ -49,3 +51,4 @@ jobs:
           php php/tests/radio_v2_admin_config_test.php
           php php/tests/radio_v2_validation_test.php
           php php/tests/radio_v2_dual_approval_test.php
+          node php/tests/radio_v2_admin_ui_test.cjs
