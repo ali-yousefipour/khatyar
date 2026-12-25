@@ -34,7 +34,9 @@ foreach(['GET','POST'] as $method){
   check($response['retryable']===false,'Standalone operation is not assumed safe to replay');
 }
 $root=__DIR__.'/../app/';
-foreach(['radio-api.php','radio-api-v2.php','radio-admin-api.php','station-wizard-api.php','station-capture-report.php','line-station-api-v2.php','api/company-request-support.php','api/admin-attendance-punch.php','api/admin-attendance-report.php','station-missing-line-api.php'] as $path){
+$legacyRadio=file_get_contents($root.'radio-api.php');
+check(is_string($legacyRadio)&&str_contains($legacyRadio,"require __DIR__ . '/radio-api-v2.php';"),'Legacy radio delegates to canonical response handler');
+foreach(['radio-api-v2.php','radio-admin-api.php','station-wizard-api.php','station-capture-report.php','line-station-api-v2.php','api/company-request-support.php','api/admin-attendance-punch.php','api/admin-attendance-report.php','station-missing-line-api.php'] as $path){
   check(str_contains(file_get_contents($root.$path),'Http::directJson('),'Standalone response contract: '.$path);
 }
 echo "PASS additive API error contract and safe retry advice\n";
