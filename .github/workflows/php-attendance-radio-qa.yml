@@ -22,9 +22,6 @@ on:
       - 'php/tests/attendance_shift_gate_test.php'
       - 'php/tests/work_shift_regression_test.php'
       - 'php/lib/RadioShiftGate.php'
-      - 'php/lib/AttendanceGate.php'
-      - 'php/tests/attendance_shift_gate_test.php'
-      - 'php/tests/work_shift_regression_test.php'
       - 'php/app/radio-api.php'
       - 'php/app/radio-api-v2.php'
       - 'php/tests/attendance_replay_receipts_test.php'
@@ -60,6 +57,7 @@ on:
       - 'php/lib/AttendanceGate.php'
       - 'php/lib/routes.php'
       - 'php/tests/attendance_shift_gate_test.php'
+      - 'php/tests/work_shift_regression_test.php'
       - 'php/lib/Http.php'
       - 'php/app/station-wizard-api.php'
       - 'php/app/station-capture-report.php'
@@ -105,8 +103,6 @@ jobs:
           php -l php/lib/routes.php
           php -l php/lib/AttendanceGate.php
           php -l php/tests/attendance_shift_gate_test.php
-          php -l php/lib/AttendanceGate.php
-          php -l php/tests/attendance_shift_gate_test.php
           php -l php/lib/RadioShiftGate.php
           php -l php/app/radio-api.php
           php -l php/app/radio-api-v2.php
@@ -124,8 +120,6 @@ jobs:
         run: php php/tests/work_shift_regression_test.php
       - name: Attendance replay regression
         run: php php/tests/attendance_replay_receipts_test.php
-      - name: Attendance shift gate regression
-        run: php php/tests/attendance_shift_gate_test.php
       - name: Radio global restriction regression
         run: php php/tests/radio_shift_gate_test.php
       - name: Read-only radio polling connection pressure regression
