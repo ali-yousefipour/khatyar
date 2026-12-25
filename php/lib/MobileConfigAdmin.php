@@ -60,6 +60,10 @@ final class MobileConfigAdmin {
     if(!array_key_exists('value',$body))Http::error('مقدار تنظیمات الزامی است',422);
     $json=json_encode($body['value'],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
     if(strlen($json)>16384)Http::error('حجم مقدار تنظیمات بیش از حد مجاز است',413);
+    $legalReviewReference=trim((string)($body['legal_review_reference']??''));
+    if($key==='receipt.audit_days'&&$body['value']===365&&($legalReviewReference===''||mb_strlen($legalReviewReference)>255))
+      Http::error('برای دورهٔ ۳۶۵ روزه، شناسه یا مرجع تأیید حقوقی الزامی است',422);
+    if($legalReviewReference!==''&&mb_strlen($legalReviewReference)>255)Http::error('مرجع بررسی حقوقی بیش از حد مجاز است',422);
     $db=Db::pdo();$db->beginTransaction();
     try{
       $locked=self::lockConfigRows();
@@ -69,8 +73,8 @@ final class MobileConfigAdmin {
       $validation=MobileConfigValidator::validate([$key=>$body['value']],$locked['values']);
       if(!$validation['valid'])Http::error('مقدار پیشنهادی معتبر نیست: '.json_encode($validation['errors'],JSON_UNESCAPED_UNICODE),422);
       self::rateLimitLocked($actor,false);
-      Db::run("INSERT INTO mobile_config_proposals(config_key,proposed_value,previous_value,classification,proposer_id,base_version,status,change_reason)
-        VALUES(?,?,?,?,?,?,'draft',?)",[$key,$json,$current['config_value'],$current['classification'],$actor,(int)$current['version'],$reason]);
+      Db::run("INSERT INTO mobile_config_proposals(config_key,proposed_value,previous_value,classification,proposer_id,base_version,status,change_reason,legal_review_reference)
+        VALUES(?,?,?,?,?,?,'draft',?,?)",[$key,$json,$current['config_value'],$current['classification'],$actor,(int)$current['version'],$reason,$legalReviewReference!==''?$legalReviewReference:null]);
       $id=(int)$db->lastInsertId();
       $proposal=self::proposal($id);
       self::auditProposal($proposal,$actor,'create',$reason);
@@ -232,7 +236,7 @@ final class MobileConfigAdmin {
   }
   public static function proposals(array $user): array {
     self::actor($user);
-    $rows=Db::all("SELECT id,config_key,proposed_value,previous_value,classification,proposer_id,approver_id,base_version,status,change_reason,review_reason,created_at,reviewed_at,published_at,rolled_back_at FROM mobile_config_proposals ORDER BY id DESC LIMIT 100");
+    $rows=Db::all("SELECT id,config_key,proposed_value,previous_value,classification,proposer_id,approver_id,base_version,status,change_reason,review_reason,legal_review_reference,created_at,reviewed_at,published_at,rolled_back_at FROM mobile_config_proposals ORDER BY id DESC LIMIT 100");
     foreach($rows as &$row){$row['proposed_value']=self::decode($row['proposed_value']);$row['previous_value']=self::decode($row['previous_value']??null);}
     unset($row);return ['items'=>$rows];
   }

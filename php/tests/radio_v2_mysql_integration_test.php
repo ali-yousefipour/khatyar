@@ -69,6 +69,7 @@ try{
   require_once $root.'/lib/MobileConfigAdmin.php';
 
   $admin1=['id'=>1,'is_admin'=>1];$admin2=['id'=>2,'is_admin'=>1];
+  expectHttp(fn()=>MobileConfigAdmin::draft($admin1,['key'=>'receipt.audit_days','value'=>365,'reason'=>'Legal gate test']),422,'365-day receipt audit requires legal review reference');
   $draft=MobileConfigAdmin::draft($admin1,['key'=>'protected_windows.margin_minutes','value'=>20,'reason'=>'Integration test change']);
   $proposalId=(int)$draft['id'];
   expect($draft['status']==='draft','Sensitive proposal was not created');
