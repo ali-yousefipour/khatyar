@@ -213,7 +213,7 @@ public final class KhatyarRadioService extends Service {
     // the foreground service; RemoteViews can be slow on some devices.
     handler.post(() -> { try { updateNotification(); } catch (Throwable ignored) {} });
     lastId = getPrefs().getLong("lastId", 0L);
-    getPrefs().edit().putLong("sessionStartedAt", serviceStartedAt).putBoolean("initialized", false).putBoolean("playbackActive", false).putBoolean("notificationPttActive", false).remove("audioSessionId").apply();
+    getPrefs().edit().putLong("sessionStartedAt", serviceStartedAt).putBoolean("playbackActive", false).putBoolean("notificationPttActive", false).remove("audioSessionId").apply();
     handler.post(poller);
     handler.postDelayed(notificationRefresher, NOTIFICATION_REFRESH_MS);
   }
