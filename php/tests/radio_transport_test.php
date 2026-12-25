@@ -47,7 +47,7 @@ Db::$revoked='2026-01-01';rejects(['op'=>'poll'],$access,401);Db::$revoked=null;
 Db::$deviceEnabled=false;rejects(['op'=>'poll'],$access,403);Db::$deviceEnabled=true;
 $refresh=Jwt::sign(['sub'=>7,'dt'=>'web','device_id'=>'device-original','web_idle'=>$idle,'t'=>'r'],$CONFIG['jwt_secret'],60);
 rejects(['op'=>'poll'],$refresh,401);
-$expires=time()+60;$query=['op'=>'audio','id'=>11,'uid'=>7,'exp'=>$expires,'sig'=>radio_audio_sig(11,$expires,7)];
+$expires=time()+60;$query=['op'=>'audio','id'=>11,'uid'=>7,'exp'=>$expires,'dt'=>'web','device_id'=>'device-original','sig'=>radio_audio_sig(11,$expires,7,'web','device-original')];
 check(dispatch($query)['id']===7,'Signed audio requires bearer');
 $query['op']='poll';rejects($query,null,401);$query['op']='audio';
 $query['id']=12;rejects($query,null,401);$query['id']=11;
