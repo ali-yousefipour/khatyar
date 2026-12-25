@@ -12,7 +12,8 @@ assertDualApproval(str_contains($admin,'rolled_back'),'Rollback must only apply 
 assertDualApproval(str_contains($admin,"'rollback')"),'Rollback audit action missing');
 assertDualApproval(str_contains($admin,'$p[\'status\']!==\'approved\''),'Publish must require approval');
 assertDualApproval(str_contains($admin,'base_version'),'Optimistic version check missing');
-assertDualApproval(str_contains($admin,'rateLimitLocked($actor,true)'),'Publish rate limit missing');
+assertDualApproval(str_contains($admin,'ORDER BY config_key FOR UPDATE'),'Config validation must use a consistent locked snapshot');
+assertDualApproval(str_contains($admin,'rateLimitLocked($actor,true,false)'),'Publish rate limit missing');
 assertDualApproval(str_contains($admin,'rollbackProposal'),'Rollback handler missing');
 function assertDualApproval($ok,$message){if(!$ok)throw new RuntimeException($message);}
 echo "PASS Radio v2 Dual Approval proposal lifecycle contract\n";
