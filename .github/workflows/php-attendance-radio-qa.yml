@@ -62,7 +62,13 @@ on:
       - 'php/migrations/20261225_radio_v2_config.sql'
       - 'php/migrations/20261226_remove_admin_2fa.sql'
       - 'php/migrations/down/20261226_remove_admin_2fa.down.sql'
+      - 'php/tests/radio_v2_mysql_integration_test.php'
+      - 'php/migrations/20261226_remove_admin_2fa.sql'
+      - 'php/migrations/down/20261226_remove_admin_2fa.down.sql'
       - 'php/migrations/down/20261225_radio_v2_config.down.sql'
+      - 'php/migrations/20261226_remove_admin_2fa.sql'
+      - 'php/migrations/down/20261226_remove_admin_2fa.down.sql'
+      - 'php/tests/radio_v2_mysql_integration_test.php'
       - 'php/migrations/20261226_remove_admin_2fa.sql'
       - 'php/migrations/down/20261226_remove_admin_2fa.down.sql'
       - 'php/config.php'
@@ -142,6 +148,7 @@ jobs:
           php -l php/tests/radio_v2_admin_config_test.php
           php -l php/tests/radio_v2_config_endpoint_test.php
           php -l php/tests/radio_v2_schema_test.php
+          php -l php/tests/radio_v2_mysql_integration_test.php
           php -l php/tests/radio_v2_session_security_test.php
           php -l php/tests/radio_v2_dual_approval_test.php
           php -l php/lib/AttendanceGate.php

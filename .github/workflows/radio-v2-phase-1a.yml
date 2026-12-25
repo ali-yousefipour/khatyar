@@ -43,6 +43,31 @@ on:
 permissions:
   contents: read
 jobs:
+  mysql-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: radio-v2-test
+          MYSQL_DATABASE: radio_v2_test
+        ports:
+          - 3306:3306
+        options: --health-cmd="mysqladmin ping -h localhost" --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_mysql
+          coverage: none
+      - name: Apply, reapply, and roll back Radio v2 migrations
+        env:
+          RADIO_V2_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=radio_v2_test;charset=utf8mb4
+          RADIO_V2_TEST_USER: root
+          RADIO_V2_TEST_PASS: radio-v2-test
+        run: php php/tests/radio_v2_mysql_integration_test.php
   mobile-config-contract:
     runs-on: ubuntu-latest
     defaults:
