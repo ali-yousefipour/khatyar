@@ -23,8 +23,11 @@ final class AttendanceGate
 
     private static function autoDecision(?array $auto, int $timestamp, string $kind): array
     {
-        if (!$auto || empty($auto['_settings_configured']) || empty($auto['auto_shift_enabled'])) {
+        if (!$auto || empty($auto['_settings_configured'])) {
             return self::result(true, 'no_shift_and_no_auto', null, ['source' => 'open_attendance']);
+        }
+        if (empty($auto['auto_shift_enabled'])) {
+            return self::result(true, 'auto_shift_disabled_open', (int)($auto['shift_id'] ?? 0), ['source' => 'open_attendance']);
         }
         $shiftId = isset($auto['shift_id']) ? (int)$auto['shift_id'] : 0;
         if (!empty($auto['checkin_any_time'])) {
