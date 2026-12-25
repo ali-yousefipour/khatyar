@@ -119,7 +119,7 @@ class Db {
   }
 }
 function _auto_shift_for_user($userId){return array_merge(['type'=>'auto','title'=>'automatic','id'=>0,'_settings_configured'=>true,'auto_shift_enabled'=>1,'checkin_any_time'=>1,'allowed_checkin_from'=>null,'allowed_checkin_to'=>null],$GLOBALS['autoGate']??[]);}
-if(!class_exists('IranCalendar')){class IranCalendar{static function day($date){$holiday=($GLOBALS['officialHolidayDate']??null)===$date;return ['is_official_holiday'=>$holiday,'is_manual_holiday'=>false,'is_holiday'=>$holiday];}}}
+require_once __DIR__.'/../lib/IranCalendar.php';
 require_once __DIR__.'/../lib/WorkReportReadScope.php';
 $smartStart=strpos($source,'function _is_smart_substitute_shift(');
 $smartEnd=strpos($source,"route('GET', '/api/admin/shifts'",$smartStart);
@@ -225,11 +225,12 @@ rejectsTraffic('advanced empty day falls back to enabled auto shift window',fn()
 $GLOBALS['autoGate']=['auto_shift_enabled'=>0,'checkin_any_time'=>0,'allowed_checkin_from'=>'08:00','allowed_checkin_to'=>'09:00'];
 same('disabled auto shift leaves no-schedule day open',null,_attendance_checkin_traffic(1,$base.'10:00:00'));
 $GLOBALS['autoGate']=['auto_shift_enabled'=>1,'checkin_any_time'=>0,'allowed_checkin_from'=>'08:00','allowed_checkin_to'=>'09:00'];
-$GLOBALS['officialHolidayDate']=$date;
+$holidayGregorian=IranCalendar::toGregorian(1405,1,24);
+$holidayAt=sprintf('%04d-%02d-%02d 20:00:00',$holidayGregorian[0],$holidayGregorian[1],$holidayGregorian[2]);
 Db::$explicit=['id'=>46,'shift_id'=>46,'type'=>'advanced'];
 Db::$dayRow=['segments'=>[['s'=>'08:00','e'=>'16:00','es'=>'07:30','ls'=>'08:30','ee'=>'15:30','le'=>'16:30']],'is_off'=>0,'day_config'=>[]];
-same('official holiday bypasses assigned shift restriction',null,_attendance_checkin_traffic(1,$base.'20:00:00'));
-unset($GLOBALS['officialHolidayDate'],$GLOBALS['autoGate']);
+same('official holiday bypasses assigned shift restriction',null,_attendance_checkin_traffic(1,$holidayAt));
+unset($GLOBALS['autoGate']);
 Db::$explicit=['id'=>4,'shift_id'=>4,'type'=>'advanced','from_jdate'=>null,'to_jdate'=>null];
 Db::$dayRow=['day_config'=>['type'=>'floating','traffic_start'=>'09:00','traffic_end'=>'17:00']];
 try{
