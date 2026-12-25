@@ -521,15 +521,18 @@ public final class KhatyarRadioService extends Service {
 
   private String refreshAccessToken() {
     HttpURLConnection c = null;
+    final android.content.SharedPreferences prefs=getPrefs();
+    final long expectedSession=prefs.getLong("sessionVersion",0L);
+    final long expectedUser=prefs.getLong("userId",0L);
+    final String expectedRefresh=prefs.getString("refreshToken","");
     try {
-      String base=getPrefs().getString("baseUrl","");
-      String refresh=getPrefs().getString("refreshToken","");
-      if(base.isEmpty()||refresh.isEmpty())return null;
+      String base=prefs.getString("baseUrl","");
+      if(base.isEmpty()||expectedRefresh.isEmpty()||expectedUser<=0L||!prefs.getBoolean("enabled",false))return null;
       c=(HttpURLConnection)new URL(base.replaceAll("/+$","")+"/session/renew").openConnection();
       c.setRequestMethod("POST");c.setConnectTimeout(7000);c.setReadTimeout(12000);c.setDoOutput(true);c.setUseCaches(false);
       c.setRequestProperty("Accept","application/json");
       c.setRequestProperty("Content-Type","application/x-www-form-urlencoded; charset=UTF-8");
-      byte[] form=("refresh="+URLEncoder.encode(refresh,"UTF-8")).getBytes("UTF-8");
+      byte[] form=("refresh="+URLEncoder.encode(expectedRefresh,"UTF-8")).getBytes("UTF-8");
       c.setFixedLengthStreamingMode(form.length);
       try(OutputStream out=c.getOutputStream()){out.write(form);}
       if(c.getResponseCode()!=200)return null;
@@ -538,14 +541,21 @@ public final class KhatyarRadioService extends Service {
       JSONObject result=new JSONObject(body.toString());
       String access=result.optString("access",""),nextRefresh=result.optString("refresh","");
       if(access.isEmpty()||nextRefresh.isEmpty())return null;
-      getPrefs().edit().putString("token",access).putString("refreshToken",nextRefresh).apply();
+      synchronized(KhatyarRadioService.class){
+        // A channel/account switch or another successful refresh may have
+        // replaced this session while the network request was in flight.
+        if(!prefs.getBoolean("enabled",false)
+            ||prefs.getLong("sessionVersion",0L)!=expectedSession
+            ||prefs.getLong("userId",0L)!=expectedUser
+            ||!expectedRefresh.equals(prefs.getString("refreshToken","")))return null;
+        prefs.edit().putString("token",access).putString("refreshToken",nextRefresh).apply();
+      }
       Intent update=new Intent(KhatyarRadioModule.ACTION_TOKEN_REFRESHED);
       update.setPackage(getPackageName());update.putExtra("access",access);update.putExtra("refresh",nextRefresh);sendBroadcast(update);
       return access;
     }catch(Throwable error){android.util.Log.w("KhatyarRadio","Background token renewal failed",error);return null;}
     finally{if(c!=null)c.disconnect();}
   }
-
   private String get(String endpoint,String token){return get(endpoint,token,true);}
   private String get(String endpoint, String token, boolean allowRefresh) {
     HttpURLConnection c = null;
