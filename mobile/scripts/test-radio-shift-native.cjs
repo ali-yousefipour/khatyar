@@ -7,6 +7,7 @@ const plugin=read('mobile/plugins/khatyar-radio-native/KhatyarRadioService.java'
 const android=read('mobile/android/app/src/main/java/ir/mashhad/taxicontrol/radio/KhatyarRadioService.java');
 const nativeModule=read('mobile/plugins/khatyar-radio-native/KhatyarRadioModule.java');
 const context=read('mobile/src/radio/RadioContext.js');
+const auth=read('mobile/src/auth.js');
 const php=read('php/lib/RadioShiftGate.php');
 const v2=read('php/app/radio-api-v2.php');
 const legacy=read('php/app/radio-api.php');
