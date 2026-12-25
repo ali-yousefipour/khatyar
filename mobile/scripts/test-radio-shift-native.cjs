@@ -27,6 +27,9 @@ assert.match(php,/empty\(\$row\['check_out'\]\)/,'Checked-out session must not q
 assert.ok(v2.includes('kh_radio_shift_require($u);'),'V2 must enforce radio shift');
 assert.ok(v2.includes('?radio_audio_signed_user():au();'),'Signed audio must resolve scoped user before dispatch');
 assert.ok(v2.includes("if($op==='audio'&&$method==='GET'){kh_radio_shift_require($u);"),'Signed audio must re-check shift');
+assert.ok(v2.includes("s.device_type=? AND s.device_id=?"),'Signed audio must be bound to the issuing device session');
+assert.ok(v2.includes("s.revoked_at IS NULL"),'Signed audio must reject revoked sessions');
+assert.ok(v2.includes("$u['__radio_dt']=$dt;$u['__radio_device_id']=$deviceId;")||v2.includes("radio_audio_url($id,(int)$u['id'],$u)"),'Audio URL generation must carry authenticated device context');
 assert.ok(legacy.includes("require __DIR__ . '/radio-api-v2.php'"),'Legacy endpoint must delegate to the secured API');
 assert.doesNotMatch(legacy,/radio_user\(|radio_error\(|SELECT .*radio_channels/i,'Legacy endpoint must not retain a second authorization implementation');
 for(const source of [plugin,android]){assert.ok(source.includes('refreshAccessToken()'),'Native service must renew expired access tokens without JavaScript');assert.ok(source.includes('/session/renew'),'Native service must use the canonical session renewal endpoint');assert.ok(source.includes('refreshToken'),'Native service must persist the rotated refresh token');}
