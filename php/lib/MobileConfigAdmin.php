@@ -148,7 +148,7 @@ final class MobileConfigAdmin {
       $old=(string)($p['previous_value']??'null');
       Db::run("UPDATE mobile_config SET config_value=?,version=version+1,updated_by=?,updated_at=NOW() WHERE config_key=?",[$old,$actor,$p['config_key']]);
       Db::run("UPDATE mobile_config_proposals SET status='rolled_back',rolled_back_at=NOW() WHERE id=?",[$id]);
-      $p=self::proposal($id);self::auditProposal($p,$actor,'rollback',(string)($body['reason']??'Rollback'));
+      Db::run("INSERT INTO mobile_config_audit(config_key,old_value,new_value,classification,actor_id,change_reason,action) VALUES(?,?,?,?,?,?, 'rollback')",[$p['config_key'],$p['proposed_value'],$old,$p['classification'],$actor,trim((string)($body['reason']??'Rollback'))]);
       $db->commit();return ['ok'=>true,'id'=>$id,'status'=>'rolled_back','version'=>(int)$current['version']+1];
     }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
   }
@@ -165,6 +165,8 @@ final class MobileConfigAdmin {
     $actor=self::actor($user);
     $key=trim((string)($body['key']??''));
     $reason=trim((string)($body['reason']??''));
+    $expectedVersion=filter_var($body['expected_version']??null,FILTER_VALIDATE_INT);
+    if($expectedVersion===false||$expectedVersion===null)Http::error('نسخه مورد انتظار الزامی است',422);
     if(!preg_match('/^[a-z][a-z0-9_.-]{1,99}$/D',$key))Http::error('کلید تنظیمات معتبر نیست',422);
     if(!array_key_exists('value',$body))Http::error('مقدار تنظیمات الزامی است',422);
     if(strlen(json_encode($body['value'],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR))>16384)Http::error('حجم مقدار تنظیمات بیش از حد مجاز است',413);
@@ -190,6 +192,7 @@ final class MobileConfigAdmin {
       if((int)$limits['publishes_count']>=5)Http::error('سقف روزانه ۵ انتشار تنظیمات تکمیل شده است',429);
       $old=Db::one("SELECT config_value,version FROM mobile_config WHERE config_key=? FOR UPDATE",[$key]);
       if(!$old)Http::error('کلید تنظیمات حذف شده است',409);
+      if((int)$old['version']!==(int)$expectedVersion)Http::error('نسخه تنظیمات تغییر کرده است؛ فهرست را تازه‌سازی کنید',409);
       $oldValue=self::decode($old['config_value']);
       $action=$oldValue===null?'create':'update';
       Db::run("UPDATE mobile_config SET config_value=?,version=version+1,updated_by=?,updated_at=NOW() WHERE config_key=?",[$json,$actor,$key]);
@@ -200,6 +203,12 @@ final class MobileConfigAdmin {
       $db->commit();
       return ['ok'=>true,'key'=>$key,'version'=>(int)$old['version']+1,'published'=>true];
     }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+  }
+  public static function proposals(array $user): array {
+    self::actor($user);
+    $rows=Db::all("SELECT id,config_key,proposed_value,previous_value,classification,proposer_id,approver_id,base_version,status,change_reason,review_reason,created_at,reviewed_at,published_at,rolled_back_at FROM mobile_config_proposals ORDER BY id DESC LIMIT 100");
+    foreach($rows as &$row){$row['proposed_value']=self::decode($row['proposed_value']);$row['previous_value']=self::decode($row['previous_value']??null);}
+    unset($row);return ['items'=>$rows];
   }
   public static function audit(array $user): array {
     self::actor($user);
@@ -228,6 +237,7 @@ final class MobileConfigAdmin {
       if((int)$limits['publishes_count']>=5)Http::error('سقف روزانه ۵ انتشار تنظیمات تکمیل شده است',429);
       $old=Db::one("SELECT config_value,classification FROM mobile_config WHERE config_key=? FOR UPDATE",[$key]);
       if(!$old)Http::error('تنظیمات یافت نشد',404);
+      if((int)$old['version']!==(int)$expectedVersion)Http::error('نسخه تنظیمات تغییر کرده است؛ فهرست را تازه‌سازی کنید',409);
       if($old['classification']!=='operational')Http::error('تنظیمات sensitive یا invariant قابل حذف مستقیم نیست',403);
       $json=(string)$old['config_value'];
       Db::run("DELETE FROM mobile_config WHERE config_key=?",[$key]);

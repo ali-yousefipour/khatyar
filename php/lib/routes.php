@@ -58,6 +58,10 @@ route('POST', '/api/admin/mobile-config/{id}/rollback', static function($p,$b,$u
   require_once __DIR__.'/MobileConfigAdmin.php';
   return MobileConfigAdmin::rollbackProposal($u,$p,is_array($b)?$b:[]);
 }, false, 3);
+route('GET', '/api/admin/mobile-config/proposals', static function($p,$b,$u) {
+  require_once __DIR__.'/MobileConfigAdmin.php';
+  return MobileConfigAdmin::proposals($u);
+}, false, 3);
 route('GET', '/api/admin/mobile-config/audit', static function($p,$b,$u) {
   require_once __DIR__.'/MobileConfigAdmin.php';
   return MobileConfigAdmin::audit($u);
