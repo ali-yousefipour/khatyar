@@ -160,7 +160,7 @@ eval(substr($source,$logStart,$logEnd-$logStart));
 function _attendance_calendar_traffic_result($userId,$date,$timestamp,$kind,$entryTs=null): array {
   $decision=AttendanceGate::decide((int)$userId,(string)$date,(int)$timestamp,(string)$kind,
     $entryTs===null?null:(int)$entryTs,
-    static fn($jdate)=>['is_official_holiday'=>($GLOBALS['officialHolidayDate']??null)===$jdate],
+    static fn($jdate)=>IranCalendar::day($jdate),
     static fn($uid,$jdate)=>_active_user_shift_assignment($uid,$jdate),
     static fn($shiftId,$jdate)=>_shift_day_row($shiftId,$jdate),
     static function($uid,$jdate,$assignedShift){
