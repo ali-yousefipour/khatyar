@@ -225,6 +225,8 @@ final class MobileConfigAdmin {
     $actor=self::actor($user);
     $key=trim((string)($params['key']??''));
     $reason=trim((string)($body['reason']??''));
+    $expectedVersion=filter_var($body['expected_version']??null,FILTER_VALIDATE_INT);
+    if($expectedVersion===false||$expectedVersion===null)Http::error('نسخه مورد انتظار الزامی است',422);
     if(!preg_match('/^[a-z][a-z0-9_.-]{1,99}$/D',$key))Http::error('کلید تنظیمات معتبر نیست',422);
     if($reason===''||mb_strlen($reason)>500)Http::error('دلیل حذف الزامی است',422);
     $db=Db::pdo();$db->beginTransaction();
@@ -235,7 +237,7 @@ final class MobileConfigAdmin {
         WHERE actor_id=? AND limit_day=CURRENT_DATE FOR UPDATE",[$actor]);
       if((int)$limits['changes_count']>=10)Http::error('سقف روزانه ۱۰ تغییر تنظیمات تکمیل شده است',429);
       if((int)$limits['publishes_count']>=5)Http::error('سقف روزانه ۵ انتشار تنظیمات تکمیل شده است',429);
-      $old=Db::one("SELECT config_value,classification FROM mobile_config WHERE config_key=? FOR UPDATE",[$key]);
+      $old=Db::one("SELECT config_value,classification,version FROM mobile_config WHERE config_key=? FOR UPDATE",[$key]);
       if(!$old)Http::error('تنظیمات یافت نشد',404);
       if((int)$old['version']!==(int)$expectedVersion)Http::error('نسخه تنظیمات تغییر کرده است؛ فهرست را تازه‌سازی کنید',409);
       if($old['classification']!=='operational')Http::error('تنظیمات sensitive یا invariant قابل حذف مستقیم نیست',403);

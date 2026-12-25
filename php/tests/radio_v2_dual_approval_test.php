@@ -6,6 +6,10 @@ foreach(["/api/admin/mobile-config/draft","/{id}/validate","/{id}/preview","/{id
   assertDualApproval(str_contains($routes,$path),'Missing Dual Approval route '.$path);
 assertDualApproval(str_contains($schema,'CREATE TABLE IF NOT EXISTS mobile_config_proposals'),'Proposal schema missing');
 assertDualApproval(str_contains($admin,'proposer_id')&&str_contains($admin,'approver_id'),'Proposal actors missing');
+assertDualApproval(str_contains($admin,'(int)$p[\\'proposer_id\\']===$actor'),'Self-approval must be rejected');
+assertDualApproval(str_contains($admin,'expected_version'),'Operational CRUD must use optimistic concurrency');
+assertDualApproval(str_contains($admin,"$"."status']!=='published'"),'Rollback must only apply to published changes');
+assertDualApproval(str_contains($admin,"'rollback')"),'Rollback audit action missing');
 assertDualApproval(str_contains($admin,'$p[\'status\']!==\'approved\''),'Publish must require approval');
 assertDualApproval(str_contains($admin,'base_version'),'Optimistic version check missing');
 assertDualApproval(str_contains($admin,'rateLimitLocked($actor,true)'),'Publish rate limit missing');
