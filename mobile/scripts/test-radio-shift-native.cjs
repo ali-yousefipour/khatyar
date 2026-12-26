@@ -48,7 +48,7 @@ assert.ok(nativeModule.includes('getStoredTokens'),'Native module must expose ro
 assert.ok(context.includes('khatyarRadioTokenRefreshed'),'Native token rotation must update the React Native session');
 assert.ok(auth.includes('restoreNativeRadioTokens()'),'App startup must recover a newer token rotated while JS was suspended');
 assert.equal(plugin,android,'Native plugin and checked-in Android source must remain byte-identical');
-assert.ok(plugin.includes('Math.random()*(POLL_MAX_MS-POLL_MIN_MS+1L)'),'Every poll schedule must use fresh 30-60 second jitter');
+assert.ok(plugin.includes('Math.random()*(max-min+1L)')&&plugin.includes('configMs("radio.poll_interval_min_sec",POLL_MIN_MS)')&&plugin.includes('configMs("radio.poll_interval_max_sec",POLL_MAX_MS)'),'Every poll schedule must use fresh jitter inside configured bounds');
 assert.ok(plugin.includes('!pm.isInteractive()||(Build.VERSION.SDK_INT>=23&&pm.isDeviceIdleMode())'),'Polling must defer while screen-off or in Doze');
-assert.ok(plugin.includes('Math.min(POLL_BACKOFF_MAX_MS,POLL_MIN_MS*(1L<<(failures-1)))'),'Poll failures must use exponential backoff capped at five minutes');
+assert.ok(plugin.includes('Math.min(configMs("radio.poll_backoff_max_sec",POLL_BACKOFF_MAX_MS),configMs("radio.poll_interval_min_sec",POLL_MIN_MS)*(1L<<(failures-1)))'),'Poll failures must use configurable exponential backoff capped at five minutes by default');
 console.log('PASS radio shift gate: native poll jitter, Doze deferral, event debounce, exponential backoff, session race guard and byte-identical mirrors');
