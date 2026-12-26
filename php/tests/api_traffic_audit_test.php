@@ -35,9 +35,10 @@ register_shutdown_function(static function()use($log,$dir){
   $raw=$sample['tail'];
   check($sample['files']===1&&$sample['bytes']===strlen($raw),'private storage readable');
   check(!str_contains(file_get_contents($log),'kh_api_audit_v1'),'no duplicate fallback record');
-  check((fileperms($dir)&0777)===0700,'private directory');
+  $posixModesSupported=PHP_OS_FAMILY!=='Windows';
+  check(!$posixModesSupported||(fileperms($dir)&0777)===0700,'private directory');
   $files=glob($dir.'/slot-*.log');
-  check(count($files)===1&&(fileperms($files[0])&0777)===0600,'private slot');
+  check(count($files)===1&&(!$posixModesSupported||(fileperms($files[0])&0777)===0600),'private slot');
   // Stale slot headers must not be accepted even if file names match.
   $old=file_get_contents($files[0]);
   file_put_contents($files[0],preg_replace('/hour=\\d+/','hour=1',$old,1));

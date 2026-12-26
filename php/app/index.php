@@ -80,15 +80,13 @@ if ($path === '/health' || $path === '/api/health') {
     if (method_exists('Db', 'capacityResponse')) Db::capacityResponse($e);
     error_log('health db unavailable type='.get_class($e).' driver_code='.(int)($e instanceof PDOException ? ($e->errorInfo[1] ?? 0) : 0));
   } finally { Db::releaseIdle(); }
-  $siteV = '2.0.50'; $appV = '2.0.50';
+  $siteV = '2.0.51'; $appV = '2.0.51';
   $releaseNotes = [
-    'version' => '2.0.50',
+    'version' => '2.0.51',
     'title' => 'به‌روزرسانی نسخهٔ '.strtr($siteV,['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹']).' خطیار',
     'items' => [
-      'بهبود پایداری بی‌سیم در پس‌زمینه، بازیابی نشست و اتصال شبکه',
-      'ادغام مدیریت لاگ‌ها در تنظیمات سامانه و بهبود نگه‌داری گزارش‌ها',
-      'افزودن خلاصه‌سازی کنترل‌شدهٔ فعالیت روزانه با محدودیت حجم و تلاش مجدد',
-      'حفظ رخدادهای فوری ثبت تردد و امنیت خارج از صف تجمیع telemetry',
+      'همسان‌سازی نسخهٔ سایت و برنامه با ۲٫۰٫۵۱',
+      'اصلاح نسخهٔ پیش‌فرض endpoint سازگاری به‌روزرسانی تا با آخرین APK منتشرشده هماهنگ باشد',
     ],
     'download_url' => 'https://github.com/ali-yousefipour/khatyar-releases/releases/latest/download/khat-yar.apk',
     'release_url' => 'https://github.com/ali-yousefipour/khatyar-releases/releases/latest',
@@ -102,7 +100,7 @@ if ($path === '/health' || $path === '/api/health') {
     'db' => $db_ok,
     'site_version' => $siteV,
     'app_version' => $appV,
-    'api_build' => '2026-12-26-v2.0.50-radio-log-attendance',
+    'api_build' => '2026-12-27-v2.0.51-audit-version-sync',
     'release_notes' => $releaseNotes,
   ], $db_ok ? 200 : 503);
 }

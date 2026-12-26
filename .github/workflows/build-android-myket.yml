@@ -1,5 +1,5 @@
 name: build-android-myket
-# Android 2.0.11 signed release; built with existing Myket signing credentials.
+# Signed Android APK build using the configured Myket signing credentials.
 
 on:
   workflow_dispatch:
@@ -7,7 +7,7 @@ on:
       version:
         description: "Version matching mobile/package.json"
         required: true
-        default: "2.0.10"
+        default: "2.0.51"
       artifact_only:
         description: "Build a private signed artifact for device acceptance; do not publish publicly"
         type: boolean
