@@ -13,19 +13,21 @@ final class HostErrorLogRetention {
         $lock=null;
         try {
             $web=realpath($webRoot);$home=realpath($privateRoot);
-            if(!$web||!$home||$web===$home||!str_starts_with($web,$home.'/')) throw new RuntimeException('invalid_roots');
+            if(!$web||!$home||$web===$home) throw new RuntimeException('invalid_roots');
+            $homePrefix=rtrim($home,"/\\").DIRECTORY_SEPARATOR;
+            if(!str_starts_with($web,$homePrefix)) throw new RuntimeException('invalid_roots');
             if($threshold<1||$retentionDays<1)throw new RuntimeException('invalid_policy');
-            $dir=$home.'/.khatyar-error-log-archive';
-            $active=$web.'/error_log';
+            $dir=$homePrefix.'.khatyar-error-log-archive';
+            $active=$web.DIRECTORY_SEPARATOR.'error_log';
             if(is_link($dir)||is_link($active))throw new RuntimeException('symlink_rejected');
             if(file_exists($dir)&&(!is_dir($dir)||realpath($dir)!==$dir))throw new RuntimeException('archive_not_private');
             if($apply){
                 if(!is_dir($dir)&&!@mkdir($dir,0700))throw new RuntimeException('archive_create_failed');
                 if(!@chmod($dir,0700))throw new RuntimeException('archive_permissions_failed');
-                $protection=$dir.'/.htaccess';
+                $protection=$dir.DIRECTORY_SEPARATOR.'.htaccess';
                 if(is_link($protection))throw new RuntimeException('archive_protection_symlink');
                 if(!is_file($protection)&&@file_put_contents($protection,"Require all denied\n",LOCK_EX)===false)throw new RuntimeException('archive_protection_failed');
-                $lockPath=$dir.'/.rotation.lock';
+                $lockPath=$dir.DIRECTORY_SEPARATOR.'.rotation.lock';
                 if(is_link($lockPath))throw new RuntimeException('lock_symlink');
                 $lock=@fopen($lockPath,'c+b');
                 if(!$lock||!flock($lock,LOCK_EX|LOCK_NB))throw new RuntimeException('rotation_busy');
@@ -44,14 +46,14 @@ final class HostErrorLogRetention {
                 $out['tail_summary']=self::tail($active,(int)$st['size']);
                 if($apply&&$out['rotate_needed']){
                     // Test PHP can create a replacement with identical owner/group.
-                    $probe=$web.'/.error-log-probe-'.bin2hex(random_bytes(8));
+                    $probe=$web.DIRECTORY_SEPARATOR.'.error-log-probe-'.bin2hex(random_bytes(8));
                     $fp=@fopen($probe,'x+b');
                     if(!$fp)throw new RuntimeException('replacement_create_failed');
                     fclose($fp);
                     $probeStat=@stat($probe);
                     @unlink($probe);
                     if(!$probeStat||$probeStat['uid']!==$st['uid']||$probeStat['gid']!==$st['gid'])throw new RuntimeException('replacement_owner_mismatch');
-                    $archive=$dir.'/error_log-'.gmdate('Ymd\THis\Z').'-'.bin2hex(random_bytes(8)).'.archive';
+                    $archive=$dir.DIRECTORY_SEPARATOR.'error_log-'.gmdate('Ymd\THis\Z').'-'.bin2hex(random_bytes(8)).'.archive';
                     $dirStat=@stat($dir);
                     if(!$dirStat||$dirStat['dev']!==$st['dev'])throw new RuntimeException('cross_device_rotation_refused');
                     clearstatcache(true,$active);
