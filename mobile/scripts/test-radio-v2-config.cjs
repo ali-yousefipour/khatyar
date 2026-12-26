@@ -13,8 +13,10 @@ for(const token of ['protectedWindowDelayMs','radio.feature.enabled','protected 
 const twin=fs.readFileSync(path.join(__dirname,'../android/app/src/main/java/ir/mashhad/taxicontrol/radio/KhatyarRadioService.java'),'utf8');
 if(native!==twin)throw new Error('Plugin and generated Android RadioService sources differ');
 const telemetry=fs.readFileSync(path.join(__dirname,'../src/telemetryAggregation.js'),'utf8');
-for(const token of ['telemetry_state','telemetry_intervals','telemetry_outbox','withTransactionAsync','MAX_INTERVALS_PER_DAY','summary_id','protectedWindowDelay','pendingDays','telemetry.upload_windows','device_id','intervals_truncated','wifi_seconds','cellular_seconds','confidence:level','isoWithOffset','transition_counts','recoveredOwners','Network.getNetworkStateAsync','start_at','end_at'])
+for(const token of ['telemetry_state','telemetry_intervals','telemetry_outbox','withTransactionAsync','MAX_INTERVALS_PER_DAY','summary_id','protectedWindowDelay','pendingDays','telemetry.upload_windows','telemetry.enabled_types','telemetry.max_summaries_per_upload','telemetry.max_payload_kb','kindEnabled','enabled_types:types','device_id','intervals_truncated','wifi_seconds','cellular_seconds','confidence:level','isoWithOffset','transition_counts','recoveredOwners','Network.getNetworkStateAsync','start_at','end_at'])
  if(!telemetry.includes(token))throw new Error('Missing local telemetry contract: '+token);
+for(const token of ["'telemetry.enabled_types':['app','vpn','gps','network','session']","'telemetry.max_summaries_per_upload':2","'telemetry.pending_retention_days':7","'telemetry.upload_retry_max':8","'telemetry.upload_backoff_max_sec':21600","'telemetry.upload_jitter_sec':300"])
+ if(!src.includes(token))throw new Error('Telemetry setting is not accepted by the mobile config cache: '+token);
 if(telemetry.includes('DELETE FROM telemetry_intervals WHERE user_id=? AND local_date=?'))throw new Error('Interval overflow must preserve numerical totals and only truncate the uploaded detail');
 const background=fs.readFileSync(path.join(__dirname,'../src/backgroundQueue.js'),'utf8');
 if(!background.includes('DAILY_TELEMETRY_TASK')||!background.includes('minimumInterval:1440')||!background.includes('flushDailyTelemetry()'))throw new Error('Daily headless telemetry task is not registered independently');
