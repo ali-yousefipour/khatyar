@@ -213,7 +213,7 @@ class SmsWebBulk
             (SELECT r.operation_id,COUNT(*) n FROM sms_web_recipients r
              JOIN delivery_queue d ON d.channel='sms_web_bulk'
                 AND d.target_type='sms_web_operation' AND d.target_id=r.operation_id
-                AND d.to_value=CAST(r.batch_no AS CHAR)
+                AND CAST(d.to_value AS UNSIGNED)=r.batch_no
              WHERE (
                 (r.state='pending' AND d.status='pending' AND d.attempts<d.max_attempts)
                 OR (r.state='processing' AND d.status='processing'
