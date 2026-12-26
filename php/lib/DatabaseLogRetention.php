@@ -92,6 +92,9 @@ final class DatabaseLogRetention {
     private static function scalar(PDO $db,string $sql,array $args=[]){
         $s=$db->prepare($sql); $s->execute($args); return $s->fetchColumn();
     }
+    private static function hasIncomingForeignKeys(PDO $db,string $table): bool {
+        return self::scalar($db,"SELECT 1 FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA=DATABASE() AND REFERENCED_TABLE_NAME=? LIMIT 1",[$table])!==false;
+    }
     private static function validate(PDO $db,string $table,string $date): void {
         $engine=self::scalar($db,"SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?",[$table]);
         if(strtolower((string)$engine)!=='innodb')throw new RuntimeException('missing_or_nontransactional_table');
@@ -100,7 +103,7 @@ final class DatabaseLogRetention {
             if(array_column($pk,'COLUMN_NAME')!==['user_id','summary_date'])throw new RuntimeException('unsupported_primary_key');
             $dateType=self::scalar($db,"SELECT DATA_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?",[$table,$date]);
             if(!in_array($dateType,['date','datetime','timestamp'],true))throw new RuntimeException('unsupported_columns');
-            if(self::scalar($db,"SELECT COUNT(*) FROM information_schema.KEY_COLUMN_USAGE WHERE REFERENCED_TABLE_SCHEMA=DATABASE() AND REFERENCED_TABLE_NAME=?",[$table])>0)throw new RuntimeException('referenced_table');
+            if(self::hasIncomingForeignKeys($db,$table))throw new RuntimeException('referenced_table');
             if(self::scalar($db,"SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE EVENT_OBJECT_SCHEMA=DATABASE() AND EVENT_OBJECT_TABLE=? AND EVENT_MANIPULATION='DELETE'",[$table])>0)throw new RuntimeException('delete_trigger_present');
             return;
         }
@@ -108,7 +111,7 @@ final class DatabaseLogRetention {
         $cols=self::rows($db,"SELECT COLUMN_NAME,DATA_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?",[$table]);
         $types=array_column($cols,'DATA_TYPE','COLUMN_NAME');
         if(!in_array($types['id']??'', ['bigint','int','mediumint','smallint'],true)||!in_array($types[$date]??'', ['datetime','timestamp','date'],true))throw new RuntimeException('unsupported_columns');
-        if(self::scalar($db,"SELECT COUNT(*) FROM information_schema.KEY_COLUMN_USAGE WHERE REFERENCED_TABLE_SCHEMA=DATABASE() AND REFERENCED_TABLE_NAME=?",[$table])>0)throw new RuntimeException('referenced_table');
+        if(self::hasIncomingForeignKeys($db,$table))throw new RuntimeException('referenced_table');
         if(self::scalar($db,"SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE EVENT_OBJECT_SCHEMA=DATABASE() AND EVENT_OBJECT_TABLE=? AND EVENT_MANIPULATION='DELETE'",[$table])>0)throw new RuntimeException('delete_trigger_present');
         if($table==='mobile_device_health'){
             $columns=self::rows($db,"SELECT COLUMN_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='mobile_device_health_latest' AND INDEX_NAME='PRIMARY' ORDER BY SEQ_IN_INDEX");

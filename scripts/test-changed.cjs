@@ -47,6 +47,10 @@ const groups = [
     ],
   ],
   [
+    /DatabaseLogRetention|database[_-]log[_-]retention/i,
+    ['php/tests/radio_v2_pipeline_contract_test.php'],
+  ],
+  [
     /ReportListsScreens|MyAllowedLinesScreen|DashboardScreen|App\.js|CheckInScreen|panel_source|routes\.php|attendance_findings_test/i,
     [
       'mobile/scripts/test-admin-report-screen-contracts.cjs',
