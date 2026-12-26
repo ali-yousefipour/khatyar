@@ -8,6 +8,14 @@ $valid=MobileConfigValidator::validate([
  'protected_windows.margin_minutes'=>15
 ]);
 assertRadioValidation($valid['valid'],'Valid radio configuration rejected');
+$validTelemetry=MobileConfigValidator::validate(['telemetry.enabled_types'=>['app','vpn','network'],'telemetry.max_summaries_per_upload'=>4]);
+assertRadioValidation($validTelemetry['valid'],'Valid telemetry selection and upload batch size rejected');
+$bad=MobileConfigValidator::validate(['telemetry.enabled_types'=>['app','unknown']]);
+assertRadioValidation(!$bad['valid'],'Unknown telemetry category must be rejected');
+$bad=MobileConfigValidator::validate(['telemetry.enabled_types'=>['app','app']]);
+assertRadioValidation(!$bad['valid'],'Duplicate telemetry category must be rejected');
+$bad=MobileConfigValidator::validate(['telemetry.max_summaries_per_upload'=>31]);
+assertRadioValidation(!$bad['valid'],'Upload summary batch cap must be enforced');
 $bad=MobileConfigValidator::validate(['radio.poll_interval_min_sec'=>61],['radio.poll_interval_max_sec'=>60]);
 assertRadioValidation(!$bad['valid'],'Poll min/max dependency was not enforced');
 $bad=MobileConfigValidator::validate(['telemetry.max_payload_kb'=>8]);
