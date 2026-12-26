@@ -29,6 +29,7 @@ assertPipeline(str_contains($routes,'_radio_v2_validate_report_window')&&str_con
 assertPipeline(str_contains($retention,'retention_audit_required'),'Retention must fail closed without run audit table');
 assertPipeline(str_contains($retention,'REFERENTIAL_CONSTRAINTS')&&str_contains($retention,'REFERENCED_TABLE_NAME=? LIMIT 1')&&!str_contains($retention,'KEY_COLUMN_USAGE'),'Incoming foreign key validation must use the bounded referential metadata catalog');
 assertPipeline(str_contains($cron,"'host-error-log-retention'")&&str_contains($cron,'KHATYAR_WEB_ROOT')&&str_contains($cron,'KHATYAR_PRIVATE_ROOT'),'Host error-log rotation is not available as a guarded CLI cron command');
+assertPipeline(str_contains($cron,"'apply-raw'")&&str_contains($cron,'DatabaseLogRetention::run($db,true,2000,20,null,false,false)'),'Explicit bounded raw-log retention cron mode is missing');
 assertPipeline(str_contains($retention,'database_log_retention_runs'),'Retention run audit missing');
 assertPipeline(str_contains($retention,"LIKE '/api/admin/users/%'")&&str_contains($retention,"LIKE '/api/users/%/role'"),'Sensitive mutation audit routes are not covered by the 30-day allowlist');
 assertPipeline(str_contains($routes,"if(\$kind==='heartbeat')return"),'Heartbeat is not dropped before persistence');

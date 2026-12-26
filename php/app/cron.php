@@ -25,12 +25,20 @@ if(PHP_SAPI==='cli'&&($argv[1]??'')==='database-log-retention'){
     require_once __DIR__.'/../lib/Db.php';
     require_once __DIR__.'/../lib/DatabaseLogRetention.php';
     $mode=$argv[2]??'preview';if($mode==='apply-all')$mode='apply';
-    if(!in_array($mode,['preview','apply','inventory'],true))throw new InvalidArgumentException('invalid_mode');
+    if(!in_array($mode,['preview','apply','apply-raw','inventory'],true))throw new InvalidArgumentException('invalid_mode');
     $table=$argv[3]??null;
     $db=Db::pdo(false);
     if($mode==='inventory'){
       echo json_encode(DatabaseLogRetention::inventory($db),JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES).PHP_EOL;
       exit(0);
+    }
+    // Explicit no-backup mode for bounded raw-log policies only. The retention
+    // runner keeps request and offline-sync receipts skipped without its guard.
+    if($mode==='apply-raw'){
+      if($table!==null)throw new InvalidArgumentException('raw_mode_does_not_accept_table');
+      $result=DatabaseLogRetention::run($db,true,2000,20,null,false,false);
+      if(!$result['ok'])fwrite(STDERR,json_encode($result,JSON_UNESCAPED_SLASHES).PHP_EOL);
+      exit($result['ok']?0:1);
     }
     // Only raw logs are eligible through the standard host cron. Receipt
     // deletion still requires a trusted checkout and explicit file hash checks.

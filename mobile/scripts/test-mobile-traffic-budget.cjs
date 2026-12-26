@@ -1,6 +1,6 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const read=p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8');
-const api=read('src/api.js'),auth=read('src/auth.js'),notify=read('src/notify.js'),location=read('src/location.js'),health=read('src/healthMonitor.js'),vpn=read('src/vpnMonitor.js');
+const api=read('src/api.js'),auth=read('src/auth.js'),notify=read('src/notify.js'),location=read('src/location.js'),background=read('src/backgroundRuntime.js'),health=read('src/healthMonitor.js'),vpn=read('src/vpnMonitor.js');
 assert.match(auth,/15\*60\*1000/);
 assert.match(notify,/POLL_INTERVAL_MS\s*=\s*120000/);
 assert.match(notify,/scheduleTick\(POLL_INTERVAL_MS \+ jitter\)/);
@@ -10,6 +10,10 @@ assert.doesNotMatch(notify,/request\('\/my\/(?:messages|notifications)'/);
 assert.match(notify,/lastCommandCheckAt<30\*60\*1000/);
 assert.match(location,/LOCATION_INTERVAL_MS=10\*60\*1000/);
 assert.equal((location.match(/postOrQueue\('\/locations'/g)||[]).length,1);
+assert.match(location,/export async function sendLocationSample\(sample\)/);
+assert.match(background,/import \{ sendLocationSample \} from '\.\/location'/);
+assert.match(background,/await sendLocationSample\(\)/);
+assert.doesNotMatch(background,/postOrQueue\('\/locations'/);
 assert.doesNotMatch(location,/watchPositionAsync/);
 assert.match(health,/getLatestApiObservation/);
 assert.doesNotMatch(health,/\/api\/health/);

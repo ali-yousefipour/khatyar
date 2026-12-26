@@ -1,9 +1,7 @@
 import { AppRegistry, Platform } from 'react-native';
 import * as IntentLauncher from 'expo-intent-launcher';
 import * as Notifications from 'expo-notifications';
-import { getTrackingPosition } from './location';
-import { postOrQueue } from './api';
-import { vpnStatus } from './device';
+import { sendLocationSample } from './location';
 import { runGpsWorkWatchdog } from './gpsWorkWatchdog';
 import {runInternetWorkWatchdog} from './internetWorkWatchdog';
 
@@ -14,11 +12,7 @@ export async function headlessLocationRun() {
     // فقط هر ۳۰ دقیقه یک بار وضعیت GPS را بررسی می‌کند و هیچ موقعیت جدیدی ارسال نمی‌کند.
     await runGpsWorkWatchdog({source:'location_task_watchdog'});
     await runInternetWorkWatchdog({source:'headless_location_task'});
-    const p = await getTrackingPosition();
-    if (!p) return;
-    let vpn = { on: false, country: null };
-    try { vpn = await vpnStatus(); } catch (_) {}
-    await postOrQueue('/locations', { vpn_on: !!vpn.on, vpn_country: vpn.country || null, pings: [{ lat:p.lat, lng:p.lng, accuracy:p.acc, via_gsm:!!p.viaGsm, captured_at:new Date(p.ts || Date.now()).toISOString() }] });
+    await sendLocationSample();
   } catch (_) {}
 }
 
