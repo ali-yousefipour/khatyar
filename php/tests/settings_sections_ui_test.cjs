@@ -1,7 +1,7 @@
 const fs=require('fs'),vm=require('vm'),assert=require('assert/strict');
 const source=fs.readFileSync(__dirname+'/../tools/panel_source.jsx','utf8'),bundle=fs.readFileSync(__dirname+'/../app/assets/panel.bundle.js','utf8');
 const index=JSON.parse(source.match(/const SETTINGS_SECTION_INDEX=(\[[\s\S]*?\]);/)[1]);
-assert.equal(index.length,52);assert.equal(index.find(x=>x.id==='settings-sms-low-credit-alert')?.tab,'sms');assert.equal(new Set(index.map(x=>x.id)).size,index.length);
+assert.equal(index.length,53);assert.equal(index.find(x=>x.id==='settings-sms-low-credit-alert')?.tab,'sms');assert.equal(new Set(index.map(x=>x.id)).size,index.length);
 assert.equal(index.find(x=>x.id==='settings-staff-attendance-timing')?.tab,'general');
 assert.equal(index.find(x=>x.id==='settings-attendance-correction')?.tab,'attendance-correction');
 const sectionIds=new Set(index.map(x=>x.id));
@@ -29,5 +29,5 @@ assert.equal(lock().props.checked,false,'default permits editing');lock().props.
 assert.equal(states[0].allow_android_profile_edit,false);tree=render();assert.equal(lock().props.checked,true);
 lock().props.onChange({target:{checked:false}});assert.equal(states[0].allow_android_profile_edit,true);
 states[3]='موقعیت';tree=render();assert.ok(nodes(tree).some(n=>n.type==='button'&&text(n).includes('تنظیمات موقعیت‌یابی')),'section search reaches relocated card');
-console.log('PASS settings: 52 unique reachable sections, retired global request editor, corrected categories, deferred mounting and visited state retention');
+console.log('PASS settings: 53 unique reachable sections, retired global request editor, corrected categories, deferred mounting and visited state retention');
 
