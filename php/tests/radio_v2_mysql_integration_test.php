@@ -80,7 +80,7 @@ try{
   require_once $root.'/lib/MobileConfig.php';
   $publicConfig=MobileConfig::publicPayload();
   expect($publicConfig['minimum_client_schema_version']===1,'Sensitive minimum client schema metadata was not exposed');
-  expect(!array_key_exists('retention.default_days',$publicConfig['config'])&&!array_key_exists('receipt.audit_days',$publicConfig['config']),'Sensitive config leaked to mobile clients');
+  expect(!array_key_exists('retention.default_days',$publicConfig['config'])&&!array_key_exists('retention.daily_summary_days',$publicConfig['config'])&&!array_key_exists('receipt.audit_days',$publicConfig['config']),'Server retention or receipt config leaked to mobile clients');
   expect($publicConfig['config']['radio.feature.enabled']===false,'Radio feature gate must remain off');
   expect($publicConfig['config']['protected_windows.attendance_hours']===[7,9,13,14,17,21,23],'Client-safe protected schedule missing');
   expect($publicConfig['config']['telemetry.enabled_types']===['app','vpn','gps','network','session'],'Allowed daily telemetry types were not exposed to the client');
