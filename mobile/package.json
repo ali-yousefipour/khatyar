@@ -1,7 +1,7 @@
 {
   "name": "khatyar-mobile",
-  "version": "2.0.48",
-  "description": "خطیار — نسخه 2.0.48",
+  "version": "2.0.49",
+  "description": "خطیار — نسخه 2.0.49",
   "main": "node_modules/expo/AppEntry.js",
   "scripts": {
     "start": "expo start",
