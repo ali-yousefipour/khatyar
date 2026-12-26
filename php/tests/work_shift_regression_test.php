@@ -57,6 +57,7 @@ class Db {
   static $dayRow=null;
   static $auto=['from_jdate'=>'1404-01-01','to_jdate'=>'1404-01-31'];
   static $attendance=[];
+  static $activityLogs=[];
   static $approvedRequests=[];
   static $failApprovedRequests=false;
   static $liveStaff=[];
@@ -108,7 +109,7 @@ class Db {
     if(isset(self::$byUser[$params[0]??0]))return self::$byUser[$params[0]];
     return self::$explicit?[self::$explicit]:[];
   }
-  static function run($query,$params=[]){}
+  static function run($query,$params=[]){if(str_contains($query,'INSERT INTO activity_logs'))self::$activityLogs[]=$params;}
   static function one($query,$params=[]){
     if(str_contains($query,'FROM shift_days'))return self::$dayRow;
     if(str_contains($query,'FROM users WHERE id=? AND is_active=1'))return ['id'=>1,'name'=>'Fixture','pcode'=>1,'device_model'=>null,'work_policy_id'=>null];
@@ -117,7 +118,8 @@ class Db {
     return null;
   }
 }
-function _auto_shift_for_user($userId){return ['type'=>'auto','title'=>'automatic','id'=>0];}
+function _auto_shift_for_user($userId){return array_merge(['type'=>'auto','title'=>'automatic','id'=>0,'_settings_configured'=>true,'auto_shift_enabled'=>1,'checkin_any_time'=>1,'allowed_checkin_from'=>null,'allowed_checkin_to'=>null],$GLOBALS['autoGate']??[]);}
+require_once __DIR__.'/../lib/IranCalendar.php';
 require_once __DIR__.'/../lib/WorkReportReadScope.php';
 $smartStart=strpos($source,'function _is_smart_substitute_shift(');
 $smartEnd=strpos($source,"route('GET', '/api/admin/shifts'",$smartStart);
@@ -151,9 +153,85 @@ same('approved cover overrides smart baseline',17,_active_user_shift_assignment(
 Db::$substitute=false;Db::$byUser=[];
 class Http {static function error($message,$status){throw new RuntimeException($message,$status);}}
 function _shift_day_row($shiftId,$date){return Db::$dayRow;}
-$start=strpos($source,'function _attendance_calendar_traffic_result(');
-$end=strpos($source,'// ثبت ورود',$start);
-eval(substr($source,$start,$end-$start));
+require_once __DIR__.'/../lib/AttendanceGate.php';
+$logStart=strpos($source,'function _attendance_gate_audit(');
+$logEnd=strpos($source,'/** Legacy attendance wrapper',$logStart);
+eval(substr($source,$logStart,$logEnd-$logStart));
+function _attendance_calendar_traffic_result($userId,$date,$timestamp,$kind,$entryTs=null): array {
+  $decision=AttendanceGate::decide((int)$userId,(string)$date,(int)$timestamp,(string)$kind,
+    $entryTs===null?null:(int)$entryTs,
+    static fn($jdate)=>IranCalendar::day($jdate),
+    static fn($uid,$jdate)=>_active_user_shift_assignment($uid,$jdate),
+    static fn($shiftId,$jdate)=>_shift_day_row($shiftId,$jdate),
+    static function($uid,$jdate,$assignedShift){
+      if(is_array($assignedShift)&&($assignedShift['type']??'')==='auto')return $assignedShift;
+      $auto=_auto_shift_for_user((int)$uid);
+      return !empty($auto['_settings_configured'])?$auto:null;
+    });
+  _attendance_gate_audit((int)$userId,(string)$date,(string)$kind,$decision);
+  return ['ok'=>$decision['allowed'],'allowed'=>$decision['allowed'],
+    'reason'=>$decision['message']??$decision['reason'],'reason_code'=>$decision['reason'],
+    'message'=>$decision['message']??null,'source'=>$decision['source']??null,
+    'shift_id'=>$decision['shift_id']??null,'matched_entry'=>$decision['matched_entry']??false];
+}
+function _attendance_checkin_traffic($userId,$eventAt,bool $asException=false){
+  $timestamp=strtotime($eventAt);
+  [$year,$month,$day]=gregorian_to_jalali((int)date('Y',$timestamp),(int)date('n',$timestamp),(int)date('j',$timestamp));
+  $date=sprintf('%04d-%02d-%02d',$year,$month,$day);
+  $result=_attendance_calendar_traffic_result($userId,$date,$timestamp,'in');
+  if(!empty($result['ok']))return;
+  foreach([-1,1] as $offset){
+    $adjacent=_attendance_calendar_traffic_result($userId,ShiftCalc::jdateAddDays($date,$offset),$timestamp,'in');
+    if(!empty($adjacent['ok'])&&!empty($adjacent['matched_entry']))return;
+  }
+  $message=$result['message']??$result['reason'];
+  if($asException)throw new RuntimeException($message,422);
+  Http::error($message,422);
+}
+function _attendance_checkout_traffic($userId,$eventAt,$checkIn,bool $asException=false){
+  $timestamp=strtotime($eventAt);$entryTs=strtotime($checkIn);
+  [$year,$month,$day]=gregorian_to_jalali((int)date('Y',$entryTs),(int)date('n',$entryTs),(int)date('j',$entryTs));
+  $date=sprintf('%04d-%02d-%02d',$year,$month,$day);
+  $result=_attendance_calendar_traffic_result($userId,$date,$timestamp,'out',$entryTs);
+  if(empty($result['matched_entry'])){
+    foreach([-1,1] as $offset){
+      $adjacent=_attendance_calendar_traffic_result($userId,ShiftCalc::jdateAddDays($date,$offset),$timestamp,'out',$entryTs);
+      if(!empty($adjacent['matched_entry'])){$result=$adjacent;break;}
+    }
+  }
+  if(empty($result['ok'])){
+    $message=$result['message']??$result['reason'];
+    if($asException)throw new RuntimeException($message,422);
+    Http::error($message,422);
+  }
+}
+same('production attendance wrapper delegates to canonical policy',true,str_contains($source,'AttendanceGate::decide('));
+Db::$explicit=null;Db::$auto=null;Db::$activityLogs=[];
+$GLOBALS['autoGate']=['_settings_configured'=>false,'auto_shift_enabled'=>0,'checkin_any_time'=>0,'allowed_checkin_from'=>null,'allowed_checkin_to'=>null];
+$auditDecision=_attendance_calendar_traffic_result(1,$date,strtotime($base.'10:00:00'),'in');
+same('no-shift gate allows open attendance',true,$auditDecision['allowed']);
+same('no-shift gate reason retained','no_shift_and_no_auto',$auditDecision['reason_code']);
+same('no-shift gate decision persisted to audit log',1,count(Db::$activityLogs));
+same('audit log event name','attendance_gate_decision',Db::$activityLogs[0][1]);
+$auditMeta=json_decode(Db::$activityLogs[0][2],true);
+same('audit log stores canonical reason','no_shift_and_no_auto',$auditMeta['reason']);
+$GLOBALS['autoGate']=['auto_shift_enabled'=>1,'checkin_any_time'=>0,'allowed_checkin_from'=>'08:00','allowed_checkin_to'=>'09:00'];
+Db::$explicit=['id'=>44,'shift_id'=>44,'type'=>'simple','weekly'=>json_encode([(string)ShiftCalc::jweekday($date)=>[['s'=>'08:00','e'=>'16:00','es'=>'07:30','ls'=>'08:30','ee'=>'15:30','le'=>'16:30']]])];
+same('simple assigned day applies configured entry window',null,_attendance_checkin_traffic(1,$base.'08:00:00'));
+rejectsTraffic('simple assigned day rejects outside configured entry window',fn()=>_attendance_checkin_traffic(1,$base.'10:00:00'));
+Db::$explicit=['id'=>45,'shift_id'=>45,'type'=>'advanced'];
+Db::$dayRow=['segments'=>[],'is_off'=>0,'day_config'=>[]];
+rejectsTraffic('advanced empty day falls back to enabled auto shift window',fn()=>_attendance_checkin_traffic(1,$base.'10:00:00'));
+$GLOBALS['autoGate']=['auto_shift_enabled'=>0,'checkin_any_time'=>0,'allowed_checkin_from'=>'08:00','allowed_checkin_to'=>'09:00'];
+same('disabled auto shift leaves no-schedule day open',null,_attendance_checkin_traffic(1,$base.'10:00:00'));
+$GLOBALS['autoGate']=['auto_shift_enabled'=>1,'checkin_any_time'=>0,'allowed_checkin_from'=>'08:00','allowed_checkin_to'=>'09:00'];
+$holidayGregorian=IranCalendar::toGregorian(1405,1,24);
+$holidayTimestamp=strtotime(sprintf('%04d-%02d-%02d 20:00:00',$holidayGregorian[0],$holidayGregorian[1],$holidayGregorian[2]));
+Db::$explicit=['id'=>46,'shift_id'=>46,'type'=>'advanced'];
+Db::$dayRow=['segments'=>[['s'=>'08:00','e'=>'16:00','es'=>'07:30','ls'=>'08:30','ee'=>'15:30','le'=>'16:30']],'is_off'=>0,'day_config'=>[]];
+$holidayDecision=_attendance_calendar_traffic_result(1,'1405-01-24',$holidayTimestamp,'in');
+same('official holiday bypasses assigned shift restriction',true,$holidayDecision['ok']);
+unset($GLOBALS['autoGate']);
 Db::$explicit=['id'=>4,'shift_id'=>4,'type'=>'advanced','from_jdate'=>null,'to_jdate'=>null];
 Db::$dayRow=['day_config'=>['type'=>'floating','traffic_start'=>'09:00','traffic_end'=>'17:00']];
 try{

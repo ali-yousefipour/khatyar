@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__.'/AttendanceGate.php';
 require_once __DIR__.'/GpsWorkIntervals.php';
 require_once __DIR__.'/Seniority.php';
 require_once __DIR__.'/SeniorityPeriods.php';
@@ -3107,11 +3108,53 @@ route('GET', '/api/my/checkin-config', function($p,$b,$u){
   return ['lines'=>$lines, 'open'=>$open];
 });
 
-function _attendance_calendar_traffic_result($userId,$date,$timestamp,$kind,$entryTs=null){
-  $shift=_active_user_shift_assignment($userId,$date);
-  if(!$shift||($shift['type']??'')!=='advanced')return ['ok'=>true];
-  $dayRow=_shift_day_row($shift['shift_id']??$shift['id'],$date);
-  return ShiftCalc::calendarRegistration($shift,$date,$dayRow,$timestamp,$kind,$entryTs);
+/** Persist the canonical attendance decision for audit without changing punch data. */
+function _attendance_gate_audit(int $userId,string $date,string $kind,array $decision): void {
+  try {
+    Db::run('INSERT INTO activity_logs(user_id,event,meta) VALUES(?,?,?)',[
+      $userId,
+      'attendance_gate_decision',
+      json_encode([
+        'date'=>$date,
+        'kind'=>$kind,
+        'allowed'=>(bool)($decision['allowed']??false),
+        'reason'=>$decision['reason']??'unknown',
+        'shift_id'=>$decision['shift_id']??null,
+        'source'=>$decision['source']??null,
+      ],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)
+    ]);
+  } catch(Throwable $e) {
+    error_log('Attendance gate audit write failed: '.$e->getMessage());
+  }
+}
+/** Legacy attendance wrapper delegates all policy decisions to AttendanceGate. */
+function _attendance_calendar_traffic_result($userId,$date,$timestamp,$kind,$entryTs=null): array {
+  $decision=AttendanceGate::decide(
+    (int)$userId,
+    (string)$date,
+    (int)$timestamp,
+    (string)$kind,
+    $entryTs===null?null:(int)$entryTs,
+    static fn($jdate)=>IranCalendar::day($jdate),
+    static fn($uid,$jdate)=>_active_user_shift_assignment($uid,$jdate),
+    static fn($shiftId,$jdate)=>_shift_day_row($shiftId,$jdate),
+    static function($uid,$jdate,$assignedShift){
+      if(is_array($assignedShift)&&($assignedShift['type']??'')==='auto')return $assignedShift;
+      $auto=_auto_shift_for_user((int)$uid);
+      return !empty($auto['_settings_configured'])?$auto:null;
+    }
+  );
+  _attendance_gate_audit((int)$userId,(string)$date,(string)$kind,$decision);
+  return [
+    'ok'=>$decision['allowed'],
+    'allowed'=>$decision['allowed'],
+    'reason'=>$decision['message']??$decision['reason'],
+    'reason_code'=>$decision['reason'],
+    'message'=>$decision['message']??null,
+    'source'=>$decision['source']??null,
+    'shift_id'=>$decision['shift_id']??null,
+    'matched_entry'=>$decision['matched_entry']??false,
+  ];
 }
 function _attendance_checkin_traffic($userId,$eventAt,bool $asException=false){
   $timestamp=strtotime($eventAt);
@@ -3125,8 +3168,9 @@ function _attendance_checkin_traffic($userId,$eventAt,bool $asException=false){
     $adjacent=_attendance_calendar_traffic_result($userId,ShiftCalc::jdateAddDays($date,$offset),$timestamp,'in');
     if(!empty($adjacent['ok'])&&!empty($adjacent['matched_entry']))return;
   }
-  if($asException)throw new RuntimeException($result['reason'],422);
-  Http::error($result['reason'],422);
+  $message=$result['message']??$result['reason'];
+  if($asException)throw new RuntimeException($message,422);
+  Http::error($message,422);
 }
 function _attendance_checkout_traffic($userId,$eventAt,$checkIn,bool $asException=false){
   $timestamp=strtotime($eventAt);$entryTs=strtotime($checkIn);
@@ -3142,8 +3186,9 @@ function _attendance_checkout_traffic($userId,$eventAt,$checkIn,bool $asExceptio
     }
   }
   if(empty($result['ok'])){
-    if($asException)throw new RuntimeException($result['reason'],422);
-    Http::error($result['reason'],422);
+    $message=$result['message']??$result['reason'];
+    if($asException)throw new RuntimeException($message,422);
+    Http::error($message,422);
   }
 }
 // Durable receipts make an ACK lost after a committed attendance action safe to retry.
@@ -4128,6 +4173,7 @@ function _auto_shift_for_user($userId){
   [$rule,$r] = _role_work_rule_for_user($userId);
   return [
     'id'=>0,'shift_id'=>0,'title'=>'شیفت خودکار','type'=>'auto',
+    '_settings_configured'=>!empty($rule['id'])||!empty($rule['user_override_id']),
     'role_title'=>$r['title'] ?? '', 'role_key'=>$r['role_key'] ?? '',
     'rule_key'=>$rule['role_key'] ?? 'default',
     'auto_expected_min'=>(int)($rule['duty_minutes'] ?? 453),

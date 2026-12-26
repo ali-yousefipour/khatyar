@@ -17,6 +17,7 @@ class Tx {
 class Db {
     static $tx,$handover,$source,$created=[],$allowed=[7],$myOpen=false,$fail='',$inactive=0,$queries=[],$traffic=[];
     static function pdo(){return self::$tx??=new Tx;}
+    static function all($sql,$p=[]){return [];}
     static function one($sql,$p=[]){
         self::$queries[]=$sql;
         if(str_contains($sql,'FROM users'))return ['id'=>$p[0],'is_active'=>$p[0]!==self::$inactive?1:0];
@@ -54,8 +55,11 @@ $start=strpos($source,'function gregorian_to_jalali(');
 $end=strpos($source,'function j_to_ts(',$start);
 eval(substr($source,$start,$end-$start));
 require_once __DIR__.'/../lib/ShiftCalc.php';
+require_once __DIR__.'/../lib/AttendanceGate.php';
+function _attendance_gate_audit(int $userId,string $date,string $kind,array $decision): void {}
 function _active_user_shift_assignment($uid,$date){return isset(Db::$traffic[$uid])?['id'=>$uid,'type'=>'advanced']:null;}
 function _shift_day_row($id,$date){return Db::$traffic[$id]??null;}
+function _auto_shift_for_user($uid){return ['type'=>'auto','_settings_configured'=>false,'auto_shift_enabled'=>0];}
 $start=strpos($source,'function _attendance_calendar_traffic_result(');
 $end=strpos($source,'// Durable receipts',$start);
 eval(substr($source,$start,$end-$start));
