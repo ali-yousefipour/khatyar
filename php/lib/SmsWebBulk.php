@@ -227,8 +227,7 @@ class SmsWebBulk
 
     private static function pendingLegacyMessages(?int $excludeLegacyId=null): array
     {
-        $rows=Db::all("SELECT title,body,payload FROM delivery_queue WHERE channel='sms'
-            AND (status='processing' OR (status IN ('pending','failed') AND attempts<max_attempts))".
+        $rows=Db::all("SELECT title,body,payload FROM delivery_queue WHERE channel='sms' AND status IN ('pending','processing')".
             ($excludeLegacyId!==null?' AND id<>?':''),$excludeLegacyId!==null?[$excludeLegacyId]:[]);
         $out=[];
         foreach ($rows as $r) {
