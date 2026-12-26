@@ -52,7 +52,9 @@ try{
   runSqlFile($pdo,$root.'/migrations/20261225_radio_v2_config.sql');
   runSqlFile($pdo,$root.'/migrations/20261226_radio_v2_pipeline.sql');
   runSqlFile($pdo,$root.'/migrations/20261227_mobile_config_legal_review_reference.sql');
+  runSqlFile($pdo,$root.'/migrations/20261228_radio_v2_data_policy.sql');
   runSqlFile($pdo,$root.'/migrations/20261229_radio_v2_summary_identity.sql');
+  runSqlFile($pdo,$root.'/migrations/20261229_radio_telemetry_controls.sql');
   foreach(['mobile_config','mobile_config_audit','mobile_config_admin_limits','mobile_config_proposals'] as $table)
     expect(tableExists($pdo,$table),'Migration did not create '.$table);
   $q=$pdo->query("SELECT config_value FROM mobile_config WHERE config_key='radio.poll_interval_min_sec'");
@@ -61,6 +63,11 @@ try{
   runSqlFile($pdo,$root.'/migrations/20261225_radio_v2_config.sql');
   $q=$pdo->query("SELECT config_value FROM mobile_config WHERE config_key='radio.poll_interval_min_sec'");
   expect((string)$q->fetchColumn()==='45','Reapplying migration overwrote an operator value');
+  $pdo->exec("UPDATE mobile_config SET config_value='5' WHERE config_key='telemetry.max_summaries_per_upload'");
+  runSqlFile($pdo,$root.'/migrations/20261229_radio_telemetry_controls.sql');
+  expect((string)$pdo->query("SELECT config_value FROM mobile_config WHERE config_key='telemetry.max_summaries_per_upload'")->fetchColumn()==='5','Telemetry control seed overwrote an operator value');
+  runSqlFile($pdo,$root.'/migrations/down/20261229_radio_telemetry_controls.down.sql');
+  expect((string)$pdo->query("SELECT config_value FROM mobile_config WHERE config_key='telemetry.max_summaries_per_upload'")->fetchColumn()==='5','Telemetry control rollback must preserve administrator values');
 
   $pdo->exec('CREATE TABLE roles(id BIGINT UNSIGNED PRIMARY KEY,is_admin TINYINT NOT NULL) ENGINE=InnoDB');
   $pdo->exec('CREATE TABLE users(id BIGINT UNSIGNED PRIMARY KEY,role_id BIGINT UNSIGNED NOT NULL,is_active TINYINT NOT NULL) ENGINE=InnoDB');
@@ -76,18 +83,28 @@ try{
   expect(!array_key_exists('retention.default_days',$publicConfig['config'])&&!array_key_exists('receipt.audit_days',$publicConfig['config']),'Sensitive config leaked to mobile clients');
   expect($publicConfig['config']['radio.feature.enabled']===false,'Radio feature gate must remain off');
   expect($publicConfig['config']['protected_windows.attendance_hours']===[7,9,13,14,17,21,23],'Client-safe protected schedule missing');
+  expect($publicConfig['config']['telemetry.enabled_types']===['app','vpn','gps','network','session'],'Allowed daily telemetry types were not exposed to the client');
+  expect((int)$publicConfig['config']['telemetry.max_summaries_per_upload']===5,'Daily telemetry upload batch setting missing from mobile config');
+  expect((int)$publicConfig['config']['telemetry.pending_retention_days']===7,'Sensitive client-side pending retention setting is not explicitly exposed');
+  expect(is_array($publicConfig['config']['telemetry.upload_windows']??null),'Daily upload windows are not exposed to the client');
+
+  Db::run("UPDATE mobile_config SET config_value='[\"app\"]' WHERE config_key='telemetry.enabled_types'");
 
   require_once $root.'/lib/RadioV2Metrics.php';
   require_once $root.'/lib/DailyTelemetry.php';
   $now=(int)(microtime(true)*1000);$today=(new DateTimeImmutable('now',new DateTimeZone('Asia/Tehran')))->format('Y-m-d');$device='test-device-88';$from=$now-60000;$to=$now-1000;
   $toIso=(new DateTimeImmutable('@'.intdiv($to,1000)))->setTimezone(new DateTimeZone('Asia/Tehran'))->format('Y-m-d\TH:i:sP');
   $fromIso=(new DateTimeImmutable('@'.intdiv($from,1000)))->setTimezone(new DateTimeZone('Asia/Tehran'))->format('Y-m-d\TH:i:sP');
-  $daily=['local_date'=>$today,'summary_date'=>$today,'device_id'=>$device,'timezone'=>'Asia/Tehran','revision'=>1,'summary_id'=>'88:'.$device.':'.$today,'schema_version'=>1,'intervals'=>[['kind'=>'app_active','type'=>'app_foreground','start_ms'=>$from,'end_ms'=>$to,'start_at'=>$fromIso,'end_at'=>$toIso,'duration_seconds'=>intdiv($to,1000)-intdiv($from,1000),'confidence'=>'observed']],'summary'=>['app_foreground_seconds'=>intdiv($to,1000)-intdiv($from,1000)],'transitions'=>['app_active'=>2],'protected_window_skips'=>2];
+  $duration=intdiv($to,1000)-intdiv($from,1000);
+  $daily=['local_date'=>$today,'summary_date'=>$today,'device_id'=>$device,'timezone'=>'Asia/Tehran','revision'=>1,'summary_id'=>'88:'.$device.':'.$today,'schema_version'=>1,'intervals'=>[['kind'=>'app_active','type'=>'app_foreground','start_ms'=>$from,'end_ms'=>$to,'start_at'=>$fromIso,'end_at'=>$toIso,'duration_seconds'=>$duration,'confidence'=>'observed'],['kind'=>'internet','type'=>'network_online','start_ms'=>$from,'end_ms'=>$to,'start_at'=>$fromIso,'end_at'=>$toIso,'duration_seconds'=>$duration,'confidence'=>'observed']],'summary'=>['app_foreground_seconds'=>$duration,'network_online_seconds'=>$duration],'transitions'=>['app_active'=>2,'internet'=>2],'protected_window_skips'=>2];
   $auth=['id'=>88,'device_id'=>$device,'device_type'=>'android'];
   expectHttp(fn()=>DailyTelemetry::ingest(['id'=>88,'device_id'=>'different-device','device_type'=>'android'],$daily),403,'Daily summary must match the authenticated device');
   $accepted=DailyTelemetry::ingest($auth,$daily);
   expect($accepted['ok']===true&&$accepted['revision']===1,'Daily summary insert failed');
   $stored=Db::one('SELECT device_id,local_date,revision,interval_count,payload_hash FROM user_activity_daily_summaries WHERE user_id=88 AND device_id=? AND local_date=?',[$device,$today]);
+  $storedPayload=json_decode((string)Db::one('SELECT summary_json FROM user_activity_daily_summaries WHERE user_id=88 AND device_id=? AND local_date=?',[$device,$today])['summary_json'],true);
+  expect($stored['interval_count']===1&&count($storedPayload['intervals'])===1&&$storedPayload['intervals'][0]['kind']==='app_active','Server must remove categories disabled by current telemetry policy');
+  expect(!array_key_exists('network_online_seconds',$storedPayload['summary'])&&!array_key_exists('internet',$storedPayload['transitions']),'Server must strip disabled summary metrics and transition counters');
   expect($stored&&$stored['device_id']===$device&&(int)$stored['interval_count']===1,'Device-scoped summary schema was not written');
   $same=DailyTelemetry::ingest($auth,$daily);
   expect($same['idempotent']===true,'Repeated daily summary must be idempotent');
