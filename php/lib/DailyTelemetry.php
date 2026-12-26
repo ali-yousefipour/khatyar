@@ -17,13 +17,22 @@ final class DailyTelemetry {
       $from=intdiv($item['start_ms'],1000);$to=intdiv($item['end_ms'],1000);
       if($from<$start-60||$to<$from||$to>$next+60||$to>$now+60)Http::error('زمان بازه خلاصه خارج از روز انتخابی است',422);
       $kind=$item['kind'];if(isset($lastEndByKind[$kind])&&$from<$lastEndByKind[$kind])Http::error('بازه‌های خلاصه هم‌پوشانی دارند',422);$lastEndByKind[$kind]=$to;
-      $normalized[]=['kind'=>$item['kind'],'start_ms'=>$item['start_ms'],'end_ms'=>$item['end_ms']];
+      $normalizedItem=['kind'=>$item['kind'],'start_ms'=>$item['start_ms'],'end_ms'=>$item['end_ms']];
+      if(isset($item['type'])&&is_string($item['type'])&&strlen($item['type'])<=40)$normalizedItem['type']=$item['type'];
+      if(isset($item['confidence'])&&in_array($item['confidence'],['observed','estimated'],true))$normalizedItem['confidence']=$item['confidence'];
+      if(isset($item['duration_seconds'])&&is_int($item['duration_seconds'])&&$item['duration_seconds']>=0&&$item['duration_seconds']<=86400)$normalizedItem['duration_seconds']=$item['duration_seconds'];
+      if(isset($item['transitions'])&&is_int($item['transitions'])&&$item['transitions']>=0&&$item['transitions']<=100000)$normalizedItem['transitions']=$item['transitions'];
+      $normalized[]=$normalizedItem;
       $durations[$item['kind']]=($durations[$item['kind']]??0)+min(86400,max(0,$to-$from));
     }
     foreach($durations as $kind=>$seconds)$durations[$kind]=min(86400,$seconds);
     $schema=$body['schema_version']??null;if(!is_int($schema)||$schema<1||$schema>1){require_once __DIR__.'/RadioV2Metrics.php';RadioV2Metrics::increment('telemetry_schema_reject_total');Http::error('نسخه ساختار خلاصه پشتیبانی نمی‌شود',422);}
     $protectedSkips=$body['protected_window_skips']??0;if(!is_int($protectedSkips)||$protectedSkips<0||$protectedSkips>100000)Http::error('شمارنده پنجره محافظت‌شده معتبر نیست',422);
-    $canonical=['schema_version'=>$schema,'timezone'=>$timezone,'intervals'=>$normalized,'durations_seconds'=>$durations,'protected_window_skips'=>$protectedSkips];
+    $truncated=$body['intervals_truncated']??false;if(!is_bool($truncated))Http::error('وضعیت کوتاه‌سازی خلاصه معتبر نیست',422);
+    $summary=$body['summary']??[];if(!is_array($summary)||count($summary)>64)Http::error('ساختار آمار خلاصه معتبر نیست',422);
+    $safeSummary=[];foreach($summary as $key=>$value){if(!is_string($key)||!preg_match('/^[a-z][a-z0-9_]{0,63}$/D',$key)||!is_int($value)||$value<0||$value>86400)Http::error('مقدار آمار خلاصه معتبر نیست',422);$safeSummary[$key]=$value;}
+    $deviceId=$body['device_id']??null;if($deviceId!==null&&(!is_string($deviceId)||strlen($deviceId)>128||!preg_match('/^[A-Za-z0-9._:-]+$/D',$deviceId)))Http::error('شناسه دستگاه معتبر نیست',422);
+    $canonical=['schema_version'=>$schema,'local_date'=>$date,'device_id'=>$deviceId,'timezone'=>$timezone,'intervals'=>$normalized,'durations_seconds'=>$durations,'summary'=>$safeSummary,'intervals_truncated'=>$truncated,'protected_window_skips'=>$protectedSkips];
     $payload=json_encode($canonical,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
     if(strlen($payload)>65536)Http::error('حجم خلاصه بیش از حد مجاز است',413);
     $digest=hash('sha256',$payload);

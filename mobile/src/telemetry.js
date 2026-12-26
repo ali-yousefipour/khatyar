@@ -18,6 +18,7 @@ let internetTimer = null;
 let lastInternetOffCheckpoint = 0;
 let telemetryQueueWrite = Promise.resolve();
 let gpsProbeInFlight=false;
+let lastNetworkKind=null;
 
 async function checkGpsTelemetry(){
   if(gpsProbeInFlight)return;
@@ -36,10 +37,12 @@ export function sendTelemetry(kind, meta) {
     const config=await getRadioConfig(),aggregating=isTelemetrySummaryActive(config);
     const recorded=aggregating?await recordTelemetryTransition(kind,at).catch(()=>false):false;
     if(kind==='bill_pay_click'&&!await allowBillPayClick(meta?.bill_id,Date.parse(at)).catch(()=>true))return;
-    // Keep low-volume state transitions that still drive attendance/work
-    // intervals and immediate security notifications. Drop high-frequency
-    // heartbeat and UI lifecycle rows after the configured cutover.
-    if(aggregating&&recorded&&['heartbeat','app_foreground','app_background','session_start','session_end'].includes(kind))return;
+    // Lifecycle and online/offline states stay local and are sent in the daily
+    // summary. Only GPS/Internet transition evidence and bill clicks still
+    // need the real-time server ledger after cutover.
+    if(aggregating&&recorded&&!['gps_on','gps_off','internet_on','internet_off'].includes(kind))return;
+    if(aggregating&&['online','offline','heartbeat','app_foreground','app_background','session_start','session_end'].includes(kind))return;
+    if(kind.startsWith('network_'))return;
     await request('/activity/telemetry', { method: 'POST', body: { kind, meta, at } }).catch(()=>{});
   }).catch(()=>{});
 }
@@ -81,11 +84,14 @@ export function startTelemetry(opts = {}) {
     if(typeof state?.isConnected!=='boolean')return;
     const on=state.isConnected===true&&state.isInternetReachable!==false;
     if(on!==lastOnline){lastOnline=on;sendTelemetry(on?'online':'offline');}
+    const generation=String(state?.details?.cellularGeneration||'').toLowerCase();
+    const networkKind=on?(state.type==='wifi'?'network_wifi':state.type==='cellular'&&['3g','4g','5g'].includes(generation)?`network_${generation}`:state.type==='cellular'?'network_cellular':'network_other'):null;
+    if(networkKind!==lastNetworkKind){if(lastNetworkKind)sendTelemetry(`${lastNetworkKind}_off`);lastNetworkKind=networkKind;if(networkKind)sendTelemetry(networkKind);}
   });
   appStateSub=AppState.addEventListener('change',st=>{sendTelemetry(st==='active'?'app_foreground':'app_background');if(st==='active')checkGpsTelemetry().catch(()=>{});});
   sendTelemetry('app_foreground');
   checkGpsTelemetry().catch(()=>{});
-  gpsTimer=setInterval(()=>{sendTelemetry('heartbeat');checkGpsTelemetry().catch(()=>{});},5*60*1000);
+  gpsTimer=setInterval(()=>{checkGpsTelemetry().catch(()=>{});},5*60*1000);
 }
 
 export function stopTelemetry() {
@@ -94,6 +100,7 @@ export function stopTelemetry() {
   try { netUnsubscribe?.(); } catch (_) {}
   netUnsubscribe = null;
   lastOnline = null;
+  lastNetworkKind=null;
   gpsProbeInFlight=false;
   lastInternetOffCheckpoint = 0;
   try { if (appStateSub) { appStateSub.remove(); appStateSub = null; } } catch (e) {}

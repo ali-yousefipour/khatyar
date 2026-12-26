@@ -6,6 +6,7 @@ final class DatabaseLogRetention {
         'vpn_events' => ['created_at',30,'1=1'],
         'station_exits' => ['exited_at',30,'1=1'],
         'user_activity' => ['at',30,'1=1'],
+        'mobile_activity_daily_summaries' => ['summary_date',30,'1=1'],
         'mobile_device_health' => ['captured_at',7,"NOT EXISTS (SELECT 1 FROM mobile_device_health_latest l WHERE l.user_id=mobile_device_health.user_id AND l.device_key=mobile_device_health.device_key AND l.health_id=mobile_device_health.id)"],
         'activity_logs' => ['created_at',30,"(event='api_action' AND CASE WHEN JSON_VALID(meta) THEN JSON_UNQUOTE(JSON_EXTRACT(meta,'$.route')) END IN ('/api/activity/telemetry','/api/activity/device-health','/api/locations','/api/activity/vpn-status')) OR (event IN ('online','offline','gps_on','gps_off','internet_off','internet_on','heartbeat','session_start','session_end','app_foreground','app_background','bill_pay_click') AND CASE WHEN JSON_VALID(meta) THEN JSON_UNQUOTE(JSON_EXTRACT(meta,'$.offline')) END='true')"],
         'notifications' => ['created_at',30,"CASE WHEN JSON_VALID(data) THEN JSON_UNQUOTE(JSON_EXTRACT(data,'$.type')) END IN ('station_exit','station_enter','vpn_on','gps_off','internet_off','attendance_checkin','attendance_checkout','daily_report')"],
@@ -16,7 +17,7 @@ final class DatabaseLogRetention {
     private static function policies(PDO $db): array {
         $policies=self::POLICIES;
         $GLOBALS['KHATYAR_RETENTION_BATCH_LIMIT']=2000;$GLOBALS['KHATYAR_RETENTION_ROUND_LIMIT']=20;$GLOBALS['KHATYAR_RETENTION_BUDGET_SEC']=18;
-        $keys=['location_pings'=>'retention.location_pings_days','vpn_events'=>'retention.vpn_events_days','station_exits'=>'retention.station_exits_days','user_activity'=>'retention.user_activity_days','mobile_device_health'=>'retention.mobile_device_health_days','activity_logs'=>'retention.activity_logs_days','notifications'=>'retention.default_days'];
+        $keys=['location_pings'=>'retention.location_pings_days','vpn_events'=>'retention.vpn_events_days','station_exits'=>'retention.station_exits_days','user_activity'=>'retention.user_activity_days','mobile_activity_daily_summaries'=>'retention.daily_summary_days','mobile_device_health'=>'retention.mobile_device_health_days','activity_logs'=>'retention.activity_logs_days','notifications'=>'retention.default_days'];
         try{
             foreach(self::rows($db,"SELECT config_key,config_value FROM mobile_config WHERE config_key LIKE 'retention.%'") as $row){
                 $key=(string)$row['config_key'];$value=json_decode((string)$row['config_value'],true);
@@ -81,6 +82,14 @@ final class DatabaseLogRetention {
         $engine=self::scalar($db,"SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?",[$table]);
         if(strtolower((string)$engine)!=='innodb')throw new RuntimeException('missing_or_nontransactional_table');
         $pk=self::rows($db,"SELECT COLUMN_NAME FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND INDEX_NAME='PRIMARY' ORDER BY SEQ_IN_INDEX",[$table]);
+        if($table==='mobile_activity_daily_summaries'){
+            if(array_column($pk,'COLUMN_NAME')!==['user_id','summary_date'])throw new RuntimeException('unsupported_primary_key');
+            $dateType=self::scalar($db,"SELECT DATA_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=? AND COLUMN_NAME=?",[$table,$date]);
+            if(!in_array($dateType,['date','datetime','timestamp'],true))throw new RuntimeException('unsupported_columns');
+            if(self::scalar($db,"SELECT COUNT(*) FROM information_schema.KEY_COLUMN_USAGE WHERE REFERENCED_TABLE_SCHEMA=DATABASE() AND REFERENCED_TABLE_NAME=?",[$table])>0)throw new RuntimeException('referenced_table');
+            if(self::scalar($db,"SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE EVENT_OBJECT_SCHEMA=DATABASE() AND EVENT_OBJECT_TABLE=? AND EVENT_MANIPULATION='DELETE'",[$table])>0)throw new RuntimeException('delete_trigger_present');
+            return;
+        }
         if(array_column($pk,'COLUMN_NAME')!==['id'])throw new RuntimeException('unsupported_primary_key');
         $cols=self::rows($db,"SELECT COLUMN_NAME,DATA_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?",[$table]);
         $types=array_column($cols,'DATA_TYPE','COLUMN_NAME');
@@ -125,6 +134,18 @@ final class DatabaseLogRetention {
                 $item=['days'=>$days,'scanned'=>0,'eligible'=>0,'deleted'=>0,'sweep_complete'=>false];
                 try{
                     self::validate($db,$table,$date);
+                    if($table==='mobile_activity_daily_summaries'){
+                        $cutoff=(string)self::scalar($db,"SELECT DATE_SUB(CURRENT_DATE,INTERVAL $days DAY)");
+                        for($i=0;$i<$rounds&&microtime(true)<$deadline;$i++){
+                            $page=self::rows($db,'SELECT user_id,summary_date FROM mobile_activity_daily_summaries FORCE INDEX (idx_mobile_daily_summary_date) WHERE summary_date<? ORDER BY summary_date,user_id LIMIT '.$batch,[$cutoff]);
+                            $count=count($page);$removed=0;
+                            if($apply&&$count){$db->beginTransaction();try{$s=$db->prepare('DELETE FROM mobile_activity_daily_summaries WHERE summary_date<? ORDER BY summary_date,user_id LIMIT '.$batch);$s->execute([$cutoff]);$removed=$s->rowCount();$db->commit();}catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}}
+                            $item['scanned']+=$count;$item['eligible']+=$count;$item['deleted']+=$removed;$result['deleted_rows']+=$removed;
+                            if($count<$batch){$item['sweep_complete']=true;break;}
+                            if(!$apply)break;
+                        }
+                        $result['tables'][$table]=$item;continue;
+                    }
                     $key='db_log_retention_cursor_v1_'.$table;
                     $raw=self::scalar($db,"SELECT value FROM app_settings WHERE $keyColumn=?",[$key]);
                     $cursor=$raw===false?0:json_decode((string)$raw,true);

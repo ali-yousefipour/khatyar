@@ -11,7 +11,7 @@ final class MobileConfig {
         OR config_key IN ('radio.feature.enabled','protected_windows.enabled',
           'protected_windows.timezone','protected_windows.attendance_hours',
           'protected_windows.margin_minutes','protected_windows.resume_jitter_min_sec',
-          'protected_windows.resume_jitter_max_sec','telemetry.summary_activation_date')
+          'protected_windows.resume_jitter_max_sec','telemetry.summary_activation_date','telemetry.upload_windows')
       ORDER BY config_key ASC");
     $config=[];$versions=[];$updatedAt=null;
     foreach($rows as $row){

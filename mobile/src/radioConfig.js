@@ -7,6 +7,7 @@ const CLIENT_SCHEMA_VERSION=1;
 const DEFAULTS={
   'radio.feature.enabled':false,
   'telemetry.summary_activation_date':null,
+  'telemetry.upload_windows':[{start:'10:00',end:'12:00'},{start:'15:00',end:'16:00'}],
   'radio.poll_interval_min_sec':30,
   'radio.poll_interval_max_sec':60,
   'radio.poll_doze_interval_sec':120,
@@ -44,6 +45,7 @@ function normalizePayload(payload){
   if(typeof next['radio.feature.enabled']!=='boolean')throw new Error('Invalid radio feature flag');
   if(!Array.isArray(next['protected_windows.attendance_hours'])||next['protected_windows.attendance_hours'].some(h=>!Number.isInteger(h)||h<0||h>23))throw new Error('Invalid protected hours');
   if(!Number.isInteger(next['protected_windows.margin_minutes'])||next['protected_windows.margin_minutes']<0||next['protected_windows.margin_minutes']>60)throw new Error('Invalid protected window margin');
+  if(!Array.isArray(next['telemetry.upload_windows'])||next['telemetry.upload_windows'].length<1||next['telemetry.upload_windows'].length>4||next['telemetry.upload_windows'].some(w=>!w||typeof w.start!=='string'||typeof w.end!=='string'||!/^([01]\d|2[0-3]):[0-5]\d$/.test(w.start)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(w.end)||w.start>=w.end))throw new Error('Invalid telemetry upload windows');
   const min=next['radio.poll_interval_min_sec'],max=next['radio.poll_interval_max_sec'];
   if(!Number.isInteger(min)||!Number.isInteger(max)||min<15||max>600||min>=max)throw new Error('Invalid radio poll range');
   return {config:next,configVersion:payload.config_version,schemaVersion:payload.schema_version};
@@ -60,7 +62,7 @@ async function restore(){
     return memory;
   }catch(_){return null;}
 }
-export async function getRadioConfig(){return memory||{...DEFAULTS};}
+export async function getRadioConfig(){if(memory)return memory;return (await restore())||{...DEFAULTS};}
 export function nativeRadioConfig(config=memory||DEFAULTS){
   const keys=['radio.feature.enabled','radio.poll_interval_min_sec','radio.poll_interval_max_sec','radio.poll_doze_interval_sec','radio.poll_trigger_debounce_sec','radio.poll_backoff_max_sec','radio.poll_resume_jitter_min_sec','radio.poll_resume_jitter_max_sec','protected_windows.enabled','protected_windows.timezone','protected_windows.attendance_hours','protected_windows.margin_minutes','protected_windows.resume_jitter_min_sec','protected_windows.resume_jitter_max_sec'];
   const out={};for(const key of keys)out[key]=config[key]??DEFAULTS[key];return out;

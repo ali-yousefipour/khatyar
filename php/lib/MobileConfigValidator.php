@@ -18,6 +18,7 @@ final class MobileConfigValidator {
     'telemetry.upload_retry_max'=>['type'=>'int','min'=>1,'max'=>20,'class'=>'operational'],
     'telemetry.upload_backoff_max_sec'=>['type'=>'int','min'=>60,'max'=>86400,'class'=>'operational'],
     'telemetry.upload_jitter_sec'=>['type'=>'int','min'=>0,'max'=>1800,'class'=>'operational'],
+    'telemetry.upload_windows'=>['type'=>'time_windows','class'=>'sensitive'],
     'protected_windows.enabled'=>['type'=>'bool','class'=>'sensitive'],
     'protected_windows.timezone'=>['type'=>'timezone','class'=>'sensitive'],
     'protected_windows.attendance_hours'=>['type'=>'hours','class'=>'sensitive'],
@@ -26,6 +27,7 @@ final class MobileConfigValidator {
     'protected_windows.resume_jitter_max_sec'=>['type'=>'int','min'=>0,'max'=>180,'class'=>'sensitive'],
     'retention.default_days'=>['type'=>'int','min'=>7,'max'=>365,'class'=>'sensitive'],
     'retention.user_activity_days'=>['type'=>'int','min'=>7,'max'=>365,'class'=>'sensitive'],
+    'retention.daily_summary_days'=>['type'=>'int','min'=>7,'max'=>365,'class'=>'sensitive'],
     'retention.activity_logs_days'=>['type'=>'int','min'=>7,'max'=>365,'class'=>'sensitive'],
     'retention.location_pings_days'=>['type'=>'int','min'=>7,'max'=>365,'class'=>'sensitive'],
     'retention.vpn_events_days'=>['type'=>'int','min'=>7,'max'=>365,'class'=>'sensitive'],
@@ -68,6 +70,7 @@ final class MobileConfigValidator {
         'time'=>is_string($value)&&preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/D',$value)===1,
         'date_or_null'=>$value===null||(is_string($value)&&preg_match('/^\d{4}-\d{2}-\d{2}$/D',$value)===1&&DateTimeImmutable::createFromFormat('!Y-m-d',$value)!==false&&DateTimeImmutable::createFromFormat('!Y-m-d',$value)->format('Y-m-d')===$value),
         'hours'=>is_array($value)&&count($value)>0&&count($value)===count(array_unique($value))&&count(array_filter($value,static fn($v)=>is_int($v)&&$v>=0&&$v<=23))===count($value),
+        'time_windows'=>self::validTimeWindows($value),
         default=>false
       };
       if(!$valid){$errors[$key]='Invalid value type or format';continue;}
@@ -77,6 +80,8 @@ final class MobileConfigValidator {
     }
     $candidate=array_replace($current,$normalized);
     self::dependency($candidate,$normalized,$errors,'radio.poll_interval_min_sec','radio.poll_interval_max_sec');
+    $windows=$candidate['telemetry.upload_windows']??[];
+    if(is_array($windows))foreach($windows as $window){$a=self::timeMinute($window['start']??'');$b=self::timeMinute($window['end']??'');foreach(self::computeProtectedWindows($candidate['protected_windows.attendance_hours']??[7,9,13,14,17,21,23],(int)($candidate['protected_windows.margin_minutes']??15)) as $protected){$p=self::timeMinute($protected['start']);$q=self::timeMinute($protected['end']);if($a!==null&&$b!==null&&$p!==null&&$q!==null&&$a<$q&&$p<$b){$errors['telemetry.upload_windows']='Upload windows must not overlap protected attendance windows';break 2;}}}
     self::dependency($candidate,$normalized,$errors,'radio.poll_resume_jitter_min_sec','radio.poll_resume_jitter_max_sec');
     self::dependency($candidate,$normalized,$errors,'protected_windows.resume_jitter_min_sec','protected_windows.resume_jitter_max_sec');
     self::dependency($candidate,$normalized,$errors,'retention.cleanup_jitter_min_sec','retention.cleanup_jitter_max_sec');
@@ -97,6 +102,12 @@ final class MobileConfigValidator {
       if(array_key_exists($maxKey,$changed))$errors[$maxKey]=$maxKey.' must be >= '.$minKey;
       else $errors[$minKey]=$minKey.' must be <= '.$maxKey;
     }
+  }
+  private static function timeMinute($value): ?int {if(!is_string($value)||preg_match('/^([01][0-9]|2[0-3]):([0-5][0-9])$/D',$value)!==1)return null;return (int)substr($value,0,2)*60+(int)substr($value,3,2);}
+  private static function validTimeWindows($value): bool {
+    if(!is_array($value)||count($value)<1||count($value)>4)return false;$previousEnd=-1;
+    foreach($value as $window){if(!is_array($window))return false;$start=self::timeMinute($window['start']??null);$end=self::timeMinute($window['end']??null);if($start===null||$end===null||$start>=$end||$start<$previousEnd)return false;$previousEnd=$end;}
+    return true;
   }
   public static function computeProtectedWindows(array $hours,int $margin): array {
     $hours=array_values(array_unique(array_filter($hours,static fn($h)=>is_int($h)&&$h>=0&&$h<=23)));

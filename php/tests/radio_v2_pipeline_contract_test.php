@@ -4,6 +4,8 @@ $server=file_get_contents(__DIR__.'/../lib/DailyTelemetry.php');
 $migration=file_get_contents(__DIR__.'/../migrations/20261226_radio_v2_pipeline.sql');
 $down=file_get_contents(__DIR__.'/../migrations/down/20261226_radio_v2_pipeline.down.sql');
 $retention=file_get_contents(__DIR__.'/../lib/DatabaseLogRetention.php');
+$dataPolicy=file_get_contents(__DIR__.'/../migrations/20261228_radio_v2_data_policy.sql');
+$entry=file_get_contents(__DIR__.'/../app/index.php');
 function assertPipeline($ok,$message){if(!$ok)throw new RuntimeException($message);}
 assertPipeline(str_contains($routes,"'/api/activity/daily-summary'")&&str_contains($routes,"'/api/admin/mobile-config/monitoring'"),'Summary or monitoring route missing');
 foreach(["'/api/admin/user-activity'","'/api/admin/user-activity-range'","'/api/admin/user-activity-all'","'/api/admin/user-activity/export'"] as $path)
@@ -17,5 +19,9 @@ foreach(['summary_date','revision','payload_sha256','ON DUPLICATE KEY UPDATE','c
   assertPipeline(str_contains($server,$token),'Daily summary contract missing '.$token);
 assertPipeline(str_contains($retention,'retention_audit_required'),'Retention must fail closed without run audit table');
 assertPipeline(str_contains($retention,'database_log_retention_runs'),'Retention run audit missing');
+assertPipeline(str_contains($routes,"if(\$kind==='heartbeat')return"),'Heartbeat is not dropped before persistence');
+assertPipeline(str_contains($retention,"'mobile_activity_daily_summaries' => ['summary_date',30")&&str_contains($retention,'idx_mobile_daily_summary_date'),'Daily summaries are not covered by bounded 30-day retention');
+assertPipeline(str_contains($dataPolicy,"'telemetry.upload_windows'")&&str_contains($dataPolicy,"'retention.daily_summary_days'"),'Data policy config migration is incomplete');
+assertPipeline(str_contains($entry,'$sensitiveAuditRoute')&&!str_contains($entry,"&& !preg_match('~^/api/(?:admin/logs"),'Generic API mutation audit is still enabled');
 assertPipeline(str_contains($server,'telemetry_schema_reject_total')&&str_contains($server,'ON DUPLICATE KEY UPDATE'),'Schema rejection metric and idempotent upsert are required');
 echo "PASS Radio v2 pipeline schema, endpoint and retention audit contract\n";

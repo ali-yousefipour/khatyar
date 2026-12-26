@@ -13,11 +13,13 @@ for(const token of ['protectedWindowDelayMs','radio.feature.enabled','protected 
 const twin=fs.readFileSync(path.join(__dirname,'../android/app/src/main/java/ir/mashhad/taxicontrol/radio/KhatyarRadioService.java'),'utf8');
 if(native!==twin)throw new Error('Plugin and generated Android RadioService sources differ');
 const telemetry=fs.readFileSync(path.join(__dirname,'../src/telemetryAggregation.js'),'utf8');
-for(const token of ['telemetry_state','telemetry_intervals','telemetry_outbox','withTransactionAsync','MAX_INTERVALS_PER_DAY','summary_id','protectedWindowDelay','pendingDays','__unknown_bill__'])
+for(const token of ['telemetry_state','telemetry_intervals','telemetry_outbox','withTransactionAsync','MAX_INTERVALS_PER_DAY','summary_id','protectedWindowDelay','pendingDays','__unknown_bill__','telemetry.upload_windows','device_id','intervals_truncated','wifi_seconds','cellular_seconds'])
  if(!telemetry.includes(token))throw new Error('Missing local telemetry contract: '+token);
+const background=fs.readFileSync(path.join(__dirname,'../src/backgroundQueue.js'),'utf8');
+if(!background.includes('DAILY_TELEMETRY_TASK')||!background.includes('minimumInterval:1440')||!background.includes('flushDailyTelemetry()'))throw new Error('Daily headless telemetry task is not registered independently');
 const telemetryRuntime=fs.readFileSync(path.join(__dirname,'../src/telemetry.js'),'utf8');
 const vpnMonitor=fs.readFileSync(path.join(__dirname,'../src/vpnMonitor.js'),'utf8');
-if(!telemetryRuntime.includes('checkGpsTelemetry')||!telemetryRuntime.includes("enabled?'gps_on':'gps_off'")||!vpnMonitor.includes("confirmed?'vpn_on':'vpn_off'"))throw new Error('GPS and VPN transitions are not wired into the local daily aggregator');
+if(!telemetryRuntime.includes('checkGpsTelemetry')||!telemetryRuntime.includes("enabled?'gps_on':'gps_off'")||!vpnMonitor.includes("confirmed?'vpn_on':'vpn_off'")||vpnMonitor.includes('vpn_heartbeat'))throw new Error('GPS/VPN transitions must be recorded without heartbeat traffic');
 const moduleSource=fs.readFileSync(path.join(__dirname,'../plugins/khatyar-radio-native/KhatyarRadioModule.java'),'utf8');
 const moduleTwin=fs.readFileSync(path.join(__dirname,'../android/app/src/main/java/ir/mashhad/taxicontrol/radio/KhatyarRadioModule.java'),'utf8');
 if(moduleSource!==moduleTwin)throw new Error('Plugin and generated Android RadioModule sources differ');

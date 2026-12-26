@@ -11082,9 +11082,14 @@ route('POST', '/api/activity/telemetry', function($p,$b,$u){
   $kind = $b['kind'] ?? '';
   $allowed = ['online','offline','gps_on','gps_off','internet_off','internet_on','heartbeat','session_start','session_end','app_foreground','app_background','bill_pay_click'];
   if (!in_array($kind, $allowed, true)) Http::error('نوع نامعتبر', 400);
+  // Heartbeats carry no business/security value; drop before any write.
+  if($kind==='heartbeat')return ['ok'=>true,'dropped'=>true];
   // زمان رخداد از کلاینت (برای داده‌های آفلاین که دیرتر ارسال می‌شوند)؛ در صورت نبود، اکنون
   $at = isset($b['at']) ? date('Y-m-d H:i:s', strtotime($b['at'])) : date('Y-m-d H:i:s');
-  Db::run("INSERT INTO user_activity(user_id,kind,meta,at) VALUES(?,?,?,?)", [$u['id'], $kind, isset($b['meta'])?json_encode($b['meta'], JSON_UNESCAPED_UNICODE):null, $at]);
+  $aggregateKinds=['online','offline','session_start','session_end','app_foreground','app_background'];
+  $summaryDate=_radio_v2_summary_cutover_date();
+  $aggregateOnly=$summaryDate!==null&&date('Y-m-d',strtotime($at))>=$summaryDate&&in_array($kind,$aggregateKinds,true);
+  if(!$aggregateOnly)Db::run("INSERT INTO user_activity(user_id,kind,meta,at) VALUES(?,?,?,?)", [$u['id'], $kind, isset($b['meta'])?json_encode($b['meta'], JSON_UNESCAPED_UNICODE):null, $at]);
   if ($kind === 'gps_off') { try { _notify_gps_off($u['id'], $at); } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); } }
   if ($kind === 'internet_off') { try { _notify_internet_off($u['id'], $at); } catch (\Throwable $e) { error_log('internet-off notification failed: '.$e->getMessage()); } }
   return ['ok'=>true];

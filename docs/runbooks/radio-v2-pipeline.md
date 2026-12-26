@@ -14,6 +14,7 @@ Run in the intended database only after a fresh private full backup and isolated
 1. `php/migrations/20261225_radio_v2_config.sql`
 2. `php/migrations/20261226_radio_v2_pipeline.sql`
 3. `php/migrations/20261227_mobile_config_legal_review_reference.sql`
+4. `php/migrations/20261228_radio_v2_data_policy.sql`
 
 The first migration creates `mobile_config`, `mobile_config_audit`, `mobile_config_admin_limits`, and `mobile_config_proposals`. The pipeline migration creates daily summaries, minute metrics, and retention-run audit tables. These are additive `CREATE TABLE IF NOT EXISTS` statements and preserve existing values on re-run.
 
@@ -23,6 +24,9 @@ The first migration creates `mobile_config`, `mobile_config_audit`, `mobile_conf
 - `GET /api/mobile/config` returns the client-safe poll and protected-window settings with an ETag; it does not return retention, receipt, or API rate-limit settings.
 - `GET /api/admin/mobile-config/monitoring` returns hourly history, recent counters, schema distribution, alert state, and retention runs to an authenticated admin.
 - Submit one synthetic daily summary to a disposable database and verify revision 1, same-revision idempotency, higher-revision replacement, stale-revision rejection, and the per-user/day unique key.
+- The daily uploader is a headless Android background task and does not depend on a foreground session. It uploads only in the configured 10:00–12:00 or 15:00–16:00 local windows, defers during protected windows, and keeps a bounded retry outbox.
+- After the summary cutover date is approved, lifecycle and online/offline transitions are represented by daily summaries. GPS/Internet transitions and bill clicks remain in the limited operational ledger; heartbeats are dropped. Auth, attendance, VPN, and radio actions keep their explicit real-time paths.
+- Daily summary rows are retained for 30 days by the bounded retention runner. The summary table has no `id` key; its retention path uses the indexed `(summary_date,user_id)` order and bounded deletes.
 - On a real Android device, inspect `adb logcat -s KhatyarRadio` across the configured window and the next resume. The VM/CI contract does not prove device behavior.
 
 ## Retention schedule
@@ -39,9 +43,10 @@ The process requires `KHATYAR_LOG_RETENTION_BACKUP_MANIFEST`, verifies the priva
 
 Stop application rollout and prevent config writes. Export the two config/audit tables and summary/metric/retention evidence if they must be retained. Roll back application code first. Only with explicit change approval, run the matching down migrations in reverse order:
 
-1. `php/migrations/down/20261227_mobile_config_legal_review_reference.down.sql`
-2. `php/migrations/down/20261226_radio_v2_pipeline.down.sql`
-3. `php/migrations/down/20261225_radio_v2_config.down.sql`
+1. `php/migrations/down/20261228_radio_v2_data_policy.down.sql`
+2. `php/migrations/down/20261227_mobile_config_legal_review_reference.down.sql`
+3. `php/migrations/down/20261226_radio_v2_pipeline.down.sql`
+4. `php/migrations/down/20261225_radio_v2_config.down.sql`
 
 The final step drops configuration and approval history. Restore from the verified backup if required. Do not execute rollback against production as part of CI.
 
