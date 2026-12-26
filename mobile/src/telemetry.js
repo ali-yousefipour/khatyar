@@ -17,6 +17,17 @@ let netUnsubscribe = null;
 let internetTimer = null;
 let lastInternetOffCheckpoint = 0;
 let telemetryQueueWrite = Promise.resolve();
+let gpsProbeInFlight=false;
+
+async function checkGpsTelemetry(){
+  if(gpsProbeInFlight)return;
+  gpsProbeInFlight=true;
+  try{
+    const config=await getRadioConfig();if(!isTelemetrySummaryActive(config))return;
+    const enabled=await Location.hasServicesEnabledAsync();
+    await recordTelemetryTransition(enabled?'gps_on':'gps_off',new Date().toISOString());
+  }catch(_){}finally{gpsProbeInFlight=false;}
+}
 
 // ارسال رویداد با زمان دقیق رخداد. اگر آفلاین بود، در صف ذخیره و بعداً با همان زمان ارسال می‌شود.
 export function sendTelemetry(kind, meta) {
@@ -71,9 +82,10 @@ export function startTelemetry(opts = {}) {
     const on=state.isConnected===true&&state.isInternetReachable!==false;
     if(on!==lastOnline){lastOnline=on;sendTelemetry(on?'online':'offline');}
   });
-  appStateSub=AppState.addEventListener('change',st=>sendTelemetry(st==='active'?'app_foreground':'app_background'));
+  appStateSub=AppState.addEventListener('change',st=>{sendTelemetry(st==='active'?'app_foreground':'app_background');if(st==='active')checkGpsTelemetry().catch(()=>{});});
   sendTelemetry('app_foreground');
-  gpsTimer=setInterval(()=>sendTelemetry('heartbeat'),5*60*1000);
+  checkGpsTelemetry().catch(()=>{});
+  gpsTimer=setInterval(()=>{sendTelemetry('heartbeat');checkGpsTelemetry().catch(()=>{});},5*60*1000);
 }
 
 export function stopTelemetry() {
@@ -82,6 +94,7 @@ export function stopTelemetry() {
   try { netUnsubscribe?.(); } catch (_) {}
   netUnsubscribe = null;
   lastOnline = null;
+  gpsProbeInFlight=false;
   lastInternetOffCheckpoint = 0;
   try { if (appStateSub) { appStateSub.remove(); appStateSub = null; } } catch (e) {}
 }

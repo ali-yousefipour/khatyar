@@ -15,6 +15,9 @@ if(native!==twin)throw new Error('Plugin and generated Android RadioService sour
 const telemetry=fs.readFileSync(path.join(__dirname,'../src/telemetryAggregation.js'),'utf8');
 for(const token of ['telemetry_state','telemetry_intervals','telemetry_outbox','withTransactionAsync','MAX_INTERVALS_PER_DAY','summary_id','protectedWindowDelay','pendingDays','__unknown_bill__'])
  if(!telemetry.includes(token))throw new Error('Missing local telemetry contract: '+token);
+const telemetryRuntime=fs.readFileSync(path.join(__dirname,'../src/telemetry.js'),'utf8');
+const vpnMonitor=fs.readFileSync(path.join(__dirname,'../src/vpnMonitor.js'),'utf8');
+if(!telemetryRuntime.includes('checkGpsTelemetry')||!telemetryRuntime.includes("enabled?'gps_on':'gps_off'")||!vpnMonitor.includes("confirmed?'vpn_on':'vpn_off'"))throw new Error('GPS and VPN transitions are not wired into the local daily aggregator');
 const moduleSource=fs.readFileSync(path.join(__dirname,'../plugins/khatyar-radio-native/KhatyarRadioModule.java'),'utf8');
 const moduleTwin=fs.readFileSync(path.join(__dirname,'../android/app/src/main/java/ir/mashhad/taxicontrol/radio/KhatyarRadioModule.java'),'utf8');
 if(moduleSource!==moduleTwin)throw new Error('Plugin and generated Android RadioModule sources differ');

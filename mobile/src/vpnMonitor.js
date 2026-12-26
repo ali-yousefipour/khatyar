@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Network from 'expo-network';
 import { request } from './api';
+import { recordTelemetryTransition } from './telemetryAggregation';
 
 const QUEUE_KEY = 'vpn_monitor_queue_v2';
 const STATE_KEY = 'vpn_monitor_state_v2';
@@ -132,6 +133,7 @@ export async function checkVpnNow({ force = false } = {}) {
     if (negativeCount >= REQUIRED_CONFIRMATIONS) confirmed = false;
     snapshot.vpn_on = confirmed;
     snapshot.confirmation_count = confirmed ? positiveCount : negativeCount;
+    await recordTelemetryTransition(confirmed?'vpn_on':'vpn_off',snapshot.checked_at).catch(()=>false);
 
     const changed = !previous || previousConfirmed !== confirmed;
     const lastSentAt = Number(previous?.last_sent_at || 0);
