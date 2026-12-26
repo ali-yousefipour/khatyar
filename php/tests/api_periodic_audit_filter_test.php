@@ -7,7 +7,7 @@ if($auditStart===false)throw new RuntimeException('Explicit mutation audit block
 $auditEnd=strpos($source,"  \$result = \$r['fn']",$auditStart);
 if($auditEnd===false)throw new RuntimeException('Audit block boundary missing');
 $block=substr($source,$auditStart,$auditEnd-$auditStart);
-foreach(['$sensitiveAuditRoute','admin/users/','admin/roles','admin/permissions','mobile-config/(?:proposals|publish|rollback)'] as $token)
+foreach(['$sensitiveAuditRoute','users/\\\\d+','admin/roles','admin/permissions','mobile-config/(?:proposals|publish|rollback)'] as $token)
   if(!str_contains($block,$token))throw new RuntimeException('Sensitive mutation audit allowlist missing '.$token);
 if(str_contains($block,'!preg_match(')||str_contains($block,'in_array($method, [\'POST\',\'PUT\',\'PATCH\',\'DELETE\'], true)'))
   throw new RuntimeException('Generic API mutation auditing remains active');
