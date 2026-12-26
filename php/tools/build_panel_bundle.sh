@@ -29,6 +29,10 @@ if ! grep -q "تنظیمات بی‌سیم" "$OUT"; then
   echo "ERROR: compiled panel bundle does not contain the integrated radio settings section. Source/bundle are out of sync." >&2
   exit 1
 fi
+if ! grep -q "مدیریت لاگ‌ها" "$OUT"; then
+  echo "ERROR: compiled panel bundle does not contain System Settings log management. Source/bundle are out of sync." >&2
+  exit 1
+fi
 if ! grep -q "schoolservice" "$OUT" || ! grep -q "complaints" "$OUT"; then
   echo "ERROR: compiled panel bundle does not contain the canonical school-service/complaints sidebar items." >&2
   exit 1
@@ -37,5 +41,5 @@ if grep -q "school-service.png" "$OUT"; then
   echo "ERROR: compiled panel bundle still references the removed school-service.png icon." >&2
   exit 1
 fi
-echo "Verified: panel bundle is non-empty, browser-compatible, contains schoolservice, integrated radio settings, canonical school-service menu, and has no stale school-service.png reference."
+echo "Verified: panel bundle is non-empty, browser-compatible, contains schoolservice, integrated radio and system log settings, canonical school-service menu, and has no stale school-service.png reference."
 echo "Built: $OUT"

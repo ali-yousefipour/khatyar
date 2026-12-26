@@ -14,6 +14,7 @@ import com.facebook.react.bridge.ReactMethod;
 import com.facebook.react.bridge.WritableMap;
 import com.facebook.react.modules.core.DeviceEventManagerModule;
 import java.io.File;
+import org.json.JSONObject;
 
 public final class KhatyarRadioModule extends ReactContextBaseJavaModule {
   public static final String EVENT_PTT="khatyarRadioPTT";
@@ -62,6 +63,22 @@ public final class KhatyarRadioModule extends ReactContextBaseJavaModule {
       promise.resolve(true);
     }}catch(Throwable error){promise.reject("RADIO_NATIVE",error);}
   }
+  @ReactMethod public void updateRuntimeConfig(String payload,Promise promise){
+    try{
+      JSONObject config=new JSONObject(payload==null?"{}":payload);
+      boolean enabled=config.optBoolean("radio.feature.enabled",false);
+      int min=config.optInt("radio.poll_interval_min_sec",30),max=config.optInt("radio.poll_interval_max_sec",60);
+      if(min<15||min>300||max<30||max>600||min>=max)throw new IllegalArgumentException("Invalid radio poll range");
+      int[] hours=config.optJSONArray("protected_windows.attendance_hours")==null?new int[]{7,9,13,14,17,21,23}:new int[config.getJSONArray("protected_windows.attendance_hours").length()];
+      for(int i=0;i<hours.length;i++){hours[i]=config.getJSONArray("protected_windows.attendance_hours").getInt(i);if(hours[i]<0||hours[i]>23)throw new IllegalArgumentException("Invalid protected hour");}
+      if(hours.length==0)throw new IllegalArgumentException("Protected hours cannot be empty");
+      int margin=config.optInt("protected_windows.margin_minutes",15);if(margin<0||margin>60)throw new IllegalArgumentException("Invalid protected margin");
+      Context app=context.getApplicationContext();app.getSharedPreferences(KhatyarRadioService.PREFS,Context.MODE_PRIVATE).edit().putString("runtimeConfig",config.toString()).apply();
+      promise.resolve(true);
+    }catch(Throwable error){promise.reject("RADIO_CONFIG",error);}
+  }
+  @ReactMethod public void getProtectedWindowSkips(Promise promise){try{android.content.SharedPreferences prefs=context.getApplicationContext().getSharedPreferences(KhatyarRadioService.PREFS,Context.MODE_PRIVATE);promise.resolve((double)Math.max(0L,prefs.getLong("protectedWindowSkips",0L)));}catch(Throwable error){promise.resolve(0);}}
+  @ReactMethod public void clearProtectedWindowSkips(){try{context.getApplicationContext().getSharedPreferences(KhatyarRadioService.PREFS,Context.MODE_PRIVATE).edit().putLong("protectedWindowSkips",0L).apply();}catch(Throwable ignored){}}
   @ReactMethod public void stop(Promise promise){try{synchronized(KhatyarRadioService.class){Context app=context.getApplicationContext();android.content.SharedPreferences preferences=app.getSharedPreferences(KhatyarRadioService.PREFS,Context.MODE_PRIVATE);preferences.edit().putBoolean("enabled",false).putLong("sessionVersion",preferences.getLong("sessionVersion",0L)+1L).apply();app.stopService(new Intent(app,KhatyarRadioService.class));promise.resolve(true);}}catch(Throwable error){promise.reject("RADIO_NATIVE",error);}}
   @ReactMethod public void getStoredTokens(Promise promise){try{android.content.SharedPreferences p=context.getApplicationContext().getSharedPreferences(KhatyarRadioService.PREFS,Context.MODE_PRIVATE);WritableMap map=Arguments.createMap();map.putBoolean("enabled",p.getBoolean("enabled",false));map.putString("accessToken",p.getString("token",""));map.putString("refreshToken",p.getString("refreshToken",""));map.putDouble("userId",(double)p.getLong("userId",0L));promise.resolve(map);}catch(Throwable e){promise.resolve(null);}}
   @ReactMethod public void openBatteryOptimizationSettings(Promise promise){

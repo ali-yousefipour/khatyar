@@ -12,6 +12,90 @@ const APP_VERSION = '2.0.48'; // نسخهٔ اپ اندروید — با هر ت
 // Public update fallback must only advance after a signed APK is published.
 const PUBLISHED_APP_VERSION = '2.0.48';
 
+/* Radio v2 public, client-safe configuration. Sensitive and invariant values are never exposed. */
+route('GET', '/api/mobile/config', static function($p,$b,$u) {
+  require_once __DIR__.'/MobileConfig.php';
+  require_once __DIR__.'/RadioV2Metrics.php';
+  RadioV2Metrics::increment('config_fetch_total');
+  try{return MobileConfig::publicPayload();}
+  catch(Throwable $error){RadioV2Metrics::increment('config_fetch_error_total');$message=strtolower($error->getMessage());if(str_contains($message,'schema')||str_contains($message,'invalid mobile config json'))RadioV2Metrics::increment('config_schema_reject_total');throw $error;}
+}, false);
+route('POST', '/api/activity/daily-summary', static function($p,$b,$u) {
+  require_once __DIR__.'/DailyTelemetry.php';
+  try{return DailyTelemetry::ingest($u,is_array($b)?$b:[]);}
+  catch(Throwable $error){require_once __DIR__.'/RadioV2Metrics.php';RadioV2Metrics::increment('telemetry_summary_upload_error_total');throw $error;}
+});
+route('GET', '/api/admin/mobile-config', static function($p,$b,$u) {
+  require_once __DIR__.'/MobileConfigAdmin.php';
+  return MobileConfigAdmin::list($u);
+}, false, 3);
+route('POST', '/api/admin/mobile-config', static function($p,$b,$u) {
+  require_once __DIR__.'/MobileConfigAdmin.php';
+  return MobileConfigAdmin::save($u,is_array($b)?$b:[]);
+}, false, 3);
+route('DELETE', '/api/admin/mobile-config/{key}', static function($p,$b,$u) {
+  require_once __DIR__.'/MobileConfigAdmin.php';
+  return MobileConfigAdmin::remove($u,$p,is_array($b)?$b:[]);
+}, false, 3);
+
+route('POST', '/api/admin/mobile-config/draft', static function($p,$b,$u) {
+  require_once __DIR__.'/MobileConfigAdmin.php';
+  return MobileConfigAdmin::draft($u,is_array($b)?$b:[]);
+}, false, 3);
+route('POST', '/api/admin/mobile-config/{id}/validate', static function($p,$b,$u) {
+  require_once __DIR__.'/MobileConfigAdmin.php';
+  return MobileConfigAdmin::validateProposal($u,$p);
+}, false, 3);
+route('POST', '/api/admin/mobile-config/{id}/preview', static function($p,$b,$u) {
+  require_once __DIR__.'/MobileConfigAdmin.php';
+  return MobileConfigAdmin::preview($u,$p);
+}, false, 3);
+route('POST', '/api/admin/mobile-config/{id}/approve', static function($p,$b,$u) {
+  require_once __DIR__.'/MobileConfigAdmin.php';
+  return MobileConfigAdmin::approve($u,$p,is_array($b)?$b:[]);
+}, false, 3);
+route('POST', '/api/admin/mobile-config/{id}/reject', static function($p,$b,$u) {
+  require_once __DIR__.'/MobileConfigAdmin.php';
+  return MobileConfigAdmin::reject($u,$p,is_array($b)?$b:[]);
+}, false, 3);
+route('POST', '/api/admin/mobile-config/{id}/publish', static function($p,$b,$u) {
+  require_once __DIR__.'/MobileConfigAdmin.php';
+  return MobileConfigAdmin::publishProposal($u,$p);
+}, false, 3);
+route('POST', '/api/admin/mobile-config/{id}/rollback', static function($p,$b,$u) {
+  require_once __DIR__.'/MobileConfigAdmin.php';
+  return MobileConfigAdmin::rollbackProposal($u,$p,is_array($b)?$b:[]);
+}, false, 3);
+route('GET', '/api/admin/mobile-config/proposals', static function($p,$b,$u) {
+  require_once __DIR__.'/MobileConfigAdmin.php';
+  return MobileConfigAdmin::proposals($u);
+}, false, 3);
+route('GET', '/api/admin/mobile-config/audit', static function($p,$b,$u) {
+  require_once __DIR__.'/MobileConfigAdmin.php';
+  return MobileConfigAdmin::audit($u);
+}, false, 3);
+route('GET', '/api/admin/radio/metrics', static function($p,$b,$u) {
+  // The shared API bootstrap validates the bearer token and its current, non-revoked session.
+  // Keep this endpoint stricter than the generic admin level gate: only the admin role flag.
+  if ((int)($u['is_admin'] ?? 0) !== 1) Http::error('دسترسی مدیریتی لازم است',403);
+  try {
+    require_once __DIR__.'/RadioV2Metrics.php';
+    return ['ok'=>true,'metrics'=>RadioV2Metrics::snapshot()];
+  } catch (Throwable $error) {
+    error_log('radio metrics snapshot failed: '.$error->getMessage());
+    Http::error('دریافت پایش رادیو موقتاً ممکن نیست',503);
+  }
+}, false, 3);
+
+route('GET', '/api/admin/mobile-config/monitoring', static function($p,$b,$u) {
+  if(empty($u['is_admin']))Http::error('دسترسی مدیریتی لازم است',403);
+  require_once __DIR__.'/RadioV2Metrics.php';
+  $retention=Db::all("SELECT started_at,finished_at,status,table_name,deleted_rows,duration_ms,error_code FROM database_log_retention_runs ORDER BY id DESC LIMIT 100");
+  return ['metrics'=>RadioV2Metrics::snapshot(),'retention_runs'=>$retention];
+}, false, 3);
+
+
+
 
 /* Phase 7.8 — زمان واقعی ثبت کلاینت برای عملیات آفلاین/آنلاین */
 function _app_en_digits($s){
@@ -62,7 +146,7 @@ function issueTokens($uid, $dev, $dtype, $idleId=null) {
     if(!$identity['web_idle'])Http::error('ایجاد نشست امن مرورگر ممکن نیست؛ دوباره تلاش کنید.',503);
   }
   return [
-    'access'  => Jwt::sign($identity+['t'=>'a'], $c['jwt_secret'], $c['access_ttl']),
+    'access'  => Jwt::sign($identity+['t'=>'a'], $c['jwt_secret'], $dtype === 'web' ? (int)($c['web_access_ttl'] ?? 8 * 3600) : $c['access_ttl']),
     'refresh' => Jwt::sign($identity+['t'=>'r'], $c['jwt_secret'], $c['refresh_ttl']),
   ];
 }
@@ -3119,6 +3203,7 @@ function _attendance_gate_audit(int $userId,string $date,string $kind,array $dec
         'kind'=>$kind,
         'allowed'=>(bool)($decision['allowed']??false),
         'reason'=>$decision['reason']??'unknown',
+        'reason_code'=>$decision['reason_code']??$decision['reason']??'unknown',
         'shift_id'=>$decision['shift_id']??null,
         'source'=>$decision['source']??null,
       ],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES)
@@ -3149,7 +3234,7 @@ function _attendance_calendar_traffic_result($userId,$date,$timestamp,$kind,$ent
     'ok'=>$decision['allowed'],
     'allowed'=>$decision['allowed'],
     'reason'=>$decision['message']??$decision['reason'],
-    'reason_code'=>$decision['reason'],
+    'reason_code'=>$decision['reason_code']??$decision['reason'],
     'message'=>$decision['message']??null,
     'source'=>$decision['source']??null,
     'shift_id'=>$decision['shift_id']??null,
@@ -11009,11 +11094,16 @@ route('POST', '/api/activity/vpn-status', function($p,$b,$u){
 // ثبت رویداد فعالیت کاربر (از اپ موبایل/وب): online/offline/gps_on/gps_off/heartbeat
 route('POST', '/api/activity/telemetry', function($p,$b,$u){
   $kind = $b['kind'] ?? '';
-  $allowed = ['online','offline','gps_on','gps_off','internet_off','internet_on','heartbeat','session_start','session_end','app_foreground','app_background','bill_pay_click'];
+  $allowed = ['online','offline','gps_on','gps_off','internet_off','internet_on','heartbeat','session_start','session_end','app_foreground','app_background'];
   if (!in_array($kind, $allowed, true)) Http::error('نوع نامعتبر', 400);
+  // Heartbeats carry no business/security value; drop before any write.
+  if($kind==='heartbeat')return ['ok'=>true,'dropped'=>true];
   // زمان رخداد از کلاینت (برای داده‌های آفلاین که دیرتر ارسال می‌شوند)؛ در صورت نبود، اکنون
   $at = isset($b['at']) ? date('Y-m-d H:i:s', strtotime($b['at'])) : date('Y-m-d H:i:s');
-  Db::run("INSERT INTO user_activity(user_id,kind,meta,at) VALUES(?,?,?,?)", [$u['id'], $kind, isset($b['meta'])?json_encode($b['meta'], JSON_UNESCAPED_UNICODE):null, $at]);
+  $aggregateKinds=['online','offline','session_start','session_end','app_foreground','app_background'];
+  $summaryDate=_radio_v2_summary_cutover_date();
+  $aggregateOnly=$summaryDate!==null&&date('Y-m-d',strtotime($at))>=$summaryDate&&in_array($kind,$aggregateKinds,true);
+  if(!$aggregateOnly)Db::run("INSERT INTO user_activity(user_id,kind,meta,at) VALUES(?,?,?,?)", [$u['id'], $kind, isset($b['meta'])?json_encode($b['meta'], JSON_UNESCAPED_UNICODE):null, $at]);
   if ($kind === 'gps_off') { try { _notify_gps_off($u['id'], $at); } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); } }
   if ($kind === 'internet_off') { try { _notify_internet_off($u['id'], $at); } catch (\Throwable $e) { error_log('internet-off notification failed: '.$e->getMessage()); } }
   return ['ok'=>true];
@@ -11193,14 +11283,13 @@ route('GET', '/api/admin/personnel-performance', function($p,$b,$u){
   $cntOff = []; foreach (Db::all("SELECT recorded_by uid, COUNT(*) n FROM official_visits WHERE 1=1".$dc('created_at')." GROUP BY recorded_by", $mk('o')) as $r) $cntOff[$r['uid']]=(int)$r['n'];
   $cntRep = []; foreach (Db::all("SELECT sender_id uid, COUNT(*) n FROM reports WHERE 1=1".$dc('created_at')." GROUP BY sender_id", $mk('r')) as $r) $cntRep[$r['uid']]=(int)$r['n'];
   // پیامک‌های ارسالی (کل و آبونمان) و کلیک‌های پرداخت قبض
-  $cntSms = []; $cntSmsAb = []; $cntBillClick = [];
+  $cntSms = []; $cntSmsAb = [];
   try {
     foreach (Db::all("SELECT sent_by uid, COUNT(*) n FROM sms_log WHERE 1=1".$dc('created_at')." GROUP BY sent_by", $mk('s')) as $r) $cntSms[$r['uid']]=(int)$r['n'];
     $smsCols = array_column(Db::all("SHOW COLUMNS FROM sms_log"), 'Field');
     if (in_array('bill_id', $smsCols)) {
       foreach (Db::all("SELECT sent_by uid, COUNT(*) n FROM sms_log WHERE bill_id IS NOT NULL".$dc('created_at')." GROUP BY sent_by", $mk('s')) as $r) $cntSmsAb[$r['uid']]=(int)$r['n'];
     }
-    foreach (Db::all("SELECT user_id uid, COUNT(*) n FROM user_activity WHERE kind='bill_pay_click'".$dc('at')." GROUP BY user_id", $mk('b')) as $r) $cntBillClick[$r['uid']]=(int)$r['n'];
   } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
   // بازهٔ تاریخ برای محاسبهٔ پرداخت مؤثر
   $effFrom = $from ?: '2000-01-01'; $effTo = $to ?: date('Y-m-d');
@@ -11214,15 +11303,12 @@ route('GET', '/api/admin/personnel-performance', function($p,$b,$u){
     $reports = $cntRep[$uid] ?? 0;
     $smsTotal = $cntSms[$uid] ?? 0;
     $smsAb = $cntSmsAb[$uid] ?? 0;
-    $billClicks = $cntBillClick[$uid] ?? 0;
-    $billEffective = 0;
-    if ($billClicks > 0) { $eff = _effective_bill_pay_clicks($uid, $effFrom, $effTo); $billEffective = $eff['effective']; }
     $total = $checklists + $attendances + $notices + $officials + $reports;
     $out[] = [
       'id'=>$uid, 'name'=>$usr['name'], 'role_title'=>$usr['role_title'],
       'checklists'=>$checklists, 'driver_attendances'=>$attendances,
       'notices'=>$notices, 'official_visits'=>$officials, 'reports'=>$reports,
-      'sms_total'=>$smsTotal, 'sms_abonman'=>$smsAb, 'bill_pay_clicks'=>$billClicks, 'bill_pay_effective'=>$billEffective,
+      'sms_total'=>$smsTotal, 'sms_abonman'=>$smsAb,
       'total'=>$total,
     ];
   }
@@ -11233,50 +11319,6 @@ route('GET', '/api/admin/personnel-performance', function($p,$b,$u){
 // شمارش کلیک‌های پرداخت قبض که ظرف ۷ روزِ پس از کلیک، فیش مربوطه پرداخت/اقدام‌به‌پرداخت شده است.
 // منطق: meta رویداد شامل bill_id است؛ اگر قبض با همان bill_id ظرف ۷ روز پس از کلیک
 // وضعیتش «پرداخت شده» شده یا paid_date آن در آن بازه افتاده باشد، کلیک «مؤثر» محسوب می‌شود.
-function _effective_bill_pay_clicks($uid, $fromDate, $toDate){
-  $effective = 0; $total = 0;
-  try {
-    $hasPaid = (bool)Db::one("SHOW COLUMNS FROM bills WHERE Field='paid_date'");
-    $clicks = Db::all("SELECT meta, at FROM user_activity WHERE user_id=? AND kind='bill_pay_click' AND DATE(at) BETWEEN ? AND ?", [$uid, $fromDate, $toDate]);
-    foreach ($clicks as $c) {
-      $total++;
-      $meta = $c['meta'] ? json_decode($c['meta'], true) : null;
-      $billId = $meta['bill_id'] ?? null;
-      if (!$billId) continue;
-      $clickTs = strtotime($c['at']);
-      $deadline = date('Y-m-d H:i:s', $clickTs + 7*86400);
-      // آیا قبض ظرف ۷ روز پرداخت شده؟
-      $bill = Db::one("SELECT status".($hasPaid?", paid_date":"")." FROM bills WHERE bill_id=? LIMIT 1", [$billId]);
-      if (!$bill) continue;
-      $paid = false;
-      $st = $bill['status'] ?? '';
-      if ($st && (mb_strpos(str_replace('‌','',$st), 'پرداخت شده')!==false || mb_strpos(str_replace('‌','',$st),'پرداختشده')!==false)) {
-        // اگر paid_date داریم، بررسی کن در بازهٔ ۷ روز باشد؛ اگر نه، صرفِ پرداخت‌شده بودن را می‌پذیریم
-        if ($hasPaid && !empty($bill['paid_date'])) {
-          $pts = strtotime($bill['paid_date']);
-          if ($pts !== false && $pts >= $clickTs && $pts <= ($clickTs + 7*86400)) $paid = true;
-          elseif ($pts === false) $paid = true; // تاریخ نامعتبر → محتاطانه می‌پذیریم
-        } else {
-          $paid = true;
-        }
-      }
-      if ($paid) $effective++;
-    }
-  } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
-  return ['effective'=>$effective, 'total'=>$total];
-}
-
-// ==================== تعهدات انضباطی کاربران ====================
-function _ensure_commitments_table(){
-  try {
-    Db::run("CREATE TABLE IF NOT EXISTS user_commitments (id INT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL, title VARCHAR(255) NOT NULL, description TEXT NULL, commit_jdate VARCHAR(10) NOT NULL, attachment_name VARCHAR(255) NULL, attachment_path VARCHAR(400) NULL, attachment_data LONGTEXT NULL, reason_id INT NULL, created_by INT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX idx_uc_user (user_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
-    // افزودن ستون reason_id اگر نبود
-    if (!Db::one("SHOW COLUMNS FROM user_commitments WHERE Field='reason_id'")) Db::run("ALTER TABLE user_commitments ADD COLUMN reason_id INT NULL");
-    Db::run("CREATE TABLE IF NOT EXISTS commitment_reasons (id INT AUTO_INCREMENT PRIMARY KEY, title VARCHAR(255) NOT NULL, is_active TINYINT(1) NOT NULL DEFAULT 1, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
-  } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
-}
-
-// --- مدیریت دلایل از پیش‌تعریف‌شدهٔ تعهد ---
 route('GET', '/api/admin/commitment-reasons', function($p,$b,$u){
   _ensure_commitments_table();
   return Db::all("SELECT * FROM commitment_reasons ORDER BY is_active DESC, id DESC");
@@ -11367,8 +11409,43 @@ route('DELETE', '/api/admin/user-commitments/{id}', function($p,$b,$u){
   return ['ok'=>true];
 }, false, ADMIN);
 
+function _radio_v2_summary_cutover_date(){
+  static $loaded=false,$date=null;if($loaded)return $date;$loaded=true;
+  try{$row=Db::one("SELECT config_value FROM mobile_config WHERE config_key='telemetry.summary_activation_date' LIMIT 1");$value=$row?json_decode((string)$row['config_value'],true):null;if(is_string($value)&&preg_match('/^\d{4}-\d{2}-\d{2}$/D',$value))$date=$value;}catch(Throwable $e){}
+  return $date;
+}
+function _radio_v2_summary_rows($userId,string $from,string $to): array {
+  $activation=_radio_v2_summary_cutover_date();if(!$activation||$to<$activation)return [];
+  $from=max($from,$activation);
+  try{
+    $rows=Db::all('SELECT n.local_date summary_date,CAST(n.summary_json AS CHAR) payload FROM user_activity_daily_summaries n WHERE n.user_id=? AND n.local_date BETWEEN ? AND ? AND NOT EXISTS(SELECT 1 FROM user_activity_daily_summaries newer WHERE newer.user_id=n.user_id AND newer.local_date=n.local_date AND (newer.received_at>n.received_at OR (newer.received_at=n.received_at AND newer.id>n.id))) ORDER BY n.local_date,n.id',[(int)$userId,$from,$to]);
+    $seen=array_fill_keys(array_column($rows,'summary_date'),true);
+    foreach(Db::all('SELECT summary_date,payload FROM mobile_activity_daily_summaries WHERE user_id=? AND summary_date BETWEEN ? AND ? ORDER BY summary_date LIMIT 400',[(int)$userId,$from,$to]) as $legacy)if(!isset($seen[$legacy['summary_date']]))$rows[]=$legacy;
+    usort($rows,static fn($a,$b)=>strcmp((string)$a['summary_date'],(string)$b['summary_date']));return array_slice($rows,0,400);
+  }catch(Throwable $e){try{return Db::all('SELECT summary_date,payload FROM mobile_activity_daily_summaries WHERE user_id=? AND summary_date BETWEEN ? AND ? ORDER BY summary_date LIMIT 400',[(int)$userId,$from,$to]);}catch(Throwable $ignored){return [];}}
+}
+function _radio_v2_summary_all(string $from,string $to): array {
+  $activation=_radio_v2_summary_cutover_date();if(!$activation||$to<$activation)return [];$from=max($from,$activation);
+  try{return Db::all("SELECT x.user_id,SUM(COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(x.payload,'$.durations_seconds.app_active')) AS UNSIGNED),0)) active_seconds,SUM(COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(x.payload,'$.durations_seconds.session')) AS UNSIGNED),0)) session_seconds FROM (SELECT n.user_id,n.local_date summary_date,CAST(n.summary_json AS CHAR) payload FROM user_activity_daily_summaries n WHERE n.local_date BETWEEN ? AND ? AND NOT EXISTS(SELECT 1 FROM user_activity_daily_summaries newer WHERE newer.user_id=n.user_id AND newer.local_date=n.local_date AND (newer.received_at>n.received_at OR (newer.received_at=n.received_at AND newer.id>n.id))) UNION ALL SELECT l.user_id,l.summary_date,l.payload FROM mobile_activity_daily_summaries l WHERE l.summary_date BETWEEN ? AND ? AND NOT EXISTS(SELECT 1 FROM user_activity_daily_summaries n WHERE n.user_id=l.user_id AND n.local_date=l.summary_date)) x GROUP BY x.user_id",[$from,$to,$from,$to]);}catch(Throwable $e){try{return Db::all("SELECT user_id,SUM(COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.durations_seconds.app_active')) AS UNSIGNED),0)) active_seconds,SUM(COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.durations_seconds.session')) AS UNSIGNED),0)) session_seconds FROM mobile_activity_daily_summaries WHERE summary_date BETWEEN ? AND ? GROUP BY user_id",[$from,$to]);}catch(Throwable $ignored){return [];}}
+}
+function _radio_v2_summary_durations(array $rows): array {
+  $out=['app_active'=>0,'session'=>0];$intervals=[];$timezone='Asia/Tehran';
+  foreach($rows as $row){$payload=json_decode((string)($row['payload']??''),true);if(!is_array($payload))continue;if(is_string($payload['timezone']??null))$timezone=$payload['timezone'];$dur=$payload['durations_seconds']??[];foreach(['app_active','session'] as $kind)$out[$kind]+=(int)($dur[$kind]??0);foreach(($payload['intervals']??[]) as $item)if(($item['kind']??'')==='session')$intervals[]=$item;}
+  usort($intervals,static fn($a,$b)=>(int)($a['start_ms']??0)<=>(int)($b['start_ms']??0));
+  return ['durations'=>$out,'sessions'=>$intervals,'timezone'=>$timezone];
+}
+function _radio_v2_summary_local_stamp($ms,string $timezone): string {
+  try{return (new DateTimeImmutable('@'.(int)floor((int)$ms/1000)))->setTimezone(new DateTimeZone($timezone))->format('Y-m-d H:i:s');}catch(Throwable $e){return date('Y-m-d H:i:s',(int)floor((int)$ms/1000));}
+}
+function _radio_v2_validate_report_window(string $from,string $to): void {
+  $zone=new DateTimeZone('Asia/Tehran');$start=DateTimeImmutable::createFromFormat('!Y-m-d',$from,$zone);$end=DateTimeImmutable::createFromFormat('!Y-m-d',$to,$zone);
+  if(!$start||$start->format('Y-m-d')!==$from||!$end||$end->format('Y-m-d')!==$to||$start>$end)Http::error('بازه گزارش معتبر نیست',422);
+  $today=new DateTimeImmutable('today',$zone);if($end>$today||$start<$today->modify('-29 days'))Http::error('گزارش فعالیت فقط برای ۳۰ روز اخیر در دسترس است',422);
+}
+
 route('GET', '/api/admin/user-activity', function($p,$b,$u){
   $uid = (int)($_GET['user_id'] ?? 0); $date = $_GET['date'] ?? date('Y-m-d');
+  _radio_v2_validate_report_window((string)$date,(string)$date);
   if (!$uid) Http::error('user_id لازم است', 400);
   if(!Db::one('SELECT id FROM users WHERE id=? AND is_active=1',[$uid]))Http::error('پرسنل فعال یافت نشد',404);
   $rows = Db::all("SELECT kind, at FROM user_activity WHERE user_id=? AND DATE(at)=? ORDER BY at", [$uid, $date]);
@@ -11391,6 +11468,10 @@ route('GET', '/api/admin/user-activity', function($p,$b,$u){
       case 'gps_off': if(isset($open['gps'])){ $dur['gps_on']+=$ts-$open['gps']; unset($open['gps']); } $tmpGpsOffStart=$r['at']; break;
     }
   }
+  $summary=_radio_v2_summary_durations(_radio_v2_summary_rows($uid,$date,$date));
+  $dur['active']+=(int)($summary['durations']['app_active']??0);
+  $dur['session']+=(int)($summary['durations']['session']??0);
+  if(!$logins&&$summary['sessions'])$logins[]=_radio_v2_summary_local_stamp($summary['sessions'][0]['start_ms']??0,$summary['timezone']);
   $endOfDay = min(time(), strtotime($date.' 23:59:59'));
   if (isset($open['session'])) $dur['session'] += $endOfDay-$open['session'];
   if (isset($open['active']))  $dur['active']  += $endOfDay-$open['active'];
@@ -11422,15 +11503,6 @@ route('GET', '/api/admin/user-activity', function($p,$b,$u){
       $sms_abonman = (int)(Db::one("SELECT COUNT(*) c FROM sms_log WHERE sent_by=? AND DATE(created_at)=? AND campaign LIKE '%abonman%'", [$uid, $date])['c'] ?? 0);
     }
   } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
-  // تعداد دفعات زدن دکمهٔ پرداخت قبض در این روز + کلیک‌های مؤثر (پرداخت ظرف ۷ روز)
-  $bill_pay_clicks = 0; $bill_pay_times = [];
-  try {
-    $bp = Db::all("SELECT at FROM user_activity WHERE user_id=? AND kind='bill_pay_click' AND DATE(at)=? ORDER BY at", [$uid, $date]);
-    $bill_pay_clicks = count($bp);
-    foreach ($bp as $x) $bill_pay_times[] = $x['at'];
-  } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
-  $eff = _effective_bill_pay_clicks($uid, $date, $date);
-  $bill_pay_effective = $eff['effective'];
   // تعداد کل تعهدات انضباطی اخذشده از این کاربر
   $commitments_count = 0;
   try { _ensure_commitments_table(); $commitments_count = (int)(Db::one("SELECT COUNT(*) c FROM user_commitments WHERE user_id=?", [$uid])['c'] ?? 0); } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
@@ -11443,7 +11515,6 @@ route('GET', '/api/admin/user-activity', function($p,$b,$u){
     'offline_spans'=>$offline_spans, 'gps_off_spans'=>$gpsoff_spans, 'background_spans'=>$bg_spans,
     'vpn_events'=>$vpn_events, 'vpn_spans'=>$vpn_spans, 'vpn_used'=>count($vpn_spans)>0,
     'sms_total'=>$sms_total, 'sms_abonman'=>$sms_abonman, 'sms_first'=>$sms_first, 'sms_last'=>$sms_last,
-    'bill_pay_clicks'=>$bill_pay_clicks, 'bill_pay_times'=>$bill_pay_times, 'bill_pay_effective'=>$bill_pay_effective,
     'commitments_count'=>$commitments_count,
     'events'=>count($rows),
   ];
@@ -16033,6 +16104,7 @@ route('GET', '/api/admin/user-activity-range', function($p,$b,$u){
   $uid=(int)($_GET['user_id']??0); $from=$_GET['from']??date('Y-m-d'); $to=$_GET['to']??$from;
   $normDate=function($v){ $v=str_replace('/','-',trim((string)$v)); if(preg_match('/^(\d{4})-(\d{1,2})-(\d{1,2})$/',$v,$m) && (int)$m[1]<1700){ [$gy,$gm,$gd]=jalali_to_gregorian((int)$m[1],(int)$m[2],(int)$m[3]); return sprintf('%04d-%02d-%02d',$gy,$gm,$gd); } return date('Y-m-d',strtotime($v)); };
   $from=$normDate($from); $to=$normDate($to);
+  _radio_v2_validate_report_window($from,$to);
   if(!$uid) Http::error('user_id لازم است',400);
   if(!Db::one('SELECT id FROM users WHERE id=? AND is_active=1',[$uid]))Http::error('پرسنل فعال یافت نشد',404);
   $rows=Db::all("SELECT kind, at FROM user_activity WHERE user_id=? AND DATE(at) BETWEEN ? AND ? ORDER BY at",[$uid,$from,$to]);
@@ -16050,6 +16122,13 @@ route('GET', '/api/admin/user-activity-range', function($p,$b,$u){
   // بازه‌های بازِ تا انتهای دورهٔ انتخابی/اکنون
   $endTs=min(time(), strtotime($to.' 23:59:59'));
   foreach(['session','active','online','gps'] as $k) if(isset($open[$k])) $dur[$k]+=$endTs-$open[$k];
+  // After the configured cutover, lifecycle rows are intentionally absent from
+  // user_activity. Merge only the summarized days; legacy dates stay on the
+  // event-based path above.
+  $summary=_radio_v2_summary_durations(_radio_v2_summary_rows($uid,$from,$to));
+  $dur['active']+=(int)($summary['durations']['app_active']??0);
+  $dur['session']+=(int)($summary['durations']['session']??0);
+  if(!$logins&&$summary['sessions'])$logins[]=_radio_v2_summary_local_stamp($summary['sessions'][0]['start_ms']??0,$summary['timezone']??'Asia/Tehran');
   // مدت استفاده = زمان فعالِ داخل اپ؛ اگر رویداد پیش‌زمینه نبود، از session
   $usage = $dur['active']>0 ? $dur['active'] : $dur['session'];
   // رویدادهای VPN در بازه
@@ -16061,8 +16140,8 @@ route('GET', '/api/admin/user-activity-range', function($p,$b,$u){
       elseif($vpnOnAt!==null){$vpn_spans[]=[$vpnOnAt,$e['created_at']];$vpnOnAt=null;} }
     if($vpnOnAt!==null) $vpn_spans[]=[$vpnOnAt,date('Y-m-d H:i:s',$endTs)];
   } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
-  // تعداد پیامک ارسالی و کلیک پرداخت قبض در بازه
-  $sms_total=0; $sms_abonman=0; $bill_pay_clicks=0;
+  // تعداد پیامک ارسالی در بازه
+  $sms_total=0; $sms_abonman=0;
   try {
     $sms_total = (int)(Db::one("SELECT COUNT(*) c FROM sms_log WHERE sent_by=? AND DATE(created_at) BETWEEN ? AND ?", [$uid,$from,$to])['c'] ?? 0);
     $cols = array_column(Db::all("SHOW COLUMNS FROM sms_log"), 'Field');
@@ -16070,17 +16149,12 @@ route('GET', '/api/admin/user-activity-range', function($p,$b,$u){
       $sms_abonman = (int)(Db::one("SELECT COUNT(*) c FROM sms_log WHERE sent_by=? AND DATE(created_at) BETWEEN ? AND ? AND bill_id IS NOT NULL", [$uid,$from,$to])['c'] ?? 0);
     }
   } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
-  try {
-    $bill_pay_clicks = (int)(Db::one("SELECT COUNT(*) c FROM user_activity WHERE user_id=? AND kind='bill_pay_click' AND DATE(at) BETWEEN ? AND ?", [$uid,$from,$to])['c'] ?? 0);
-  } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
-  $effRange = _effective_bill_pay_clicks($uid, $from, $to);
-  $bill_pay_effective = $effRange['effective'];
   $commitments_count = 0;
   try { _ensure_commitments_table(); $commitments_count = (int)(Db::one("SELECT COUNT(*) c FROM user_commitments WHERE user_id=?", [$uid])['c'] ?? 0); } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
   return ['from'=>$from,'to'=>$to,'first_login'=>$logins[0]??null,'last_logout'=>end($logouts)?:null,
     'usage_seconds'=>$usage,'active_seconds'=>$dur['active'],'online_seconds'=>$dur['online'],'gps_on_seconds'=>$dur['gps'],
     'vpn_events'=>$vpn_events,'vpn_spans'=>$vpn_spans,'vpn_used'=>count($vpn_spans)>0,
-    'sms_total'=>$sms_total,'sms_abonman'=>$sms_abonman,'bill_pay_clicks'=>$bill_pay_clicks,'bill_pay_effective'=>$bill_pay_effective,
+    'sms_total'=>$sms_total,'sms_abonman'=>$sms_abonman,
     'commitments_count'=>$commitments_count,
     'events'=>count($rows)];
 }, false, ADMIN);
@@ -16091,18 +16165,20 @@ route('GET', '/api/admin/user-activity-all', function($p,$b,$u){
   $to = $_GET['to'] ?? date('Y-m-d');
   $normDate=function($v){ $v=str_replace('/','-',trim((string)$v)); if(preg_match('/^(\d{4})-(\d{1,2})-(\d{1,2})$/',$v,$m) && (int)$m[1]<1700){ [$gy,$gm,$gd]=jalali_to_gregorian((int)$m[1],(int)$m[2],(int)$m[3]); return sprintf('%04d-%02d-%02d',$gy,$gm,$gd); } return date('Y-m-d',strtotime($v)); };
   $from=$normDate($from); $to=$normDate($to);
+  _radio_v2_validate_report_window($from,$to);
   $users = Db::all("SELECT u.id, CONCAT(u.first_name,' ',u.last_name) name, r.title role_title
     FROM users u LEFT JOIN roles r ON r.id=u.role_id WHERE u.is_active=1 ORDER BY name");
   // پیش‌محاسبهٔ شمارش‌های گروهی برای کارایی
   $smsCols = array_column(Db::all("SHOW COLUMNS FROM sms_log"), 'Field');
   $sms = []; foreach (Db::all("SELECT sent_by uid, COUNT(*) n FROM sms_log WHERE DATE(created_at) BETWEEN ? AND ? GROUP BY sent_by", [$from,$to]) as $r) $sms[$r['uid']]=(int)$r['n'];
   $smsAb = []; if (in_array('bill_id',$smsCols)) foreach (Db::all("SELECT sent_by uid, COUNT(*) n FROM sms_log WHERE bill_id IS NOT NULL AND DATE(created_at) BETWEEN ? AND ? GROUP BY sent_by", [$from,$to]) as $r) $smsAb[$r['uid']]=(int)$r['n'];
-  $billClick = []; foreach (Db::all("SELECT user_id uid, COUNT(*) n FROM user_activity WHERE kind='bill_pay_click' AND DATE(at) BETWEEN ? AND ? GROUP BY user_id", [$from,$to]) as $r) $billClick[$r['uid']]=(int)$r['n'];
   $commit = []; try { _ensure_commitments_table(); foreach (Db::all("SELECT user_id uid, COUNT(*) n FROM user_commitments GROUP BY user_id") as $r) $commit[$r['uid']]=(int)$r['n']; } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
   // مدت استفاده/آنلاین/GPS و VPN از روی user_activity
   $rowsAll = Db::all("SELECT user_id, kind, at FROM user_activity WHERE DATE(at) BETWEEN ? AND ? ORDER BY user_id, at", [$from,$to]);
   $byUser = [];
   foreach ($rowsAll as $r) { $byUser[$r['user_id']][] = $r; }
+  $summaryByUser=[];
+  foreach(_radio_v2_summary_all($from,$to) as $summaryRow){$uid=(int)$summaryRow['user_id'];$summaryByUser[$uid]=['active'=>(int)$summaryRow['active_seconds'],'session'=>(int)$summaryRow['session_seconds']];}
   $fromTs = strtotime($from.' 00:00:00'); $toTs = strtotime($to.' 23:59:59');
   $calcDur = function($rows) use ($fromTs,$toTs){
     $active=0;$online=0;$gps=0; $vpnUsed=false;
@@ -16127,14 +16203,13 @@ route('GET', '/api/admin/user-activity-all', function($p,$b,$u){
   foreach ($users as $usr) {
     $uid = $usr['id'];
     $dur = $calcDur($byUser[$uid] ?? []);
-    $bc = $billClick[$uid] ?? 0;
-    $eff = $bc>0 ? _effective_bill_pay_clicks($uid,$from,$to)['effective'] : 0;
+    $dur['active']+=(int)($summaryByUser[(int)$uid]['active']??0);
+    $dur['session']=(int)($summaryByUser[(int)$uid]['session']??0);
     $out[] = [
       'id'=>$uid,'name'=>$usr['name'],'role_title'=>$usr['role_title'],
       'usage_seconds'=>$dur['active'],'online_seconds'=>$dur['online'],'gps_on_seconds'=>$dur['gps'],
       'vpn_used'=>!empty($vpnByUser[$uid]),
       'sms_total'=>$sms[$uid]??0,'sms_abonman'=>$smsAb[$uid]??0,
-      'bill_pay_clicks'=>$bc,'bill_pay_effective'=>$eff,
       'commitments_count'=>$commit[$uid]??0,
     ];
   }
@@ -16148,6 +16223,7 @@ route('GET', '/api/admin/user-activity/export', function($p,$b,$u){
   if(!Db::one('SELECT id FROM users WHERE id=? AND is_active=1',[$uid]))Http::error('پرسنل فعال یافت نشد',404);
   $normDate=function($v){ $v=str_replace('/','-',trim((string)$v)); if(preg_match('/^(\d{4})-(\d{1,2})-(\d{1,2})$/',$v,$m) && (int)$m[1]<1700){ [$gy,$gm,$gd]=jalali_to_gregorian((int)$m[1],(int)$m[2],(int)$m[3]); return sprintf('%04d-%02d-%02d',$gy,$gm,$gd); } return date('Y-m-d',strtotime($v)); };
   $from=$normDate($from); $to=$normDate($to);
+  _radio_v2_validate_report_window($from,$to);
   $info=Db::one("SELECT CONCAT(first_name,' ',last_name) name FROM users WHERE id=?", [$uid]);
   $rows=Db::all("SELECT kind, at FROM user_activity WHERE user_id=? AND DATE(at) BETWEEN ? AND ? ORDER BY at",[$uid,$from,$to]);
 
@@ -16165,6 +16241,8 @@ route('GET', '/api/admin/user-activity/export', function($p,$b,$u){
       case 'gps_on': if(isset($open['gps'])){ $push('gps_off',strtotime($open['gps']),$ts); unset($open['gps']); } break;
     }
   }
+  $summaryRows=_radio_v2_summary_rows($uid,$from,$to);
+  foreach($summaryRows as $summaryRow){$payload=json_decode((string)($summaryRow['payload']??''),true);if(!is_array($payload))continue;$zone=is_string($payload['timezone']??null)?$payload['timezone']:'Asia/Tehran';foreach(($payload['intervals']??[]) as $item){if(!is_array($item)||!in_array($item['kind']??'', ['app_active','session'],true))continue;$start=(int)($item['start_ms']??0);$end=(int)($item['end_ms']??0);if($end>$start)$spans[]=['type'=>($item['kind']==='session'?'نشست کاربر':'در حال استفاده از برنامه'),'start'=>(int)floor($start/1000),'end'=>(int)floor($end/1000),'secs'=>(int)floor(($end-$start)/1000),'timezone'=>$zone];}}
   // افزودن بازه‌های روشن‌بودن فیلترشکن (VPN)
   try {
     $ve=Db::all("SELECT state, created_at FROM vpn_events WHERE user_id=? AND DATE(created_at) BETWEEN ? AND ? ORDER BY created_at",[$uid,$from,$to]);
@@ -16183,7 +16261,7 @@ route('GET', '/api/admin/user-activity/export', function($p,$b,$u){
   $out .= "کاربر,نوع,از تاریخ-ساعت,تا تاریخ-ساعت,مدت\r\n";
   foreach($spans as $sp){
     $out .= sprintf("\"%s\",\"%s\",\"%s\",\"%s\",\"%s\"\r\n",
-      $info['name']??'', $sp['type'], fa_datetime(date('Y-m-d H:i:s',$sp['start'])), fa_datetime(date('Y-m-d H:i:s',$sp['end'])), $hms($sp['secs']));
+      $info['name']??'', $sp['type'], fa_datetime(_radio_v2_summary_local_stamp($sp['start']*1000,$sp['timezone']??'Asia/Tehran')), fa_datetime(_radio_v2_summary_local_stamp($sp['end']*1000,$sp['timezone']??'Asia/Tehran')), $hms($sp['secs']));
   }
   header('Content-Type: text/csv; charset=UTF-8');
   header('Content-Disposition: attachment; filename="activity_'.$uid.'_'.$from.'_'.$to.'.csv"');
@@ -16885,7 +16963,7 @@ function _phase7p4_offline_activity($b,$u,$uuid,$it){
   $event = preg_replace('/[^a-zA-Z0-9_\-]/','', (string)($b['kind'] ?? $b['event'] ?? 'offline_event'));
   $rawTime=$b['at'] ?? $it['queued_at'] ?? time();
   $eventTime=_phase7p4_client_time($rawTime);
-  if(method_exists('Http','telemetryExpiry')&&in_array($event,['online','offline','gps_on','gps_off','internet_off','internet_on','heartbeat','session_start','session_end','app_foreground','app_background','bill_pay_click'],true)){
+  if(method_exists('Http','telemetryExpiry')&&in_array($event,['online','offline','gps_on','gps_off','internet_off','internet_on','heartbeat','session_start','session_end','app_foreground','app_background'],true)){
     $policy=Http::telemetryExpiry('/api/activity/telemetry',['client_uuid'=>$uuid,'kind'=>$event,'at'=>$rawTime]);
     if($policy['invalid']||$policy['response']!==null)return ['ok'=>true,'kind'=>'activity','expired'=>true];
     $eventTime=$policy['body']['at'];

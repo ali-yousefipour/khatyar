@@ -1,0 +1,11 @@
+const fs=require('node:fs');const path=require('node:path');
+const panel=fs.readFileSync(path.join(__dirname,'../app/panel.html'),'utf8');
+const bundle=fs.readFileSync(path.join(__dirname,'../app/assets/panel.bundle.js'),'utf8');
+const radioAdmin=fs.readFileSync(path.join(__dirname,'../app/radio-admin.html'),'utf8');
+const source=fs.readFileSync(path.join(__dirname,'../tools/panel_source.jsx'),'utf8');
+if(!bundle.includes('تنظیمات سامانه')||!bundle.includes('تنظیمات بی‌سیم')||!bundle.includes('مدیریت لاگ‌ها'))throw new Error('System Settings tabs are missing');
+for(const t of ['settings-log-management','telemetry.enabled_types','telemetry.max_summaries_per_upload','پنجره ارسال و نگهداری صف','حداکثر خلاصه در هر نوبت ارسال','تأیید مدیر دوم'])if(!source.includes(t))throw new Error('System log management UI missing '+t);
+for(const t of ["act(proposal.id,'approve'","act(proposal.id,'reject'","act(proposal.id,'publish'","act(proposal.id,'rollback'",'expected_version','Authorization','telemetry.enabled_types','telemetry.upload_windows','telemetry.max_summaries_per_upload'])if(!source.includes(t))throw new Error('Integrated settings action missing '+t);
+if(/radio-v2-config\.html|radio-telemetry-settings\.js/.test(panel+radioAdmin)||fs.existsSync(path.join(__dirname,'../app/radio-v2-config.html')))throw new Error('Log settings must live inside System Settings, not a standalone page or script');
+if(/admin_2fa|backup.code|\/api\/admin\/2fa/.test(panel+source))throw new Error('2FA UI must not be present');
+console.log('PASS system log management settings are native to System Settings');

@@ -47,7 +47,8 @@ return [
       return $secret;
     } finally { fclose($handle); }
   })(),
-  'access_ttl' => 30 * 24 * 3600, // نشست تا زمان خروج
+  'access_ttl' => 30 * 24 * 3600, // Android access token TTL
+  'web_access_ttl' => 8 * 3600, // Browser access tokens expire within eight hours
   'refresh_ttl' => 30 * 24 * 3600,
   'public_url' => getenv('PUBLIC_URL') ?: '',
   'upgrade_key' => getenv('UPGRADE_KEY') ?: 'change-this-upgrade-key',

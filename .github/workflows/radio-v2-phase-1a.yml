@@ -1,0 +1,146 @@
+name: Radio v2 Pipeline Contract
+on:
+  pull_request:
+    branches: [fix/radio-background-session-api]
+    paths:
+      - 'php/migrations/**'
+      - 'php/lib/MobileConfig.php'
+      - 'php/tests/radio_v2_*'
+      - 'php/lib/MobileConfigAdmin.php'
+      - 'php/lib/MobileConfigValidator.php'
+      - 'php/lib/DailyTelemetry.php'
+      - 'php/lib/RadioV2Metrics.php'
+      - 'mobile/src/telemetryAggregation.js'
+      - 'mobile/src/telemetry.js'
+      - 'mobile/src/vpnMonitor.js'
+      - 'mobile/src/backgroundQueue.js'
+      - 'mobile/plugins/khatyar-radio-native/**'
+      - 'mobile/android/app/src/main/java/ir/mashhad/taxicontrol/radio/KhatyarRadioService.java'
+      - 'mobile/android/app/src/main/java/ir/mashhad/taxicontrol/radio/KhatyarRadioModule.java'
+      - 'php/lib/routes.php'
+      - 'php/app/panel.html'
+      - 'php/tools/panel_source.jsx'
+      - 'php/app/assets/panel.bundle.js'
+      - 'php/app/assets/panel.bundle.css'
+      - 'php/tests/radio_v2_admin_ui_test.cjs'
+      - 'docs/radio-v2-phase-1a-rollback.md'
+      - '.github/workflows/radio-v2-phase-1a.yml'
+      - 'mobile/package.json'
+      - 'mobile/package-lock.json'
+      - 'mobile/src/radioConfig.js'
+      - 'mobile/src/radio/RadioContext.js'
+      - 'mobile/scripts/test-radio-v2-config.cjs'
+  push:
+    branches: [feat/radio-v2-overhaul]
+    paths:
+      - 'php/migrations/**'
+      - 'php/lib/MobileConfig.php'
+      - 'php/tests/radio_v2_*'
+      - 'php/app/panel.html'
+      - 'php/tools/panel_source.jsx'
+      - 'php/app/assets/panel.bundle.js'
+      - 'php/app/assets/panel.bundle.css'
+      - 'php/tests/radio_v2_admin_ui_test.cjs'
+      - 'docs/radio-v2-phase-1a-rollback.md'
+      - '.github/workflows/radio-v2-phase-1a.yml'
+      - 'php/lib/MobileConfigAdmin.php'
+      - 'php/lib/MobileConfigValidator.php'
+      - 'php/lib/DailyTelemetry.php'
+      - 'php/lib/RadioV2Metrics.php'
+      - 'php/lib/routes.php'
+      - 'mobile/package.json'
+      - 'mobile/package-lock.json'
+      - 'mobile/src/radioConfig.js'
+      - 'mobile/src/radio/RadioContext.js'
+      - 'mobile/src/telemetryAggregation.js'
+      - 'mobile/src/telemetry.js'
+      - 'mobile/src/vpnMonitor.js'
+      - 'mobile/src/backgroundQueue.js'
+      - 'mobile/plugins/khatyar-radio-native/**'
+      - 'mobile/android/app/src/main/java/ir/mashhad/taxicontrol/radio/KhatyarRadioService.java'
+      - 'mobile/android/app/src/main/java/ir/mashhad/taxicontrol/radio/KhatyarRadioModule.java'
+      - 'mobile/scripts/test-radio-v2-config.cjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mysql-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: radio-v2-test
+          MYSQL_DATABASE: radio_v2_test
+        ports:
+          - 3306:3306
+        options: --health-cmd="mysqladmin ping -h localhost" --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: pdo_mysql
+          coverage: none
+      - name: Apply, reapply, and roll back Radio v2 migrations
+        env:
+          RADIO_V2_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=radio_v2_test;charset=utf8mb4
+          RADIO_V2_TEST_USER: root
+          RADIO_V2_TEST_PASS: radio-v2-test
+        run: php php/tests/radio_v2_mysql_integration_test.php
+  mobile-config-contract:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.13.1'
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - name: Install committed mobile lockfile
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Radio v2 client config contract
+        run: node scripts/test-radio-v2-config.cjs
+
+
+  schema-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+      - name: PHP syntax
+        run: |
+          php -l php/lib/routes.php
+          php -l php/lib/MobileConfig.php
+          php -l php/lib/MobileConfigAdmin.php
+          php -l php/lib/MobileConfigValidator.php
+          php -l php/lib/DailyTelemetry.php
+          php -l php/lib/RadioV2Metrics.php
+          php -l php/tests/radio_v2_schema_test.php
+          php -l php/tests/radio_v2_metrics_endpoint_test.php
+          php -l php/tests/radio_v2_telemetry_deprecation_test.php
+          php -l php/tests/radio_v2_dual_approval_test.php
+          php -l php/tests/radio_v2_notification_test.php
+          php -l php/tests/radio_v2_mysql_integration_test.php
+          php -l php/lib/Push.php
+          node --check php/app/assets/panel.bundle.js
+          node --check php/tests/radio_v2_admin_ui_test.cjs
+      - name: Schema and rollback contract
+        run: |
+          php php/tests/radio_v2_schema_test.php
+          php php/tests/radio_v2_metrics_endpoint_test.php
+          php php/tests/radio_v2_telemetry_deprecation_test.php
+          php php/tests/radio_v2_session_security_test.php
+          php php/tests/radio_v2_config_endpoint_test.php
+          php php/tests/radio_v2_admin_config_test.php
+          php php/tests/radio_v2_validation_test.php
+          php php/tests/radio_v2_dual_approval_test.php
+          php php/tests/radio_v2_notification_test.php
+          php php/tests/radio_v2_pipeline_contract_test.php
+          node php/tests/radio_v2_admin_ui_test.cjs

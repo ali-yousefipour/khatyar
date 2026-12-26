@@ -1,5 +1,7 @@
 import NetInfo from '@react-native-community/netinfo';
 import { AppState } from 'react-native';
+import {getRadioConfig} from './radioConfig';
+import {isTelemetryProtectedWindow} from './telemetryAggregation';
 
 // Shared coordinator for foreground, network changes, location callbacks and
 // OS-scheduled headless work. Never start overlapping drains or bypass backoff.
@@ -18,6 +20,11 @@ export function runOfflineQueueSync({allowBackground=false,headless=false}={}){
   const now=Date.now();
   if(now<retryAfter||(lastAttemptAt&&now-lastAttemptAt<QUIET_MS))return Promise.resolve(0);
   running=(async()=>{
+    const config=await getRadioConfig();
+    const protectedWindow=isTelemetryProtectedWindow(config,Date.now());
+    // Inside attendance windows, replay only direct attendance and essential
+    // security evidence. Deferrable business writes and generic retries wait.
+    const paths=protectedWindow?['/my/checkin','/my/checkout','/my/presence-check','/attendance','/attendance/exit','/activity/telemetry']:null;
     // Lazy imports avoid config -> API -> config cycles, including headless startup.
     const {readVerifiedUser}=await import('./offlineSession');
     const owner=await readVerifiedUser();
@@ -37,7 +44,7 @@ export function runOfflineQueueSync({allowBackground=false,headless=false}={}){
     const policy=await cachedValue('/my/app-config');
     if(policy)setImageTransportConfig(policy);
     if(!await prepareQueueSession(owner.id))return 0;
-    const count=await flushQueuedRequests({expectedOwnerId:owner.id,maxStartWindowMs:headless||AppState.currentState!=='active'?120000:0});
+    const count=await flushQueuedRequests({expectedOwnerId:owner.id,paths,maxStartWindowMs:headless||AppState.currentState!=='active'?120000:0});
     failures=0;retryAfter=0;
     return count;
   })().catch(()=>{

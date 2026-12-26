@@ -6771,8 +6771,8 @@ function PersonnelPerformance() {
     const exportExcel = () => {
         if (!data)
             return;
-        const cols = ["نام", "سمت", "چک‌لیست", "حضور راننده", "تذکر", "حضور مسئول", "گزارش", "پیامک ارسالی", "پیامک آبونمان", "کلیک پرداخت قبض", "پرداخت موفق (۷ روز)", "مجموع فعالیت"];
-        const rows = data.people.map(p => [p.name, p.role_title || "", p.checklists, p.driver_attendances, p.notices, p.official_visits, p.reports, p.sms_total || 0, p.sms_abonman || 0, p.bill_pay_clicks || 0, p.bill_pay_effective || 0, p.total]);
+        const cols = ["نام", "سمت", "چک‌لیست", "حضور راننده", "تذکر", "حضور مسئول", "گزارش", "پیامک ارسالی", "پیامک آبونمان", "مجموع فعالیت"];
+        const rows = data.people.map(p => [p.name, p.role_title || "", p.checklists, p.driver_attendances, p.notices, p.official_visits, p.reports, p.sms_total || 0, p.sms_abonman || 0, p.total]);
         const ws = XLSX.utils.aoa_to_sheet([cols, ...rows]);
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, "عملکرد پرسنل");
@@ -6787,7 +6787,7 @@ function PersonnelPerformance() {
             React.createElement("span", { className: "workspace-heading-count" },
                 fa(((_a = data === null || data === void 0 ? void 0 : data.people) === null || _a === void 0 ? void 0 : _a.length) || 0),
                 " \u0646\u06CC\u0631\u0648")),
-        React.createElement("p", { style: { fontSize: 13, color: "var(--muted)", marginBottom: 10 } }, "\u062A\u0639\u062F\u0627\u062F \u0641\u0639\u0627\u0644\u06CC\u062A\u200C\u0647\u0627\u06CC \u0647\u0631 \u0646\u06CC\u0631\u0648 \u062F\u0631 \u0628\u0627\u0632\u0647\u0654 \u0627\u0646\u062A\u062E\u0627\u0628\u06CC \u0634\u0627\u0645\u0644 \u0686\u06A9\u200C\u0644\u06CC\u0633\u062A\u060C \u062D\u0636\u0648\u0631\u060C \u062A\u0630\u06A9\u0631\u060C \u06AF\u0632\u0627\u0631\u0634\u060C \u067E\u06CC\u0627\u0645\u06A9\u200C\u0647\u0627\u06CC \u0627\u0631\u0633\u0627\u0644\u06CC \u0648 \u0639\u0645\u0644\u06A9\u0631\u062F \u067E\u0631\u062F\u0627\u062E\u062A \u0642\u0628\u0636. \u062E\u0627\u0644\u06CC \u06AF\u0630\u0627\u0634\u062A\u0646 \u062A\u0627\u0631\u06CC\u062E = \u06A9\u0644 \u062F\u0648\u0631\u0647."),
+        React.createElement("p", { style: { fontSize: 13, color: "var(--muted)", marginBottom: 10 } }, "\u062A\u0639\u062F\u0627\u062F \u0641\u0639\u0627\u0644\u06CC\u062A\u200C\u0647\u0627\u06CC \u0647\u0631 \u0646\u06CC\u0631\u0648 \u062F\u0631 \u0628\u0627\u0632\u0647\u0654 \u0627\u0646\u062A\u062E\u0627\u0628\u06CC \u0634\u0627\u0645\u0644 \u0686\u06A9\u200C\u0644\u06CC\u0633\u062A\u060C \u062D\u0636\u0648\u0631\u060C \u062A\u0630\u06A9\u0631\u060C \u06AF\u0632\u0627\u0631\u0634\u060C \u067E\u06CC\u0627\u0645\u06A9\u200C\u0647\u0627\u06CC \u0627\u0631\u0633\u0627\u0644\u06CC. \u062E\u0627\u0644\u06CC \u06AF\u0630\u0627\u0634\u062A\u0646 \u062A\u0627\u0631\u06CC\u062E = \u06A9\u0644 \u062F\u0648\u0631\u0647."),
         React.createElement("div", { className: "filters workspace-filterbar" },
             React.createElement("span", { className: "label" }, "\u0627\u0632"),
             React.createElement(JDate, { value: from, onChange: setFrom, jalali: true }),
@@ -6824,8 +6824,6 @@ function PersonnelPerformance() {
                     React.createElement("td", null, fa(p.reports)),
                     React.createElement("td", null, fa(p.sms_total || 0)),
                     React.createElement("td", null, fa(p.sms_abonman || 0)),
-                    React.createElement("td", null, fa(p.bill_pay_clicks || 0)),
-                    React.createElement("td", { style: { color: "#16a06a", fontWeight: 700 } }, fa(p.bill_pay_effective || 0)),
                     React.createElement("td", { style: { fontWeight: 800, color: "var(--brand)" } }, fa(p.total)))))),
             data.people.length === 0 && React.createElement("p", { style: { color: "var(--muted)", textAlign: "center", padding: 20 } }, "\u062F\u0627\u062F\u0647\u200C\u0627\u06CC \u06CC\u0627\u0641\u062A \u0646\u0634\u062F."))));
 }
@@ -9462,6 +9460,7 @@ function MaintenanceModeSettings() {
         React.createElement("button", { className: "btn p", style: { marginTop: 10 }, disabled: saving, onClick: save }, saving ? 'در حال ذخیره…' : 'ذخیره حالت نگهداری'));
 }
 const SETTINGS_SECTION_INDEX = [
+    { "id": "settings-log-management", "tab": "telemetry", "title": "مدیریت لاگ‌ها" },
     { "id": "settings-attendance-correction", "tab": "attendance-correction", "title": "اصلاح تردد" },
     { "id": "settings-staff-attendance-timing", "tab": "general", "title": "زمان‌بندی ورود و خروج پرسنل؛ خروج خودکار و حداقل فاصله ورود مجدد" },
     {
@@ -10554,6 +10553,155 @@ function AttendanceCorrectionSettings() {
                         React.createElement("td", null, r.shift_title || 'شیفت تعریف نشده'),
                         [(_a = r.baseline) === null || _a === void 0 ? void 0 : _a.worked, (_b = r.computed) === null || _b === void 0 ? void 0 : _b.worked, (_c = r.computed) === null || _c === void 0 ? void 0 : _c.expected, (_e = r.computed) === null || _e === void 0 ? void 0 : _e.shortage, (_f = r.computed) === null || _f === void 0 ? void 0 : _f.overtime, (_g = r.computed) === null || _g === void 0 ? void 0 : _g.night].map((v, i) => React.createElement("td", { key: i }, v == null ? '—' : faPlain(String(v))))); }))))));
 }
+function SystemTelemetrySettings() {
+    const defaults = { 'telemetry.enabled_types': ['app', 'vpn', 'gps', 'network', 'session'], 'telemetry.upload_windows': [{ start: '10:00', end: '12:00' }, { start: '15:00', end: '16:00' }], 'telemetry.max_summaries_per_upload': 2, 'telemetry.pending_retention_days': 7, 'retention.daily_summary_days': 30, 'telemetry.max_intervals_per_day': 256, 'telemetry.merge_gap_seconds': 60, 'telemetry.max_payload_kb': 256, 'telemetry.upload_retry_max': 8, 'telemetry.upload_backoff_max_sec': 21600, 'telemetry.upload_jitter_sec': 300 };
+    const categories = [['app', 'وضعیت برنامه'], ['session', 'وضعیت نشست'], ['vpn', 'وضعیت VPN'], ['gps', 'وضعیت GPS'], ['network', 'وضعیت شبکه']];
+    const [items, setItems] = useState({}), [values, setValues] = useState(defaults), [proposals, setProposals] = useState([]), [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
+    const api = async (path = '', options = {}) => { const response = await fetch('/api/admin/mobile-config' + path, { ...options, cache: 'no-store', headers: { Authorization: 'Bearer ' + (localStorage.token || ''), 'Content-Type': 'application/json', ...(options.headers || {}) } }); const raw = await response.text(); let data = {}; try {
+        data = raw ? JSON.parse(raw) : {};
+    }
+    catch (_) {
+        throw Error('پاسخ تنظیمات سامانه معتبر نیست');
+    } if (!response.ok || data.ok === false)
+        throw Error(data.error || data.message || ('خطای سرور ' + response.status)); return data; };
+    const refresh = async () => { setLoading(true); setError(''); try {
+        const [config, pending] = await Promise.all([api(), api('/proposals')]);
+        const next = Object.fromEntries((config.items || []).map(item => [item.config_key, item]));
+        setItems(next);
+        setValues(Object.fromEntries(Object.keys(defaults).map(key => { var _a, _b; return [key, (_b = (_a = next[key]) === null || _a === void 0 ? void 0 : _a.config_value) !== null && _b !== void 0 ? _b : defaults[key]]; })));
+        setProposals(pending.items || []);
+    }
+    catch (e) {
+        setError(e.message || 'دریافت تنظیمات مدیریت لاگ ناموفق بود');
+    }
+    finally {
+        setLoading(false);
+    } };
+    useEffect(() => { refresh(); }, []);
+    const update = (key, value) => setValues(previous => ({ ...previous, [key]: value }));
+    const saveKey = async (key, value, sensitive = false) => { const item = items[key]; if (!item)
+        throw Error('کلید ' + key + ' وجود ندارد؛ Migration مدیریت لاگ‌ها در دیتابیس مقصد وارد نشده است.'); if (JSON.stringify(item.config_value) === JSON.stringify(value))
+        return false; const reason = 'تنظیم سیاست ثبت، تجمیع و ارسال لاگ از تنظیمات سامانه'; if (sensitive)
+        await api('/draft', { method: 'POST', body: JSON.stringify({ key, value, reason }) });
+    else
+        await api('', { method: 'POST', body: JSON.stringify({ key, value, expected_version: Number(item.version), reason }) }); return true; };
+    const saveOperational = async () => { setBusy(true); setError(''); setNotice(''); try {
+        for (const key of ['telemetry.enabled_types', 'telemetry.max_intervals_per_day', 'telemetry.max_summaries_per_upload', 'telemetry.merge_gap_seconds', 'telemetry.max_payload_kb', 'telemetry.upload_retry_max', 'telemetry.upload_backoff_max_sec', 'telemetry.upload_jitter_sec'])
+            await saveKey(key, values[key]);
+        setNotice('تنظیمات عملیاتی ذخیره شد.');
+        await refresh();
+    }
+    catch (e) {
+        setError(e.message || 'ذخیره تنظیمات انجام نشد');
+    }
+    finally {
+        setBusy(false);
+    } };
+    const saveSensitive = async () => { setBusy(true); setError(''); setNotice(''); try {
+        if (!values['telemetry.upload_windows'].length)
+            throw Error('حداقل یک پنجره ارسال تعیین کنید.');
+        await saveKey('telemetry.upload_windows', values['telemetry.upload_windows'], true);
+        await saveKey('telemetry.pending_retention_days', values['telemetry.pending_retention_days'], true);
+        await saveKey('retention.daily_summary_days', values['retention.daily_summary_days'], true);
+        setNotice('پیشنهاد حساس ثبت شد؛ تأیید مدیر دوم و انتشار لازم است.');
+        await refresh();
+    }
+    catch (e) {
+        setError(e.message || 'ثبت پیشنهاد انجام نشد');
+    }
+    finally {
+        setBusy(false);
+    } };
+    const act = async (id, action, body = {}) => { setBusy(true); setError(''); setNotice(''); try {
+        await api('/' + id + '/' + action, { method: 'POST', body: JSON.stringify(body) });
+        setNotice('درخواست تغییر به‌روزرسانی شد.');
+        await refresh();
+    }
+    catch (e) {
+        setError(e.message || 'عملیات انجام نشد');
+    }
+    finally {
+        setBusy(false);
+    } };
+    const field = (key, label, min, max) => { var _a; return React.createElement("label", { className: "settings-field", key: key },
+        React.createElement("span", null, label),
+        React.createElement("input", { className: "input", type: "number", min: min, max: max, value: (_a = values[key]) !== null && _a !== void 0 ? _a : defaults[key], disabled: busy, onChange: event => update(key, Number(event.target.value)) })); };
+    if (loading)
+        return React.createElement("div", { className: "panel", role: "status" }, "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0633\u06CC\u0627\u0633\u062A\u200C\u0647\u0627\u06CC \u062B\u0628\u062A \u0648 \u0627\u0631\u0633\u0627\u0644 \u0644\u0627\u06AF\u2026");
+    const required = ['telemetry.enabled_types', 'telemetry.max_summaries_per_upload', 'telemetry.upload_windows', 'telemetry.pending_retention_days', 'retention.daily_summary_days'];
+    const missing = required.filter(key => !items[key]);
+    return React.createElement("section", null,
+        React.createElement("div", { className: "row", style: { justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' } },
+            React.createElement("h3", null, "\u0645\u062F\u06CC\u0631\u06CC\u062A \u062B\u0628\u062A\u060C \u062A\u062C\u0645\u06CC\u0639 \u0648 \u0627\u0631\u0633\u0627\u0644 \u0644\u0627\u06AF"),
+            React.createElement("button", { type: "button", className: "btn g", disabled: busy, onClick: refresh }, "\u0628\u0647\u200C\u0631\u0648\u0632\u0631\u0633\u0627\u0646\u06CC")),
+        React.createElement("p", { className: "muted", style: { fontSize: 12, lineHeight: 2 } }, "\u0627\u06CC\u0646 \u0633\u06CC\u0627\u0633\u062A\u200C\u0647\u0627 \u0628\u0631\u0627\u06CC \u0644\u0627\u06AF\u200C\u0647\u0627\u06CC \u0628\u062E\u0634\u200C\u0647\u0627\u06CC \u0645\u062E\u062A\u0644\u0641 \u0633\u0627\u0645\u0627\u0646\u0647 \u0627\u0633\u062A. \u062F\u0633\u062A\u0647\u200C\u0647\u0627\u06CC \u0627\u0646\u062A\u062E\u0627\u0628\u200C\u0646\u0634\u062F\u0647 \u062F\u0631 \u062E\u0644\u0627\u0635\u0647\u0654 \u0631\u0648\u0632\u0627\u0646\u0647 \u0630\u062E\u06CC\u0631\u0647 \u06CC\u0627 \u0627\u0631\u0633\u0627\u0644 \u0646\u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u0631\u062E\u062F\u0627\u062F\u0647\u0627\u06CC \u0627\u0645\u0646\u06CC\u062A\u06CC \u0648 \u062B\u0628\u062A \u062D\u0636\u0648\u0631 \u0645\u0633\u06CC\u0631 \u0641\u0648\u0631\u06CC \u062E\u0648\u062F \u0631\u0627 \u062D\u0641\u0638 \u0645\u06CC\u200C\u06A9\u0646\u0646\u062F."),
+        missing.length > 0 && React.createElement("p", { role: "alert", className: "error" },
+            "\u0628\u0631\u0627\u06CC \u0630\u062E\u06CC\u0631\u0647\u060C Migration \u0645\u062F\u06CC\u0631\u06CC\u062A \u0644\u0627\u06AF\u200C\u0647\u0627 \u0628\u0627\u06CC\u062F \u062F\u0631 \u062F\u06CC\u062A\u0627\u0628\u06CC\u0633 \u0645\u0642\u0635\u062F \u0648\u0627\u0631\u062F \u0634\u0648\u062F: ",
+            missing.join('، ')),
+        error && React.createElement("p", { role: "alert", className: "error" }, error),
+        notice && React.createElement("p", { role: "status", className: "success" }, notice),
+        React.createElement("fieldset", { disabled: busy, style: { border: 0, padding: 0, margin: 0, minWidth: 0 } },
+            React.createElement("h4", null, "\u062F\u0633\u062A\u0647\u200C\u0647\u0627\u06CC \u0642\u0627\u0628\u0644 \u062A\u062C\u0645\u06CC\u0639"),
+            React.createElement("div", { className: "grid2" }, categories.map(([key, label]) => React.createElement("label", { key: key, className: "row", style: { gap: 8 } },
+                React.createElement("input", { type: "checkbox", checked: (values['telemetry.enabled_types'] || []).includes(key), onChange: event => update('telemetry.enabled_types', event.target.checked ? [...(values['telemetry.enabled_types'] || []), key] : (values['telemetry.enabled_types'] || []).filter(value => value !== key)) }),
+                label))),
+            React.createElement("div", { className: "grid2", style: { marginTop: 12 } },
+                field('telemetry.max_intervals_per_day', 'حداکثر بازه در روز', 24, 256),
+                field('telemetry.max_summaries_per_upload', 'حداکثر خلاصه در هر نوبت ارسال', 1, 30),
+                field('telemetry.merge_gap_seconds', 'ادغام وقفه کوتاه (ثانیه)', 0, 300),
+                field('telemetry.max_payload_kb', 'حداکثر حجم هر خلاصه (KB)', 16, 1024),
+                field('telemetry.upload_retry_max', 'حداکثر تلاش ارسال', 1, 20),
+                field('telemetry.upload_backoff_max_sec', 'حداکثر فاصله Retry (ثانیه)', 60, 86400),
+                field('telemetry.upload_jitter_sec', 'Jitter ارسال مجدد (ثانیه)', 0, 1800)),
+            React.createElement("h4", { style: { marginTop: 18 } }, "\u067E\u0646\u062C\u0631\u0647 \u0627\u0631\u0633\u0627\u0644 \u0648 \u0646\u06AF\u0647\u062F\u0627\u0631\u06CC \u0635\u0641"),
+            React.createElement("div", { className: "grid2" },
+                Array.from({ length: 4 }, (_, index) => { const current = (values['telemetry.upload_windows'] || [])[index] || { start: '', end: '' }; return React.createElement("div", { className: "card-p telemetry-window", key: index },
+                    React.createElement("b", null,
+                        "\u0628\u0627\u0632\u0647 ",
+                        index + 1),
+                    React.createElement("div", { className: "grid2" },
+                        React.createElement("label", { className: "settings-field" },
+                            "\u0634\u0631\u0648\u0639",
+                            React.createElement("input", { className: "input", type: "time", value: current.start || '', onChange: event => { const next = [...(values['telemetry.upload_windows'] || [])]; next[index] = { ...current, start: event.target.value }; update('telemetry.upload_windows', next.filter(window => window.start || window.end)); } })),
+                        React.createElement("label", { className: "settings-field" },
+                            "\u067E\u0627\u06CC\u0627\u0646",
+                            React.createElement("input", { className: "input", type: "time", value: current.end || '', onChange: event => { const next = [...(values['telemetry.upload_windows'] || [])]; next[index] = { ...current, end: event.target.value }; update('telemetry.upload_windows', next.filter(window => window.start || window.end)); } })))); }),
+                field('telemetry.pending_retention_days', 'نگهداری خلاصه ارسال‌نشده (روز)', 1, 30),
+                field('retention.daily_summary_days', 'نگهداری خلاصه‌های ثبت‌شده در سرور (روز)', 7, 365)),
+            React.createElement("div", { className: "row", style: { gap: 8, flexWrap: 'wrap', marginTop: 14 } },
+                React.createElement("button", { type: "button", className: "btn p", disabled: busy || missing.length > 0, onClick: saveOperational }, "\u0630\u062E\u06CC\u0631\u0647 \u0646\u0648\u0639 \u062F\u0627\u062F\u0647 \u0648 \u0645\u062D\u062F\u0648\u062F\u06CC\u062A\u200C\u0647\u0627"),
+                React.createElement("button", { type: "button", className: "btn g", disabled: busy || missing.length > 0, onClick: saveSensitive }, "\u062B\u0628\u062A \u067E\u06CC\u0634\u0646\u0647\u0627\u062F \u067E\u0646\u062C\u0631\u0647 \u0648 \u0646\u06AF\u0647\u062F\u0627\u0631\u06CC")),
+            React.createElement("p", { className: "muted", style: { fontSize: 11, lineHeight: 1.9 } }, "\u067E\u0646\u062C\u0631\u0647\u0654 \u0627\u0631\u0633\u0627\u0644 \u0648 \u0645\u062F\u062A \u0646\u06AF\u0647\u062F\u0627\u0631\u06CC \u062D\u0633\u0627\u0633 \u0647\u0633\u062A\u0646\u062F \u0648 \u0628\u0631\u0627\u06CC \u0627\u0646\u062A\u0634\u0627\u0631 \u0628\u0647 \u062A\u0623\u06CC\u06CC\u062F \u0645\u062F\u06CC\u0631 \u062F\u0648\u0645 \u0646\u06CC\u0627\u0632 \u062F\u0627\u0631\u0646\u062F.")),
+        React.createElement("h4", { style: { marginTop: 18 } }, "\u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627\u06CC \u062A\u063A\u06CC\u06CC\u0631 \u062D\u0633\u0627\u0633"),
+        proposals.length ? React.createElement("div", { style: { overflowX: 'auto' } },
+            React.createElement("table", { className: "table" },
+                React.createElement("thead", null,
+                    React.createElement("tr", null, ['کلید', 'مقدار', 'وضعیت', 'مدیرها', 'عملیات'].map(label => React.createElement("th", { key: label }, label)))),
+                React.createElement("tbody", null, proposals.map(proposal => React.createElement("tr", { key: proposal.id },
+                    React.createElement("td", null, proposal.config_key),
+                    React.createElement("td", null,
+                        React.createElement("code", null, JSON.stringify(proposal.proposed_value))),
+                    React.createElement("td", null, proposal.status),
+                    React.createElement("td", null,
+                        proposal.proposer_id || '—',
+                        " / ",
+                        proposal.approver_id || '—'),
+                    React.createElement("td", { className: "row", style: { gap: 6, flexWrap: 'wrap' } },
+                        proposal.status === 'draft' && React.createElement(React.Fragment, null,
+                            React.createElement("button", { className: "btn g", disabled: busy, onClick: () => act(proposal.id, 'validate') }, "\u0628\u0631\u0631\u0633\u06CC"),
+                            React.createElement("button", { className: "btn p", disabled: busy, onClick: () => act(proposal.id, 'approve', { reason: 'تأیید مدیر دوم' }) }, "\u062A\u0623\u06CC\u06CC\u062F"),
+                            React.createElement("button", { className: "btn g", disabled: busy, onClick: () => { const reason = window.prompt('دلیل رد پیشنهاد:'); if (reason)
+                                    act(proposal.id, 'reject', { reason }); } }, "\u0631\u062F")),
+                        proposal.status === 'approved' && React.createElement("button", { className: "btn p", disabled: busy, onClick: () => act(proposal.id, 'publish') }, "\u0627\u0646\u062A\u0634\u0627\u0631"),
+                        proposal.status === 'published' && React.createElement("button", { className: "btn g", disabled: busy, onClick: () => { const reason = window.prompt('دلیل بازگردانی:'); if (reason)
+                                act(proposal.id, 'rollback', { reason }); } }, "\u0628\u0627\u0632\u06AF\u0631\u062F\u0627\u0646\u06CC"),
+                        React.createElement("button", { className: "btn g", disabled: busy, onClick: async () => { try {
+                                window.alert(JSON.stringify(await api('/' + proposal.id + '/preview', { method: 'POST', body: '{}' }), null, 2));
+                            }
+                            catch (e) {
+                                setError(e.message);
+                            } } }, "\u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634"))))))) : React.createElement("p", { className: "muted" }, "\u062F\u0631\u062E\u0648\u0627\u0633\u062A \u062A\u063A\u06CC\u06CC\u0631\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A."));
+}
 function Settings() {
     var _a, _b, _c, _e, _f, _g, _h, _j, _k, _l, _m, _p, _q, _r, _u, _v, _w, _x, _y, _z, _0;
     const [v, setV] = useState(null);
@@ -10589,7 +10737,7 @@ function Settings() {
         settingsLock.current = false;
         setSettingsSaving(false);
     } };
-    const TABS = [["general", "⚙️", "سازمان و هویت"], ["subscription", "💳", "اشتراک"], ["monitoring", "⏱️", "موقعیت، نظارت و هشدارها"], ["dashboard", "📊", "داشبورد و محاسبهٔ عملکرد"], ["hr", "👥", "منابع انسانی"], ["fields", "🧩", "فیلدهای پرسنل"], ["appitems", "📱", "آیتم‌های اپ هر سمت"], ["sms", "💬", "پیامک"], ["bale", "🤖", "ربات‌ها"], ["security", "🔐", "امنیت و نسخه اپ"], ["radio", "📻", "تنظیمات بی‌سیم"], ["files", "📎", "تصاویر و پیوست‌ها"], ["drivers", "🚕", "خطوط و رانندگان"], ["print", "🖨️", "قالب چاپ"], ["access", "🛡️", "دسترسی‌ها"], ["attendance-correction", "🕒", "اصلاح تردد"], ["backup", "💾", "پشتیبان‌گیری و پاکسازی"]];
+    const TABS = [["general", "⚙️", "سازمان و هویت"], ["subscription", "💳", "اشتراک"], ["monitoring", "⏱️", "موقعیت، نظارت و هشدارها"], ["dashboard", "📊", "داشبورد و محاسبهٔ عملکرد"], ["hr", "👥", "منابع انسانی"], ["fields", "🧩", "فیلدهای پرسنل"], ["appitems", "📱", "آیتم‌های اپ هر سمت"], ["sms", "💬", "پیامک"], ["bale", "🤖", "ربات‌ها"], ["security", "🔐", "امنیت و نسخه اپ"], ["radio", "📻", "تنظیمات بی‌سیم"], ["telemetry", "📋", "مدیریت لاگ‌ها"], ["files", "📎", "تصاویر و پیوست‌ها"], ["drivers", "🚕", "خطوط و رانندگان"], ["print", "🖨️", "قالب چاپ"], ["access", "🛡️", "دسترسی‌ها"], ["attendance-correction", "🕒", "اصلاح تردد"], ["backup", "💾", "پشتیبان‌گیری و پاکسازی"]];
     const Field = (k, l) => {
         var _a;
         return React.createElement("label", { className: "settings-field" },
@@ -10686,6 +10834,8 @@ function Settings() {
                 React.createElement(OrgBrandingSettings, { v: v, set: set, save: save })),
             visitedTabs.includes("radio") && React.createElement("div", { id: "settings-section-5", className: "panel t-radio" },
                 React.createElement(RadioSettings, null)),
+            visitedTabs.includes("telemetry") && React.createElement("div", { id: "settings-log-management", className: "panel t-telemetry" },
+                React.createElement(SystemTelemetrySettings, null)),
             visitedTabs.includes("security") && React.createElement("div", { id: "settings-section-6", className: "panel t-security" },
                 React.createElement("h3", null, "\uD83D\uDD10 \u0642\u0648\u0627\u0646\u06CC\u0646 \u0627\u0645\u0646\u06CC\u062A\u06CC \u0648\u0631\u0648\u062F"),
                 React.createElement("div", { style: { padding: "12px", marginBottom: 14, border: "1px solid var(--line)", borderRadius: 12, background: "var(--brand-soft)" } },
@@ -23349,8 +23499,8 @@ function UserActivity() {
                 setAllBusy(false);
                 return;
             }
-            const cols = ["نام", "سمت", "مدت استفاده (دقیقه)", "مدت آنلاین (دقیقه)", "مدت GPS روشن (دقیقه)", "استفاده از VPN", "پیامک ارسالی", "پیامک آبونمان", "کلیک پرداخت قبض", "پرداخت موفق (۷ روز)", "تعداد تعهدات"];
-            const rows = r.people.map(p => [p.name, p.role_title || "", Math.round((p.usage_seconds || 0) / 60), Math.round((p.online_seconds || 0) / 60), Math.round((p.gps_on_seconds || 0) / 60), p.vpn_used ? "بله" : "خیر", p.sms_total || 0, p.sms_abonman || 0, p.bill_pay_clicks || 0, p.bill_pay_effective || 0, p.commitments_count || 0]);
+            const cols = ["نام", "سمت", "مدت استفاده (دقیقه)", "مدت آنلاین (دقیقه)", "مدت GPS روشن (دقیقه)", "استفاده از VPN", "پیامک ارسالی", "پیامک آبونمان", "تعداد تعهدات"];
+            const rows = r.people.map(p => [p.name, p.role_title || "", Math.round((p.usage_seconds || 0) / 60), Math.round((p.online_seconds || 0) / 60), Math.round((p.gps_on_seconds || 0) / 60), p.vpn_used ? "بله" : "خیر", p.sms_total || 0, p.sms_abonman || 0, p.commitments_count || 0]);
             const ws = XLSX.utils.aoa_to_sheet([cols, ...rows]);
             const wb = XLSX.utils.book_new();
             XLSX.utils.book_append_sheet(wb, ws, "فعالیت همه کاربران");

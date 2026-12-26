@@ -3822,12 +3822,12 @@ function PersonnelPerformance(){
   const load=(fromDate=from,toDate=to)=>{setLoading(true);setError('');GET("/admin/personnel-performance"+qs(fromDate,toDate)).then(setData).catch(e=>setError(e.message||'دریافت عملکرد پرسنل ناموفق بود.')).finally(()=>setLoading(false));};
   useEffect(()=>{load();},[]);
   const exportExcel=()=>{ if(!data)return;
-    const cols=["نام","سمت","چک‌لیست","حضور راننده","تذکر","حضور مسئول","گزارش","پیامک ارسالی","پیامک آبونمان","کلیک پرداخت قبض","پرداخت موفق (۷ روز)","مجموع فعالیت"];
-    const rows=data.people.map(p=>[p.name,p.role_title||"",p.checklists,p.driver_attendances,p.notices,p.official_visits,p.reports,p.sms_total||0,p.sms_abonman||0,p.bill_pay_clicks||0,p.bill_pay_effective||0,p.total]);
+    const cols=["نام","سمت","چک‌لیست","حضور راننده","تذکر","حضور مسئول","گزارش","پیامک ارسالی","پیامک آبونمان","مجموع فعالیت"];
+    const rows=data.people.map(p=>[p.name,p.role_title||"",p.checklists,p.driver_attendances,p.notices,p.official_visits,p.reports,p.sms_total||0,p.sms_abonman||0,p.total]);
     const ws=XLSX.utils.aoa_to_sheet([cols,...rows]); const wb=XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb,ws,"عملکرد پرسنل"); XLSX.writeFile(wb,"عملکرد_پرسنل.xlsx"); };
   return(<div className="panel admin-workspace-page personnel-performance-page"><div className="workspace-section-heading"><div><span>تحلیل عملکرد</span><h3>گزارش عملکرد پرسنل</h3><p>مقایسه فعالیت‌های ثبت‌شده نیروها در بازه انتخابی</p></div><span className="workspace-heading-count">{fa(data?.people?.length||0)} نیرو</span></div>
-    <p style={{fontSize:13,color:"var(--muted)",marginBottom:10}}>تعداد فعالیت‌های هر نیرو در بازهٔ انتخابی شامل چک‌لیست، حضور، تذکر، گزارش، پیامک‌های ارسالی و عملکرد پرداخت قبض. خالی گذاشتن تاریخ = کل دوره.</p>
+    <p style={{fontSize:13,color:"var(--muted)",marginBottom:10}}>تعداد فعالیت‌های هر نیرو در بازهٔ انتخابی شامل چک‌لیست، حضور، تذکر، گزارش، پیامک‌های ارسالی. خالی گذاشتن تاریخ = کل دوره.</p>
     <div className="filters workspace-filterbar">
       <span className="label">از</span><JDate value={from} onChange={setFrom} jalali/>
       <span className="label">تا</span><JDate value={to} onChange={setTo} jalali/>
@@ -3844,7 +3844,7 @@ function PersonnelPerformance(){
           <td style={{fontWeight:700}}>{p.name}</td><td style={{fontSize:11,color:"var(--muted)"}}>{p.role_title||"—"}</td>
           <td>{fa(p.checklists)}</td><td>{fa(p.driver_attendances)}</td><td>{fa(p.notices)}</td>
           <td>{fa(p.official_visits)}</td><td>{fa(p.reports)}</td>
-          <td>{fa(p.sms_total||0)}</td><td>{fa(p.sms_abonman||0)}</td><td>{fa(p.bill_pay_clicks||0)}</td><td style={{color:"#16a06a",fontWeight:700}}>{fa(p.bill_pay_effective||0)}</td>
+          <td>{fa(p.sms_total||0)}</td><td>{fa(p.sms_abonman||0)}</td>
           <td style={{fontWeight:800,color:"var(--brand)"}}>{fa(p.total)}</td></tr>)}</tbody>
       </table>
       {data.people.length===0&&<p style={{color:"var(--muted)",textAlign:"center",padding:20}}>داده‌ای یافت نشد.</p>}
@@ -5161,6 +5161,7 @@ function MaintenanceModeSettings(){
 }
 
 const SETTINGS_SECTION_INDEX=[
+  {"id":"settings-log-management","tab":"telemetry","title":"مدیریت لاگ‌ها"},
   {"id":"settings-attendance-correction","tab":"attendance-correction","title":"اصلاح تردد"},
   {"id":"settings-staff-attendance-timing","tab":"general","title":"زمان‌بندی ورود و خروج پرسنل؛ خروج خودکار و حداقل فاصله ورود مجدد"},
   {
@@ -5891,6 +5892,30 @@ function AttendanceCorrectionSettings(){
   </div>;
 }
 
+function SystemTelemetrySettings(){
+  const defaults={'telemetry.enabled_types':['app','vpn','gps','network','session'],'telemetry.upload_windows':[{start:'10:00',end:'12:00'},{start:'15:00',end:'16:00'}],'telemetry.max_summaries_per_upload':2,'telemetry.pending_retention_days':7,'retention.daily_summary_days':30,'telemetry.max_intervals_per_day':256,'telemetry.merge_gap_seconds':60,'telemetry.max_payload_kb':256,'telemetry.upload_retry_max':8,'telemetry.upload_backoff_max_sec':21600,'telemetry.upload_jitter_sec':300};
+  const categories=[['app','وضعیت برنامه'],['session','وضعیت نشست'],['vpn','وضعیت VPN'],['gps','وضعیت GPS'],['network','وضعیت شبکه']];
+  const [items,setItems]=useState({}),[values,setValues]=useState(defaults),[proposals,setProposals]=useState([]),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
+  const api=async(path='',options={})=>{const response=await fetch('/api/admin/mobile-config'+path,{...options,cache:'no-store',headers:{Authorization:'Bearer '+(localStorage.token||''),'Content-Type':'application/json',...(options.headers||{})}});const raw=await response.text();let data={};try{data=raw?JSON.parse(raw):{}}catch(_){throw Error('پاسخ تنظیمات سامانه معتبر نیست');}if(!response.ok||data.ok===false)throw Error(data.error||data.message||('خطای سرور '+response.status));return data;};
+  const refresh=async()=>{setLoading(true);setError('');try{const [config,pending]=await Promise.all([api(),api('/proposals')]);const next=Object.fromEntries((config.items||[]).map(item=>[item.config_key,item]));setItems(next);setValues(Object.fromEntries(Object.keys(defaults).map(key=>[key,next[key]?.config_value??defaults[key]])));setProposals(pending.items||[]);}catch(e){setError(e.message||'دریافت تنظیمات مدیریت لاگ ناموفق بود');}finally{setLoading(false);}};
+  useEffect(()=>{refresh();},[]);
+  const update=(key,value)=>setValues(previous=>({...previous,[key]:value}));
+  const saveKey=async(key,value,sensitive=false)=>{const item=items[key];if(!item)throw Error('کلید '+key+' وجود ندارد؛ Migration مدیریت لاگ‌ها در دیتابیس مقصد وارد نشده است.');if(JSON.stringify(item.config_value)===JSON.stringify(value))return false;const reason='تنظیم سیاست ثبت، تجمیع و ارسال لاگ از تنظیمات سامانه';if(sensitive)await api('/draft',{method:'POST',body:JSON.stringify({key,value,reason})});else await api('',{method:'POST',body:JSON.stringify({key,value,expected_version:Number(item.version),reason})});return true;};
+  const saveOperational=async()=>{setBusy(true);setError('');setNotice('');try{for(const key of ['telemetry.enabled_types','telemetry.max_intervals_per_day','telemetry.max_summaries_per_upload','telemetry.merge_gap_seconds','telemetry.max_payload_kb','telemetry.upload_retry_max','telemetry.upload_backoff_max_sec','telemetry.upload_jitter_sec'])await saveKey(key,values[key]);setNotice('تنظیمات عملیاتی ذخیره شد.');await refresh();}catch(e){setError(e.message||'ذخیره تنظیمات انجام نشد');}finally{setBusy(false);}};
+  const saveSensitive=async()=>{setBusy(true);setError('');setNotice('');try{if(!values['telemetry.upload_windows'].length)throw Error('حداقل یک پنجره ارسال تعیین کنید.');await saveKey('telemetry.upload_windows',values['telemetry.upload_windows'],true);await saveKey('telemetry.pending_retention_days',values['telemetry.pending_retention_days'],true);await saveKey('retention.daily_summary_days',values['retention.daily_summary_days'],true);setNotice('پیشنهاد حساس ثبت شد؛ تأیید مدیر دوم و انتشار لازم است.');await refresh();}catch(e){setError(e.message||'ثبت پیشنهاد انجام نشد');}finally{setBusy(false);}};
+  const act=async(id,action,body={})=>{setBusy(true);setError('');setNotice('');try{await api('/'+id+'/'+action,{method:'POST',body:JSON.stringify(body)});setNotice('درخواست تغییر به‌روزرسانی شد.');await refresh();}catch(e){setError(e.message||'عملیات انجام نشد');}finally{setBusy(false);}};
+  const field=(key,label,min,max)=> <label className="settings-field" key={key}><span>{label}</span><input className="input" type="number" min={min} max={max} value={values[key]??defaults[key]} disabled={busy} onChange={event=>update(key,Number(event.target.value))}/></label>;
+  if(loading)return <div className="panel" role="status">در حال دریافت سیاست‌های ثبت و ارسال لاگ…</div>;
+  const required=['telemetry.enabled_types','telemetry.max_summaries_per_upload','telemetry.upload_windows','telemetry.pending_retention_days','retention.daily_summary_days'];const missing=required.filter(key=>!items[key]);
+  return <section><div className="row" style={{justifyContent:'space-between',gap:10,flexWrap:'wrap'}}><h3>مدیریت ثبت، تجمیع و ارسال لاگ</h3><button type="button" className="btn g" disabled={busy} onClick={refresh}>به‌روزرسانی</button></div><p className="muted" style={{fontSize:12,lineHeight:2}}>این سیاست‌ها برای لاگ‌های بخش‌های مختلف سامانه است. دسته‌های انتخاب‌نشده در خلاصهٔ روزانه ذخیره یا ارسال نمی‌شوند. رخدادهای امنیتی و ثبت حضور مسیر فوری خود را حفظ می‌کنند.</p>
+    {missing.length>0&&<p role="alert" className="error">برای ذخیره، Migration مدیریت لاگ‌ها باید در دیتابیس مقصد وارد شود: {missing.join('، ')}</p>}{error&&<p role="alert" className="error">{error}</p>}{notice&&<p role="status" className="success">{notice}</p>}
+    <fieldset disabled={busy} style={{border:0,padding:0,margin:0,minWidth:0}}><h4>دسته‌های قابل تجمیع</h4><div className="grid2">{categories.map(([key,label])=><label key={key} className="row" style={{gap:8}}><input type="checkbox" checked={(values['telemetry.enabled_types']||[]).includes(key)} onChange={event=>update('telemetry.enabled_types',event.target.checked?[...(values['telemetry.enabled_types']||[]),key]:(values['telemetry.enabled_types']||[]).filter(value=>value!==key))}/>{label}</label>)}</div>
+    <div className="grid2" style={{marginTop:12}}>{field('telemetry.max_intervals_per_day','حداکثر بازه در روز',24,256)}{field('telemetry.max_summaries_per_upload','حداکثر خلاصه در هر نوبت ارسال',1,30)}{field('telemetry.merge_gap_seconds','ادغام وقفه کوتاه (ثانیه)',0,300)}{field('telemetry.max_payload_kb','حداکثر حجم هر خلاصه (KB)',16,1024)}{field('telemetry.upload_retry_max','حداکثر تلاش ارسال',1,20)}{field('telemetry.upload_backoff_max_sec','حداکثر فاصله Retry (ثانیه)',60,86400)}{field('telemetry.upload_jitter_sec','Jitter ارسال مجدد (ثانیه)',0,1800)}</div>
+    <h4 style={{marginTop:18}}>پنجره ارسال و نگهداری صف</h4><div className="grid2">{Array.from({length:4},(_,index)=>{const current=(values['telemetry.upload_windows']||[])[index]||{start:'',end:''};return <div className="card-p telemetry-window" key={index}><b>بازه {index+1}</b><div className="grid2"><label className="settings-field">شروع<input className="input" type="time" value={current.start||''} onChange={event=>{const next=[...(values['telemetry.upload_windows']||[])];next[index]={...current,start:event.target.value};update('telemetry.upload_windows',next.filter(window=>window.start||window.end));}}/></label><label className="settings-field">پایان<input className="input" type="time" value={current.end||''} onChange={event=>{const next=[...(values['telemetry.upload_windows']||[])];next[index]={...current,end:event.target.value};update('telemetry.upload_windows',next.filter(window=>window.start||window.end));}}/></label></div></div>;})}{field('telemetry.pending_retention_days','نگهداری خلاصه ارسال‌نشده (روز)',1,30)}{field('retention.daily_summary_days','نگهداری خلاصه‌های ثبت‌شده در سرور (روز)',7,365)}</div>
+    <div className="row" style={{gap:8,flexWrap:'wrap',marginTop:14}}><button type="button" className="btn p" disabled={busy||missing.length>0} onClick={saveOperational}>ذخیره نوع داده و محدودیت‌ها</button><button type="button" className="btn g" disabled={busy||missing.length>0} onClick={saveSensitive}>ثبت پیشنهاد پنجره و نگهداری</button></div><p className="muted" style={{fontSize:11,lineHeight:1.9}}>پنجرهٔ ارسال و مدت نگهداری حساس هستند و برای انتشار به تأیید مدیر دوم نیاز دارند.</p></fieldset>
+    <h4 style={{marginTop:18}}>درخواست‌های تغییر حساس</h4>{proposals.length?<div style={{overflowX:'auto'}}><table className="table"><thead><tr>{['کلید','مقدار','وضعیت','مدیرها','عملیات'].map(label=><th key={label}>{label}</th>)}</tr></thead><tbody>{proposals.map(proposal=><tr key={proposal.id}><td>{proposal.config_key}</td><td><code>{JSON.stringify(proposal.proposed_value)}</code></td><td>{proposal.status}</td><td>{proposal.proposer_id||'—'} / {proposal.approver_id||'—'}</td><td className="row" style={{gap:6,flexWrap:'wrap'}}>{proposal.status==='draft'&&<><button className="btn g" disabled={busy} onClick={()=>act(proposal.id,'validate')}>بررسی</button><button className="btn p" disabled={busy} onClick={()=>act(proposal.id,'approve',{reason:'تأیید مدیر دوم'})}>تأیید</button><button className="btn g" disabled={busy} onClick={()=>{const reason=window.prompt('دلیل رد پیشنهاد:');if(reason)act(proposal.id,'reject',{reason});}}>رد</button></>}{proposal.status==='approved'&&<button className="btn p" disabled={busy} onClick={()=>act(proposal.id,'publish')}>انتشار</button>}{proposal.status==='published'&&<button className="btn g" disabled={busy} onClick={()=>{const reason=window.prompt('دلیل بازگردانی:');if(reason)act(proposal.id,'rollback',{reason});}}>بازگردانی</button>}<button className="btn g" disabled={busy} onClick={async()=>{try{window.alert(JSON.stringify(await api('/'+proposal.id+'/preview',{method:'POST',body:'{}'}),null,2));}catch(e){setError(e.message);}}}>پیش‌نمایش</button></td></tr>)}</tbody></table></div>:<p className="muted">درخواست تغییری ثبت نشده است.</p>}</section>;
+}
+
 function Settings(){
   const [v,setV]=useState(null);
   const [tab,setTab]=useState("general");
@@ -5903,7 +5928,7 @@ function Settings(){
   if(!v)return <div className="card-p" style={{padding:22,textAlign:'center',maxWidth:560,margin:'20px auto'}} role={settingsError?'alert':'status'}><h3>{settingsError?'دریافت تنظیمات انجام نشد':'در حال دریافت تنظیمات'}</h3><p>{settingsError||'در حال ارتباط با سرور…'}</p>{settingsError&&<button type="button" className="btn p" onClick={()=>setSettingsAttempt(n=>n+1)}>تلاش مجدد</button>}</div>;
   const set=(k,val)=>{setSettingsNotice('');setV(previous=>({...previous,[k]:val}));};
   const save=async()=>{if(settingsLock.current)return;settingsLock.current=true;setSettingsSaving(true);setSettingsError('');setSettingsNotice('');try{await db.saveSettings(v);(setSettingsNotice('تنظیمات با موفقیت ذخیره شد.'),window.KhatyarToast?.success('تنظیمات با موفقیت ذخیره شد.'));}catch(error){setSettingsError(error.message||'ذخیره تنظیمات ناموفق بود؛ تغییرات شما حفظ شده‌اند.');}finally{settingsLock.current=false;setSettingsSaving(false);}};
-  const TABS=[["general","⚙️","سازمان و هویت"],["subscription","💳","اشتراک"],["monitoring","⏱️","موقعیت، نظارت و هشدارها"],["dashboard","📊","داشبورد و محاسبهٔ عملکرد"],["hr","👥","منابع انسانی"],["fields","🧩","فیلدهای پرسنل"],["appitems","📱","آیتم‌های اپ هر سمت"],["sms","💬","پیامک"],["bale","🤖","ربات‌ها"],["security","🔐","امنیت و نسخه اپ"],["radio","📻","تنظیمات بی‌سیم"],["files","📎","تصاویر و پیوست‌ها"],["drivers","🚕","خطوط و رانندگان"],["print","🖨️","قالب چاپ"],["access","🛡️","دسترسی‌ها"],["attendance-correction","🕒","اصلاح تردد"],["backup","💾","پشتیبان‌گیری و پاکسازی"]];
+  const TABS=[["general","⚙️","سازمان و هویت"],["subscription","💳","اشتراک"],["monitoring","⏱️","موقعیت، نظارت و هشدارها"],["dashboard","📊","داشبورد و محاسبهٔ عملکرد"],["hr","👥","منابع انسانی"],["fields","🧩","فیلدهای پرسنل"],["appitems","📱","آیتم‌های اپ هر سمت"],["sms","💬","پیامک"],["bale","🤖","ربات‌ها"],["security","🔐","امنیت و نسخه اپ"],["radio","📻","تنظیمات بی‌سیم"],["telemetry","📋","مدیریت لاگ‌ها"],["files","📎","تصاویر و پیوست‌ها"],["drivers","🚕","خطوط و رانندگان"],["print","🖨️","قالب چاپ"],["access","🛡️","دسترسی‌ها"],["attendance-correction","🕒","اصلاح تردد"],["backup","💾","پشتیبان‌گیری و پاکسازی"]];
   const Field=(k,l)=><label className="settings-field"> <span>{l}</span>
     <input className="input" value={v[k]??""} onChange={e=>set(k,e.target.value)}/></label>;
   const Toggle=(k,l)=><label className="row" style={{justifyContent:"space-between",padding:"8px 0",cursor:"pointer"}}>
@@ -5960,6 +5985,7 @@ function Settings(){
     {visitedTabs.includes("general")&&<div id="settings-section-4" className="panel t-general"><h3>لوگو و عنوان سایت و اداره</h3>
       <OrgBrandingSettings v={v} set={set} save={save}/></div>}
     {visitedTabs.includes("radio")&&<div id="settings-section-5" className="panel t-radio"><RadioSettings/></div>}
+    {visitedTabs.includes("telemetry")&&<div id="settings-log-management" className="panel t-telemetry"><SystemTelemetrySettings/></div>}
     {visitedTabs.includes("security")&&<div id="settings-section-6" className="panel t-security"><h3>🔐 قوانین امنیتی ورود</h3>
       <div style={{padding:"12px",marginBottom:14,border:"1px solid var(--line)",borderRadius:12,background:"var(--brand-soft)"}}>
         <label className="label">روش ورود به نسخه وب</label>
@@ -12785,8 +12811,8 @@ function UserActivity(){
     try{
       const r=await GET(`/admin/user-activity-all?from=${f}&to=${tt}`);
       if(!r||!r.people||!r.people.length){ alert("داده‌ای برای این بازه یافت نشد"); setAllBusy(false); return; }
-      const cols=["نام","سمت","مدت استفاده (دقیقه)","مدت آنلاین (دقیقه)","مدت GPS روشن (دقیقه)","استفاده از VPN","پیامک ارسالی","پیامک آبونمان","کلیک پرداخت قبض","پرداخت موفق (۷ روز)","تعداد تعهدات"];
-      const rows=r.people.map(p=>[p.name,p.role_title||"",Math.round((p.usage_seconds||0)/60),Math.round((p.online_seconds||0)/60),Math.round((p.gps_on_seconds||0)/60),p.vpn_used?"بله":"خیر",p.sms_total||0,p.sms_abonman||0,p.bill_pay_clicks||0,p.bill_pay_effective||0,p.commitments_count||0]);
+      const cols=["نام","سمت","مدت استفاده (دقیقه)","مدت آنلاین (دقیقه)","مدت GPS روشن (دقیقه)","استفاده از VPN","پیامک ارسالی","پیامک آبونمان","تعداد تعهدات"];
+      const rows=r.people.map(p=>[p.name,p.role_title||"",Math.round((p.usage_seconds||0)/60),Math.round((p.online_seconds||0)/60),Math.round((p.gps_on_seconds||0)/60),p.vpn_used?"بله":"خیر",p.sms_total||0,p.sms_abonman||0,p.commitments_count||0]);
       const ws=XLSX.utils.aoa_to_sheet([cols,...rows]); const wb=XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb,ws,"فعالیت همه کاربران"); XLSX.writeFile(wb,`فعالیت_همه_کاربران_${f}_${tt}.xlsx`);
     }catch(e){ alert(e.message||"خطا"); }
