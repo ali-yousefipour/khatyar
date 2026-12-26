@@ -11451,11 +11451,16 @@ function _radio_v2_summary_cutover_date(){
 function _radio_v2_summary_rows($userId,string $from,string $to): array {
   $activation=_radio_v2_summary_cutover_date();if(!$activation||$to<$activation)return [];
   $from=max($from,$activation);
-  try{return Db::all('SELECT summary_date,payload FROM mobile_activity_daily_summaries WHERE user_id=? AND summary_date BETWEEN ? AND ? ORDER BY summary_date LIMIT 400',[(int)$userId,$from,$to]);}catch(Throwable $e){return [];}
+  try{
+    $rows=Db::all('SELECT n.local_date summary_date,CAST(n.summary_json AS CHAR) payload FROM user_activity_daily_summaries n WHERE n.user_id=? AND n.local_date BETWEEN ? AND ? AND NOT EXISTS(SELECT 1 FROM user_activity_daily_summaries newer WHERE newer.user_id=n.user_id AND newer.local_date=n.local_date AND (newer.received_at>n.received_at OR (newer.received_at=n.received_at AND newer.id>n.id))) ORDER BY n.local_date,n.id',[(int)$userId,$from,$to]);
+    $seen=array_fill_keys(array_column($rows,'summary_date'),true);
+    foreach(Db::all('SELECT summary_date,payload FROM mobile_activity_daily_summaries WHERE user_id=? AND summary_date BETWEEN ? AND ? ORDER BY summary_date LIMIT 400',[(int)$userId,$from,$to]) as $legacy)if(!isset($seen[$legacy['summary_date']]))$rows[]=$legacy;
+    usort($rows,static fn($a,$b)=>strcmp((string)$a['summary_date'],(string)$b['summary_date']));return array_slice($rows,0,400);
+  }catch(Throwable $e){try{return Db::all('SELECT summary_date,payload FROM mobile_activity_daily_summaries WHERE user_id=? AND summary_date BETWEEN ? AND ? ORDER BY summary_date LIMIT 400',[(int)$userId,$from,$to]);}catch(Throwable $ignored){return [];}}
 }
 function _radio_v2_summary_all(string $from,string $to): array {
   $activation=_radio_v2_summary_cutover_date();if(!$activation||$to<$activation)return [];$from=max($from,$activation);
-  try{return Db::all("SELECT user_id,SUM(COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.durations_seconds.app_active')) AS UNSIGNED),0)) active_seconds,SUM(COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.durations_seconds.session')) AS UNSIGNED),0)) session_seconds FROM mobile_activity_daily_summaries WHERE summary_date BETWEEN ? AND ? GROUP BY user_id",[$from,$to]);}catch(Throwable $e){return [];}
+  try{return Db::all("SELECT x.user_id,SUM(COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(x.payload,'$.durations_seconds.app_active')) AS UNSIGNED),0)) active_seconds,SUM(COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(x.payload,'$.durations_seconds.session')) AS UNSIGNED),0)) session_seconds FROM (SELECT n.user_id,n.local_date summary_date,CAST(n.summary_json AS CHAR) payload FROM user_activity_daily_summaries n WHERE n.local_date BETWEEN ? AND ? AND NOT EXISTS(SELECT 1 FROM user_activity_daily_summaries newer WHERE newer.user_id=n.user_id AND newer.local_date=n.local_date AND (newer.received_at>n.received_at OR (newer.received_at=n.received_at AND newer.id>n.id))) UNION ALL SELECT l.user_id,l.summary_date,l.payload FROM mobile_activity_daily_summaries l WHERE l.summary_date BETWEEN ? AND ? AND NOT EXISTS(SELECT 1 FROM user_activity_daily_summaries n WHERE n.user_id=l.user_id AND n.local_date=l.summary_date)) x GROUP BY x.user_id",[$from,$to,$from,$to]);}catch(Throwable $e){try{return Db::all("SELECT user_id,SUM(COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.durations_seconds.app_active')) AS UNSIGNED),0)) active_seconds,SUM(COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(payload,'$.durations_seconds.session')) AS UNSIGNED),0)) session_seconds FROM mobile_activity_daily_summaries WHERE summary_date BETWEEN ? AND ? GROUP BY user_id",[$from,$to]);}catch(Throwable $ignored){return [];}}
 }
 function _radio_v2_summary_durations(array $rows): array {
   $out=['app_active'=>0,'session'=>0];$intervals=[];$timezone='Asia/Tehran';
@@ -11466,9 +11471,15 @@ function _radio_v2_summary_durations(array $rows): array {
 function _radio_v2_summary_local_stamp($ms,string $timezone): string {
   try{return (new DateTimeImmutable('@'.(int)floor((int)$ms/1000)))->setTimezone(new DateTimeZone($timezone))->format('Y-m-d H:i:s');}catch(Throwable $e){return date('Y-m-d H:i:s',(int)floor((int)$ms/1000));}
 }
+function _radio_v2_validate_report_window(string $from,string $to): void {
+  $zone=new DateTimeZone('Asia/Tehran');$start=DateTimeImmutable::createFromFormat('!Y-m-d',$from,$zone);$end=DateTimeImmutable::createFromFormat('!Y-m-d',$to,$zone);
+  if(!$start||$start->format('Y-m-d')!==$from||!$end||$end->format('Y-m-d')!==$to||$start>$end)Http::error('بازه گزارش معتبر نیست',422);
+  $today=new DateTimeImmutable('today',$zone);if($end>$today||$start<$today->modify('-29 days'))Http::error('گزارش فعالیت فقط برای ۳۰ روز اخیر در دسترس است',422);
+}
 
 route('GET', '/api/admin/user-activity', function($p,$b,$u){
   $uid = (int)($_GET['user_id'] ?? 0); $date = $_GET['date'] ?? date('Y-m-d');
+  _radio_v2_validate_report_window((string)$date,(string)$date);
   if (!$uid) Http::error('user_id لازم است', 400);
   if(!Db::one('SELECT id FROM users WHERE id=? AND is_active=1',[$uid]))Http::error('پرسنل فعال یافت نشد',404);
   $rows = Db::all("SELECT kind, at FROM user_activity WHERE user_id=? AND DATE(at)=? ORDER BY at", [$uid, $date]);
@@ -16137,6 +16148,7 @@ route('GET', '/api/admin/user-activity-range', function($p,$b,$u){
   $uid=(int)($_GET['user_id']??0); $from=$_GET['from']??date('Y-m-d'); $to=$_GET['to']??$from;
   $normDate=function($v){ $v=str_replace('/','-',trim((string)$v)); if(preg_match('/^(\d{4})-(\d{1,2})-(\d{1,2})$/',$v,$m) && (int)$m[1]<1700){ [$gy,$gm,$gd]=jalali_to_gregorian((int)$m[1],(int)$m[2],(int)$m[3]); return sprintf('%04d-%02d-%02d',$gy,$gm,$gd); } return date('Y-m-d',strtotime($v)); };
   $from=$normDate($from); $to=$normDate($to);
+  _radio_v2_validate_report_window($from,$to);
   if(!$uid) Http::error('user_id لازم است',400);
   if(!Db::one('SELECT id FROM users WHERE id=? AND is_active=1',[$uid]))Http::error('پرسنل فعال یافت نشد',404);
   $rows=Db::all("SELECT kind, at FROM user_activity WHERE user_id=? AND DATE(at) BETWEEN ? AND ? ORDER BY at",[$uid,$from,$to]);
@@ -16202,6 +16214,7 @@ route('GET', '/api/admin/user-activity-all', function($p,$b,$u){
   $to = $_GET['to'] ?? date('Y-m-d');
   $normDate=function($v){ $v=str_replace('/','-',trim((string)$v)); if(preg_match('/^(\d{4})-(\d{1,2})-(\d{1,2})$/',$v,$m) && (int)$m[1]<1700){ [$gy,$gm,$gd]=jalali_to_gregorian((int)$m[1],(int)$m[2],(int)$m[3]); return sprintf('%04d-%02d-%02d',$gy,$gm,$gd); } return date('Y-m-d',strtotime($v)); };
   $from=$normDate($from); $to=$normDate($to);
+  _radio_v2_validate_report_window($from,$to);
   $users = Db::all("SELECT u.id, CONCAT(u.first_name,' ',u.last_name) name, r.title role_title
     FROM users u LEFT JOIN roles r ON r.id=u.role_id WHERE u.is_active=1 ORDER BY name");
   // پیش‌محاسبهٔ شمارش‌های گروهی برای کارایی
@@ -16263,6 +16276,7 @@ route('GET', '/api/admin/user-activity/export', function($p,$b,$u){
   if(!Db::one('SELECT id FROM users WHERE id=? AND is_active=1',[$uid]))Http::error('پرسنل فعال یافت نشد',404);
   $normDate=function($v){ $v=str_replace('/','-',trim((string)$v)); if(preg_match('/^(\d{4})-(\d{1,2})-(\d{1,2})$/',$v,$m) && (int)$m[1]<1700){ [$gy,$gm,$gd]=jalali_to_gregorian((int)$m[1],(int)$m[2],(int)$m[3]); return sprintf('%04d-%02d-%02d',$gy,$gm,$gd); } return date('Y-m-d',strtotime($v)); };
   $from=$normDate($from); $to=$normDate($to);
+  _radio_v2_validate_report_window($from,$to);
   $info=Db::one("SELECT CONCAT(first_name,' ',last_name) name FROM users WHERE id=?", [$uid]);
   $rows=Db::all("SELECT kind, at FROM user_activity WHERE user_id=? AND DATE(at) BETWEEN ? AND ? ORDER BY at",[$uid,$from,$to]);
 

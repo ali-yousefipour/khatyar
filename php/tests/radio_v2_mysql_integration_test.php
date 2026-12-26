@@ -47,11 +47,12 @@ function expectHttp(callable $fn,int $status,string $message): void {
   try{$fn();}catch(HttpTestException $e){expect($e->status===$status,$message.' (wrong HTTP status)');return;}
   throw new RuntimeException($message.' (request unexpectedly succeeded)');
 }
-$tables=['notifications','push_tokens','users','roles','mobile_activity_daily_summaries','radio_v2_metrics_minute','database_log_retention_runs','mobile_config_proposals','mobile_config_admin_limits','mobile_config_audit','mobile_config'];
+$tables=['notifications','push_tokens','users','roles','mobile_activity_daily_summaries','user_activity_daily_summaries','radio_v2_metrics_minute','database_log_retention_runs','mobile_config_proposals','mobile_config_admin_limits','mobile_config_audit','mobile_config'];
 try{
   runSqlFile($pdo,$root.'/migrations/20261225_radio_v2_config.sql');
   runSqlFile($pdo,$root.'/migrations/20261226_radio_v2_pipeline.sql');
   runSqlFile($pdo,$root.'/migrations/20261227_mobile_config_legal_review_reference.sql');
+  runSqlFile($pdo,$root.'/migrations/20261229_radio_v2_summary_identity.sql');
   foreach(['mobile_config','mobile_config_audit','mobile_config_admin_limits','mobile_config_proposals'] as $table)
     expect(tableExists($pdo,$table),'Migration did not create '.$table);
   $q=$pdo->query("SELECT config_value FROM mobile_config WHERE config_key='radio.poll_interval_min_sec'");
@@ -78,16 +79,23 @@ try{
 
   require_once $root.'/lib/RadioV2Metrics.php';
   require_once $root.'/lib/DailyTelemetry.php';
-  $now=(int)(microtime(true)*1000);$today=(new DateTimeImmutable('now',new DateTimeZone('Asia/Tehran')))->format('Y-m-d');$daily=['summary_date'=>$today,'timezone'=>'Asia/Tehran','revision'=>1,'summary_id'=>'88:'.$today,'schema_version'=>1,'intervals'=>[['kind'=>'app_active','start_ms'=>$now-60000,'end_ms'=>$now-1000]],'protected_window_skips'=>2];
-  $accepted=DailyTelemetry::ingest(['id'=>88],$daily);
+  $now=(int)(microtime(true)*1000);$today=(new DateTimeImmutable('now',new DateTimeZone('Asia/Tehran')))->format('Y-m-d');$device='test-device-88';$from=$now-60000;$to=$now-1000;
+  $toIso=(new DateTimeImmutable('@'.intdiv($to,1000)))->setTimezone(new DateTimeZone('Asia/Tehran'))->format('Y-m-d\TH:i:sP');
+  $fromIso=(new DateTimeImmutable('@'.intdiv($from,1000)))->setTimezone(new DateTimeZone('Asia/Tehran'))->format('Y-m-d\TH:i:sP');
+  $daily=['local_date'=>$today,'summary_date'=>$today,'device_id'=>$device,'timezone'=>'Asia/Tehran','revision'=>1,'summary_id'=>'88:'.$device.':'.$today,'schema_version'=>1,'intervals'=>[['kind'=>'app_active','type'=>'app_foreground','start_ms'=>$from,'end_ms'=>$to,'start_at'=>$fromIso,'end_at'=>$toIso,'duration_seconds'=>intdiv($to,1000)-intdiv($from,1000),'confidence'=>'observed']],'summary'=>['app_foreground_seconds'=>intdiv($to,1000)-intdiv($from,1000)],'transitions'=>['app_active'=>2],'protected_window_skips'=>2];
+  $auth=['id'=>88,'device_id'=>$device,'device_type'=>'android'];
+  expectHttp(fn()=>DailyTelemetry::ingest(['id'=>88,'device_id'=>'different-device','device_type'=>'android'],$daily),403,'Daily summary must match the authenticated device');
+  $accepted=DailyTelemetry::ingest($auth,$daily);
   expect($accepted['ok']===true&&$accepted['revision']===1,'Daily summary insert failed');
-  $same=DailyTelemetry::ingest(['id'=>88],$daily);
+  $stored=Db::one('SELECT device_id,local_date,revision,interval_count,payload_hash FROM user_activity_daily_summaries WHERE user_id=88 AND device_id=? AND local_date=?',[$device,$today]);
+  expect($stored&&$stored['device_id']===$device&&(int)$stored['interval_count']===1,'Device-scoped summary schema was not written');
+  $same=DailyTelemetry::ingest($auth,$daily);
   expect($same['idempotent']===true,'Repeated daily summary must be idempotent');
-  $daily['revision']=2;$daily['intervals'][0]['end_ms']=$now;
-  $updated=DailyTelemetry::ingest(['id'=>88],$daily);
+  $daily['revision']=2;$daily['intervals'][0]['end_ms']=$now;$daily['intervals'][0]['end_at']=(new DateTimeImmutable('@'.intdiv($now,1000)))->setTimezone(new DateTimeZone('Asia/Tehran'))->format('Y-m-d\TH:i:sP');$daily['intervals'][0]['duration_seconds']=intdiv($now,1000)-intdiv($from,1000);$daily['summary']['app_foreground_seconds']=$daily['intervals'][0]['duration_seconds'];
+  $updated=DailyTelemetry::ingest($auth,$daily);
   expect($updated['revision']===2&&!$updated['stale'],'Higher summary revision did not replace prior data');
   $daily['revision']=1;
-  $stale=DailyTelemetry::ingest(['id'=>88],$daily);
+  $stale=DailyTelemetry::ingest($auth,$daily);
   expect($stale['stale']===true,'Older summary revision must not overwrite data');
   expect((int)Db::one("SELECT metric_value FROM radio_v2_metrics_minute WHERE metric_name='protected_window_skip_total'")['metric_value']===4,'Protected window telemetry aggregation failed');
 
@@ -140,6 +148,7 @@ try{
   Db::run("UPDATE mobile_config_admin_limits SET publishes_count=5 WHERE actor_id=1 AND limit_day=CURRENT_DATE");
   expectHttp(fn()=>MobileConfigAdmin::publishProposal($admin1,['id'=>(int)$limitDraft['id']]),429,'Daily publish limit must reject the 6th publication');
 
+  runSqlFile($pdo,$root.'/migrations/down/20261229_radio_v2_summary_identity.down.sql');
   runSqlFile($pdo,$root.'/migrations/down/20261227_mobile_config_legal_review_reference.down.sql');
   runSqlFile($pdo,$root.'/migrations/down/20261226_radio_v2_pipeline.down.sql');
   runSqlFile($pdo,$root.'/migrations/down/20261225_radio_v2_config.down.sql');

@@ -24,7 +24,7 @@ if(PHP_SAPI==='cli'&&($argv[1]??'')==='database-log-retention'){
   try{
     require_once __DIR__.'/../lib/Db.php';
     require_once __DIR__.'/../lib/DatabaseLogRetention.php';
-    $mode=$argv[2]??'preview';
+    $mode=$argv[2]??'preview';if($mode==='apply-all')$mode='apply';
     if(!in_array($mode,['preview','apply','inventory'],true))throw new InvalidArgumentException('invalid_mode');
     $table=$argv[3]??null;
     $db=Db::pdo(false);

@@ -9,7 +9,7 @@ declare(strict_types=1);
 final class HostErrorLogRetention {
     private const ARCHIVE_PATTERN = '/^error_log-([0-9]{8}T[0-9]{6}Z)-[a-f0-9]{16}\.archive$/D';
     public static function run(string $webRoot, string $privateRoot, bool $apply=false, int $threshold=67108864, int $retentionDays=30): array {
-        $out=['ok'=>false,'dry_run'=>!$apply,'active_bytes'=>0,'active_after_bytes'=>null,'rotate_needed'=>false,'rotated_bytes'=>0,'archive_bytes'=>0,'archive_count'=>0,'expired_archives'=>0,'reclaimed_bytes'=>0,'tail_summary'=>[],'errors'=>[]];
+        $out=['ok'=>false,'dry_run'=>!$apply,'active_bytes'=>0,'active_age_days'=>null,'active_after_bytes'=>null,'rotate_needed'=>false,'rotate_reason'=>null,'rotated_bytes'=>0,'archive_bytes'=>0,'archive_count'=>0,'expired_archives'=>0,'reclaimed_bytes'=>0,'tail_summary'=>[],'errors'=>[]];
         $lock=null;
         try {
             $web=realpath($webRoot);$home=realpath($privateRoot);
@@ -36,7 +36,11 @@ final class HostErrorLogRetention {
                 $st=@stat($active);
                 if(!$st||$st['nlink']!==1)throw new RuntimeException('active_stat_failed');
                 $out['active_bytes']=(int)$st['size'];
-                $out['rotate_needed']=$st['size']>=$threshold;
+                $ageLimit=time()-$retentionDays*86400;
+                $out['active_age_days']=max(0,(int)floor((time()-(int)$st['mtime'])/86400));
+                $sizeExpired=$st['size']>=$threshold;$ageExpired=$st['mtime']<$ageLimit;
+                $out['rotate_needed']=$sizeExpired||$ageExpired;
+                $out['rotate_reason']=$sizeExpired&&$ageExpired?'size_and_age':($sizeExpired?'size':($ageExpired?'age':null));
                 $out['tail_summary']=self::tail($active,(int)$st['size']);
                 if($apply&&$out['rotate_needed']){
                     // Test PHP can create a replacement with identical owner/group.

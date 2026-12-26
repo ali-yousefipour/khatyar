@@ -6,9 +6,23 @@ final class DatabaseLogRetention {
         'vpn_events' => ['created_at',30,'1=1'],
         'station_exits' => ['exited_at',30,'1=1'],
         'user_activity' => ['at',30,'1=1'],
+        'sms_log' => ['created_at',30,'1=1'],
+        'mobile_error_logs' => ['created_at',30,'1=1'],
+        'system_health_logs' => ['created_at',30,'1=1'],
+        'attendance_reject_logs' => ['created_at',30,'1=1'],
+        'attendance_recalculate_logs' => ['created_at',30,'1=1'],
+        'shift_assignment_audit' => ['created_at',30,'1=1'],
+        'bale_message_log' => ['created_at',30,'1=1'],
+        'backup_log' => ['created_at',30,'1=1'],
+        'report_audit' => ['created_at',30,'1=1'],
+        'report_audit_logs' => ['created_at',30,'1=1'],
+        'offline_sync_audit' => ['created_at',30,'1=1'],
+        'login_ip_attempts' => ['created_at',30,'1=1'],
+        'school_service_import_logs' => ['created_at',30,'1=1'],
         'mobile_activity_daily_summaries' => ['summary_date',30,'1=1'],
+        'user_activity_daily_summaries' => ['local_date',30,'1=1'],
         'mobile_device_health' => ['captured_at',7,"NOT EXISTS (SELECT 1 FROM mobile_device_health_latest l WHERE l.user_id=mobile_device_health.user_id AND l.device_key=mobile_device_health.device_key AND l.health_id=mobile_device_health.id)"],
-        'activity_logs' => ['created_at',30,"(event='api_action' AND CASE WHEN JSON_VALID(meta) THEN JSON_UNQUOTE(JSON_EXTRACT(meta,'$.route')) END IN ('/api/activity/telemetry','/api/activity/device-health','/api/locations','/api/activity/vpn-status')) OR (event IN ('online','offline','gps_on','gps_off','internet_off','internet_on','heartbeat','session_start','session_end','app_foreground','app_background','bill_pay_click') AND CASE WHEN JSON_VALID(meta) THEN JSON_UNQUOTE(JSON_EXTRACT(meta,'$.offline')) END='true')"],
+        'activity_logs' => ['created_at',30,"(event='api_action' AND CASE WHEN JSON_VALID(meta) THEN JSON_UNQUOTE(JSON_EXTRACT(meta,'$.route')) END IN ('/api/activity/telemetry','/api/activity/device-health','/api/locations','/api/activity/vpn-status','/api/admin/users','/api/admin/roles','/api/admin/permissions','/api/admin/mobile-config/proposals','/api/admin/mobile-config/publish','/api/admin/mobile-config/rollback')) OR (event IN ('online','offline','gps_on','gps_off','internet_off','internet_on','heartbeat','session_start','session_end','app_foreground','app_background','bill_pay_click') AND CASE WHEN JSON_VALID(meta) THEN JSON_UNQUOTE(JSON_EXTRACT(meta,'$.offline')) END='true')"],
         'notifications' => ['created_at',30,"CASE WHEN JSON_VALID(data) THEN JSON_UNQUOTE(JSON_EXTRACT(data,'$.type')) END IN ('station_exit','station_enter','vpn_on','gps_off','internet_off','attendance_checkin','attendance_checkout','daily_report')"],
         // Only successful, time-bearing periodic receipts may expire.
         'api_client_requests_v2' => ['created_at',31,"BINARY method=BINARY 'POST' AND BINARY path IN ('/api/locations','/api/activity/telemetry','/api/activity/device-health','/api/activity/vpn-status') AND client_uuid REGEXP '^q_[0-9a-z]{7,11}_[0-9a-z]{1,16}$' AND BINARY client_uuid=BINARY LOWER(client_uuid) AND BINARY LEFT(client_uuid,2)=BINARY 'q_' AND CAST(CONV(SUBSTRING_INDEX(SUBSTRING(client_uuid,3),'_',1),36,10) AS UNSIGNED) BETWEEN 1 AND UNIX_TIMESTAMP(DATE_SUB(NOW(),INTERVAL 31 DAY))*1000-1 AND status_code BETWEEN 200 AND 299 AND completed_at < DATE_SUB(NOW(),INTERVAL 31 DAY)"],
@@ -17,7 +31,7 @@ final class DatabaseLogRetention {
     private static function policies(PDO $db): array {
         $policies=self::POLICIES;
         $GLOBALS['KHATYAR_RETENTION_BATCH_LIMIT']=2000;$GLOBALS['KHATYAR_RETENTION_ROUND_LIMIT']=20;$GLOBALS['KHATYAR_RETENTION_BUDGET_SEC']=18;
-        $keys=['location_pings'=>'retention.location_pings_days','vpn_events'=>'retention.vpn_events_days','station_exits'=>'retention.station_exits_days','user_activity'=>'retention.user_activity_days','mobile_activity_daily_summaries'=>'retention.daily_summary_days','mobile_device_health'=>'retention.mobile_device_health_days','activity_logs'=>'retention.activity_logs_days','notifications'=>'retention.default_days'];
+        $keys=['location_pings'=>'retention.location_pings_days','vpn_events'=>'retention.vpn_events_days','station_exits'=>'retention.station_exits_days','user_activity'=>'retention.user_activity_days','mobile_activity_daily_summaries'=>'retention.daily_summary_days','user_activity_daily_summaries'=>'retention.daily_summary_days','mobile_device_health'=>'retention.mobile_device_health_days','activity_logs'=>'retention.activity_logs_days','notifications'=>'retention.default_days'];
         try{
             foreach(self::rows($db,"SELECT config_key,config_value FROM mobile_config WHERE config_key LIKE 'retention.%'") as $row){
                 $key=(string)$row['config_key'];$value=json_decode((string)$row['config_value'],true);
@@ -127,6 +141,7 @@ final class DatabaseLogRetention {
             $keyColumn=chr(96).'key'.chr(96);
             foreach($policies as $table=>[$date,$days,$extra]){
                 if($only!==null&&$only!==$table)continue;
+                if((int)self::scalar($db,"SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=?",[$table])===0){$result['tables'][$table]=['days'=>$days,'skipped'=>'not_installed'];continue;}
                 if(in_array($table,['api_client_requests_v2','offline_sync_logs'],true)&&!$receiptGuardVerified){
                     $result['tables'][$table]=['skipped'=>'deployed_expiry_guard_not_verified'];
                     continue;
@@ -134,12 +149,14 @@ final class DatabaseLogRetention {
                 $item=['days'=>$days,'scanned'=>0,'eligible'=>0,'deleted'=>0,'sweep_complete'=>false];
                 try{
                     self::validate($db,$table,$date);
-                    if($table==='mobile_activity_daily_summaries'){
+                    if(in_array($table,['mobile_activity_daily_summaries','user_activity_daily_summaries'],true)){
+                        $legacy=$table==='mobile_activity_daily_summaries';$dateColumn=$legacy?'summary_date':'local_date';
                         $cutoff=(string)self::scalar($db,"SELECT DATE_SUB(CURRENT_DATE,INTERVAL $days DAY)");
                         for($i=0;$i<$rounds&&microtime(true)<$deadline;$i++){
-                            $page=self::rows($db,'SELECT user_id,summary_date FROM mobile_activity_daily_summaries FORCE INDEX (idx_mobile_daily_summary_date) WHERE summary_date<? ORDER BY summary_date,user_id LIMIT '.$batch,[$cutoff]);
+                            $index=$legacy?' FORCE INDEX (idx_mobile_daily_summary_date)':'';
+                            $page=self::rows($db,"SELECT user_id,$dateColumn FROM $table$index WHERE $dateColumn<? ORDER BY $dateColumn,user_id LIMIT ".$batch,[$cutoff]);
                             $count=count($page);$removed=0;
-                            if($apply&&$count){$db->beginTransaction();try{$s=$db->prepare('DELETE FROM mobile_activity_daily_summaries WHERE summary_date<? ORDER BY summary_date,user_id LIMIT '.$batch);$s->execute([$cutoff]);$removed=$s->rowCount();$db->commit();}catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}}
+                            if($apply&&$count){$db->beginTransaction();try{$s=$db->prepare("DELETE FROM $table WHERE $dateColumn<? ORDER BY $dateColumn,user_id LIMIT ".$batch);$s->execute([$cutoff]);$removed=$s->rowCount();$db->commit();}catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}}
                             $item['scanned']+=$count;$item['eligible']+=$count;$item['deleted']+=$removed;$result['deleted_rows']+=$removed;
                             if($count<$batch){$item['sweep_complete']=true;break;}
                             if(!$apply)break;
