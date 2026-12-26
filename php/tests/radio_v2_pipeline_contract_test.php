@@ -25,6 +25,7 @@ assertPipeline(str_contains($routes,'FROM user_activity_daily_summaries')&&str_c
 assertPipeline(str_contains($routes,'_radio_v2_validate_report_window')&&str_contains($routes,'۳۰ روز اخیر'),'Activity report range is not capped to the 30-day raw-log horizon');
 assertPipeline(str_contains($retention,'retention_audit_required'),'Retention must fail closed without run audit table');
 assertPipeline(str_contains($retention,'database_log_retention_runs'),'Retention run audit missing');
+assertPipeline(str_contains($retention,"LIKE '/api/admin/users/%'")&&str_contains($retention,"LIKE '/api/users/%/role'"),'Sensitive mutation audit routes are not covered by the 30-day allowlist');
 assertPipeline(str_contains($routes,"if(\$kind==='heartbeat')return"),'Heartbeat is not dropped before persistence');
 assertPipeline(str_contains($retention,"'mobile_activity_daily_summaries' => ['summary_date',30")&&str_contains($retention,"'user_activity_daily_summaries' => ['local_date',30")&&str_contains($retention,'idx_mobile_daily_summary_date'),'Daily summaries are not covered by bounded 30-day retention');
 assertPipeline(str_contains($dataPolicy,"'telemetry.upload_windows'")&&str_contains($dataPolicy,"'retention.daily_summary_days'"),'Data policy config migration is incomplete');
