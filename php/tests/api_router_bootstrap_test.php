@@ -79,4 +79,8 @@ check(str_contains($deploy,'--data-urlencode "manifest='),'Expected checksum man
 check(str_contains($deploy,'tempnam(')&&str_contains($deploy,'atomic rename failed'),'Protected files staged and atomically replaced');
 check(!str_contains($deploy,'copy(\$src, \$dst)'),'Never copy directly over a protected live file');
 check(str_contains($deploy,'remote_tmp=')&&str_contains($deploy,'mv %s %s'),'Public PHP is renamed after complete transfer');
+check(str_contains($deploy,"'AttendanceGate.php' => 'AttendanceGate.php',"),'Protected attendance gate installer mapping');
+check(str_contains($deploy,'lib/school_service_sepand.php lib/AttendanceGate.php lib/RadioShiftGate.php'),'Mandatory attendance gate payload reconciliation');
+check(str_contains($deploy,'PresenceChallengeGuard.php AttendanceGate.php school_service_sepand.php'),'Attendance gate staging');
+check(str_contains($deploy,'PresenceChallengeGuard.php AttendanceGate.php OrganizationWorkPlacement.php'),'Attendance gate verification');
 echo "PASS router parity: ".count($patterns)." registered patterns, $cases comparisons, bootstrap isolation and deploy protection\n";
