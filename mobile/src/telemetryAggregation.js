@@ -9,6 +9,7 @@ import * as Network from 'expo-network';
 const DB_NAME='radio-v2-telemetry.db';
 const MAX_INTERVALS_PER_DAY=256;
 const MERGE_GAP_MS=60000;
+const DEFAULT_ENABLED_TYPES=['app','vpn','gps','network','session'];
 let dbPromise=null;
 const recoveredOwners=new Map();
 const db=()=>dbPromise||(dbPromise=SQLite.openDatabaseAsync(DB_NAME).then(async d=>{
@@ -21,6 +22,10 @@ const db=()=>dbPromise||(dbPromise=SQLite.openDatabaseAsync(DB_NAME).then(async 
   return d;
 }).catch(error=>{dbPromise=null;throw error;}));
 const EVENT_STATE={session_start:['session',1],session_end:['session',0],app_foreground:['app_active',1],app_background:['app_active',0],online:['internet',1],internet_on:['internet',1],offline:['internet',0],internet_off:['internet',0],network_wifi:['network_wifi',1],network_wifi_off:['network_wifi',0],network_cellular:['network_cellular',1],network_cellular_off:['network_cellular',0],network_3g:['network_3g',1],network_3g_off:['network_3g',0],network_4g:['network_4g',1],network_4g_off:['network_4g',0],network_5g:['network_5g',1],network_5g_off:['network_5g',0],network_other:['network_other',1],network_other_off:['network_other',0],gps_on:['gps',1],gps_off:['gps',0],vpn_on:['vpn',1],vpn_off:['vpn',0]};
+function categoryForKind(kind){if(kind==='app_active')return 'app';if(kind==='session')return 'session';if(kind==='vpn')return 'vpn';if(kind==='gps')return 'gps';if(kind==='internet'||kind.startsWith('network_'))return 'network';return null;}
+function enabledTypes(config){const value=config?.['telemetry.enabled_types'];return Array.isArray(value)&&value.every(type=>DEFAULT_ENABLED_TYPES.includes(type))?[...new Set(value)]:DEFAULT_ENABLED_TYPES;}
+function kindEnabled(kind,types){const category=categoryForKind(kind);return category!==null&&types.includes(category);}
+function kindsForTypes(types){return [...new Set(Object.values(EVENT_STATE).map(state=>state[0]).filter(kind=>kindEnabled(kind,types)))];}
 function localDate(ms,timezone){return new Intl.DateTimeFormat('en-CA',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(ms));}
 function addDate(date,days){const d=new Date(`${date}T12:00:00Z`);d.setUTCDate(d.getUTCDate()+days);return d.toISOString().slice(0,10);}
 function isoWithOffset(ms,timezone){
@@ -90,8 +95,8 @@ async function recoverOwner(uid,d,timezone,mergeGapMs,at=Date.now()){
 export async function recordTelemetryTransition(event,at=new Date().toISOString()){
   const config=await getRadioConfig();
   if(!isTelemetrySummaryActive(config))return false;
-  if(event==='heartbeat')return true;
   const state=EVENT_STATE[event];if(!state)return false;
+  if(!kindEnabled(state[0],enabledTypes(config)))return false;
   const uid=await ownerId();if(!uid)return false;
   const mergeGapMs=Math.max(0,Math.min(300,Number(config['telemetry.merge_gap_seconds']??MERGE_GAP_MS/1000)))*1000;
   const ms=Date.parse(at);if(!Number.isFinite(ms)||ms>Date.now()+60000||ms<Date.now()-14*86400000)return true;
@@ -108,21 +113,23 @@ export async function recordTelemetryTransition(event,at=new Date().toISOString(
   });
   return true;
 }
-function makeSummary(rows,states,totals,transitions,totalIntervals,uid,deviceId,date,now,timezone,maxIntervals){
-  const intervals=rows.map(r=>({kind:r.kind,start_ms:Number(r.started_at_ms),end_ms:Number(r.ended_at_ms),confidence:r.confidence||'observed',timezone:r.timezone||timezone})).filter(r=>Number.isFinite(r.end_ms)&&r.end_ms>=r.start_ms);
+function makeSummary(rows,states,totals,transitions,totalIntervals,uid,deviceId,date,now,timezone,maxIntervals,types){
+  const intervals=rows.map(r=>({kind:r.kind,start_ms:Number(r.started_at_ms),end_ms:Number(r.ended_at_ms),confidence:r.confidence||'observed',timezone:r.timezone||timezone})).filter(r=>kindEnabled(r.kind,types)&&Number.isFinite(r.end_ms)&&r.end_ms>=r.start_ms);
   const dayStart=startOfLocalDate(date,timezone),dayEnd=startOfLocalDate(addDate(date,1),timezone),snapshotEnd=Math.min(now,dayEnd);
-  for(const s of states){if(Number(s.is_on)!==1)continue;const from=Math.max(Number(s.started_at_ms),dayStart),to=Math.min(snapshotEnd,dayEnd);if(to>from)intervals.push({kind:s.kind,start_ms:from,end_ms:to,open:true,confidence:'observed',timezone:s.timezone||timezone});}
+  for(const s of states){if(Number(s.is_on)!==1||!kindEnabled(s.kind,types))continue;const from=Math.max(Number(s.started_at_ms),dayStart),to=Math.min(snapshotEnd,dayEnd);if(to>from)intervals.push({kind:s.kind,start_ms:from,end_ms:to,open:true,confidence:'observed',timezone:s.timezone||timezone});}
   intervals.sort((a,b)=>a.start_ms-b.start_ms||a.kind.localeCompare(b.kind));
   const openIntervals=intervals.filter(item=>item.open),allCount=Number(totalIntervals?.n||0)+openIntervals.length;
-  const durations={};for(const r of totals){const seconds=Math.max(0,Math.floor(Number(r.total_ms||0)/1000));if(r.confidence!=='unknown')durations[r.kind]=(durations[r.kind]||0)+seconds;}
+  const durations={};for(const r of totals){if(!kindEnabled(r.kind,types))continue;const seconds=Math.max(0,Math.floor(Number(r.total_ms||0)/1000));if(r.confidence!=='unknown')durations[r.kind]=(durations[r.kind]||0)+seconds;}
   for(const item of openIntervals)durations[item.kind]=(durations[item.kind]||0)+Math.max(0,Math.floor((item.end_ms-item.start_ms)/1000));
   if(intervals.length>maxIntervals)intervals.splice(maxIntervals);
   const typeNames={app_active:'app_foreground',internet:'network_online',network_wifi:'wifi',network_cellular:'cellular',network_3g:'network_3g',network_4g:'network_4g',network_5g:'network_5g',network_other:'network_other',gps:'gps_on',vpn:'vpn_on',session:'session_active'};
   const detailed=intervals.map(({kind,start_ms,end_ms,confidence:level,timezone:zone})=>({kind,type:typeNames[kind]||kind,start_ms,end_ms,start_at:isoWithOffset(start_ms,zone),end_at:isoWithOffset(end_ms,zone),duration_seconds:Math.max(0,Math.floor(end_ms/1000)-Math.floor(start_ms/1000)),confidence:level}));
-  const transitionCounts=Object.fromEntries(transitions.map(r=>[r.kind,Number(r.transitions)||0]));
-  const summary={app_foreground_seconds:durations.app_active||0,app_background_seconds:Math.max(0,(durations.session||0)-(durations.app_active||0)),session_active_seconds:durations.session||0,session_idle_seconds:Math.max(0,(durations.session||0)-(durations.app_active||0)),vpn_on_seconds:durations.vpn||0,vpn_transitions:transitionCounts.vpn||0,gps_on_seconds:durations.gps||0,gps_transitions:transitionCounts.gps||0,network_online_seconds:durations.internet||0,network_transitions:transitionCounts.internet||0,wifi_seconds:durations.network_wifi||0,cellular_seconds:(durations.network_cellular||0)+(durations.network_3g||0)+(durations.network_4g||0)+(durations.network_5g||0),network_3g_seconds:durations.network_3g||0,network_4g_seconds:durations.network_4g||0,network_5g_seconds:durations.network_5g||0};
-  return {user_id:uid,device_id:deviceId,local_date:date,summary_date:date,timezone,schema_version:1,intervals:detailed,durations_seconds:durations,summary,transitions:transitionCounts,intervals_truncated:allCount>detailed.length};
+  const transitionCounts=Object.fromEntries(transitions.filter(r=>kindEnabled(r.kind,types)).map(r=>[r.kind,Number(r.transitions)||0]));
+  const has=type=>types.includes(type);
+  const summary={app_foreground_seconds:has('app')?durations.app_active||0:0,app_background_seconds:has('app')?Math.max(0,(durations.session||0)-(durations.app_active||0)):0,session_active_seconds:has('session')?durations.session||0:0,session_idle_seconds:has('session')?Math.max(0,(durations.session||0)-(durations.app_active||0)):0,vpn_on_seconds:has('vpn')?durations.vpn||0:0,vpn_transitions:has('vpn')?transitionCounts.vpn||0:0,gps_on_seconds:has('gps')?durations.gps||0:0,gps_transitions:has('gps')?transitionCounts.gps||0:0,network_online_seconds:has('network')?durations.internet||0:0,network_transitions:has('network')?transitionCounts.internet||0:0,wifi_seconds:has('network')?durations.network_wifi||0:0,cellular_seconds:has('network')?(durations.network_cellular||0)+(durations.network_3g||0)+(durations.network_4g||0)+(durations.network_5g||0):0,network_3g_seconds:has('network')?durations.network_3g||0:0,network_4g_seconds:has('network')?durations.network_4g||0:0,network_5g_seconds:has('network')?durations.network_5g||0:0};
+  return {user_id:uid,device_id:deviceId,local_date:date,summary_date:date,timezone,schema_version:1,enabled_types:types,intervals:detailed,durations_seconds:durations,summary,transitions:transitionCounts,intervals_truncated:allCount>detailed.length};
 }
+function utf8Size(value){const text=JSON.stringify(value);if(typeof TextEncoder!=='undefined')return new TextEncoder().encode(text).length;return encodeURIComponent(text).replace(/%[0-9A-F]{2}/gi,'x').length;}
 export async function flushDailyTelemetry(){
   const config=await getRadioConfig();if(!isTelemetrySummaryActive(config))return {active:false,uploaded:0};
   const now=Date.now();
@@ -141,18 +148,24 @@ export async function flushDailyTelemetry(){
   const uid=await ownerId();if(!uid)return {active:true,uploaded:0};
   if(protectedWindowDelay(config,Date.now())>0)return {active:true,deferred:'protected_window',uploaded:0};
   const date=localDate(now,timezone),deviceId=await getDeviceId(),d=await db();
-  const maxIntervals=Math.max(24,Math.min(256,Number(config['telemetry.max_intervals_per_day']||MAX_INTERVALS_PER_DAY))),pendingDays=Math.max(1,Math.min(30,Number(config['telemetry.pending_retention_days']||7))),mergeGapMs=Math.max(0,Math.min(300,Number(config['telemetry.merge_gap_seconds']??MERGE_GAP_MS/1000)))*1000;
+  const types=enabledTypes(config),maxIntervals=Math.max(24,Math.min(256,Number(config['telemetry.max_intervals_per_day']||MAX_INTERVALS_PER_DAY))),pendingDays=Math.max(1,Math.min(30,Number(config['telemetry.pending_retention_days']||7))),mergeGapMs=Math.max(0,Math.min(300,Number(config['telemetry.merge_gap_seconds']??MERGE_GAP_MS/1000)))*1000;
   await recoverOwner(uid,d,timezone,mergeGapMs,now);
   let states=await d.getAllAsync('SELECT kind,is_on,started_at_ms,timezone FROM telemetry_state WHERE user_id=?',uid);
+  await d.withTransactionAsync(async()=>{for(const state of states){if(Number(state.is_on)!==1||kindEnabled(state.kind,types))continue;await closePrevious(d,uid,state.kind,state,now,state.timezone||timezone,mergeGapMs);await d.runAsync('UPDATE telemetry_state SET is_on=0,updated_at_ms=? WHERE user_id=? AND kind=?',now,uid,state.kind);}});
+  states=await d.getAllAsync('SELECT kind,is_on,started_at_ms,timezone FROM telemetry_state WHERE user_id=?',uid);
   await d.withTransactionAsync(async()=>{for(const s of states){if(Number(s.is_on)!==1)continue;const zone=s.timezone||timezone;if(localDate(Number(s.started_at_ms),zone)!==localDate(now,zone)||zone!==timezone){await closePrevious(d,uid,s.kind,s,now,zone,mergeGapMs);await d.runAsync('UPDATE telemetry_state SET started_at_ms=?,updated_at_ms=?,timezone=? WHERE user_id=? AND kind=?',now,now,timezone,uid,s.kind);await d.runAsync('INSERT OR IGNORE INTO telemetry_intervals(user_id,local_date,kind,started_at_ms,ended_at_ms,confidence,timezone) VALUES(?,?,?,?,NULL,\'observed\',?)',uid,date,s.kind,now,timezone);}}});
   states=await d.getAllAsync('SELECT kind,is_on,started_at_ms,timezone FROM telemetry_state WHERE user_id=?',uid);
   for(const summaryDate of [addDate(date,-1),date]){
-    const rows=await d.getAllAsync('SELECT kind,started_at_ms,ended_at_ms,confidence,timezone FROM telemetry_intervals WHERE user_id=? AND local_date=? AND ended_at_ms IS NOT NULL ORDER BY started_at_ms LIMIT ?',uid,summaryDate,maxIntervals);
+    const allowedKinds=kindsForTypes(types),kindClause=allowedKinds.length?` AND kind IN (${allowedKinds.map(()=>'?').join(',')})`:' AND 1=0';
+    const rows=await d.getAllAsync(`SELECT kind,started_at_ms,ended_at_ms,confidence,timezone FROM telemetry_intervals WHERE user_id=? AND local_date=? AND ended_at_ms IS NOT NULL${kindClause} ORDER BY started_at_ms LIMIT ?`,uid,summaryDate,...allowedKinds,maxIntervals);
     const totals=await d.getAllAsync('SELECT kind,confidence,SUM(ended_at_ms-started_at_ms) total_ms FROM telemetry_intervals WHERE user_id=? AND local_date=? AND ended_at_ms IS NOT NULL GROUP BY kind,confidence',uid,summaryDate);
     const transitions=await d.getAllAsync('SELECT kind,transitions FROM telemetry_transition_counts WHERE user_id=? AND local_date=?',uid,summaryDate);
-    const totalIntervals=await d.getFirstAsync('SELECT COUNT(*) n FROM telemetry_intervals WHERE user_id=? AND local_date=? AND ended_at_ms IS NOT NULL',uid,summaryDate);
-    const payload=makeSummary(rows,states,totals,transitions,totalIntervals,uid,deviceId,summaryDate,now,timezone,maxIntervals);
+    const intervalCounts=await d.getAllAsync('SELECT kind,COUNT(*) n FROM telemetry_intervals WHERE user_id=? AND local_date=? AND ended_at_ms IS NOT NULL GROUP BY kind',uid,summaryDate);
+    const totalIntervals={n:intervalCounts.filter(row=>kindEnabled(row.kind,types)).reduce((sum,row)=>sum+Number(row.n||0),0)};
+    const payload=makeSummary(rows,states,totals,transitions,totalIntervals,uid,deviceId,summaryDate,now,timezone,maxIntervals,types);
     if(summaryDate===date)try{const skips=await NativeModules?.KhatyarRadio?.getProtectedWindowSkips?.();if(Number.isFinite(Number(skips))&&Number(skips)>0)payload.protected_window_skips=Math.min(100000,Math.floor(Number(skips)));}catch{}
+    const maxPayloadBytes=Math.max(16384,Math.min(1048576,Number(config['telemetry.max_payload_kb']||256)*1024));
+    while(payload.intervals.length&&utf8Size(payload)>maxPayloadBytes){payload.intervals.pop();payload.intervals_truncated=true;}
     const serialized=JSON.stringify(payload),existing=await d.getFirstAsync('SELECT revision,payload FROM telemetry_outbox WHERE user_id=? AND local_date=?',uid,summaryDate);
     if(!existing||existing.payload!==serialized){
       const revision=Number(existing?.revision||0)+1;
@@ -161,7 +174,8 @@ export async function flushDailyTelemetry(){
   }
   try{await NativeModules?.KhatyarRadio?.clearProtectedWindowSkips?.();}catch{}
   const maxRetries=Math.max(1,Math.min(20,Number(config['telemetry.upload_retry_max']||8)));
-  const pending=await d.getAllAsync('SELECT local_date,revision,payload,attempts FROM telemetry_outbox WHERE user_id=? AND local_date<? AND uploaded_at_ms IS NULL AND updated_at_ms>? AND next_attempt_ms<=? AND attempts<? ORDER BY local_date LIMIT ?',uid,date,now-pendingDays*86400000,now,maxRetries,pendingDays);
+  const maxSummaries=Math.max(1,Math.min(30,Number(config['telemetry.max_summaries_per_upload']||2)));
+  const pending=await d.getAllAsync('SELECT local_date,revision,payload,attempts FROM telemetry_outbox WHERE user_id=? AND local_date<? AND uploaded_at_ms IS NULL AND updated_at_ms>? AND next_attempt_ms<=? AND attempts<? ORDER BY local_date LIMIT ?',uid,date,now-pendingDays*86400000,now,maxRetries,maxSummaries);
   let uploaded=0;
   for(const item of pending){
     if(protectedWindowDelay(config,Date.now())>0)break;
