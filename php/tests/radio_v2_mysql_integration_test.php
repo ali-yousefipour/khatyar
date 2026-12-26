@@ -65,9 +65,9 @@ try{
   $updatedPoll=(string)$q->fetchColumn();$q->closeCursor();expect($updatedPoll==='45','Reapplying migration overwrote an operator value');
   $pdo->exec("UPDATE mobile_config SET config_value='5' WHERE config_key='telemetry.max_summaries_per_upload'");
   runSqlFile($pdo,$root.'/migrations/20261229_radio_telemetry_controls.sql');
-  expect((string)$pdo->query("SELECT config_value FROM mobile_config WHERE config_key='telemetry.max_summaries_per_upload'")->fetchColumn()==='5','Telemetry control seed overwrote an operator value');
+  $q=$pdo->query("SELECT config_value FROM mobile_config WHERE config_key='telemetry.max_summaries_per_upload'");$telemetryLimit=(string)$q->fetchColumn();$q->closeCursor();expect($telemetryLimit==='5','Telemetry control seed overwrote an operator value');
   runSqlFile($pdo,$root.'/migrations/down/20261229_radio_telemetry_controls.down.sql');
-  expect((string)$pdo->query("SELECT config_value FROM mobile_config WHERE config_key='telemetry.max_summaries_per_upload'")->fetchColumn()==='5','Telemetry control rollback must preserve administrator values');
+  $q=$pdo->query("SELECT config_value FROM mobile_config WHERE config_key='telemetry.max_summaries_per_upload'");$rollbackLimit=(string)$q->fetchColumn();$q->closeCursor();expect($rollbackLimit==='5','Telemetry control rollback must preserve administrator values');
 
   $pdo->exec('CREATE TABLE roles(id BIGINT UNSIGNED PRIMARY KEY,is_admin TINYINT NOT NULL) ENGINE=InnoDB');
   $pdo->exec('CREATE TABLE users(id BIGINT UNSIGNED PRIMARY KEY,role_id BIGINT UNSIGNED NOT NULL,is_active TINYINT NOT NULL) ENGINE=InnoDB');
