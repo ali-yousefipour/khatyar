@@ -215,7 +215,8 @@ class SmsWebBulk
                 AND d.target_type='sms_web_operation' AND d.target_id=r.operation_id
                 AND CAST(d.to_value AS UNSIGNED)=r.batch_no
              WHERE (
-                (r.state='pending' AND d.status='pending' AND d.attempts<d.max_attempts)
+                (r.state='pending' AND d.status='pending' AND d.attempts<d.max_attempts
+                    AND (d.last_error IS NULL OR d.last_error=''))
                 OR (r.state='processing' AND d.status='processing'
                     AND d.updated_at>=DATE_SUB(NOW(),INTERVAL 5 MINUTE))
              )".
@@ -236,7 +237,7 @@ class SmsWebBulk
     private static function pendingLegacyMessages(?int $excludeLegacyId=null): array
     {
         $rows=Db::all("SELECT title,body,payload FROM delivery_queue WHERE channel='sms'
-            AND ((status='pending' AND attempts<max_attempts)
+            AND ((status='pending' AND attempts<max_attempts AND (last_error IS NULL OR last_error=''))
                 OR (status='processing' AND updated_at>=DATE_SUB(NOW(),INTERVAL 5 MINUTE)))".
             ($excludeLegacyId!==null?' AND id<>?':''),$excludeLegacyId!==null?[$excludeLegacyId]:[]);
         $out=[];
