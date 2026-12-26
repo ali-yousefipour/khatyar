@@ -12,6 +12,8 @@ final class MobileConfigValidator {
     'telemetry.summary_interval_hours'=>['type'=>'int','min'=>24,'max'=>24,'class'=>'sensitive'],
     'telemetry.summary_activation_date'=>['type'=>'date_or_null','class'=>'sensitive'],
     'telemetry.pending_retention_days'=>['type'=>'int','min'=>1,'max'=>30,'class'=>'sensitive'],
+    'telemetry.enabled_types'=>['type'=>'telemetry_types','class'=>'operational'],
+    'telemetry.max_summaries_per_upload'=>['type'=>'int','min'=>1,'max'=>30,'class'=>'operational'],
     'telemetry.max_intervals_per_day'=>['type'=>'int','min'=>24,'max'=>256,'class'=>'operational'],
     'telemetry.merge_gap_seconds'=>['type'=>'int','min'=>0,'max'=>300,'class'=>'operational'],
     'telemetry.max_payload_kb'=>['type'=>'int','min'=>16,'max'=>1024,'class'=>'operational'],
@@ -70,6 +72,7 @@ final class MobileConfigValidator {
         'time'=>is_string($value)&&preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/D',$value)===1,
         'date_or_null'=>$value===null||(is_string($value)&&preg_match('/^\d{4}-\d{2}-\d{2}$/D',$value)===1&&DateTimeImmutable::createFromFormat('!Y-m-d',$value)!==false&&DateTimeImmutable::createFromFormat('!Y-m-d',$value)->format('Y-m-d')===$value),
         'hours'=>is_array($value)&&count($value)>0&&count($value)===count(array_unique($value))&&count(array_filter($value,static fn($v)=>is_int($v)&&$v>=0&&$v<=23))===count($value),
+        'telemetry_types'=>self::validTelemetryTypes($value),
         'time_windows'=>self::validTimeWindows($value),
         default=>false
       };
@@ -108,6 +111,12 @@ final class MobileConfigValidator {
     if(!is_array($value)||count($value)<1||count($value)>4)return false;$previousEnd=-1;
     foreach($value as $window){if(!is_array($window))return false;$start=self::timeMinute($window['start']??null);$end=self::timeMinute($window['end']??null);if($start===null||$end===null||$start>=$end||$start<$previousEnd)return false;$previousEnd=$end;}
     return true;
+  }
+  private static function validTelemetryTypes($value): bool {
+    $allowed=['app','vpn','gps','network','session'];
+    if(!is_array($value)||count($value)>count($allowed))return false;
+    foreach($value as $type)if(!is_string($type)||!in_array($type,$allowed,true))return false;
+    return count($value)===count(array_unique($value));
   }
   public static function computeProtectedWindows(array $hours,int $margin): array {
     $hours=array_values(array_unique(array_filter($hours,static fn($h)=>is_int($h)&&$h>=0&&$h<=23)));
