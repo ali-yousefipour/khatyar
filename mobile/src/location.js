@@ -19,7 +19,7 @@ const IS_EXPO_GO=Constants.appOwnership==='expo'||Constants.executionEnvironment
 const LOCATION_INTERVAL_MS=10*60*1000;
 let locationSendPromise=null,trackingStartPromise=null,foregroundTimer=null;
 const LOCATION_SENT_KEY='khatyar:last-location-v3';
-async function sendLocationSample(sample){
+export async function sendLocationSample(sample){
   if(locationSendPromise)return locationSendPromise;
   locationSendPromise=(async()=>{
     const {readVerifiedUser}=require('./offlineSession');
