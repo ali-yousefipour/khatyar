@@ -1859,12 +1859,12 @@ function PersonnelPerformance(){
   const load=()=>{ setLoading(true); GET("/admin/personnel-performance"+qs()).then(setData).catch(()=>{}).finally(()=>setLoading(false)); };
   useEffect(()=>{load();},[]);
   const exportExcel=()=>{ if(!data)return;
-    const cols=["نام","سمت","چک‌لیست","حضور راننده","تذکر","حضور مسئول","گزارش","پیامک ارسالی","پیامک آبونمان","کلیک پرداخت قبض","پرداخت موفق (۷ روز)","مجموع فعالیت"];
-    const rows=data.people.map(p=>[p.name,p.role_title||"",p.checklists,p.driver_attendances,p.notices,p.official_visits,p.reports,p.sms_total||0,p.sms_abonman||0,p.bill_pay_clicks||0,p.bill_pay_effective||0,p.total]);
+    const cols=["نام","سمت","چک‌لیست","حضور راننده","تذکر","حضور مسئول","گزارش","پیامک ارسالی","پیامک آبونمان","مجموع فعالیت"];
+    const rows=data.people.map(p=>[p.name,p.role_title||"",p.checklists,p.driver_attendances,p.notices,p.official_visits,p.reports,p.sms_total||0,p.sms_abonman||0,p.total]);
     const ws=XLSX.utils.aoa_to_sheet([cols,...rows]); const wb=XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb,ws,"عملکرد پرسنل"); XLSX.writeFile(wb,"عملکرد_پرسنل.xlsx"); };
   return(<div className="panel"><h3>گزارش عملکرد پرسنل</h3>
-    <p style={{fontSize:13,color:"var(--muted)",marginBottom:10}}>تعداد فعالیت‌های هر نیرو در بازهٔ انتخابی شامل چک‌لیست، حضور، تذکر، گزارش، پیامک‌های ارسالی و عملکرد پرداخت قبض. خالی گذاشتن تاریخ = کل دوره.</p>
+    <p style={{fontSize:13,color:"var(--muted)",marginBottom:10}}>تعداد فعالیت‌های هر نیرو در بازهٔ انتخابی شامل چک‌لیست، حضور، تذکر، گزارش، پیامک‌های ارسالی. خالی گذاشتن تاریخ = کل دوره.</p>
     <div className="filters" style={{flexWrap:"wrap",gap:8}}>
       <span className="label">از</span><JDate value={from} onChange={setFrom} jalali/>
       <span className="label">تا</span><JDate value={to} onChange={setTo} jalali/>
@@ -1880,7 +1880,7 @@ function PersonnelPerformance(){
           <td style={{fontWeight:700}}>{p.name}</td><td style={{fontSize:11,color:"var(--muted)"}}>{p.role_title||"—"}</td>
           <td>{fa(p.checklists)}</td><td>{fa(p.driver_attendances)}</td><td>{fa(p.notices)}</td>
           <td>{fa(p.official_visits)}</td><td>{fa(p.reports)}</td>
-          <td>{fa(p.sms_total||0)}</td><td>{fa(p.sms_abonman||0)}</td><td>{fa(p.bill_pay_clicks||0)}</td><td style={{color:"#16a06a",fontWeight:700}}>{fa(p.bill_pay_effective||0)}</td>
+          <td>{fa(p.sms_total||0)}</td><td>{fa(p.sms_abonman||0)}</td>
           <td style={{fontWeight:800,color:"var(--brand)"}}>{fa(p.total)}</td></tr>)}</tbody>
       </table>
       {data.people.length===0&&<p style={{color:"var(--muted)",textAlign:"center",padding:20}}>داده‌ای یافت نشد.</p>}
@@ -5179,8 +5179,8 @@ function UserActivity(){
     try{
       const r=await GET(`/admin/user-activity-all?from=${f}&to=${tt}`);
       if(!r||!r.people||!r.people.length){ alert("داده‌ای برای این بازه یافت نشد"); setAllBusy(false); return; }
-      const cols=["نام","سمت","مدت استفاده (دقیقه)","مدت آنلاین (دقیقه)","مدت GPS روشن (دقیقه)","استفاده از VPN","پیامک ارسالی","پیامک آبونمان","کلیک پرداخت قبض","پرداخت موفق (۷ روز)","تعداد تعهدات"];
-      const rows=r.people.map(p=>[p.name,p.role_title||"",Math.round((p.usage_seconds||0)/60),Math.round((p.online_seconds||0)/60),Math.round((p.gps_on_seconds||0)/60),p.vpn_used?"بله":"خیر",p.sms_total||0,p.sms_abonman||0,p.bill_pay_clicks||0,p.bill_pay_effective||0,p.commitments_count||0]);
+      const cols=["نام","سمت","مدت استفاده (دقیقه)","مدت آنلاین (دقیقه)","مدت GPS روشن (دقیقه)","استفاده از VPN","پیامک ارسالی","پیامک آبونمان","تعداد تعهدات"];
+      const rows=r.people.map(p=>[p.name,p.role_title||"",Math.round((p.usage_seconds||0)/60),Math.round((p.online_seconds||0)/60),Math.round((p.gps_on_seconds||0)/60),p.vpn_used?"بله":"خیر",p.sms_total||0,p.sms_abonman||0,p.commitments_count||0]);
       const ws=XLSX.utils.aoa_to_sheet([cols,...rows]); const wb=XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb,ws,"فعالیت همه کاربران"); XLSX.writeFile(wb,`فعالیت_همه_کاربران_${f}_${tt}.xlsx`);
     }catch(e){ alert(e.message||"خطا"); }

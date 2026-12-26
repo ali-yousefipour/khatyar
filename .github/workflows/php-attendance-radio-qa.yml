@@ -75,6 +75,8 @@ on:
       - 'php/config.php'
       - 'php/lib/Jwt.php'
       - 'php/tests/radio_v2_schema_test.php'
+      - 'php/tests/radio_v2_metrics_endpoint_test.php'
+      - 'php/tests/radio_v2_telemetry_deprecation_test.php'
       - 'php/tests/radio_v2_session_security_test.php'
       - 'php/tests/radio_v2_dual_approval_test.php'
       - 'php/tests/radio_v2_notification_test.php'
@@ -131,6 +133,8 @@ on:
       - 'php/config.php'
       - 'php/lib/Jwt.php'
       - 'php/tests/radio_v2_schema_test.php'
+      - 'php/tests/radio_v2_metrics_endpoint_test.php'
+      - 'php/tests/radio_v2_telemetry_deprecation_test.php'
       - 'php/tests/radio_v2_session_security_test.php'
       - 'docs/radio-v2-phase-1a-rollback.md'
       - '.github/workflows/php-attendance-radio-qa.yml'
@@ -161,6 +165,8 @@ jobs:
           php -l php/tests/radio_v2_admin_config_test.php
           php -l php/tests/radio_v2_config_endpoint_test.php
           php -l php/tests/radio_v2_schema_test.php
+          php -l php/tests/radio_v2_metrics_endpoint_test.php
+          php -l php/tests/radio_v2_telemetry_deprecation_test.php
           php -l php/tests/radio_v2_mysql_integration_test.php
           php -l php/tests/radio_v2_pipeline_contract_test.php
           php -l php/tests/radio_v2_session_security_test.php
@@ -183,6 +189,8 @@ jobs:
       - name: Radio v2 schema and session security contracts
         run: |
           php php/tests/radio_v2_schema_test.php
+          php php/tests/radio_v2_metrics_endpoint_test.php
+          php php/tests/radio_v2_telemetry_deprecation_test.php
           php php/tests/radio_v2_session_security_test.php
           php php/tests/radio_v2_config_endpoint_test.php
           php php/tests/radio_v2_admin_config_test.php

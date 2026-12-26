@@ -12,7 +12,7 @@ const MERGE_GAP_MS=60000;
 let dbPromise=null;
 const recoveredOwners=new Map();
 const db=()=>dbPromise||(dbPromise=SQLite.openDatabaseAsync(DB_NAME).then(async d=>{
-  await d.execAsync('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; CREATE TABLE IF NOT EXISTS telemetry_state(user_id INTEGER NOT NULL,kind TEXT NOT NULL,is_on INTEGER NOT NULL,started_at_ms INTEGER NOT NULL,updated_at_ms INTEGER NOT NULL,timezone TEXT NOT NULL DEFAULT \'Asia/Tehran\',PRIMARY KEY(user_id,kind)); CREATE TABLE IF NOT EXISTS telemetry_intervals(user_id INTEGER NOT NULL,local_date TEXT NOT NULL,kind TEXT NOT NULL,started_at_ms INTEGER NOT NULL,ended_at_ms INTEGER,confidence TEXT NOT NULL DEFAULT \'observed\',timezone TEXT NOT NULL DEFAULT \'Asia/Tehran\',PRIMARY KEY(user_id,kind,started_at_ms)); CREATE INDEX IF NOT EXISTS idx_telemetry_intervals_day ON telemetry_intervals(user_id,local_date,started_at_ms); CREATE TABLE IF NOT EXISTS telemetry_transition_counts(user_id INTEGER NOT NULL,local_date TEXT NOT NULL,kind TEXT NOT NULL,transitions INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(user_id,local_date,kind)); CREATE TABLE IF NOT EXISTS telemetry_outbox(user_id INTEGER NOT NULL,local_date TEXT NOT NULL,revision INTEGER NOT NULL,payload TEXT NOT NULL,updated_at_ms INTEGER NOT NULL,uploaded_at_ms INTEGER,attempts INTEGER NOT NULL DEFAULT 0,next_attempt_ms INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(user_id,local_date)); CREATE TABLE IF NOT EXISTS telemetry_bill_click_debounce(user_id INTEGER NOT NULL,bill_id TEXT NOT NULL,last_at_ms INTEGER NOT NULL,PRIMARY KEY(user_id,bill_id));');
+  await d.execAsync('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; CREATE TABLE IF NOT EXISTS telemetry_state(user_id INTEGER NOT NULL,kind TEXT NOT NULL,is_on INTEGER NOT NULL,started_at_ms INTEGER NOT NULL,updated_at_ms INTEGER NOT NULL,timezone TEXT NOT NULL DEFAULT \'Asia/Tehran\',PRIMARY KEY(user_id,kind)); CREATE TABLE IF NOT EXISTS telemetry_intervals(user_id INTEGER NOT NULL,local_date TEXT NOT NULL,kind TEXT NOT NULL,started_at_ms INTEGER NOT NULL,ended_at_ms INTEGER,confidence TEXT NOT NULL DEFAULT \'observed\',timezone TEXT NOT NULL DEFAULT \'Asia/Tehran\',PRIMARY KEY(user_id,kind,started_at_ms)); CREATE INDEX IF NOT EXISTS idx_telemetry_intervals_day ON telemetry_intervals(user_id,local_date,started_at_ms); CREATE TABLE IF NOT EXISTS telemetry_transition_counts(user_id INTEGER NOT NULL,local_date TEXT NOT NULL,kind TEXT NOT NULL,transitions INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(user_id,local_date,kind)); CREATE TABLE IF NOT EXISTS telemetry_outbox(user_id INTEGER NOT NULL,local_date TEXT NOT NULL,revision INTEGER NOT NULL,payload TEXT NOT NULL,updated_at_ms INTEGER NOT NULL,uploaded_at_ms INTEGER,attempts INTEGER NOT NULL DEFAULT 0,next_attempt_ms INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(user_id,local_date));');
   const stateCols=await d.getAllAsync('PRAGMA table_info(telemetry_state)');
   if(!stateCols.some(c=>c.name==='timezone'))await d.execAsync("ALTER TABLE telemetry_state ADD COLUMN timezone TEXT NOT NULL DEFAULT 'Asia/Tehran'");
   const intervalCols=await d.getAllAsync('PRAGMA table_info(telemetry_intervals)');
@@ -179,13 +179,4 @@ export async function flushDailyTelemetry(){
   await d.runAsync('DELETE FROM telemetry_intervals WHERE user_id=? AND local_date<?',uid,addDate(date,-30));
   await d.runAsync('DELETE FROM telemetry_transition_counts WHERE user_id=? AND local_date<?',uid,addDate(date,-30));
   return {active:true,uploaded,pending:pending.length};
-}
-export async function allowBillPayClick(billId,at=Date.now()){
-  const uid=await ownerId(),raw=String(billId??'').trim(),id=raw||'__unknown_bill__';if(!uid||id.length>100)return true;
-  const d=await db();let allowed=false;
-  await d.withTransactionAsync(async()=>{
-    const row=await d.getFirstAsync('SELECT last_at_ms FROM telemetry_bill_click_debounce WHERE user_id=? AND bill_id=?',uid,id);
-    if(!row||at-Number(row.last_at_ms)>=5*60*1000){await d.runAsync('INSERT INTO telemetry_bill_click_debounce(user_id,bill_id,last_at_ms) VALUES(?,?,?) ON CONFLICT(user_id,bill_id) DO UPDATE SET last_at_ms=excluded.last_at_ms',uid,id,at);allowed=true;}
-  });
-  return allowed;
 }

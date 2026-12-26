@@ -119,6 +119,8 @@ jobs:
           php -l php/lib/DailyTelemetry.php
           php -l php/lib/RadioV2Metrics.php
           php -l php/tests/radio_v2_schema_test.php
+          php -l php/tests/radio_v2_metrics_endpoint_test.php
+          php -l php/tests/radio_v2_telemetry_deprecation_test.php
           php -l php/tests/radio_v2_dual_approval_test.php
           php -l php/tests/radio_v2_notification_test.php
           php -l php/tests/radio_v2_mysql_integration_test.php
@@ -128,6 +130,8 @@ jobs:
       - name: Schema and rollback contract
         run: |
           php php/tests/radio_v2_schema_test.php
+          php php/tests/radio_v2_metrics_endpoint_test.php
+          php php/tests/radio_v2_telemetry_deprecation_test.php
           php php/tests/radio_v2_session_security_test.php
           php php/tests/radio_v2_config_endpoint_test.php
           php php/tests/radio_v2_admin_config_test.php

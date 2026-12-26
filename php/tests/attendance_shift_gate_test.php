@@ -37,6 +37,7 @@ $order=[];
 $r=decideGate(null,null,$at,'in',true,$order);
 expectSame('holiday allows outside every shift',true,$r['allowed']);
 expectSame('holiday reason','holiday',$r['reason']);
+expectSame('holiday audit code','official_holiday',$r['reason_code']);
 expectSame('holiday is evaluated first',['holiday'],$order);
 expectSame('canonical Iran holiday source identifies official day',true,IranCalendar::isOfficialHoliday('1405-01-24'));
 $canonicalHoliday=AttendanceGate::decide(7,'1405-01-24',IranCalendar::toGregorian(1405,1,24)[0] ? strtotime(implode('-',IranCalendar::toGregorian(1405,1,24)).' 20:00:00') : $at,'in',null,
@@ -50,18 +51,21 @@ $order=[];
 $r=decideGate(null,null,$at,'in',false,$order);
 expectSame('no shift and no auto allows',true,$r['allowed']);
 expectSame('no shift reason','no_shift_and_no_auto',$r['reason']);
+expectSame('no shift audit code','no_assigned_shift',$r['reason_code']);
 expectSame('no shift resolves before auto',['holiday','shift','auto'],$order);
 
 $order=[];
 $r=decideGate(null,$auto,$at,'in',false,$order);
 expectSame('no shift with auto denies outside range',false,$r['allowed']);
 expectSame('auto outside reason','outside_shift',$r['reason']);
+expectSame('auto violation audit code','shift_window_violation',$r['reason_code']);
 expectSame('auto shift id',0,$r['shift_id']);
 
 $order=[];
 $r=decideGate(null,$auto,$base+8*3600+30*60,'in',false,$order);
 expectSame('no shift with auto allows inside range',true,$r['allowed']);
 expectSame('auto inside reason','within_shift',$r['reason']);
+expectSame('active auto shift audit code','auto_shift',$r['reason_code']);
 
 $weekday=(string)ShiftCalc::jweekday('1405-07-25');
 $segment=['s'=>'09:00','e'=>'17:00','es'=>'08:30','ls'=>'09:30','ee'=>'16:30','le'=>'17:30'];
@@ -74,6 +78,7 @@ $r=AttendanceGate::decide(7,'1405-07-25',$base+10*3600,'in',null,
     static function($u,$d,$s)use(&$order,$auto){$order[]='auto';return $auto;});
 expectSame('assigned simple shift denies outside configured limits',false,$r['allowed']);
 expectSame('assigned shift outside reason','outside_shift',$r['reason']);
+expectSame('simple shift violation audit code','shift_window_violation',$r['reason_code']);
 expectSame('assigned shift does not fall back to auto',['holiday','shift'],$order);
 
 $r=AttendanceGate::decide(7,'1405-07-25',$base+9*3600,'in',null,
@@ -81,6 +86,15 @@ $r=AttendanceGate::decide(7,'1405-07-25',$base+9*3600,'in',null,
 expectSame('assigned simple shift allows inside configured limits',true,$r['allowed']);
 expectSame('assigned shift inside reason','within_shift',$r['reason']);
 expectSame('assigned shift id',11,$r['shift_id']);
+expectSame('simple shift audit code','simple_shift',$r['reason_code']);
+$r=AttendanceGate::decide(7,'1405-07-25',$base+17*3600,'out',$base+9*3600,
+    static fn($d)=>['is_official_holiday'=>false],static fn($u,$d)=>$simple,static fn($id,$d)=>null,static fn($u,$d,$s)=>$auto);
+expectSame('simple shift permits checkout in range',true,$r['allowed']);
+expectSame('simple checkout audit code','simple_shift',$r['reason_code']);
+$r=AttendanceGate::decide(7,'1405-07-25',$base+20*3600,'out',$base+9*3600,
+    static fn($d)=>['is_official_holiday'=>false],static fn($u,$d)=>$simple,static fn($id,$d)=>null,static fn($u,$d,$s)=>$auto);
+expectSame('simple shift rejects checkout outside range',false,$r['allowed']);
+expectSame('simple checkout violation audit code','shift_window_violation',$r['reason_code']);
 
 $advanced=['id'=>12,'shift_id'=>12,'type'=>'advanced'];
 $r=AttendanceGate::decide(7,'1405-07-25',$base+20*3600,'in',null,
@@ -89,6 +103,7 @@ $r=AttendanceGate::decide(7,'1405-07-25',$base+20*3600,'in',null,
     static fn($u,$d,$s)=>$auto);
 expectSame('holiday overrides assigned shift',true,$r['allowed']);
 expectSame('holiday overrides assigned shift reason','holiday',$r['reason']);
+expectSame('calendar holiday audit code','official_holiday',$r['reason_code']);
 
 $r=AttendanceGate::decide(7,'1405-07-25',$base+10*3600,'in',null,
     static fn($d)=>['is_official_holiday'=>false],static fn($u,$d)=>$advanced,
@@ -182,6 +197,7 @@ Db::$writes=[];
 _attendance_gate_audit(7,'1405-07-25','in',[
     'allowed'=>true,
     'reason'=>'no_shift_and_no_auto',
+    'reason_code'=>'no_assigned_shift',
     'shift_id'=>null,
     'source'=>'open_attendance',
 ]);
@@ -189,6 +205,7 @@ expectSame('open attendance is persisted to audit log',1,count(Db::$writes));
 expectSame('audit event name','attendance_gate_decision',Db::$writes[0][1][1]);
 $auditMeta=json_decode((string)Db::$writes[0][1][2],true);
 expectSame('audit stores canonical reason','no_shift_and_no_auto',$auditMeta['reason']??null);
+expectSame('audit stores canonical reason code','no_assigned_shift',$auditMeta['reason_code']??null);
 expectSame('audit stores decision source','open_attendance',$auditMeta['source']??null);
 expectSame('audit stores allowed decision',true,$auditMeta['allowed']??null);
 expectSame('audit includes shift identity key',true,array_key_exists('shift_id',$auditMeta));
