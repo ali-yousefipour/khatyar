@@ -59,7 +59,7 @@ require_once __DIR__.'/../lib/AttendanceGate.php';
 function _attendance_gate_audit(int $userId,string $date,string $kind,array $decision): void {}
 function _active_user_shift_assignment($uid,$date){return isset(Db::$traffic[$uid])?['id'=>$uid,'type'=>'advanced']:null;}
 function _shift_day_row($id,$date){return Db::$traffic[$id]??null;}
-function _auto_shift_for_user($uid){return ['type'=>'auto','_settings_configured'=>false,'auto_shift_enabled'=>0];}
+function _auto_shift_for_user($uid){return ['type'=>'auto','shift_id'=>0,'_settings_configured'=>true,'auto_shift_enabled'=>1,'checkin_any_time'=>0,'allowed_checkin_from'=>'08:00','allowed_checkin_to'=>'18:00'];}
 $start=strpos($source,'function _attendance_calendar_traffic_result(');
 $end=strpos($source,'// Durable receipts',$start);
 eval(substr($source,$start,$end-$start));
