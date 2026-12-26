@@ -79,7 +79,6 @@ export default function DebtScreen({ route, navigation }) {
     try {
       const supported = await Linking.canOpenURL(b.pay_url);
       if (!supported) throw new Error('cannot_open_payment_link');
-      sendTelemetry('bill_pay_click', { bill_id: b.bill_id || null });
       await Linking.openURL(b.pay_url);
     } catch (_) { Alert.alert('بازکردن پرداخت ناموفق بود', 'اتصال اینترنت و مرورگر گوشی را بررسی کنید. هیچ پرداختی در برنامه تأیید نشده است.'); }
   }

@@ -5443,7 +5443,7 @@ route('POST', '/api/activity/vpn-status', function($p,$b,$u){
 // ثبت رویداد فعالیت کاربر (از اپ موبایل/وب): online/offline/gps_on/gps_off/heartbeat
 route('POST', '/api/activity/telemetry', function($p,$b,$u){
   $kind = $b['kind'] ?? '';
-  $allowed = ['online','offline','gps_on','gps_off','heartbeat','session_start','session_end','app_foreground','app_background','bill_pay_click'];
+  $allowed = ['online','offline','gps_on','gps_off','heartbeat','session_start','session_end','app_foreground','app_background'];
   if (!in_array($kind, $allowed, true)) Http::error('نوع نامعتبر', 400);
   // زمان رخداد از کلاینت (برای داده‌های آفلاین که دیرتر ارسال می‌شوند)؛ در صورت نبود، اکنون
   $at = isset($b['at']) ? date('Y-m-d H:i:s', strtotime($b['at'])) : date('Y-m-d H:i:s');
@@ -5600,14 +5600,13 @@ route('GET', '/api/admin/personnel-performance', function($p,$b,$u){
   $cntOff = []; foreach (Db::all("SELECT recorded_by uid, COUNT(*) n FROM official_visits WHERE 1=1".$dc('created_at')." GROUP BY recorded_by", $mk('o')) as $r) $cntOff[$r['uid']]=(int)$r['n'];
   $cntRep = []; foreach (Db::all("SELECT sender_id uid, COUNT(*) n FROM reports WHERE 1=1".$dc('created_at')." GROUP BY sender_id", $mk('r')) as $r) $cntRep[$r['uid']]=(int)$r['n'];
   // پیامک‌های ارسالی (کل و آبونمان) و کلیک‌های پرداخت قبض
-  $cntSms = []; $cntSmsAb = []; $cntBillClick = [];
+  $cntSms = []; $cntSmsAb = [];
   try {
     foreach (Db::all("SELECT sent_by uid, COUNT(*) n FROM sms_log WHERE 1=1".$dc('created_at')." GROUP BY sent_by", $mk('s')) as $r) $cntSms[$r['uid']]=(int)$r['n'];
     $smsCols = array_column(Db::all("SHOW COLUMNS FROM sms_log"), 'Field');
     if (in_array('bill_id', $smsCols)) {
       foreach (Db::all("SELECT sent_by uid, COUNT(*) n FROM sms_log WHERE bill_id IS NOT NULL".$dc('created_at')." GROUP BY sent_by", $mk('s')) as $r) $cntSmsAb[$r['uid']]=(int)$r['n'];
     }
-    foreach (Db::all("SELECT user_id uid, COUNT(*) n FROM user_activity WHERE kind='bill_pay_click'".$dc('at')." GROUP BY user_id", $mk('b')) as $r) $cntBillClick[$r['uid']]=(int)$r['n'];
   } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
   // بازهٔ تاریخ برای محاسبهٔ پرداخت مؤثر
   $effFrom = $from ?: '2000-01-01'; $effTo = $to ?: date('Y-m-d');
@@ -5621,15 +5620,12 @@ route('GET', '/api/admin/personnel-performance', function($p,$b,$u){
     $reports = $cntRep[$uid] ?? 0;
     $smsTotal = $cntSms[$uid] ?? 0;
     $smsAb = $cntSmsAb[$uid] ?? 0;
-    $billClicks = $cntBillClick[$uid] ?? 0;
-    $billEffective = 0;
-    if ($billClicks > 0) { $eff = _effective_bill_pay_clicks($uid, $effFrom, $effTo); $billEffective = $eff['effective']; }
     $total = $checklists + $attendances + $notices + $officials + $reports;
     $out[] = [
       'id'=>$uid, 'name'=>$usr['name'], 'role_title'=>$usr['role_title'],
       'checklists'=>$checklists, 'driver_attendances'=>$attendances,
       'notices'=>$notices, 'official_visits'=>$officials, 'reports'=>$reports,
-      'sms_total'=>$smsTotal, 'sms_abonman'=>$smsAb, 'bill_pay_clicks'=>$billClicks, 'bill_pay_effective'=>$billEffective,
+      'sms_total'=>$smsTotal, 'sms_abonman'=>$smsAb,
       'total'=>$total,
     ];
   }
@@ -5640,50 +5636,6 @@ route('GET', '/api/admin/personnel-performance', function($p,$b,$u){
 // شمارش کلیک‌های پرداخت قبض که ظرف ۷ روزِ پس از کلیک، فیش مربوطه پرداخت/اقدام‌به‌پرداخت شده است.
 // منطق: meta رویداد شامل bill_id است؛ اگر قبض با همان bill_id ظرف ۷ روز پس از کلیک
 // وضعیتش «پرداخت شده» شده یا paid_date آن در آن بازه افتاده باشد، کلیک «مؤثر» محسوب می‌شود.
-function _effective_bill_pay_clicks($uid, $fromDate, $toDate){
-  $effective = 0; $total = 0;
-  try {
-    $hasPaid = (bool)Db::one("SHOW COLUMNS FROM bills WHERE Field='paid_date'");
-    $clicks = Db::all("SELECT meta, at FROM user_activity WHERE user_id=? AND kind='bill_pay_click' AND DATE(at) BETWEEN ? AND ?", [$uid, $fromDate, $toDate]);
-    foreach ($clicks as $c) {
-      $total++;
-      $meta = $c['meta'] ? json_decode($c['meta'], true) : null;
-      $billId = $meta['bill_id'] ?? null;
-      if (!$billId) continue;
-      $clickTs = strtotime($c['at']);
-      $deadline = date('Y-m-d H:i:s', $clickTs + 7*86400);
-      // آیا قبض ظرف ۷ روز پرداخت شده؟
-      $bill = Db::one("SELECT status".($hasPaid?", paid_date":"")." FROM bills WHERE bill_id=? LIMIT 1", [$billId]);
-      if (!$bill) continue;
-      $paid = false;
-      $st = $bill['status'] ?? '';
-      if ($st && (mb_strpos(str_replace('‌','',$st), 'پرداخت شده')!==false || mb_strpos(str_replace('‌','',$st),'پرداختشده')!==false)) {
-        // اگر paid_date داریم، بررسی کن در بازهٔ ۷ روز باشد؛ اگر نه، صرفِ پرداخت‌شده بودن را می‌پذیریم
-        if ($hasPaid && !empty($bill['paid_date'])) {
-          $pts = strtotime($bill['paid_date']);
-          if ($pts !== false && $pts >= $clickTs && $pts <= ($clickTs + 7*86400)) $paid = true;
-          elseif ($pts === false) $paid = true; // تاریخ نامعتبر → محتاطانه می‌پذیریم
-        } else {
-          $paid = true;
-        }
-      }
-      if ($paid) $effective++;
-    }
-  } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
-  return ['effective'=>$effective, 'total'=>$total];
-}
-
-// ==================== تعهدات انضباطی کاربران ====================
-function _ensure_commitments_table(){
-  try {
-    Db::run("CREATE TABLE IF NOT EXISTS user_commitments (id INT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL, title VARCHAR(255) NOT NULL, description TEXT NULL, commit_jdate VARCHAR(10) NOT NULL, attachment_name VARCHAR(255) NULL, attachment_path VARCHAR(400) NULL, attachment_data LONGTEXT NULL, reason_id INT NULL, created_by INT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX idx_uc_user (user_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
-    // افزودن ستون reason_id اگر نبود
-    if (!Db::one("SHOW COLUMNS FROM user_commitments WHERE Field='reason_id'")) Db::run("ALTER TABLE user_commitments ADD COLUMN reason_id INT NULL");
-    Db::run("CREATE TABLE IF NOT EXISTS commitment_reasons (id INT AUTO_INCREMENT PRIMARY KEY, title VARCHAR(255) NOT NULL, is_active TINYINT(1) NOT NULL DEFAULT 1, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
-  } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
-}
-
-// --- مدیریت دلایل از پیش‌تعریف‌شدهٔ تعهد ---
 route('GET', '/api/admin/commitment-reasons', function($p,$b,$u){
   _ensure_commitments_table();
   return Db::all("SELECT * FROM commitment_reasons ORDER BY is_active DESC, id DESC");
@@ -5829,14 +5781,6 @@ route('GET', '/api/admin/user-activity', function($p,$b,$u){
     }
   } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
   // تعداد دفعات زدن دکمهٔ پرداخت قبض در این روز + کلیک‌های مؤثر (پرداخت ظرف ۷ روز)
-  $bill_pay_clicks = 0; $bill_pay_times = [];
-  try {
-    $bp = Db::all("SELECT at FROM user_activity WHERE user_id=? AND kind='bill_pay_click' AND DATE(at)=? ORDER BY at", [$uid, $date]);
-    $bill_pay_clicks = count($bp);
-    foreach ($bp as $x) $bill_pay_times[] = $x['at'];
-  } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
-  $eff = _effective_bill_pay_clicks($uid, $date, $date);
-  $bill_pay_effective = $eff['effective'];
   // تعداد کل تعهدات انضباطی اخذشده از این کاربر
   $commitments_count = 0;
   try { _ensure_commitments_table(); $commitments_count = (int)(Db::one("SELECT COUNT(*) c FROM user_commitments WHERE user_id=?", [$uid])['c'] ?? 0); } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
@@ -5849,7 +5793,7 @@ route('GET', '/api/admin/user-activity', function($p,$b,$u){
     'offline_spans'=>$offline_spans, 'gps_off_spans'=>$gpsoff_spans, 'background_spans'=>$bg_spans,
     'vpn_events'=>$vpn_events, 'vpn_spans'=>$vpn_spans, 'vpn_used'=>count($vpn_spans)>0,
     'sms_total'=>$sms_total, 'sms_abonman'=>$sms_abonman, 'sms_first'=>$sms_first, 'sms_last'=>$sms_last,
-    'bill_pay_clicks'=>$bill_pay_clicks, 'bill_pay_times'=>$bill_pay_times, 'bill_pay_effective'=>$bill_pay_effective,
+
     'commitments_count'=>$commitments_count,
     'events'=>count($rows),
   ];
@@ -9411,7 +9355,7 @@ route('GET', '/api/admin/user-activity-range', function($p,$b,$u){
     if($vpnOnAt!==null) $vpn_spans[]=[$vpnOnAt,date('Y-m-d H:i:s',$endTs)];
   } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
   // تعداد پیامک ارسالی و کلیک پرداخت قبض در بازه
-  $sms_total=0; $sms_abonman=0; $bill_pay_clicks=0;
+  $sms_total=0; $sms_abonman=0;
   try {
     $sms_total = (int)(Db::one("SELECT COUNT(*) c FROM sms_log WHERE sent_by=? AND DATE(created_at) BETWEEN ? AND ?", [$uid,$from,$to])['c'] ?? 0);
     $cols = array_column(Db::all("SHOW COLUMNS FROM sms_log"), 'Field');
@@ -9419,17 +9363,12 @@ route('GET', '/api/admin/user-activity-range', function($p,$b,$u){
       $sms_abonman = (int)(Db::one("SELECT COUNT(*) c FROM sms_log WHERE sent_by=? AND DATE(created_at) BETWEEN ? AND ? AND bill_id IS NOT NULL", [$uid,$from,$to])['c'] ?? 0);
     }
   } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
-  try {
-    $bill_pay_clicks = (int)(Db::one("SELECT COUNT(*) c FROM user_activity WHERE user_id=? AND kind='bill_pay_click' AND DATE(at) BETWEEN ? AND ?", [$uid,$from,$to])['c'] ?? 0);
-  } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
-  $effRange = _effective_bill_pay_clicks($uid, $from, $to);
-  $bill_pay_effective = $effRange['effective'];
   $commitments_count = 0;
   try { _ensure_commitments_table(); $commitments_count = (int)(Db::one("SELECT COUNT(*) c FROM user_commitments WHERE user_id=?", [$uid])['c'] ?? 0); } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
   return ['from'=>$from,'to'=>$to,'first_login'=>$logins[0]??null,'last_logout'=>end($logouts)?:null,
     'usage_seconds'=>$usage,'active_seconds'=>$dur['active'],'online_seconds'=>$dur['online'],'gps_on_seconds'=>$dur['gps'],
     'vpn_events'=>$vpn_events,'vpn_spans'=>$vpn_spans,'vpn_used'=>count($vpn_spans)>0,
-    'sms_total'=>$sms_total,'sms_abonman'=>$sms_abonman,'bill_pay_clicks'=>$bill_pay_clicks,'bill_pay_effective'=>$bill_pay_effective,
+    'sms_total'=>$sms_total,'sms_abonman'=>$sms_abonman,
     'commitments_count'=>$commitments_count,
     'events'=>count($rows)];
 }, false, ADMIN);
@@ -9446,7 +9385,6 @@ route('GET', '/api/admin/user-activity-all', function($p,$b,$u){
   $smsCols = array_column(Db::all("SHOW COLUMNS FROM sms_log"), 'Field');
   $sms = []; foreach (Db::all("SELECT sent_by uid, COUNT(*) n FROM sms_log WHERE DATE(created_at) BETWEEN ? AND ? GROUP BY sent_by", [$from,$to]) as $r) $sms[$r['uid']]=(int)$r['n'];
   $smsAb = []; if (in_array('bill_id',$smsCols)) foreach (Db::all("SELECT sent_by uid, COUNT(*) n FROM sms_log WHERE bill_id IS NOT NULL AND DATE(created_at) BETWEEN ? AND ? GROUP BY sent_by", [$from,$to]) as $r) $smsAb[$r['uid']]=(int)$r['n'];
-  $billClick = []; foreach (Db::all("SELECT user_id uid, COUNT(*) n FROM user_activity WHERE kind='bill_pay_click' AND DATE(at) BETWEEN ? AND ? GROUP BY user_id", [$from,$to]) as $r) $billClick[$r['uid']]=(int)$r['n'];
   $commit = []; try { _ensure_commitments_table(); foreach (Db::all("SELECT user_id uid, COUNT(*) n FROM user_commitments GROUP BY user_id") as $r) $commit[$r['uid']]=(int)$r['n']; } catch (\Throwable $e) { error_log('suppressed exception: '.$e->getMessage()); }
   // مدت استفاده/آنلاین/GPS و VPN از روی user_activity
   $rowsAll = Db::all("SELECT user_id, kind, at FROM user_activity WHERE DATE(at) BETWEEN ? AND ? ORDER BY user_id, at", [$from,$to]);
@@ -9476,14 +9414,12 @@ route('GET', '/api/admin/user-activity-all', function($p,$b,$u){
   foreach ($users as $usr) {
     $uid = $usr['id'];
     $dur = $calcDur($byUser[$uid] ?? []);
-    $bc = $billClick[$uid] ?? 0;
-    $eff = $bc>0 ? _effective_bill_pay_clicks($uid,$from,$to)['effective'] : 0;
     $out[] = [
       'id'=>$uid,'name'=>$usr['name'],'role_title'=>$usr['role_title'],
       'usage_seconds'=>$dur['active'],'online_seconds'=>$dur['online'],'gps_on_seconds'=>$dur['gps'],
       'vpn_used'=>!empty($vpnByUser[$uid]),
       'sms_total'=>$sms[$uid]??0,'sms_abonman'=>$smsAb[$uid]??0,
-      'bill_pay_clicks'=>$bc,'bill_pay_effective'=>$eff,
+
       'commitments_count'=>$commit[$uid]??0,
     ];
   }

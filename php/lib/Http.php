@@ -201,7 +201,7 @@ class Http {
       // responses or silently re-execute a possibly committed mutation.
       $legacy=Db::one("SELECT id FROM api_client_requests_v2 WHERE request_hash=? LIMIT 1",[$legacyHash]);
       if($legacy&&!$domainSafe)self::error('رسید قدیمی فاقد مالک تأییدشده است؛ ابتدا وضعیت عملیات را بررسی کنید.',409);
-      if($compact&&($path!=='/api/activity/telemetry'||in_array($body['kind']??null,['online','offline','gps_on','gps_off','internet_off','internet_on','heartbeat','session_start','session_end','app_foreground','app_background','bill_pay_click'],true))){
+      if($compact&&($path!=='/api/activity/telemetry'||in_array($body['kind']??null,['online','offline','gps_on','gps_off','internet_off','internet_on','heartbeat','session_start','session_end','app_foreground','app_background'],true))){
         self::reserveCompactTelemetry($requestHash,$fingerprint,$compactExpires,$body);return;
       }
       try {

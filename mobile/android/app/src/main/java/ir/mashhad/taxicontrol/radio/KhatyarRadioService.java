@@ -49,6 +49,10 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.Calendar;
+import java.util.TimeZone;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 public final class KhatyarRadioService extends Service {
   public static final String PREFS = "khatyar_radio_native";
@@ -91,13 +95,50 @@ public final class KhatyarRadioService extends Service {
   private BroadcastReceiver powerStateReceiver;
   private void backoff(){
     failures=Math.min(5,failures+1);
-    long exponential=Math.min(POLL_BACKOFF_MAX_MS,POLL_MIN_MS*(1L<<(failures-1)));
+    long exponential=Math.min(configMs("radio.poll_backoff_max_sec",POLL_BACKOFF_MAX_MS),configMs("radio.poll_interval_min_sec",POLL_MIN_MS)*(1L<<(failures-1)));
     retryAt=android.os.SystemClock.elapsedRealtime()+exponential+(long)(Math.random()*5001L);
     android.util.Log.w("KhatyarRadio","native radio poll backoff scheduled ms="+(retryAt-android.os.SystemClock.elapsedRealtime())+" failures="+failures);
   }
   private long offlineRetryDelay(){backoff();return Math.max(POLL_MIN_MS,retryAt-android.os.SystemClock.elapsedRealtime());}
   private long nextPollDelay(){
-    return isPowerRestrictedForPolling()?DOZE_POLL_MS:POLL_MIN_MS+(long)(Math.random()*(POLL_MAX_MS-POLL_MIN_MS+1L));
+    if(isPowerRestrictedForPolling())return configMs("radio.poll_doze_interval_sec",DOZE_POLL_MS);
+    long min=configMs("radio.poll_interval_min_sec",POLL_MIN_MS),max=configMs("radio.poll_interval_max_sec",POLL_MAX_MS);
+    return min+(long)(Math.random()*(max-min+1L));
+  }
+  private JSONObject runtimeConfig(){try{return new JSONObject(getPrefs().getString("runtimeConfig","{}"));}catch(Throwable ignored){return new JSONObject();}}
+  private long configMs(String key,long fallback){try{long n=runtimeConfig().optLong(key.replace("_sec","_sec"),fallback/1000L);if(n<1||n>86400)return fallback;return n*1000L;}catch(Throwable ignored){return fallback;}}
+  private boolean configBoolean(String key,boolean fallback){try{return runtimeConfig().optBoolean(key,fallback);}catch(Throwable ignored){return fallback;}}
+  private int configInt(String key,int fallback){try{return runtimeConfig().optInt(key,fallback);}catch(Throwable ignored){return fallback;}}
+  private long protectedWindowDelayMs(){
+    JSONObject config=runtimeConfig();
+    if(!configBoolean("radio.feature.enabled",false)||!configBoolean("protected_windows.enabled",true))return 0L;
+    String timezone=config.optString("protected_windows.timezone","Asia/Tehran");
+    TimeZone zone=TimeZone.getTimeZone(timezone);
+    if(!zone.getID().equals(timezone)&&!"GMT".equals(timezone))zone=TimeZone.getTimeZone("Asia/Tehran");
+    JSONArray source=config.optJSONArray("protected_windows.attendance_hours");
+    int[] hours=source==null?new int[]{7,9,13,14,17,21,23}:new int[source.length()];
+    for(int i=0;i<hours.length;i++){int hour=source.optInt(i,-1);if(hour<0||hour>23)return 0L;hours[i]=hour;}
+    if(hours.length==0)return 0L;
+    java.util.Arrays.sort(hours);
+    int margin=Math.max(0,Math.min(60,configInt("protected_windows.margin_minutes",15)));
+    Calendar now=Calendar.getInstance(zone);long instant=now.getTimeInMillis();long latestEnd=0L;
+    for(int first=0;first<hours.length;){
+      int last=first;while(last+1<hours.length&&hours[last+1]==hours[last]+1)last++;
+      int startMinute=hours[first]*60-margin,endMinute=hours[last]*60+margin;
+      for(int day=-1;day<=1;day++){
+        Calendar midnight=(Calendar)now.clone();midnight.set(Calendar.HOUR_OF_DAY,0);midnight.set(Calendar.MINUTE,0);midnight.set(Calendar.SECOND,0);midnight.set(Calendar.MILLISECOND,0);midnight.add(Calendar.DAY_OF_MONTH,day);
+        Calendar start=(Calendar)midnight.clone();start.add(Calendar.MINUTE,startMinute);
+        Calendar end=(Calendar)midnight.clone();end.add(Calendar.MINUTE,endMinute);
+        if(instant>=start.getTimeInMillis()&&instant<end.getTimeInMillis())latestEnd=Math.max(latestEnd,end.getTimeInMillis());
+      }
+      first=last+1;
+    }
+    if(latestEnd<=instant)return 0L;
+    long min=configMs("protected_windows.resume_jitter_min_sec",30000L),max=configMs("protected_windows.resume_jitter_max_sec",60000L);
+    if(max<min)max=min;
+    long jitter=min+(long)(Math.random()*(max-min+1L));
+    getPrefs().edit().putLong("protectedWindowSkips",getPrefs().getLong("protectedWindowSkips",0L)+1L).apply();
+    return latestEnd-instant+jitter;
   }
   private boolean isPowerRestrictedForPolling(){
     try{
@@ -109,7 +150,9 @@ public final class KhatyarRadioService extends Service {
     if(destroyed)return;
     long now=android.os.SystemClock.elapsedRealtime();
     long elapsed=now-lastPollAttemptAt;
-    long delay=lastPollAttemptAt==0L||elapsed>=POLL_TRIGGER_DEBOUNCE_MS?0L:POLL_TRIGGER_DEBOUNCE_MS-elapsed;
+    long protectedDelay=protectedWindowDelayMs();
+    long debounce=configMs("radio.poll_trigger_debounce_sec",POLL_TRIGGER_DEBOUNCE_MS);
+    long delay=protectedDelay>0?protectedDelay:(lastPollAttemptAt==0L||elapsed>=debounce?0L:debounce-elapsed);
     handler.removeCallbacks(poller);
     android.util.Log.i("KhatyarRadio","immediate radio poll requested reason="+reason+" debounceMs="+delay);
     handler.postDelayed(poller,delay);
@@ -219,6 +262,8 @@ public final class KhatyarRadioService extends Service {
   private final Runnable poller = new Runnable() {
     @Override public void run() {
       if (destroyed) return;
+      long protectedDelay=protectedWindowDelayMs();
+      if(protectedDelay>0L){android.util.Log.i("KhatyarRadio","radio poll deferred: protected attendance window");handler.postDelayed(this,protectedDelay);return;}
       if (!networkAvailable && !networkCallbackRegistered) {
         try { networkAvailable = connectivityManager != null && connectivityManager.getActiveNetwork() != null; }
         catch (Throwable ignored) {}

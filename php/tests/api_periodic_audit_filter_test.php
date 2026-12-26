@@ -2,16 +2,16 @@
 declare(strict_types=1);
 $source=file_get_contents(__DIR__.'/../app/index.php');
 if($source===false)throw new RuntimeException('Public API router missing');
-$auditStart=strpos($source,'// Audit authenticated mutations');
-if($auditStart===false)throw new RuntimeException('Mutation audit block missing');
-$start=strpos($source,"!preg_match('~^/api/",$auditStart);
-if($start===false)throw new RuntimeException('Authenticated mutation audit filter missing');
-$begin=$start+strlen("!preg_match('");
-$end=strpos($source,"', \$path)",$begin);
-if($end===false)throw new RuntimeException('Audit filter boundary missing');
-$pattern=substr($source,$begin,$end-$begin);
+$auditStart=strpos($source,'// Audit only explicitly security-sensitive mutations');
+if($auditStart===false)throw new RuntimeException('Explicit mutation audit block missing');
+$auditEnd=strpos($source,"  \$result = \$r['fn']",$auditStart);
+if($auditEnd===false)throw new RuntimeException('Audit block boundary missing');
+$block=substr($source,$auditStart,$auditEnd-$auditStart);
+foreach(['$sensitiveAuditRoute','admin/(?:','roles(?:/','permissions(?:/','mobile-config/'] as $token)
+  if(!str_contains($block,$token))throw new RuntimeException('Sensitive mutation audit allowlist missing '.$token);
+if(str_contains($block,'!preg_match(')||str_contains($block,'in_array($method, [\'POST\',\'PUT\',\'PATCH\',\'DELETE\'], true)'))
+  throw new RuntimeException('Generic API mutation auditing remains active');
 foreach(['/api/activity/device-health','/api/activity/telemetry','/api/radio-api-v2.php','/api/heartbeat'] as $endpoint)
-  if(preg_match($pattern,$endpoint)!==1)throw new RuntimeException('Periodic event still generates duplicate audit write: '.$endpoint);
-foreach(['/api/my/checkin','/api/my/checkout','/api/my/presence-check','/api/admin/users'] as $endpoint)
-  if(preg_match($pattern,$endpoint)!==0)throw new RuntimeException('Business action audit was accidentally excluded: '.$endpoint);
-echo "PASS periodic health/telemetry are not double-audited; attendance and admin mutations retain audit history\n";
+  if(preg_match('~^/api/(?:admin/(?:users/\\d+(?:/(?:role|permissions|status))?|roles(?:/\\d+)?|permissions(?:/\\d+)?|mobile-config/(?:proposals|publish|rollback))|users/\\d+/(?:role|permissions))$~',$endpoint)===1)
+    throw new RuntimeException('Periodic event still matches the sensitive audit allowlist: '.$endpoint);
+echo "PASS generic API writes are not audited; sensitive configuration and role changes keep explicit audit records\n";

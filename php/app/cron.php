@@ -24,7 +24,7 @@ if(PHP_SAPI==='cli'&&($argv[1]??'')==='database-log-retention'){
   try{
     require_once __DIR__.'/../lib/Db.php';
     require_once __DIR__.'/../lib/DatabaseLogRetention.php';
-    $mode=$argv[2]??'preview';
+    $mode=$argv[2]??'preview';if($mode==='apply-all')$mode='apply';
     if(!in_array($mode,['preview','apply','inventory'],true))throw new InvalidArgumentException('invalid_mode');
     $table=$argv[3]??null;
     $db=Db::pdo(false);
@@ -41,8 +41,22 @@ if(PHP_SAPI==='cli'&&($argv[1]??'')==='database-log-retention'){
       if(!is_string($manifest)||$manifest==='')throw new RuntimeException('verified_backup_required');
       $backup=DatabaseLogRetention::verifyBackup($db,$manifest);
     }
-    $result=DatabaseLogRetention::run($db,$mode==='apply',2000,20,$table);
+    $result=DatabaseLogRetention::run($db,$mode==='apply',2000,20,$table,false,$backup!==null);
     if($backup!==null)$result['backup_verified_at']=$backup['verified_at_epoch'];
+    echo json_encode($result,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES).PHP_EOL;
+    exit($result['ok']?0:1);
+  }catch(Throwable $e){
+    fwrite(STDERR,json_encode(['ok'=>false,'type'=>get_class($e),'error'=>preg_match('/^[a-z_]+$/D',$e->getMessage())?$e->getMessage():'operation_failed']).PHP_EOL);
+    exit(1);
+  }
+}
+if(PHP_SAPI==='cli'&&($argv[1]??'')==='host-error-log-retention'){
+  try{
+    require_once __DIR__.'/../tools/HostErrorLogRetention.php';
+    $mode=$argv[2]??'preview';if(!in_array($mode,['preview','apply'],true))throw new InvalidArgumentException('invalid_mode');
+    $webRoot=getenv('KHATYAR_WEB_ROOT');$privateRoot=getenv('KHATYAR_PRIVATE_ROOT');
+    if(!is_string($webRoot)||$webRoot===''||!is_string($privateRoot)||$privateRoot==='')throw new RuntimeException('host_log_roots_required');
+    $result=HostErrorLogRetention::run($webRoot,$privateRoot,$mode==='apply');
     echo json_encode($result,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES).PHP_EOL;
     exit($result['ok']?0:1);
   }catch(Throwable $e){

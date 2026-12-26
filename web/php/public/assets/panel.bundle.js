@@ -4320,8 +4320,8 @@ function PersonnelPerformance() {
     const exportExcel = () => {
         if (!data)
             return;
-        const cols = ["نام", "سمت", "چک‌لیست", "حضور راننده", "تذکر", "حضور مسئول", "گزارش", "پیامک ارسالی", "پیامک آبونمان", "کلیک پرداخت قبض", "پرداخت موفق (۷ روز)", "مجموع فعالیت"];
-        const rows = data.people.map(p => [p.name, p.role_title || "", p.checklists, p.driver_attendances, p.notices, p.official_visits, p.reports, p.sms_total || 0, p.sms_abonman || 0, p.bill_pay_clicks || 0, p.bill_pay_effective || 0, p.total]);
+        const cols = ["نام", "سمت", "چک‌لیست", "حضور راننده", "تذکر", "حضور مسئول", "گزارش", "پیامک ارسالی", "پیامک آبونمان", "مجموع فعالیت"];
+        const rows = data.people.map(p => [p.name, p.role_title || "", p.checklists, p.driver_attendances, p.notices, p.official_visits, p.reports, p.sms_total || 0, p.sms_abonman || 0 p.total]);
         const ws = XLSX.utils.aoa_to_sheet([cols, ...rows]);
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, "عملکرد پرسنل");
@@ -4365,9 +4365,7 @@ function PersonnelPerformance() {
                     React.createElement("td", null, fa(p.reports)),
                     React.createElement("td", null, fa(p.sms_total || 0)),
                     React.createElement("td", null, fa(p.sms_abonman || 0)),
-                    React.createElement("td", null, fa(p.bill_pay_clicks || 0)),
-                    React.createElement("td", { style: { color: "#16a06a", fontWeight: 700 } }, fa(p.bill_pay_effective || 0)),
-                    React.createElement("td", { style: { fontWeight: 800, color: "var(--brand)" } }, fa(p.total)))))),
+React.createElement("td", { style: { fontWeight: 800, color: "var(--brand)" } }, fa(p.total)))))),
             data.people.length === 0 && React.createElement("p", { style: { color: "var(--muted)", textAlign: "center", padding: 20 } }, "\u062F\u0627\u062F\u0647\u200C\u0627\u06CC \u06CC\u0627\u0641\u062A \u0646\u0634\u062F."))));
 }
 function Reporting() {
@@ -11247,8 +11245,8 @@ function UserActivity() {
                 setAllBusy(false);
                 return;
             }
-            const cols = ["نام", "سمت", "مدت استفاده (دقیقه)", "مدت آنلاین (دقیقه)", "مدت GPS روشن (دقیقه)", "استفاده از VPN", "پیامک ارسالی", "پیامک آبونمان", "کلیک پرداخت قبض", "پرداخت موفق (۷ روز)", "تعداد تعهدات"];
-            const rows = r.people.map(p => [p.name, p.role_title || "", Math.round((p.usage_seconds || 0) / 60), Math.round((p.online_seconds || 0) / 60), Math.round((p.gps_on_seconds || 0) / 60), p.vpn_used ? "بله" : "خیر", p.sms_total || 0, p.sms_abonman || 0, p.bill_pay_clicks || 0, p.bill_pay_effective || 0, p.commitments_count || 0]);
+            const cols = ["نام", "سمت", "مدت استفاده (دقیقه)", "مدت آنلاین (دقیقه)", "مدت GPS روشن (دقیقه)", "استفاده از VPN", "پیامک ارسالی", "پیامک آبونمان", "تعداد تعهدات"];
+            const rows = r.people.map(p => [p.name, p.role_title || "", Math.round((p.usage_seconds || 0) / 60), Math.round((p.online_seconds || 0) / 60), Math.round((p.gps_on_seconds || 0) / 60), p.vpn_used ? "بله" : "خیر", p.sms_total || 0, p.sms_abonman || 0 p.commitments_count || 0]);
             const ws = XLSX.utils.aoa_to_sheet([cols, ...rows]);
             const wb = XLSX.utils.book_new();
             XLSX.utils.book_append_sheet(wb, ws, "فعالیت همه کاربران");

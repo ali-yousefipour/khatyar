@@ -737,10 +737,11 @@ if($resolved!==null){
   }
   if (method_exists('Http','reserveClientRequest')) Http::reserveClientRequest($body,$user);
   if($telemetryPolicy!==null)$body=$telemetryPolicy['body'];
-  // Audit authenticated mutations across both web and Android. Never store request
-  // bodies, query strings, tokens or user-agent strings in the audit trail.
-  if ($user && empty($user['sc_only']) && in_array($method, ['POST','PUT','PATCH','DELETE'], true)
-      && !preg_match('~^/api/(?:admin/logs|session/renew|location|gps|heartbeat|radio|push|notifications/(?:poll|heartbeat)|activity/(?:device-health|telemetry))~', $path)) {
+  // Audit only explicitly security-sensitive mutations. Routine CRUD/API
+  // traffic is not an audit event; request payloads and credentials are never stored.
+  $sensitiveAuditRoute = in_array($method,['POST','PUT','PATCH','DELETE'],true)
+      && preg_match('~^/api/(?:admin/(?:users/\d+(?:/(?:role|permissions|status))?|roles(?:/\d+)?|permissions(?:/\d+)?|mobile-config/(?:proposals|publish|rollback))|users/\d+/(?:role|permissions))$~',$path)===1;
+  if ($user && empty($user['sc_only']) && $sensitiveAuditRoute) {
     $auditUserId=(int)$user['id'];
     $auditRoute=(string)$r['p'];
     $auditMethod=$method;

@@ -20,9 +20,15 @@ function directResponse($payload,$status,$method){
   $src='require '.var_export(realpath(__DIR__.'/../lib/Http.php'),true).';'.
     '$_SERVER["REQUEST_METHOD"]='.var_export($method,true).';'.
     'Http::directJson('.var_export($payload,true).','.$status.');';
-  exec(escapeshellarg(PHP_BINARY).' -r '.escapeshellarg($src),$lines,$exit);
-  check($exit===0,'Direct JSON process completed');
-  $result=json_decode(implode("\n",$lines),true,512,JSON_THROW_ON_ERROR);
+  $process=proc_open([PHP_BINARY,'-r',$src],[['pipe','r'],['pipe','w'],['pipe','w']],$pipes);
+  check(is_resource($process),'Direct JSON process started');
+  fclose($pipes[0]);
+  $stdout=stream_get_contents($pipes[1]);
+  $stderr=stream_get_contents($pipes[2]);
+  fclose($pipes[1]);fclose($pipes[2]);
+  $exit=proc_close($process);
+  check($exit===0,'Direct JSON process completed: '.trim($stderr));
+  $result=json_decode($stdout,true,512,JSON_THROW_ON_ERROR);
   return $result;
 }
 $success=['ok'=>true,'rows'=>[['path'=>'/uploads/a.jpg']]];

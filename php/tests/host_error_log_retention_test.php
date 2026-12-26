@@ -13,6 +13,11 @@ check($run['ok']&&$run['rotated_bytes']===strlen($raw)&&$run['reclaimed_bytes']=
 check(is_file($log)&&filesize($log)===0,'new active log');
 $archives=glob($dir.'/*.archive');check(count($archives)===1&&file_get_contents($archives[0])===$raw,'full archive preserved');
 check((fileperms($dir)&0777)===0700,'private archive permissions');
+$agePayload="old active error log\n";file_put_contents($log,$agePayload);touch($log,time()-86400*31);
+$ageDry=HostErrorLogRetention::run($web,$root,false,67108864,30);
+check($ageDry['ok']&&$ageDry['rotate_needed']&&$ageDry['rotate_reason']==='age'&&file_get_contents($log)===$agePayload,'active log age is detected without mutation');
+$ageRun=HostErrorLogRetention::run($web,$root,true,67108864,30);
+check($ageRun['ok']&&$ageRun['rotate_reason']==='age'&&$ageRun['rotated_bytes']===strlen($agePayload)&&filesize($log)===0,'active log older than retention is rotated');
 $old=$dir.'/error_log-20000101T000000Z-'.str_repeat('a',16).'.archive';
 file_put_contents($old,'old');touch($old,time()-86400*31);
 $unknown=$dir.'/unknown.archive';file_put_contents($unknown,'preserve');touch($unknown,time()-86400*99);

@@ -75,7 +75,7 @@ export default function DebtScreen({ route, navigation }) {
             </View>
             <View style={{ gap: 6, alignItems: 'flex-start' }}>
               {unpaid
-                ? <TouchableOpacity style={s.pay} onPress={() => { if (b.pay_url) { sendTelemetry('bill_pay_click', { bill_id: b.bill_id || null }); Linking.openURL(b.pay_url); } }}><Text style={s.payTxt}>پرداخت</Text></TouchableOpacity>
+                ? <TouchableOpacity style={s.pay} onPress={() => { if (b.pay_url) { Linking.openURL(b.pay_url); } }}><Text style={s.payTxt}>پرداخت</Text></TouchableOpacity>
                 : <Text style={{ color: C.ok, fontSize: 18 }}>✓</Text>}
               <TouchableOpacity style={s.detailBtn} onPress={() => setDetailBill(b)}>
                 <Text style={s.detailTxt}>نمایش اطلاعات</Text>

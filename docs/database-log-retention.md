@@ -1,6 +1,6 @@
 # Raw database log retention
 
-Policy: GPS and movement history is managerial information, not a payroll deduction. Formal attendance, payroll, bills, security/audit business events, and replay receipts are not deleted by this first phase.
+Policy: GPS and movement history is managerial information, not a payroll deduction. Formal attendance, payroll, bills, and business history are not deleted. Explicit security and operational audit logs expire after their reviewed 30-day window; unresolved replay receipts remain guarded.
 
 | Table | Retention |
 | --- | --- |
@@ -9,7 +9,17 @@ Policy: GPS and movement history is managerial information, not a payroll deduct
 | station_exits | 30 days |
 | vpn_events | 30 days |
 | mobile_device_health | 7 days, except the latest referenced snapshot per device |
-| activity_logs | 30 days for explicitly allowlisted routine telemetry API actions only |
+| activity_logs | 30 days for allowlisted telemetry and explicitly audited security mutations; unknown events preserved |
+| notifications | 30 days for selected attendance, location, VPN, and daily-report notification types; other types preserved |
+| attendance_reject_logs, attendance_recalculate_logs, shift_assignment_audit | 30 days |
+| system_health_logs, mobile_error_logs | 30 days |
+| sms_log, bale_message_log, backup_log | 30 days |
+| report_audit, report_audit_logs, offline_sync_audit | 30 days; referenced rows remain protected by foreign-key validation |
+| login_ip_attempts | 30 days (the login path already expires attempts sooner) |
+| school_service_import_logs | 30 days |
+| mobile_activity_daily_summaries, user_activity_daily_summaries | 30 days |
+| cron_run_log | Preserved; stores latest state per cron key rather than append-only history |
+| temp_line_driver_history | Preserved; business history dependency has not been cleared |
 
 Older raw log reports cannot reconstruct their original detail after expiry. Keep the UI honest about this boundary. Do not equate missing historical telemetry with absence of an incident or change official attendance totals.
 
@@ -17,7 +27,7 @@ The scheduled GitHub workflow previews each table every 15 minutes. Deletion thr
 
 CLI alternative from a trusted host with the repository and DB configuration: php php/tools/database_log_retention.php --table=location_pings (preview); add --apply only after backup verification. Each page commits deletion and its resume cursor together. The cursor loops to catch late arrivals, but a backlog takes multiple runs. Inspect sweep_complete, errors and count metrics. The job must not be declared complete until the backlog is cleared and age coverage is independently verified. Adjust scheduling/limits only using observed production latency.
 
-The generic request-receipt and offline sync ledgers remain excluded because they prevent replay of possibly committed mutations; before expiring routine receipts, enforce event age at all ingestion paths, verify maximum offline retry age and preserve business receipts and unresolved operations. Separate this from location/telemetry log expiry. The existing financial/attendance records are out of scope.
+The generic request-receipt and offline sync ledgers remain excluded because they prevent replay of possibly committed mutations; before expiring routine receipts, enforce event age at all ingestion paths, verify maximum offline retry age and preserve business receipts and unresolved operations. The append-only `offline_sync_audit` follows its own 30-day policy, while the parent receipt rows stay guarded. Separate this from location/telemetry log expiry. The existing financial/attendance records are out of scope.
 
 No OPTIMIZE TABLE is performed automatically. Deletion makes pages reusable; physical disk reclamation requires a separate DBA-approved rebuild with sufficient disk and a maintenance window. Allocation estimates are not physical bytes reclaimed.
 

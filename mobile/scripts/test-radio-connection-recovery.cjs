@@ -28,6 +28,8 @@ assert.ok(radio.includes("policyGeneration!==sessionRef.current||typeof r?.globa
 assert.match(radio, /setInterval\(tick,3000\)/, 'foreground radio polling should stay at sustainable 3-second cadence');
 assert.match(nativeRadio, /POLL_MIN_MS = 30000L/, 'background radio must use the 30-second minimum recovery cadence');
 assert.match(nativeRadio, /POLL_MAX_MS = 60000L/, 'background radio must cap normal recovery cadence at 60 seconds');
-assert.match(nativeRadio, /Math\.random\(\)\*\(POLL_MAX_MS-POLL_MIN_MS\+1L\)/, 'background radio must generate fresh jitter for every scheduled poll');
+assert.match(nativeRadio, /Math\.random\(\)\*\(max-min\+1L\)/, 'background radio must generate fresh jitter inside the configured poll interval');
+assert.match(nativeRadio, /configMs\("radio\.poll_interval_min_sec",POLL_MIN_MS\)/, 'background radio must use the configured minimum poll interval');
+assert.match(nativeRadio, /configMs\("radio\.poll_interval_max_sec",POLL_MAX_MS\)/, 'background radio must use the configured maximum poll interval');
 assert.match(server, /getenv\('KHATYAR_RADIO_LONG_POLL'\)!=='1'/, 'shared-host long polling must be disabled by default');
 console.log('Radio connection recovery: token updates and lightweight live polling verified.');
