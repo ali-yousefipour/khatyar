@@ -18,8 +18,10 @@ on:
       - 'mobile/android/app/src/main/java/ir/mashhad/taxicontrol/radio/KhatyarRadioService.java'
       - 'mobile/android/app/src/main/java/ir/mashhad/taxicontrol/radio/KhatyarRadioModule.java'
       - 'php/lib/routes.php'
-      - 'php/app/radio-v2-config.html'
-      - 'php/app/assets/radio-v2-config.js'
+      - 'php/app/panel.html'
+      - 'php/tools/panel_source.jsx'
+      - 'php/app/assets/panel.bundle.js'
+      - 'php/app/assets/panel.bundle.css'
       - 'php/tests/radio_v2_admin_ui_test.cjs'
       - 'docs/radio-v2-phase-1a-rollback.md'
       - '.github/workflows/radio-v2-phase-1a.yml'
@@ -34,8 +36,10 @@ on:
       - 'php/migrations/**'
       - 'php/lib/MobileConfig.php'
       - 'php/tests/radio_v2_*'
-      - 'php/app/radio-v2-config.html'
-      - 'php/app/assets/radio-v2-config.js'
+      - 'php/app/panel.html'
+      - 'php/tools/panel_source.jsx'
+      - 'php/app/assets/panel.bundle.js'
+      - 'php/app/assets/panel.bundle.css'
       - 'php/tests/radio_v2_admin_ui_test.cjs'
       - 'docs/radio-v2-phase-1a-rollback.md'
       - '.github/workflows/radio-v2-phase-1a.yml'
@@ -125,7 +129,7 @@ jobs:
           php -l php/tests/radio_v2_notification_test.php
           php -l php/tests/radio_v2_mysql_integration_test.php
           php -l php/lib/Push.php
-          node --check php/app/assets/radio-v2-config.js
+          node --check php/app/assets/panel.bundle.js
           node --check php/tests/radio_v2_admin_ui_test.cjs
       - name: Schema and rollback contract
         run: |
