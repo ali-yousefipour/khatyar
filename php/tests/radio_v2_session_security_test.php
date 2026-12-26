@@ -3,7 +3,7 @@ $config=file_get_contents(__DIR__.'/../config.php');
 $routes=file_get_contents(__DIR__.'/../lib/routes.php');
 $jwt=file_get_contents(__DIR__.'/../lib/Jwt.php');
 $router=file_get_contents(__DIR__.'/../app/index.php');
-$adminUi=file_get_contents(__DIR__.'/../app/radio-v2-config.html').file_get_contents(__DIR__.'/../app/assets/radio-v2-config.js');
+$adminUi=file_get_contents(__DIR__.'/../app/panel.html').file_get_contents(__DIR__.'/../app/assets/panel.bundle.js').file_get_contents(__DIR__.'/../tools/panel_source.jsx');
 function assertSessionSecurity($ok,$message){if(!$ok)throw new RuntimeException($message);}
 assertSessionSecurity(str_contains($config,"'web_access_ttl' => 8 * 3600"),'Web access token TTL must be eight hours');
 assertSessionSecurity(str_contains($routes,"'secure' => true, 'httponly' => true, 'samesite' => 'Strict'"),'Refresh cookie must be Secure, HttpOnly and SameSite=Strict');
