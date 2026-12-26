@@ -13,13 +13,13 @@ assert.equal(api.notificationUnreadCount({items:[{is_read:false},{is_read:true}]
 const settle=async()=>{for(let i=0;i<12;i++)await Promise.resolve();};
 (async()=>{
  const first=api.refreshUnreadCounts({force:true});await settle();
- const oldVersion=api.unreadCountsVersion();
+ const oldVersion=api.unreadCountsVersion()-1;
  const second=api.refreshUnreadCounts({force:true});await settle();
- pending[1].resolve({notifications:{unread:0,items:[]},unread_counts:{messages:2,reports:3,total:5}});await second;
- pending[0].resolve({notifications:data,unread_counts:{messages:9}});await first;
- assert.equal(api.getUnreadCounts().notifications,0,'older request cannot resurrect read notifications');
- api.applyUnreadCounts({notifications:99},{version:oldVersion,userId:7});assert.equal(api.getUnreadCounts().notifications,0,'old background poll cannot overwrite mutation refresh');
- const third=api.refreshUnreadCounts({force:true});await settle();user={id:8};pending[2].resolve({notifications:data,unread_counts:{}});await third;
+ assert.equal(pending.length,1,'forced refresh coalesces while inbox-sync is in flight');
+ pending[0].resolve({notifications:{unread:0,items:[]},unread_counts:{messages:2,reports:3,total:5}});await Promise.all([first,second]);
+ assert.equal(api.getUnreadCounts().notifications,0,'coalesced refresh applies server counts');
+ api.applyUnreadCounts({notifications:99},{version:oldVersion,userId:7});assert.equal(api.getUnreadCounts().notifications,0,'old background poll cannot overwrite current counts');
+ const third=api.refreshUnreadCounts({force:true});await settle();user={id:8};pending[1].resolve({notifications:data,unread_counts:{}});await third;
  assert.equal(api.getUnreadCounts().notifications,0,'old account response ignored');
  api.stopUnreadPolling();assert.equal(api.getUnreadCounts().messages,0,'logout resets even without interval timer');
  console.log('PASS notification counts: visible expiry policy, >100 unread, zero, stale focus/mutation poll, owner switch and logout');

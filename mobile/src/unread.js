@@ -32,7 +32,10 @@ export async function refreshUnreadCounts({force=false}={}) {
   const user=await readVerifiedUser().catch(()=>null);
   if(!user?.id){generation++;ownerId=null;loading=false;lastSuccessAt=0;emit({});return current;}
   if(String(ownerId)!==String(user.id)){generation++;ownerId=user.id;loading=false;lastSuccessAt=0;emit({});}
-  if ((!force&&loading)||(!force&&Date.now()-lastSuccessAt<12000)) return current;
+  // Forced refreshes may bypass the success throttle, but never start a second
+  // inbox-sync while the current request is still in flight. Screens often
+  // request a refresh together after opening or marking an item read.
+  if (loading||(!force&&Date.now()-lastSuccessAt<12000)) return current;
   const version=++generation;
   loading = true;
   try {
