@@ -5,11 +5,11 @@ import {request} from './api';
 import {NativeModules} from 'react-native';
 import {getDeviceId} from './device';
 import * as Network from 'expo-network';
+import {enabledTypes,filterSummaryPayload,kindEnabled} from './telemetrySummaryPolicy';
 
 const DB_NAME='radio-v2-telemetry.db';
 const MAX_INTERVALS_PER_DAY=256;
 const MERGE_GAP_MS=60000;
-const DEFAULT_ENABLED_TYPES=['app','vpn','gps','network','session'];
 let dbPromise=null;
 const recoveredOwners=new Map();
 const db=()=>dbPromise||(dbPromise=SQLite.openDatabaseAsync(DB_NAME).then(async d=>{
@@ -22,9 +22,6 @@ const db=()=>dbPromise||(dbPromise=SQLite.openDatabaseAsync(DB_NAME).then(async 
   return d;
 }).catch(error=>{dbPromise=null;throw error;}));
 const EVENT_STATE={session_start:['session',1],session_end:['session',0],app_foreground:['app_active',1],app_background:['app_active',0],online:['internet',1],internet_on:['internet',1],offline:['internet',0],internet_off:['internet',0],network_wifi:['network_wifi',1],network_wifi_off:['network_wifi',0],network_cellular:['network_cellular',1],network_cellular_off:['network_cellular',0],network_3g:['network_3g',1],network_3g_off:['network_3g',0],network_4g:['network_4g',1],network_4g_off:['network_4g',0],network_5g:['network_5g',1],network_5g_off:['network_5g',0],network_other:['network_other',1],network_other_off:['network_other',0],gps_on:['gps',1],gps_off:['gps',0],vpn_on:['vpn',1],vpn_off:['vpn',0]};
-function categoryForKind(kind){if(kind==='app_active')return 'app';if(kind==='session')return 'session';if(kind==='vpn')return 'vpn';if(kind==='gps')return 'gps';if(kind==='internet'||kind.startsWith('network_'))return 'network';return null;}
-function enabledTypes(config){const value=config?.['telemetry.enabled_types'];return Array.isArray(value)&&value.every(type=>DEFAULT_ENABLED_TYPES.includes(type))?[...new Set(value)]:DEFAULT_ENABLED_TYPES;}
-function kindEnabled(kind,types){const category=categoryForKind(kind);return category!==null&&types.includes(category);}
 function kindsForTypes(types){return [...new Set(Object.values(EVENT_STATE).map(state=>state[0]).filter(kind=>kindEnabled(kind,types)))];}
 function localDate(ms,timezone){return new Intl.DateTimeFormat('en-CA',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(ms));}
 function addDate(date,days){const d=new Date(`${date}T12:00:00Z`);d.setUTCDate(d.getUTCDate()+days);return d.toISOString().slice(0,10);}
@@ -151,7 +148,19 @@ export async function flushDailyTelemetry(){
   const types=enabledTypes(config),maxIntervals=Math.max(24,Math.min(256,Number(config['telemetry.max_intervals_per_day']||MAX_INTERVALS_PER_DAY))),pendingDays=Math.max(1,Math.min(30,Number(config['telemetry.pending_retention_days']||7))),mergeGapMs=Math.max(0,Math.min(300,Number(config['telemetry.merge_gap_seconds']??MERGE_GAP_MS/1000)))*1000;
   await recoverOwner(uid,d,timezone,mergeGapMs,now);
   let states=await d.getAllAsync('SELECT kind,is_on,started_at_ms,timezone FROM telemetry_state WHERE user_id=?',uid);
-  await d.withTransactionAsync(async()=>{for(const state of states){if(Number(state.is_on)!==1||kindEnabled(state.kind,types))continue;await closePrevious(d,uid,state.kind,state,now,state.timezone||timezone,mergeGapMs);await d.runAsync('UPDATE telemetry_state SET is_on=0,updated_at_ms=? WHERE user_id=? AND kind=?',now,uid,state.kind);}});
+  const allKinds=[...new Set(Object.values(EVENT_STATE).map(state=>state[0]))];
+  await d.withTransactionAsync(async()=>{
+    for(const state of states)if(Number(state.is_on)===1&&!kindEnabled(state.kind,types))await closePrevious(d,uid,state.kind,state,now,state.timezone||timezone,mergeGapMs);
+    for(const kind of allKinds)if(!kindEnabled(kind,types)){
+      await d.runAsync('DELETE FROM telemetry_state WHERE user_id=? AND kind=?',uid,kind);
+      await d.runAsync('DELETE FROM telemetry_intervals WHERE user_id=? AND kind=?',uid,kind);
+      await d.runAsync('DELETE FROM telemetry_transition_counts WHERE user_id=? AND kind=?',uid,kind);
+    }
+  });
+  if(!types.length){
+    await d.runAsync('DELETE FROM telemetry_outbox WHERE user_id=?',uid);
+    return {active:true,uploaded:0,pending:0,deferred:'no_enabled_types'};
+  }
   states=await d.getAllAsync('SELECT kind,is_on,started_at_ms,timezone FROM telemetry_state WHERE user_id=?',uid);
   await d.withTransactionAsync(async()=>{for(const s of states){if(Number(s.is_on)!==1)continue;const zone=s.timezone||timezone;if(localDate(Number(s.started_at_ms),zone)!==localDate(now,zone)||zone!==timezone){await closePrevious(d,uid,s.kind,s,now,zone,mergeGapMs);await d.runAsync('UPDATE telemetry_state SET started_at_ms=?,updated_at_ms=?,timezone=? WHERE user_id=? AND kind=?',now,now,timezone,uid,s.kind);await d.runAsync('INSERT OR IGNORE INTO telemetry_intervals(user_id,local_date,kind,started_at_ms,ended_at_ms,confidence,timezone) VALUES(?,?,?,?,NULL,\'observed\',?)',uid,date,s.kind,now,timezone);}}});
   states=await d.getAllAsync('SELECT kind,is_on,started_at_ms,timezone FROM telemetry_state WHERE user_id=?',uid);
@@ -171,6 +180,23 @@ export async function flushDailyTelemetry(){
       const revision=Number(existing?.revision||0)+1;
       await d.runAsync('INSERT INTO telemetry_outbox(user_id,local_date,revision,payload,updated_at_ms,uploaded_at_ms,attempts,next_attempt_ms) VALUES(?,?,?,?,?,NULL,0,0) ON CONFLICT(user_id,local_date) DO UPDATE SET revision=excluded.revision,payload=excluded.payload,updated_at_ms=excluded.updated_at_ms,uploaded_at_ms=NULL,attempts=0,next_attempt_ms=0',uid,summaryDate,revision,serialized,now);
     }
+  }
+  // Pending summaries may outlive a change to the administrator's type policy.
+  // Rewrite them before they can leave the device, so disabled categories are
+  // absent from both the request body and the local outbox.
+  const expiredBefore=now-pendingDays*86400000;
+  await d.runAsync('DELETE FROM telemetry_outbox WHERE user_id=? AND uploaded_at_ms IS NULL AND updated_at_ms<?',uid,expiredBefore);
+  const outbox=await d.getAllAsync('SELECT local_date,revision,payload,uploaded_at_ms FROM telemetry_outbox WHERE user_id=?',uid);
+  for(const item of outbox){
+    let filtered;
+    try{filtered=filterSummaryPayload(JSON.parse(item.payload),types);}catch{continue;}
+    const serialized=JSON.stringify(filtered);if(serialized===item.payload)continue;
+    if(item.uploaded_at_ms!==null&&item.uploaded_at_ms!==undefined){
+      await d.runAsync('UPDATE telemetry_outbox SET payload=? WHERE user_id=? AND local_date=? AND revision=? AND uploaded_at_ms IS NOT NULL',serialized,uid,item.local_date,item.revision);
+      continue;
+    }
+    const revision=Number(item.revision)+1;
+    await d.runAsync('UPDATE telemetry_outbox SET revision=?,payload=?,attempts=0,next_attempt_ms=0 WHERE user_id=? AND local_date=? AND revision=? AND uploaded_at_ms IS NULL',revision,serialized,uid,item.local_date,item.revision);
   }
   try{await NativeModules?.KhatyarRadio?.clearProtectedWindowSkips?.();}catch{}
   const maxRetries=Math.max(1,Math.min(20,Number(config['telemetry.upload_retry_max']||8)));

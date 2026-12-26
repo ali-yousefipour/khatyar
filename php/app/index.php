@@ -80,9 +80,9 @@ if ($path === '/health' || $path === '/api/health') {
     if (method_exists('Db', 'capacityResponse')) Db::capacityResponse($e);
     error_log('health db unavailable type='.get_class($e).' driver_code='.(int)($e instanceof PDOException ? ($e->errorInfo[1] ?? 0) : 0));
   } finally { Db::releaseIdle(); }
-  $siteV = '2.0.49'; $appV = '2.0.49';
+  $siteV = '2.0.50'; $appV = '2.0.50';
   $releaseNotes = [
-    'version' => '2.0.49',
+    'version' => '2.0.50',
     'title' => 'به‌روزرسانی نسخهٔ '.strtr($siteV,['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹']).' خطیار',
     'items' => [
       'بهبود پایداری بی‌سیم در پس‌زمینه، بازیابی نشست و اتصال شبکه',
@@ -102,7 +102,7 @@ if ($path === '/health' || $path === '/api/health') {
     'db' => $db_ok,
     'site_version' => $siteV,
     'app_version' => $appV,
-    'api_build' => '2026-12-26-v2.0.49-radio-v2',
+    'api_build' => '2026-12-26-v2.0.50-radio-log-attendance',
     'release_notes' => $releaseNotes,
   ], $db_ok ? 200 : 503);
 }
