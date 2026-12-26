@@ -5,7 +5,7 @@ const strip=s=>s.replace(/^import .*;\s*$/gm,'').replace(/^export /gm,'');
 (async()=>{
  let clock=100000,owner={id:7},rows=[],net={isConnected:true,isInternetReachable:false},calls=0,prepared=[],opts=[],release=null,registered=false,registrationCount=0,unregistrationCount=0,handler;
  const AppState={currentState:'background',addEventListener:()=>({remove(){}})};
- const ctx={AppState,Date:{now:()=>clock},Math,Promise,NetInfo:{fetch:async()=>net,addEventListener(){}},
+ const ctx={AppState,Date:{now:()=>clock},Math,Promise,getRadioConfig:async()=>({}),isTelemetryProtectedWindow:()=>false,flushDailyTelemetry:async()=>({active:false}),NetInfo:{fetch:async()=>net,addEventListener(){}},
   setTimeout(){},setInterval(){},
   deps:{'./offlineSession':{readVerifiedUser:async()=>owner},'./offline':{pending:async()=>rows},'./api':{
     prepareQueueSession:async id=>{prepared.push(id);return id===owner?.id;},cachedValue:async()=>({queue_batch_limit:4}),setImageTransportConfig(){},
@@ -28,7 +28,7 @@ const strip=s=>s.replace(/^import .*;\s*$/gm,'').replace(/^export /gm,'');
  assert.equal(await ctx.run({allowBackground:true}),0,'quiet window retained');
  clock+=60000;owner=null;assert.equal(await ctx.run({allowBackground:true}),0);
  Object.assign(ctx,{Platform:{OS:'android'},Constants:{executionEnvironment:'standalone'},
-  TaskManager:{isTaskDefined:()=>false,defineTask:(name,fn)=>{handler=fn;},isTaskRegisteredAsync:async()=>registered},
+  TaskManager:{isTaskDefined:()=>false,defineTask:(name,fn)=>{if(name==='khatyar-offline-delivery-v1')handler=fn;},isTaskRegisteredAsync:async()=>registered},
   BackgroundTask:{BackgroundTaskResult:{Success:1,Failed:2},registerTaskAsync:async(name,options)=>{assert.equal(options.minimumInterval,15);registered=true;registrationCount++;},unregisterTaskAsync:async()=>{registered=false;unregistrationCount++;}}});
  vm.runInContext(strip(read('src/backgroundQueue.js'))+'\nthis.reg=registerBackgroundQueue;this.unreg=unregisterBackgroundQueue;',ctx);
  assert.equal(typeof handler,'function','task defined without UI');
