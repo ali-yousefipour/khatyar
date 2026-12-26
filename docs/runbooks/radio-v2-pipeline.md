@@ -37,9 +37,12 @@ After the migration and a currently verified private manifest are in place, conf
 
 ```cron
 15 3 * * * /usr/local/bin/php /absolute/path/to/php/app/cron.php database-log-retention apply-all
+20 3 * * * /usr/local/bin/php /absolute/path/to/php/app/cron.php host-error-log-retention apply
 ```
 
-The process requires `KHATYAR_LOG_RETENTION_BACKUP_MANIFEST`, verifies the private dump and restore manifest, uses bounded batches and the maintenance lock, and records the result in `database_log_retention_runs`. Without the manifest or audit table, deletion fails closed. Check the CLI JSON result and the admin monitoring table after each first run. Receipt ledgers are not included in this host command.
+The database process requires `KHATYAR_LOG_RETENTION_BACKUP_MANIFEST`, verifies the private dump and restore manifest, uses bounded batches and the maintenance lock, and records the result in `database_log_retention_runs`. Without the manifest or audit table, deletion fails closed. Check the CLI JSON result and the admin monitoring table after each first run. Receipt ledgers are not included in this host command.
+
+The second command rotates the active PHP `error_log` when it is at least 64 MiB or older than 30 days, then expires only archives created by the tool. Set `KHATYAR_WEB_ROOT` to the actual web root and `KHATYAR_PRIVATE_ROOT` to a private sibling directory outside that root. Run `host-error-log-retention preview` first and verify permissions/ownership before enabling `apply` on the host. This repository change does not install or prove either cron entry on Production.
 
 ## Rollback
 

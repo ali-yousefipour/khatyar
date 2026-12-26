@@ -50,6 +50,20 @@ if(PHP_SAPI==='cli'&&($argv[1]??'')==='database-log-retention'){
     exit(1);
   }
 }
+if(PHP_SAPI==='cli'&&($argv[1]??'')==='host-error-log-retention'){
+  try{
+    require_once __DIR__.'/../tools/HostErrorLogRetention.php';
+    $mode=$argv[2]??'preview';if(!in_array($mode,['preview','apply'],true))throw new InvalidArgumentException('invalid_mode');
+    $webRoot=getenv('KHATYAR_WEB_ROOT');$privateRoot=getenv('KHATYAR_PRIVATE_ROOT');
+    if(!is_string($webRoot)||$webRoot===''||!is_string($privateRoot)||$privateRoot==='')throw new RuntimeException('host_log_roots_required');
+    $result=HostErrorLogRetention::run($webRoot,$privateRoot,$mode==='apply');
+    echo json_encode($result,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES).PHP_EOL;
+    exit($result['ok']?0:1);
+  }catch(Throwable $e){
+    fwrite(STDERR,json_encode(['ok'=>false,'type'=>get_class($e),'error'=>preg_match('/^[a-z_]+$/D',$e->getMessage())?$e->getMessage():'operation_failed']).PHP_EOL);
+    exit(1);
+  }
+}
 
 // فقط از خط فرمان قابل اجراست (نه از مرورگر) مگر با کلید معتبر
 $ROOT = __DIR__ . '/..';
