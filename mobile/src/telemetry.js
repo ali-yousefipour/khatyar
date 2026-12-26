@@ -2,7 +2,7 @@ import * as Location from 'expo-location';
 import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { request, flushQueuedRequests } from './api';
-import { getRadioConfig } from './radioConfig';
+import { getRadioConfig, isTelemetryTypeEnabled } from './radioConfig';
 import { flushDailyTelemetry, recordTelemetryTransition, isTelemetrySummaryActive } from './telemetryAggregation';
 
 // بارگذاری امن NetInfo؛ اگر ماژول بومی نبود، اپ کرش نمی‌کند و فقط رصد اینترنت غیرفعال می‌شود
@@ -24,7 +24,7 @@ async function checkGpsTelemetry(){
   if(gpsProbeInFlight)return;
   gpsProbeInFlight=true;
   try{
-    const config=await getRadioConfig();if(!isTelemetrySummaryActive(config))return;
+    const config=await getRadioConfig();if(!isTelemetrySummaryActive(config)||!isTelemetryTypeEnabled('gps',config))return;
     const enabled=await Location.hasServicesEnabledAsync();
     await recordTelemetryTransition(enabled?'gps_on':'gps_off',new Date().toISOString());
   }catch(_){}finally{gpsProbeInFlight=false;}
@@ -39,7 +39,7 @@ export function sendTelemetry(kind, meta) {
     // Lifecycle and online/offline states stay local and are sent in the daily
     // summary. GPS/Internet transition evidence remains in the real-time ledger.
     if(aggregating&&recorded&&!['gps_on','gps_off','internet_on','internet_off'].includes(kind))return;
-    if(aggregating&&['online','offline','heartbeat','app_foreground','app_background','session_start','session_end'].includes(kind))return;
+    if(aggregating&&['online','offline','heartbeat','app_foreground','app_background','session_start','session_end','gps_on','gps_off','internet_on','internet_off'].includes(kind))return;
     if(kind.startsWith('network_'))return;
     await request('/activity/telemetry', { method: 'POST', body: { kind, meta, at } }).catch(()=>{});
   }).catch(()=>{});
