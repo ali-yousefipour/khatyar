@@ -18,8 +18,10 @@ foreach(['mobile_activity_daily_summaries','radio_v2_metrics_minute','database_l
   assertPipeline(str_contains($migration,'CREATE TABLE IF NOT EXISTS '.$table),'Migration missing '.$table);
   assertPipeline(str_contains($down,'DROP TABLE IF EXISTS '.$table),'Rollback missing '.$table);
 }
-foreach(['local_date','device_id','payload_hash','ON DUPLICATE KEY UPDATE','count($intervals)>256','VALUES(revision)>revision','telemetry_schema_reject_total','confidence','start_at','end_at'] as $token)
+foreach(['local_date','device_id','payload_hash','ON DUPLICATE KEY UPDATE','VALUES(revision)>revision','telemetry_schema_reject_total','confidence','start_at','end_at','max_payload_bytes','SUMMARY_TYPES','enabled_types']) as $token)
   assertPipeline(str_contains($server,$token),'Daily summary contract missing '.$token);
+assertPipeline(str_contains($server,'count($intervals)>$policy[\'max_intervals\']'),'Daily summary interval limit must follow server configuration');
+assertPipeline(str_contains($server,"in_array(self::category($kind),$enabled,true)"),'Server must enforce configured telemetry categories');
 assertPipeline(str_contains($identityMigration,'CREATE TABLE IF NOT EXISTS user_activity_daily_summaries')&&str_contains($identityMigration,'UNIQUE KEY uq_daily_summary_user_device_date'),'Device-scoped summary migration is missing');
 assertPipeline(str_contains($identityDown,'DROP TABLE IF EXISTS user_activity_daily_summaries'),'Device-scoped summary rollback is missing');
 assertPipeline(str_contains($routes,'FROM user_activity_daily_summaries')&&str_contains($routes,'FROM mobile_activity_daily_summaries'),'Dual-path reports must prefer new summaries and retain legacy fallback');
