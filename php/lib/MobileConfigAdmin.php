@@ -46,11 +46,14 @@ final class MobileConfigAdmin {
     return $row;
   }
   private static function auditProposal(array $proposal,int $actor,string $action,string $reason): void {
-    Db::run("INSERT INTO mobile_config_audit(config_key,old_value,new_value,classification,actor_id,change_reason,action)
+    self::writeAudit("INSERT INTO mobile_config_audit(config_key,old_value,new_value,classification,actor_id,change_reason,action)
       VALUES(?,?,?,?,?,?,?)",[
         $proposal['config_key'],$proposal['previous_value'],$proposal['proposed_value'],
         $proposal['classification'],$actor,$reason,$action
       ]);
+  }
+  private static function writeAudit(string $sql,array $params): void {
+    try{Db::run($sql,$params);}catch(Throwable $error){try{require_once __DIR__.'/RadioV2Metrics.php';RadioV2Metrics::increment('config_audit_write_failure_total');}catch(Throwable $ignored){}throw $error;}
   }
   public static function draft(array $user,array $body): array {
     $actor=self::actor($user);require_once __DIR__.'/MobileConfigValidator.php';
@@ -183,7 +186,7 @@ final class MobileConfigAdmin {
       $old=(string)($p['previous_value']??'null');
       Db::run("UPDATE mobile_config SET config_value=?,version=version+1,updated_by=?,updated_at=NOW() WHERE config_key=?",[$old,$actor,$p['config_key']]);
       Db::run("UPDATE mobile_config_proposals SET status='rolled_back',rolled_back_at=NOW() WHERE id=?",[$id]);
-      Db::run("INSERT INTO mobile_config_audit(config_key,old_value,new_value,classification,actor_id,change_reason,action) VALUES(?,?,?,?,?,?, 'rollback')",[$p['config_key'],$p['proposed_value'],$old,$p['classification'],$actor,$reason]);
+      self::writeAudit("INSERT INTO mobile_config_audit(config_key,old_value,new_value,classification,actor_id,change_reason,action) VALUES(?,?,?,?,?,?, 'rollback')",[$p['config_key'],$p['proposed_value'],$old,$p['classification'],$actor,$reason]);
       $db->commit();
       self::notifyAdmins($actor,'بازگشت تنظیمات Radio v2','تغییر '.$p['config_key'].' بازگردانی شد.',['config_key'=>$p['config_key'],'proposal_id'=>$id,'status'=>'rolled_back']);
       return ['ok'=>true,'id'=>$id,'status'=>'rolled_back','version'=>(int)$current['version']+1];
@@ -230,7 +233,7 @@ final class MobileConfigAdmin {
       $oldValue=self::decode($old['config_value']);
       $action=$oldValue===null?'create':'update';
       Db::run("UPDATE mobile_config SET config_value=?,version=version+1,updated_by=?,updated_at=NOW() WHERE config_key=?",[$json,$actor,$key]);
-      Db::run("INSERT INTO mobile_config_audit(config_key,old_value,new_value,classification,actor_id,change_reason,action)
+      self::writeAudit("INSERT INTO mobile_config_audit(config_key,old_value,new_value,classification,actor_id,change_reason,action)
         VALUES(?,?,?,?,?,?,?)",[$key,$old['config_value'],$json,$classification,$actor,$reason,'publish']);
       Db::run("UPDATE mobile_config_admin_limits SET changes_count=changes_count+1,publishes_count=publishes_count+1
         WHERE actor_id=? AND limit_day=CURRENT_DATE",[$actor]);
@@ -278,7 +281,7 @@ final class MobileConfigAdmin {
       if($old['classification']!=='operational')Http::error('تنظیمات sensitive یا invariant قابل حذف مستقیم نیست',403);
       $json=(string)$old['config_value'];
       Db::run("DELETE FROM mobile_config WHERE config_key=?",[$key]);
-      Db::run("INSERT INTO mobile_config_audit(config_key,old_value,new_value,classification,actor_id,change_reason,action)
+      self::writeAudit("INSERT INTO mobile_config_audit(config_key,old_value,new_value,classification,actor_id,change_reason,action)
         VALUES(?,?,?, ?,?,?, 'delete')",[$key,$json,'null',$old['classification'],$actor,$reason]);
       Db::run("UPDATE mobile_config_admin_limits SET changes_count=changes_count+1,publishes_count=publishes_count+1
         WHERE actor_id=? AND limit_day=CURRENT_DATE",[$actor]);

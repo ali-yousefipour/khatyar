@@ -2,6 +2,8 @@ import * as Location from 'expo-location';
 import { AppState } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { request, flushQueuedRequests } from './api';
+import { getRadioConfig } from './radioConfig';
+import { allowBillPayClick, flushDailyTelemetry, recordTelemetryTransition, isTelemetrySummaryActive } from './telemetryAggregation';
 
 // بارگذاری امن NetInfo؛ اگر ماژول بومی نبود، اپ کرش نمی‌کند و فقط رصد اینترنت غیرفعال می‌شود
 let NetInfo = null;
@@ -19,8 +21,16 @@ let telemetryQueueWrite = Promise.resolve();
 // ارسال رویداد با زمان دقیق رخداد. اگر آفلاین بود، در صف ذخیره و بعداً با همان زمان ارسال می‌شود.
 export function sendTelemetry(kind, meta) {
   const at = new Date().toISOString();
-  request('/activity/telemetry', { method: 'POST', body: { kind, meta, at } })
-    .catch(() => {});
+  Promise.resolve().then(async()=>{
+    const config=await getRadioConfig(),aggregating=isTelemetrySummaryActive(config);
+    const recorded=aggregating?await recordTelemetryTransition(kind,at).catch(()=>false):false;
+    if(kind==='bill_pay_click'&&!await allowBillPayClick(meta?.bill_id,Date.parse(at)).catch(()=>true))return;
+    // Keep low-volume state transitions that still drive attendance/work
+    // intervals and immediate security notifications. Drop high-frequency
+    // heartbeat and UI lifecycle rows after the configured cutover.
+    if(aggregating&&recorded&&['heartbeat','app_foreground','app_background','session_start','session_end'].includes(kind))return;
+    await request('/activity/telemetry', { method: 'POST', body: { kind, meta, at } }).catch(()=>{});
+  }).catch(()=>{});
 }
 
 async function queueTelemetry(ev) {
@@ -38,6 +48,7 @@ async function queueTelemetry(ev) {
 // ارسال رویدادهای ذخیره‌شدهٔ آفلاین در اولین اتصال
 export async function flushTelemetry() {
   try {
+    await flushDailyTelemetry().catch(()=>{});
     await telemetryQueueWrite.catch(() => {});
     const raw = await AsyncStorage.getItem(TKEY);
     const q = raw ? JSON.parse(raw) : [];

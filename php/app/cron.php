@@ -41,7 +41,7 @@ if(PHP_SAPI==='cli'&&($argv[1]??'')==='database-log-retention'){
       if(!is_string($manifest)||$manifest==='')throw new RuntimeException('verified_backup_required');
       $backup=DatabaseLogRetention::verifyBackup($db,$manifest);
     }
-    $result=DatabaseLogRetention::run($db,$mode==='apply',2000,20,$table);
+    $result=DatabaseLogRetention::run($db,$mode==='apply',2000,20,$table,false,$backup!==null);
     if($backup!==null)$result['backup_verified_at']=$backup['verified_at_epoch'];
     echo json_encode($result,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES).PHP_EOL;
     exit($result['ok']?0:1);

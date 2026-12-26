@@ -47,9 +47,10 @@ function expectHttp(callable $fn,int $status,string $message): void {
   try{$fn();}catch(HttpTestException $e){expect($e->status===$status,$message.' (wrong HTTP status)');return;}
   throw new RuntimeException($message.' (request unexpectedly succeeded)');
 }
-$tables=['notifications','push_tokens','users','roles','mobile_config_proposals','mobile_config_admin_limits','mobile_config_audit','mobile_config'];
+$tables=['notifications','push_tokens','users','roles','mobile_activity_daily_summaries','radio_v2_metrics_minute','database_log_retention_runs','mobile_config_proposals','mobile_config_admin_limits','mobile_config_audit','mobile_config'];
 try{
   runSqlFile($pdo,$root.'/migrations/20261225_radio_v2_config.sql');
+  runSqlFile($pdo,$root.'/migrations/20261226_radio_v2_pipeline.sql');
   runSqlFile($pdo,$root.'/migrations/20261227_mobile_config_legal_review_reference.sql');
   foreach(['mobile_config','mobile_config_audit','mobile_config_admin_limits','mobile_config_proposals'] as $table)
     expect(tableExists($pdo,$table),'Migration did not create '.$table);
@@ -72,6 +73,23 @@ try{
   $publicConfig=MobileConfig::publicPayload();
   expect($publicConfig['minimum_client_schema_version']===1,'Sensitive minimum client schema metadata was not exposed');
   expect(!array_key_exists('retention.default_days',$publicConfig['config'])&&!array_key_exists('receipt.audit_days',$publicConfig['config']),'Sensitive config leaked to mobile clients');
+  expect($publicConfig['config']['radio.feature.enabled']===false,'Radio feature gate must remain off');
+  expect($publicConfig['config']['protected_windows.attendance_hours']===[7,9,13,14,17,21,23],'Client-safe protected schedule missing');
+
+  require_once $root.'/lib/RadioV2Metrics.php';
+  require_once $root.'/lib/DailyTelemetry.php';
+  $now=(int)(microtime(true)*1000);$today=(new DateTimeImmutable('now',new DateTimeZone('Asia/Tehran')))->format('Y-m-d');$daily=['summary_date'=>$today,'timezone'=>'Asia/Tehran','revision'=>1,'summary_id'=>'88:'.$today,'schema_version'=>1,'intervals'=>[['kind'=>'app_active','start_ms'=>$now-60000,'end_ms'=>$now-1000]],'protected_window_skips'=>2];
+  $accepted=DailyTelemetry::ingest(['id'=>88],$daily);
+  expect($accepted['ok']===true&&$accepted['revision']===1,'Daily summary insert failed');
+  $same=DailyTelemetry::ingest(['id'=>88],$daily);
+  expect($same['idempotent']===true,'Repeated daily summary must be idempotent');
+  $daily['revision']=2;$daily['intervals'][0]['end_ms']=$now;
+  $updated=DailyTelemetry::ingest(['id'=>88],$daily);
+  expect($updated['revision']===2&&!$updated['stale'],'Higher summary revision did not replace prior data');
+  $daily['revision']=1;
+  $stale=DailyTelemetry::ingest(['id'=>88],$daily);
+  expect($stale['stale']===true,'Older summary revision must not overwrite data');
+  expect((int)Db::one("SELECT metric_value FROM radio_v2_metrics_minute WHERE metric_name='protected_window_skip_total'")['metric_value']===4,'Protected window telemetry aggregation failed');
 
   $admin1=['id'=>1,'is_admin'=>1];$admin2=['id'=>2,'is_admin'=>1];
   expectHttp(fn()=>MobileConfigAdmin::draft($admin1,['key'=>'receipt.audit_days','value'=>365,'reason'=>'Legal gate test']),422,'365-day receipt audit requires legal review reference');
@@ -123,6 +141,7 @@ try{
   expectHttp(fn()=>MobileConfigAdmin::publishProposal($admin1,['id'=>(int)$limitDraft['id']]),429,'Daily publish limit must reject the 6th publication');
 
   runSqlFile($pdo,$root.'/migrations/down/20261227_mobile_config_legal_review_reference.down.sql');
+  runSqlFile($pdo,$root.'/migrations/down/20261226_radio_v2_pipeline.down.sql');
   runSqlFile($pdo,$root.'/migrations/down/20261225_radio_v2_config.down.sql');
   foreach(['mobile_config_proposals','mobile_config_admin_limits','mobile_config_audit','mobile_config'] as $table)
     expect(!tableExists($pdo,$table),'Rollback did not drop '.$table);

@@ -1,8 +1,21 @@
 const fs=require('node:fs');const path=require('node:path');
 const src=fs.readFileSync(path.join(__dirname,'../src/radioConfig.js'),'utf8');
 const ctx=fs.readFileSync(path.join(__dirname,'../src/radio/RadioContext.js'),'utf8');
-for(const token of ['CLIENT_SCHEMA_VERSION=1','expo-sqlite','radio_config_cache','MAX_STALE_MS=7*24*60*60*1000','If-None-Match','notModified','value.configVersion<configVersion','radio-config-force-refresh','6*60*60*1000','protected_windows.attendance_hours','computeProtectedWindows'])
+for(const token of ['CLIENT_SCHEMA_VERSION=1','expo-sqlite','radio_config_cache','MAX_STALE_MS=7*24*60*60*1000','If-None-Match','notModified','value.configVersion<configVersion','radio-config-force-refresh','6*60*60*1000','protected_windows.attendance_hours','protected_windows.margin_minutes','radio.feature.enabled','computeProtectedWindows','nativeRadioConfig'])
  if(!src.includes(token))throw new Error('Missing radio config contract: '+token);
 if(src.includes('AsyncStorage'))throw new Error('Config cache must use SQLite, not AsyncStorage');
-if(!ctx.includes('startRadioConfigSync()'))throw new Error('Radio config sync is not wired into RadioProvider');
-console.log('PASS Radio v2 client config cache, ETag, schema and refresh contract');
+if(!src.includes('memory=value.config;for(const fn of listeners)'))throw new Error('Restored config cache is not replayed to native subscribers');
+if(!ctx.includes('startRadioConfigSync()')||!ctx.includes('getRadioConfig().then(apply)'))throw new Error('Initial cached config and refresh are not synchronized into RadioProvider');
+if(!ctx.includes('updateRuntimeConfig'))throw new Error('Validated config is not synchronized to the native radio service');
+const native=fs.readFileSync(path.join(__dirname,'../plugins/khatyar-radio-native/KhatyarRadioService.java'),'utf8');
+for(const token of ['protectedWindowDelayMs','radio.feature.enabled','protected attendance window','radio.poll_interval_min_sec','radio.poll_doze_interval_sec'])
+ if(!native.includes(token))throw new Error('Missing native Radio v2 enforcement: '+token);
+const twin=fs.readFileSync(path.join(__dirname,'../android/app/src/main/java/ir/mashhad/taxicontrol/radio/KhatyarRadioService.java'),'utf8');
+if(native!==twin)throw new Error('Plugin and generated Android RadioService sources differ');
+const telemetry=fs.readFileSync(path.join(__dirname,'../src/telemetryAggregation.js'),'utf8');
+for(const token of ['telemetry_state','telemetry_intervals','telemetry_outbox','withTransactionAsync','MAX_INTERVALS_PER_DAY','summary_id','protectedWindowDelay','pendingDays','__unknown_bill__'])
+ if(!telemetry.includes(token))throw new Error('Missing local telemetry contract: '+token);
+const moduleSource=fs.readFileSync(path.join(__dirname,'../plugins/khatyar-radio-native/KhatyarRadioModule.java'),'utf8');
+const moduleTwin=fs.readFileSync(path.join(__dirname,'../android/app/src/main/java/ir/mashhad/taxicontrol/radio/KhatyarRadioModule.java'),'utf8');
+if(moduleSource!==moduleTwin)throw new Error('Plugin and generated Android RadioModule sources differ');
+console.log('PASS Radio v2 config, protected windows, telemetry outbox and native twin contracts');

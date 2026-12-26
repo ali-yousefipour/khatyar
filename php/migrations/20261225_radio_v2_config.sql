@@ -38,6 +38,7 @@ VALUES
  ('radio.poll_resume_jitter_min_sec', '30', 'operational', 'Minimum resume jitter in seconds'),
  ('radio.poll_resume_jitter_max_sec', '60', 'operational', 'Maximum resume jitter in seconds'),
  ('telemetry.summary_interval_hours', '24', 'sensitive', 'Daily telemetry aggregation interval'),
+ ('telemetry.summary_activation_date', 'null', 'sensitive', 'Local calendar date on which daily telemetry summaries replace high-volume client events; null keeps legacy path'),
  ('telemetry.pending_retention_days', '7', 'sensitive', 'Local pending telemetry retention'),
  ('telemetry.max_intervals_per_day', '256', 'operational', 'Maximum telemetry intervals per day'),
  ('telemetry.merge_gap_seconds', '60', 'operational', 'Gap threshold for merging telemetry intervals'),

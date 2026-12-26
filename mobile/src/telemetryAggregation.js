@@ -1,0 +1,144 @@
+import * as SQLite from 'expo-sqlite';
+import {getRadioConfig} from './radioConfig';
+import {readVerifiedUser} from './offlineSession';
+import {request} from './api';
+import {NativeModules} from 'react-native';
+
+const DB_NAME='radio-v2-telemetry.db';
+const MAX_INTERVALS_PER_DAY=256;
+const MERGE_GAP_MS=60000;
+let dbPromise=null;
+const db=()=>dbPromise||(dbPromise=SQLite.openDatabaseAsync(DB_NAME).then(async d=>{
+  await d.execAsync('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; CREATE TABLE IF NOT EXISTS telemetry_state(user_id INTEGER NOT NULL,kind TEXT NOT NULL,is_on INTEGER NOT NULL,started_at_ms INTEGER NOT NULL,updated_at_ms INTEGER NOT NULL,PRIMARY KEY(user_id,kind)); CREATE TABLE IF NOT EXISTS telemetry_intervals(user_id INTEGER NOT NULL,local_date TEXT NOT NULL,kind TEXT NOT NULL,started_at_ms INTEGER NOT NULL,ended_at_ms INTEGER,PRIMARY KEY(user_id,kind,started_at_ms)); CREATE INDEX IF NOT EXISTS idx_telemetry_intervals_day ON telemetry_intervals(user_id,local_date,started_at_ms); CREATE TABLE IF NOT EXISTS telemetry_outbox(user_id INTEGER NOT NULL,local_date TEXT NOT NULL,revision INTEGER NOT NULL,payload TEXT NOT NULL,updated_at_ms INTEGER NOT NULL,uploaded_at_ms INTEGER,attempts INTEGER NOT NULL DEFAULT 0,next_attempt_ms INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(user_id,local_date)); CREATE TABLE IF NOT EXISTS telemetry_bill_click_debounce(user_id INTEGER NOT NULL,bill_id TEXT NOT NULL,last_at_ms INTEGER NOT NULL,PRIMARY KEY(user_id,bill_id));');
+  return d;
+}).catch(error=>{dbPromise=null;throw error;}));
+const EVENT_STATE={session_start:['session',1],session_end:['session',0],app_foreground:['app_active',1],app_background:['app_active',0],online:['internet',1],internet_on:['internet',1],offline:['internet',0],internet_off:['internet',0],gps_on:['gps',1],gps_off:['gps',0],vpn_on:['vpn',1],vpn_off:['vpn',0]};
+function localDate(ms,timezone){return new Intl.DateTimeFormat('en-CA',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(ms));}
+function addDate(date,days){const d=new Date(`${date}T12:00:00Z`);d.setUTCDate(d.getUTCDate()+days);return d.toISOString().slice(0,10);}
+function protectedWindowDelay(config,now){
+  if(!config?.['protected_windows.enabled'])return 0;
+  const timezone=config['protected_windows.timezone']||'Asia/Tehran';let minute;
+  try{const p=new Intl.DateTimeFormat('en-US',{timeZone:timezone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date(now));minute=Number(p.find(x=>x.type==='hour')?.value)*60+Number(p.find(x=>x.type==='minute')?.value);}catch{return 0;}
+  for(const window of (computeProtectedWindows(config)||[])){
+    const [sh,sm]=window.start.split(':').map(Number),[eh,em]=window.end.split(':').map(Number),start=sh*60+sm,end=eh*60+em;
+    if((start<=end&&minute>=start&&minute<end)||(start>end&&(minute>=start||minute<end))){const mins=start<=end?end-minute:(minute>=start?1440-minute+end:end-minute);const min=Number(config['protected_windows.resume_jitter_min_sec']||30),max=Number(config['protected_windows.resume_jitter_max_sec']||60);return mins*60000+Math.floor((min+Math.random()*Math.max(0,max-min+1))*1000);}
+  }
+  return 0;
+}
+function validOwner(value){const n=Number(value);return Number.isSafeInteger(n)&&n>0?n:0;}
+function nextLocalDayBoundary(ms,timezone){
+  const date=localDate(ms,timezone);let low=ms,high=ms+36*60*60*1000;
+  while(localDate(high,timezone)===date)high+=12*60*60*1000;
+  while(high-low>1){const mid=Math.floor((low+high)/2);if(localDate(mid,timezone)===date)low=mid;else high=mid;}
+  return high;
+}
+function startOfLocalDate(date,timezone){
+  const guess=Date.parse(date+'T12:00:00Z');let low=guess-36*60*60*1000,high=guess+36*60*60*1000;
+  while(localDate(low,timezone)>=date)low-=12*60*60*1000;
+  while(localDate(high,timezone)<date)high+=12*60*60*1000;
+  while(high-low>1){const mid=Math.floor((low+high)/2);if(localDate(mid,timezone)<date)low=mid;else high=mid;}
+  return high;
+}
+export function isTelemetrySummaryActive(config,now=Date.now()){
+  const value=config?.['telemetry.summary_activation_date'];
+  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
+  try{return localDate(now,config['protected_windows.timezone']||'Asia/Tehran')>=value;}catch{return false;}
+}
+async function ownerId(){return validOwner((await readVerifiedUser().catch(()=>null))?.id);}
+async function closePrevious(d,uid,kind,previous,nextAt,timezone,maxIntervals,mergeGapMs){
+  const row=await d.getFirstAsync('SELECT local_date,started_at_ms FROM telemetry_intervals WHERE user_id=? AND kind=? AND ended_at_ms IS NULL ORDER BY started_at_ms DESC LIMIT 1',uid,kind);
+  if(!row)return;
+  const end=Math.max(Number(row.started_at_ms),nextAt);
+  let start=Number(row.started_at_ms),firstPiece=true;
+  while(start<end){
+    const pieceEnd=Math.min(end,nextLocalDayBoundary(start,timezone)),date=localDate(start,timezone);
+    const prior=await d.getFirstAsync('SELECT started_at_ms,ended_at_ms FROM telemetry_intervals WHERE user_id=? AND kind=? AND local_date=? AND ended_at_ms IS NOT NULL ORDER BY started_at_ms DESC LIMIT 1',uid,kind,date);
+    const merge=prior&&start-Number(prior.ended_at_ms)<=mergeGapMs;
+    if(firstPiece){
+      if(merge){await d.runAsync('UPDATE telemetry_intervals SET ended_at_ms=? WHERE user_id=? AND kind=? AND started_at_ms=?',pieceEnd,uid,kind,prior.started_at_ms);await d.runAsync('DELETE FROM telemetry_intervals WHERE user_id=? AND kind=? AND started_at_ms=?',uid,kind,row.started_at_ms);}
+      else await d.runAsync('UPDATE telemetry_intervals SET ended_at_ms=?,local_date=? WHERE user_id=? AND kind=? AND started_at_ms=?',pieceEnd,date,uid,kind,row.started_at_ms);
+      firstPiece=false;
+    }else if(merge)await d.runAsync('UPDATE telemetry_intervals SET ended_at_ms=? WHERE user_id=? AND kind=? AND started_at_ms=?',pieceEnd,uid,kind,prior.started_at_ms);
+    else await d.runAsync('INSERT OR IGNORE INTO telemetry_intervals(user_id,local_date,kind,started_at_ms,ended_at_ms) VALUES(?,?,?,?,?)',uid,date,kind,start,pieceEnd);
+    start=pieceEnd;
+  }
+  for(const date of new Set([row.local_date,localDate(end,timezone)])){
+    const count=await d.getFirstAsync('SELECT COUNT(*) AS n FROM telemetry_intervals WHERE user_id=? AND local_date=?',uid,date);
+    if(Number(count?.n||0)>maxIntervals){
+      const overflow=Number(count.n)-maxIntervals;
+      await d.runAsync('DELETE FROM telemetry_intervals WHERE user_id=? AND local_date=? AND ended_at_ms IS NOT NULL ORDER BY started_at_ms LIMIT ?',uid,date,overflow);
+    }
+  }
+  void previous;
+}
+export async function recordTelemetryTransition(event,at=new Date().toISOString()){
+  const config=await getRadioConfig();
+  if(!isTelemetrySummaryActive(config))return false;
+  if(event==='heartbeat')return true;
+  const state=EVENT_STATE[event];if(!state)return false;
+  const uid=await ownerId();if(!uid)return false;
+  const maxIntervals=Math.max(24,Math.min(256,Number(config['telemetry.max_intervals_per_day']||MAX_INTERVALS_PER_DAY))),mergeGapMs=Math.max(0,Math.min(300,Number(config['telemetry.merge_gap_seconds']||MERGE_GAP_MS/1000)))*1000;
+  const ms=Date.parse(at);if(!Number.isFinite(ms)||ms>Date.now()+60000||ms<Date.now()-14*86400000)return true;
+  const [kind,isOn]=state,timezone=config['protected_windows.timezone']||'Asia/Tehran',date=localDate(ms,timezone),d=await db();
+  await d.withTransactionAsync(async()=>{
+    const previous=await d.getFirstAsync('SELECT is_on,started_at_ms FROM telemetry_state WHERE user_id=? AND kind=?',uid,kind);
+    if(previous&&Number(previous.is_on)===isOn)return;
+    if(previous&&Number(previous.is_on)===1)await closePrevious(d,uid,kind,previous,ms,timezone,maxIntervals,mergeGapMs);
+    await d.runAsync('INSERT INTO telemetry_state(user_id,kind,is_on,started_at_ms,updated_at_ms) VALUES(?,?,?,?,?) ON CONFLICT(user_id,kind) DO UPDATE SET is_on=excluded.is_on,started_at_ms=excluded.started_at_ms,updated_at_ms=excluded.updated_at_ms',uid,kind,isOn,ms,ms);
+    if(isOn)await d.runAsync('INSERT OR IGNORE INTO telemetry_intervals(user_id,local_date,kind,started_at_ms,ended_at_ms) VALUES(?,?,?,?,NULL)',uid,date,kind,ms);
+  });
+  return true;
+}
+function makeSummary(rows,states,uid,date,now,timezone,maxIntervals){
+  const intervals=rows.map(r=>({kind:r.kind,start_ms:Number(r.started_at_ms),end_ms:Number(r.ended_at_ms)})).filter(r=>Number.isFinite(r.end_ms)&&r.end_ms>=r.start_ms);
+  const dayStart=startOfLocalDate(date,timezone),dayEnd=startOfLocalDate(addDate(date,1),timezone),snapshotEnd=Math.min(now,dayEnd);
+  for(const s of states){if(Number(s.is_on)!==1)continue;const from=Math.max(Number(s.started_at_ms),dayStart),to=Math.min(snapshotEnd,dayEnd);if(to>from)intervals.push({kind:s.kind,start_ms:from,end_ms:to,open:true});}
+  intervals.sort((a,b)=>a.start_ms-b.start_ms||a.kind.localeCompare(b.kind));
+  if(intervals.length>maxIntervals){const open=intervals.filter(item=>item.open),closed=intervals.filter(item=>!item.open);intervals.splice(0,intervals.length,...closed.slice(-Math.max(0,maxIntervals-open.length)),...open);intervals.sort((a,b)=>a.start_ms-b.start_ms||a.kind.localeCompare(b.kind));}
+  const durations={};for(const item of intervals)durations[item.kind]=(durations[item.kind]||0)+Math.max(0,Math.floor((item.end_ms-item.start_ms)/1000));
+  return {user_id:uid,summary_date:date,timezone,schema_version:1,intervals:intervals.map(({kind,start_ms,end_ms})=>({kind,start_ms,end_ms})),durations_seconds:durations};
+}
+export async function flushDailyTelemetry(){
+  const config=await getRadioConfig();if(!isTelemetrySummaryActive(config))return {active:false,uploaded:0};
+  const uid=await ownerId();if(!uid)return {active:true,uploaded:0};
+  const timezone=config['protected_windows.timezone']||'Asia/Tehran',now=Date.now(),date=localDate(now,timezone),d=await db();
+  const maxIntervals=Math.max(24,Math.min(256,Number(config['telemetry.max_intervals_per_day']||MAX_INTERVALS_PER_DAY))),pendingDays=Math.max(1,Math.min(30,Number(config['telemetry.pending_retention_days']||7)));
+  if(protectedWindowDelay(config,now)>0)return {active:true,deferred:'protected_window',uploaded:0};
+  const states=await d.getAllAsync('SELECT kind,is_on,started_at_ms FROM telemetry_state WHERE user_id=?',uid);
+  for(const summaryDate of [addDate(date,-1),date]){
+    const rows=await d.getAllAsync('SELECT kind,started_at_ms,ended_at_ms FROM telemetry_intervals WHERE user_id=? AND local_date=? AND ended_at_ms IS NOT NULL ORDER BY started_at_ms LIMIT ?',uid,summaryDate,maxIntervals);
+    const payload=makeSummary(rows,states,uid,summaryDate,now,timezone,maxIntervals);
+    if(summaryDate===date)try{const skips=await NativeModules?.KhatyarRadio?.getProtectedWindowSkips?.();if(Number.isFinite(Number(skips))&&Number(skips)>0)payload.protected_window_skips=Math.min(100000,Math.floor(Number(skips)));}catch{}
+    const serialized=JSON.stringify(payload),existing=await d.getFirstAsync('SELECT revision,payload FROM telemetry_outbox WHERE user_id=? AND local_date=?',uid,summaryDate);
+    if(!existing||existing.payload!==serialized){
+      const revision=Number(existing?.revision||0)+1;
+      await d.runAsync('INSERT INTO telemetry_outbox(user_id,local_date,revision,payload,updated_at_ms,uploaded_at_ms,attempts,next_attempt_ms) VALUES(?,?,?,?,?,NULL,0,0) ON CONFLICT(user_id,local_date) DO UPDATE SET revision=excluded.revision,payload=excluded.payload,updated_at_ms=excluded.updated_at_ms,uploaded_at_ms=NULL,attempts=0,next_attempt_ms=0',uid,summaryDate,revision,serialized,now);
+    }
+  }
+  try{await NativeModules?.KhatyarRadio?.clearProtectedWindowSkips?.();}catch{}
+  const maxRetries=Math.max(1,Math.min(20,Number(config['telemetry.upload_retry_max']||8)));
+  const pending=await d.getAllAsync('SELECT local_date,revision,payload,attempts FROM telemetry_outbox WHERE user_id=? AND local_date<? AND uploaded_at_ms IS NULL AND updated_at_ms>? AND next_attempt_ms<=? AND attempts<? ORDER BY local_date LIMIT ?',uid,date,now-pendingDays*86400000,now,maxRetries,pendingDays);
+  let uploaded=0;
+  for(const item of pending){
+    try{
+      const body=JSON.parse(item.payload);body.revision=Number(item.revision);body.summary_id=`${uid}:${item.local_date}`;
+      await request('/activity/daily-summary',{method:'POST',body,timeoutMs:10000});
+      await d.runAsync('UPDATE telemetry_outbox SET uploaded_at_ms=?,attempts=attempts+1,next_attempt_ms=0 WHERE user_id=? AND local_date=? AND revision=?',Date.now(),uid,item.local_date,item.revision);uploaded++;
+    }catch(error){
+      const tries=Number(item.attempts||0)+1,backoffMax=Math.max(60000,Math.min(86400000,Number(config['telemetry.upload_backoff_max_sec']||21600)*1000)),base=Math.min(backoffMax,60000*2**Math.min(tries,10)),jitter=Math.floor(Math.random()*Math.max(1,Math.min(1800000,Number(config['telemetry.upload_jitter_sec']||300)*1000)));
+      await d.runAsync('UPDATE telemetry_outbox SET attempts=?,next_attempt_ms=? WHERE user_id=? AND local_date=?',Math.min(tries,maxRetries),Date.now()+base+jitter,uid,item.local_date);
+    }
+  }
+  await d.runAsync('DELETE FROM telemetry_outbox WHERE user_id=? AND ((uploaded_at_ms IS NOT NULL AND uploaded_at_ms<?) OR (uploaded_at_ms IS NULL AND updated_at_ms<?))',uid,now-30*86400000,now-pendingDays*86400000);
+  await d.runAsync('DELETE FROM telemetry_intervals WHERE user_id=? AND local_date<?',uid,addDate(date,-30));
+  return {active:true,uploaded,pending:pending.length};
+}
+export async function allowBillPayClick(billId,at=Date.now()){
+  const uid=await ownerId(),raw=String(billId??'').trim(),id=raw||'__unknown_bill__';if(!uid||id.length>100)return true;
+  const d=await db();let allowed=false;
+  await d.withTransactionAsync(async()=>{
+    const row=await d.getFirstAsync('SELECT last_at_ms FROM telemetry_bill_click_debounce WHERE user_id=? AND bill_id=?',uid,id);
+    if(!row||at-Number(row.last_at_ms)>=5*60*1000){await d.runAsync('INSERT INTO telemetry_bill_click_debounce(user_id,bill_id,last_at_ms) VALUES(?,?,?) ON CONFLICT(user_id,bill_id) DO UPDATE SET last_at_ms=excluded.last_at_ms',uid,id,at);allowed=true;}
+  });
+  return allowed;
+}

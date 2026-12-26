@@ -60,8 +60,13 @@ on:
       - '.github/workflows/deploy-php.yml'
       - 'php/migrations/20261121_attendance_action_receipts.sql'
       - 'php/migrations/20261225_radio_v2_config.sql'
+      - 'php/migrations/20261226_radio_v2_pipeline.sql'
+      - 'php/migrations/20261227_mobile_config_legal_review_reference.sql'
       - 'php/tests/radio_v2_mysql_integration_test.php'
+      - 'php/tests/radio_v2_pipeline_contract_test.php'
       - 'php/migrations/down/20261225_radio_v2_config.down.sql'
+      - 'php/migrations/down/20261226_radio_v2_pipeline.down.sql'
+      - 'php/migrations/down/20261227_mobile_config_legal_review_reference.down.sql'
       - 'php/tests/radio_v2_mysql_integration_test.php'
       - 'php/config.php'
       - 'php/lib/Jwt.php'
@@ -108,7 +113,13 @@ on:
       - 'php/lib/RadioShiftGate.php'
       - 'php/tests/radio*.php'
       - 'php/migrations/20261225_radio_v2_config.sql'
+      - 'php/migrations/20261226_radio_v2_pipeline.sql'
+      - 'php/migrations/20261227_mobile_config_legal_review_reference.sql'
       - 'php/migrations/down/20261225_radio_v2_config.down.sql'
+      - 'php/migrations/down/20261226_radio_v2_pipeline.down.sql'
+      - 'php/migrations/down/20261227_mobile_config_legal_review_reference.down.sql'
+      - 'php/tests/radio_v2_mysql_integration_test.php'
+      - 'php/tests/radio_v2_pipeline_contract_test.php'
       - 'php/config.php'
       - 'php/lib/Jwt.php'
       - 'php/tests/radio_v2_schema_test.php'
@@ -132,6 +143,8 @@ jobs:
           php -l php/config.php
           php -l php/lib/Jwt.php
           php -l php/lib/MobileConfig.php
+          php -l php/lib/DailyTelemetry.php
+          php -l php/lib/RadioV2Metrics.php
           php -l php/lib/MobileConfigAdmin.php
           php -l php/tests/radio_v2_dual_approval_test.php
           php -l php/tests/radio_v2_notification_test.php
@@ -141,6 +154,7 @@ jobs:
           php -l php/tests/radio_v2_config_endpoint_test.php
           php -l php/tests/radio_v2_schema_test.php
           php -l php/tests/radio_v2_mysql_integration_test.php
+          php -l php/tests/radio_v2_pipeline_contract_test.php
           php -l php/tests/radio_v2_session_security_test.php
           php -l php/tests/radio_v2_dual_approval_test.php
           php -l php/lib/AttendanceGate.php
@@ -166,6 +180,7 @@ jobs:
           php php/tests/radio_v2_admin_config_test.php
           php php/tests/radio_v2_dual_approval_test.php
           php php/tests/radio_v2_notification_test.php
+          php php/tests/radio_v2_pipeline_contract_test.php
           php php/tests/radio_v2_validation_test.php
           php php/tests/radio_v2_dual_approval_test.php
           php php/tests/login_policy_test.php

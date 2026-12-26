@@ -5,6 +5,7 @@ function check($condition,$message){if(!$condition)throw new RuntimeException($m
 function countRows($db,$table){return (int)$db->query("SELECT COUNT(*) FROM $table")->fetchColumn();}
 $key=chr(96).'key'.chr(96);
 $db->exec("CREATE TABLE app_settings($key VARCHAR(191) PRIMARY KEY,value JSON NOT NULL) ENGINE=InnoDB");
+$db->exec("CREATE TABLE database_log_retention_runs(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,started_at DATETIME NOT NULL,finished_at DATETIME NULL,status ENUM('running','success','failed','busy') NOT NULL,table_name VARCHAR(64) NULL,deleted_rows BIGINT UNSIGNED NOT NULL DEFAULT 0,duration_ms INT UNSIGNED NULL,error_code VARCHAR(64) NULL,backup_verified TINYINT(1) NOT NULL DEFAULT 0,runner VARCHAR(16) NOT NULL DEFAULT 'cli',KEY idx_retention_runs_time(started_at)) ENGINE=InnoDB");
 foreach(['location_pings'=>'captured_at','vpn_events'=>'created_at','station_exits'=>'exited_at'] as $table=>$date){
     $db->exec("CREATE TABLE $table(id BIGINT PRIMARY KEY,$date DATETIME NOT NULL) ENGINE=InnoDB");
     $db->exec("INSERT INTO $table VALUES (1,NOW()-INTERVAL 31 DAY),(2,NOW()-INTERVAL 29 DAY),(3,NOW()-INTERVAL 60 DAY)");
@@ -77,6 +78,8 @@ check($db->query("SELECT GROUP_CONCAT(id ORDER BY id) FROM offline_sync_logs")->
 $db->exec("CREATE TABLE retention_fk_fixture(id BIGINT PRIMARY KEY,ref BIGINT,FOREIGN KEY(ref) REFERENCES location_pings(id) ON DELETE CASCADE) ENGINE=InnoDB");
 $r=DatabaseLogRetention::run($db,true,10,2,'location_pings');
 check(!$r['ok']&&$r['tables']['location_pings']['error']==='referenced_table','fail closed on cascade');
+check(countRows($db,'database_log_retention_runs')>=8,'retention audit history missing');
+check((int)$db->query("SELECT COUNT(*) FROM database_log_retention_runs WHERE status IN ('success','failed') AND finished_at IS NOT NULL")->fetchColumn()>=8,'retention audit completion status missing');
 
 // Synthetic manifest exercises the verifier; it is NOT production restore evidence.
 $dir=sys_get_temp_dir().'/khatyar-retention-test-'.bin2hex(random_bytes(8));

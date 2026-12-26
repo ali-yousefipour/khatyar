@@ -1,4 +1,4 @@
-name: Radio v2 Phase 1A
+name: Radio v2 Pipeline Contract
 on:
   pull_request:
     branches: [fix/radio-background-session-api]
@@ -8,7 +8,14 @@ on:
       - 'php/tests/radio_v2_*'
       - 'php/lib/MobileConfigAdmin.php'
       - 'php/lib/MobileConfigValidator.php'
-      - 'php/lib/MobileConfig.php'
+      - 'php/lib/DailyTelemetry.php'
+      - 'php/lib/RadioV2Metrics.php'
+      - 'mobile/src/telemetryAggregation.js'
+      - 'mobile/src/telemetry.js'
+      - 'mobile/src/backgroundQueue.js'
+      - 'mobile/plugins/khatyar-radio-native/**'
+      - 'mobile/android/app/src/main/java/ir/mashhad/taxicontrol/radio/KhatyarRadioService.java'
+      - 'mobile/android/app/src/main/java/ir/mashhad/taxicontrol/radio/KhatyarRadioModule.java'
       - 'php/lib/routes.php'
       - 'php/app/radio-v2-config.html'
       - 'php/app/assets/radio-v2-config.js'
@@ -33,11 +40,19 @@ on:
       - '.github/workflows/radio-v2-phase-1a.yml'
       - 'php/lib/MobileConfigAdmin.php'
       - 'php/lib/MobileConfigValidator.php'
+      - 'php/lib/DailyTelemetry.php'
+      - 'php/lib/RadioV2Metrics.php'
       - 'php/lib/routes.php'
       - 'mobile/package.json'
       - 'mobile/package-lock.json'
       - 'mobile/src/radioConfig.js'
       - 'mobile/src/radio/RadioContext.js'
+      - 'mobile/src/telemetryAggregation.js'
+      - 'mobile/src/telemetry.js'
+      - 'mobile/src/backgroundQueue.js'
+      - 'mobile/plugins/khatyar-radio-native/**'
+      - 'mobile/android/app/src/main/java/ir/mashhad/taxicontrol/radio/KhatyarRadioService.java'
+      - 'mobile/android/app/src/main/java/ir/mashhad/taxicontrol/radio/KhatyarRadioModule.java'
       - 'mobile/scripts/test-radio-v2-config.cjs'
   workflow_dispatch:
 permissions:
@@ -99,6 +114,8 @@ jobs:
           php -l php/lib/MobileConfig.php
           php -l php/lib/MobileConfigAdmin.php
           php -l php/lib/MobileConfigValidator.php
+          php -l php/lib/DailyTelemetry.php
+          php -l php/lib/RadioV2Metrics.php
           php -l php/tests/radio_v2_schema_test.php
           php -l php/tests/radio_v2_dual_approval_test.php
           php -l php/tests/radio_v2_notification_test.php
@@ -115,4 +132,5 @@ jobs:
           php php/tests/radio_v2_validation_test.php
           php php/tests/radio_v2_dual_approval_test.php
           php php/tests/radio_v2_notification_test.php
+          php php/tests/radio_v2_pipeline_contract_test.php
           node php/tests/radio_v2_admin_ui_test.cjs

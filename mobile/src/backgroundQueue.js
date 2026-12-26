@@ -3,6 +3,7 @@ import * as TaskManager from 'expo-task-manager';
 import {AppState,Platform} from 'react-native';
 import Constants from 'expo-constants';
 import {runOfflineQueueSync} from './offlineBootstrap';
+import {flushDailyTelemetry} from './telemetryAggregation';
 
 export const BACKGROUND_QUEUE_TASK='khatyar-offline-delivery-v1';
 const supported=Platform.OS==='android'&&Constants.appOwnership!=='expo'&&Constants.executionEnvironment!=='storeClient';
@@ -16,6 +17,7 @@ if(supported&&!TaskManager.isTaskDefined(BACKGROUND_QUEUE_TASK)){
     if(error)return BackgroundTask.BackgroundTaskResult.Failed;
     try{
       await runOfflineQueueSync({allowBackground:true,headless:true});
+      await flushDailyTelemetry().catch(()=>{});
       return BackgroundTask.BackgroundTaskResult.Success;
     }catch{
       return BackgroundTask.BackgroundTaskResult.Failed;

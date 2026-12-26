@@ -10,8 +10,9 @@ final class MobileConfigValidator {
     'radio.poll_resume_jitter_min_sec'=>['type'=>'int','min'=>0,'max'=>120,'class'=>'operational'],
     'radio.poll_resume_jitter_max_sec'=>['type'=>'int','min'=>0,'max'=>180,'class'=>'operational'],
     'telemetry.summary_interval_hours'=>['type'=>'int','min'=>24,'max'=>24,'class'=>'sensitive'],
+    'telemetry.summary_activation_date'=>['type'=>'date_or_null','class'=>'sensitive'],
     'telemetry.pending_retention_days'=>['type'=>'int','min'=>1,'max'=>30,'class'=>'sensitive'],
-    'telemetry.max_intervals_per_day'=>['type'=>'int','min'=>24,'max'=>1000,'class'=>'operational'],
+    'telemetry.max_intervals_per_day'=>['type'=>'int','min'=>24,'max'=>256,'class'=>'operational'],
     'telemetry.merge_gap_seconds'=>['type'=>'int','min'=>0,'max'=>300,'class'=>'operational'],
     'telemetry.max_payload_kb'=>['type'=>'int','min'=>16,'max'=>1024,'class'=>'operational'],
     'telemetry.upload_retry_max'=>['type'=>'int','min'=>1,'max'=>20,'class'=>'operational'],
@@ -65,6 +66,7 @@ final class MobileConfigValidator {
         'bool'=>is_bool($value),
         'timezone'=>is_string($value)&&in_array($value,DateTimeZone::listIdentifiers(),true),
         'time'=>is_string($value)&&preg_match('/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/D',$value)===1,
+        'date_or_null'=>$value===null||(is_string($value)&&preg_match('/^\d{4}-\d{2}-\d{2}$/D',$value)===1&&DateTimeImmutable::createFromFormat('!Y-m-d',$value)!==false&&DateTimeImmutable::createFromFormat('!Y-m-d',$value)->format('Y-m-d')===$value),
         'hours'=>is_array($value)&&count($value)>0&&count($value)===count(array_unique($value))&&count(array_filter($value,static fn($v)=>is_int($v)&&$v>=0&&$v<=23))===count($value),
         default=>false
       };
@@ -84,6 +86,7 @@ final class MobileConfigValidator {
     if(isset($candidate['config.minimum_client_schema_version'],$current['config.minimum_client_schema_version'])
       && $candidate['config.minimum_client_schema_version']<$current['config.minimum_client_schema_version'])
       $errors['config.minimum_client_schema_version']='Minimum client schema version cannot decrease';
+    if($errors){try{require_once __DIR__.'/RadioV2Metrics.php';RadioV2Metrics::increment('config_validation_failure_total');}catch(Throwable $ignored){}}
     return ['valid'=>count($errors)===0,'errors'=>$errors,'normalized'=>$normalized,'protected_windows'=>self::computeProtectedWindows(
       $candidate['protected_windows.attendance_hours']??[7,9,13,14,17,21,23],
       (int)($candidate['protected_windows.margin_minutes']??15)
