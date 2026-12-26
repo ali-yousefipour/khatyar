@@ -8,6 +8,7 @@ $dataPolicy=file_get_contents(__DIR__.'/../migrations/20261228_radio_v2_data_pol
 $identityMigration=file_get_contents(__DIR__.'/../migrations/20261229_radio_v2_summary_identity.sql');
 $identityDown=file_get_contents(__DIR__.'/../migrations/down/20261229_radio_v2_summary_identity.down.sql');
 $entry=file_get_contents(__DIR__.'/../app/index.php');
+$cron=file_get_contents(__DIR__.'/../app/cron.php');
 function assertPipeline($ok,$message){if(!$ok)throw new RuntimeException($message);}
 assertPipeline(str_contains($routes,"'/api/activity/daily-summary'")&&str_contains($routes,"'/api/admin/mobile-config/monitoring'"),'Summary or monitoring route missing');
 foreach(["'/api/admin/user-activity'","'/api/admin/user-activity-range'","'/api/admin/user-activity-all'","'/api/admin/user-activity/export'"] as $path)
@@ -24,6 +25,7 @@ assertPipeline(str_contains($identityDown,'DROP TABLE IF EXISTS user_activity_da
 assertPipeline(str_contains($routes,'FROM user_activity_daily_summaries')&&str_contains($routes,'FROM mobile_activity_daily_summaries'),'Dual-path reports must prefer new summaries and retain legacy fallback');
 assertPipeline(str_contains($routes,'_radio_v2_validate_report_window')&&str_contains($routes,'۳۰ روز اخیر'),'Activity report range is not capped to the 30-day raw-log horizon');
 assertPipeline(str_contains($retention,'retention_audit_required'),'Retention must fail closed without run audit table');
+assertPipeline(str_contains($cron,"'host-error-log-retention'")&&str_contains($cron,'KHATYAR_WEB_ROOT')&&str_contains($cron,'KHATYAR_PRIVATE_ROOT'),'Host error-log rotation is not available as a guarded CLI cron command');
 assertPipeline(str_contains($retention,'database_log_retention_runs'),'Retention run audit missing');
 assertPipeline(str_contains($retention,"LIKE '/api/admin/users/%'")&&str_contains($retention,"LIKE '/api/users/%/role'"),'Sensitive mutation audit routes are not covered by the 30-day allowlist');
 assertPipeline(str_contains($routes,"if(\$kind==='heartbeat')return"),'Heartbeat is not dropped before persistence');
