@@ -170,7 +170,7 @@ function _attendance_calendar_traffic_result($userId,$date,$timestamp,$kind,$ent
     });
   _attendance_gate_audit((int)$userId,(string)$date,(string)$kind,$decision);
   return ['ok'=>$decision['allowed'],'allowed'=>$decision['allowed'],
-    'reason'=>$decision['message']??$decision['reason'],'reason_code'=>$decision['reason'],
+    'reason'=>$decision['message']??$decision['reason'],'reason_code'=>$decision['reason_code']??$decision['reason'],
     'message'=>$decision['message']??null,'source'=>$decision['source']??null,
     'shift_id'=>$decision['shift_id']??null,'matched_entry'=>$decision['matched_entry']??false];
 }
