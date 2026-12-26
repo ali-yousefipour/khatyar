@@ -58,11 +58,11 @@ try{
   foreach(['mobile_config','mobile_config_audit','mobile_config_admin_limits','mobile_config_proposals'] as $table)
     expect(tableExists($pdo,$table),'Migration did not create '.$table);
   $q=$pdo->query("SELECT config_value FROM mobile_config WHERE config_key='radio.poll_interval_min_sec'");
-  expect((string)$q->fetchColumn()==='30','Seed default mismatch');
+  $seedPoll=(string)$q->fetchColumn();$q->closeCursor();expect($seedPoll==='30','Seed default mismatch');
   $pdo->exec("UPDATE mobile_config SET config_value='45' WHERE config_key='radio.poll_interval_min_sec'");
   runSqlFile($pdo,$root.'/migrations/20261225_radio_v2_config.sql');
   $q=$pdo->query("SELECT config_value FROM mobile_config WHERE config_key='radio.poll_interval_min_sec'");
-  expect((string)$q->fetchColumn()==='45','Reapplying migration overwrote an operator value');
+  $updatedPoll=(string)$q->fetchColumn();$q->closeCursor();expect($updatedPoll==='45','Reapplying migration overwrote an operator value');
   $pdo->exec("UPDATE mobile_config SET config_value='5' WHERE config_key='telemetry.max_summaries_per_upload'");
   runSqlFile($pdo,$root.'/migrations/20261229_radio_telemetry_controls.sql');
   expect((string)$pdo->query("SELECT config_value FROM mobile_config WHERE config_key='telemetry.max_summaries_per_upload'")->fetchColumn()==='5','Telemetry control seed overwrote an operator value');
