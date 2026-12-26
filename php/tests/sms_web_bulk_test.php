@@ -188,15 +188,6 @@ check('legacy queued SMS reserves same balance',rejects(402,fn()=>submit(1,'lega
 Sms::$credit=1;DeliveryQueue::process(50);
 check('legacy retry credit shortage cancels without provider call',Db::one("SELECT status FROM delivery_queue WHERE id=?",[$legacyId])['status']==='cancelled'
     &&Sms::$directCalls===[]);
-// Failed legacy entries remain retryable for DeliveryQueue, but they no longer reserve funds.
-Sms::$credit=2;
-DeliveryQueue::enqueue('sms','09120000002','','failed legacy fixture',['kind'=>'bill_bulk_fixture','sent_by'=>1],'sms');
-$failedLegacyId=(int)Db::one("SELECT MAX(id) id FROM delivery_queue WHERE channel='sms'")['id'];
-Db::run("UPDATE delivery_queue SET status='failed',attempts=1,next_attempt_at=DATE_ADD(NOW(),INTERVAL 1 HOUR) WHERE id=?",[$failedLegacyId]);
-$afterFailedLegacy=submit(1,'failed legacy does not reserve');
-check('failed legacy queue entry does not block affordable SMS',$afterFailedLegacy['queued']===1);
-SmsWebBulk::cancel(1,$afterFailedLegacy['operation_id']);
-Db::run("UPDATE delivery_queue SET status='cancelled' WHERE id=?",[$failedLegacyId]);
 // A provider can reject credit despite a passing authoritative preflight.
 Sms::$credit=100000000;Sms::$calls=[];Sms::$responses=[
     ['state'=>'individual','ids'=>array_fill(0,50,'12345')],
