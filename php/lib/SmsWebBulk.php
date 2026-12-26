@@ -207,12 +207,20 @@ class SmsWebBulk
     private static function pendingMessages(?int $excludeOperation=null): array
     {
         // Global, not owner-scoped: all senders draw from the same SMS account.
-        // Aggregate by indexed operation ID, not by large message text.
+        // Reserve only recipients tied to a live delivery job. Orphaned recipient
+        // states and stale processing claims cannot block unrelated sends.
         return Db::all("SELECT o.body message, q.n AS `count` FROM
-            (SELECT operation_id,COUNT(*) n FROM sms_web_recipients
-             WHERE state IN ('pending','processing')".
-            ($excludeOperation!==null?' AND operation_id<>?':'').
-            " GROUP BY operation_id) q JOIN sms_web_operations o ON o.id=q.operation_id",
+            (SELECT r.operation_id,COUNT(*) n FROM sms_web_recipients r
+             JOIN delivery_queue d ON d.channel='sms_web_bulk'
+                AND d.target_type='sms_web_operation' AND d.target_id=r.operation_id
+                AND CAST(d.to_value AS UNSIGNED)=r.batch_no
+             WHERE (
+                (r.state='pending' AND d.status='pending' AND d.attempts<d.max_attempts)
+                OR (r.state='processing' AND d.status='processing'
+                    AND d.updated_at>=DATE_SUB(NOW(),INTERVAL 5 MINUTE))
+             )".
+            ($excludeOperation!==null?' AND r.operation_id<>?':'').
+            " GROUP BY r.operation_id) q JOIN sms_web_operations o ON o.id=q.operation_id",
             $excludeOperation!==null?[$excludeOperation]:[]);
     }
 
@@ -227,7 +235,9 @@ class SmsWebBulk
 
     private static function pendingLegacyMessages(?int $excludeLegacyId=null): array
     {
-        $rows=Db::all("SELECT title,body,payload FROM delivery_queue WHERE channel='sms' AND status IN ('pending','processing')".
+        $rows=Db::all("SELECT title,body,payload FROM delivery_queue WHERE channel='sms'
+            AND ((status='pending' AND attempts<max_attempts)
+                OR (status='processing' AND updated_at>=DATE_SUB(NOW(),INTERVAL 5 MINUTE)))".
             ($excludeLegacyId!==null?' AND id<>?':''),$excludeLegacyId!==null?[$excludeLegacyId]:[]);
         $out=[];
         foreach ($rows as $r) {
