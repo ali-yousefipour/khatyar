@@ -231,6 +231,10 @@ function NewRequest({ onDone, initialType, initialDate }) {
   const [subOpen, setSubOpen] = useState(false);
   const [subLoading, setSubLoading] = useState(false);
   const substituteLoadEpoch=React.useRef(0);
+  const [leavePolicyReady,setLeavePolicyReady]=useState(false);
+  const [leavePolicyLoading,setLeavePolicyLoading]=useState(false);
+  const [leavePolicyError,setLeavePolicyError]=useState('');
+  const [leavePolicyRetry,setLeavePolicyRetry]=useState(0);
   const [leaveStatusOpen, setLeaveStatusOpen] = useState(false);
   const [leaveBalance, setLeaveBalance] = useState(null);
   const [leaveBalanceLoading, setLeaveBalanceLoading] = useState(false);
@@ -272,21 +276,30 @@ function NewRequest({ onDone, initialType, initialDate }) {
   // بارگذاری تنظیم الزام جایگزین
   useEffect(() => {
     let active = true;
-    setReqSub(false);setSubExempt(null);setManualSelfiePolicy(null);setSelfie(null);
+    setReqSub(false);setSubExempt(null);setLeavePolicyReady(false);setLeavePolicyLoading(true);setLeavePolicyError('');setManualSelfiePolicy(null);setSelfie(null);
     const applyManualPolicy = (c) => {
       if(active && typeof c?.manual_attendance_selfie === 'boolean')
         setManualSelfiePolicy({userId:user?.id,required:c.manual_attendance_selfie});
     };
+    const applyLeavePolicy = (c) => {
+      if(typeof c?.leave_require_substitute!=='boolean'||typeof c?.leave_substitute_exempt!=='boolean')return false;
+      setReqSub(c.leave_require_substitute);setSubExempt(c.leave_substitute_exempt);setLeavePolicyReady(true);
+      applyManualPolicy(c);
+      return true;
+    };
     // Force a fresh policy read and retain the account-scoped API cache for offline requests.
     request('/my/app-config', { forceNetwork: true, queueIfOffline: false })
-      .then((c) => {if(active){setReqSub(!!c.leave_require_substitute);setSubExempt(!!c.leave_substitute_exempt);applyManualPolicy(c);}})
+      .then((c) => {if(active&&!applyLeavePolicy(c))throw new Error('سیاست مرخصی از سرور کامل دریافت نشد.');})
       .catch(async (e) => {
-        if(active)setReqSub(false); // Server still enforces required coverage.
-        if(Number(e?.status)===401||Number(e?.status)===403||!active)return;
-        applyManualPolicy(await cachedValue('/my/app-config').catch(()=>null));
-      });
+        if(!active)return;
+        if(Number(e?.status)===401||Number(e?.status)===403){setLeavePolicyError('نشست معتبر نیست؛ دوباره وارد سامانه شوید.');return;}
+        const cached=await cachedValue('/my/app-config').catch(()=>null);
+        if(!active)return;
+        if(applyLeavePolicy(cached))return;
+        setLeavePolicyError('سیاست منطقه و الزام جایگزین دریافت نشد. برای ادامه دوباره تلاش کنید.');
+      }).finally(()=>{if(active)setLeavePolicyLoading(false);});
     return () => { active = false; };
-  }, [user?.id]);
+  }, [user?.id,leavePolicyRetry]);
 
   // وقتی بازهٔ تاریخ مشخص شد، نیروهای جایگزینِ در دسترس را برای آن بازه می‌گیریم
   const loadSubs = async () => {
@@ -380,6 +393,7 @@ function NewRequest({ onDone, initialType, initialDate }) {
     if (cfg.manual && (manualKind === 'out' || manualKind === 'both') && !outTime) return Alert.alert('توجه', 'ساعت خروج را انتخاب کنید.');
     if (!cfg.manual && unit === 'hourly' && !theDate) return Alert.alert('توجه', 'تاریخ را از تقویم انتخاب کنید.');
     if (!cfg.manual && unit === 'daily' && (!fromJ || !toJd)) return Alert.alert('توجه', 'بازهٔ تاریخ را از تقویم انتخاب کنید.');
+    if (!cfg.manual && type==='annual' && unit==='daily' && !leavePolicyReady) return Alert.alert('سیاست مرخصی مشخص نیست', 'تا دریافت سیاست منطقه و الزام انتخاب جایگزین، ارسال مرخصی روزانه ممکن نیست.');
     if (needsSubstitute && subLoading) return Alert.alert('در حال بررسی جایگزین', 'پس از دریافت فهرست جایگزین‌های بازهٔ انتخابی، درخواست را ارسال کنید.');
     if (needsSubstitute && reqSub && !sub) return Alert.alert('توجه', 'برای این مرخصی، معرفی نیروی جایگزین الزامی است.');
     if (needsSubstitute && sub && sub.available === false) return Alert.alert('توجه', sub.reason || 'نیروی جایگزین انتخابی در این بازه در دسترس نیست.');
@@ -469,6 +483,11 @@ function NewRequest({ onDone, initialType, initialDate }) {
           </View>
         </>
       )}
+
+      {!cfg.manual && type==='annual' && unit==='daily' && !leavePolicyReady ? <View style={{marginBottom:10}}>
+        <Text style={leavePolicyError?s.leaveError:s.leaveHint}>{leavePolicyLoading?'در حال دریافت سیاست منطقه و الزام نیروی جایگزین…':leavePolicyError||'سیاست منطقه برای مرخصی روزانه هنوز تأیید نشده است.'}</Text>
+        {!leavePolicyLoading?<TouchableOpacity style={s.leaveRetry} onPress={()=>setLeavePolicyRetry(value=>value+1)}><Text style={s.leaveRetryText}>تلاش مجدد</Text></TouchableOpacity>:null}
+      </View>:null}
 
       {cfg.manual ? (
         <>

@@ -31,6 +31,7 @@ assertPipeline(str_contains($retention,'REFERENTIAL_CONSTRAINTS')&&str_contains(
 assertPipeline(str_contains($cron,"'host-error-log-retention'")&&str_contains($cron,'KHATYAR_WEB_ROOT')&&str_contains($cron,'KHATYAR_PRIVATE_ROOT'),'Host error-log rotation is not available as a guarded CLI cron command');
 assertPipeline(str_contains($cron,"'apply-raw'")&&str_contains($cron,'DatabaseLogRetention::run($db,true,2000,20,null,false,false)'),'Explicit bounded raw-log retention cron mode is missing');
 assertPipeline(str_contains($retention,'database_log_retention_runs'),'Retention run audit missing');
+assertPipeline(str_contains($retention,"'system_health_checks' => ['checked_at',30"),'System health check history must have bounded 30-day retention');
 assertPipeline(str_contains($retention,"LIKE '/api/admin/users/%'")&&str_contains($retention,"LIKE '/api/users/%/role'"),'Sensitive mutation audit routes are not covered by the 30-day allowlist');
 assertPipeline(str_contains($routes,"if(\$kind==='heartbeat')return"),'Heartbeat is not dropped before persistence');
 assertPipeline(str_contains($retention,"'mobile_activity_daily_summaries' => ['summary_date',30")&&str_contains($retention,"'user_activity_daily_summaries' => ['local_date',30")&&str_contains($retention,'idx_mobile_daily_summary_date'),'Daily summaries are not covered by bounded 30-day retention');

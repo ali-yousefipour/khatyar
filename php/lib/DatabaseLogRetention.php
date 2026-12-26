@@ -9,6 +9,7 @@ final class DatabaseLogRetention {
         'sms_log' => ['created_at',30,'1=1'],
         'mobile_error_logs' => ['created_at',30,'1=1'],
         'system_health_logs' => ['created_at',30,'1=1'],
+        'system_health_checks' => ['checked_at',30,'1=1'],
         'attendance_reject_logs' => ['created_at',30,'1=1'],
         'attendance_recalculate_logs' => ['created_at',30,'1=1'],
         'shift_assignment_audit' => ['created_at',30,'1=1'],
