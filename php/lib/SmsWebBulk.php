@@ -254,19 +254,18 @@ class SmsWebBulk
         $fa=self::setting('sms_cost_fa'); $en=self::setting('sms_cost_en');
         $required=self::estimatedCost($messages,$fa,$en);
         $webPending=$includeQueue?self::pendingMessages($excludeOperation):[];
-        $legacyPending=$includeQueue?self::pendingLegacyMessages($excludeLegacyId):[];
         $webReserved=$webPending?self::estimatedCost($webPending,$fa,$en):0.0;
-        $legacyReserved=$legacyPending?self::estimatedCost($legacyPending,$fa,$en):0.0;
+        // Legacy delivery_queue rows are not reliable reservations: they can be
+        // stale, unrelated, or represent historical sends. Only active web-bulk
+        // recipients reserve shared-account credit.
         // Always read pCredit from the provider, never the cached UI or result code.
         try {
-            self::assertCredit(Sms::credit(true),$required,$webReserved+$legacyReserved);
+            self::assertCredit(Sms::credit(true),$required,$webReserved);
         } catch (SmsWebBulkError $e) {
             if (!$includeQueue || $e->getCode()!==402) throw $e;
             $webCount=array_sum(array_map(static fn($row)=>(int)($row['count']??1),$webPending));
-            $legacyCount=count($legacyPending);
-            throw new SmsWebBulkError($e->getMessage().' رزرو فعال سراسری: وب‌صف '.
-                number_format($webCount,0,'.',',').' پیام، صف قدیمی '.
-                number_format($legacyCount,0,'.',',').' پیام؛ این شمارش می‌تواند شامل ارسال سایر کاربران هم باشد.',402);
+            throw new SmsWebBulkError($e->getMessage().' رزرو فعال وب‌صف: '.
+                number_format($webCount,0,'.',',').' پیام.',402);
         }
     }
 

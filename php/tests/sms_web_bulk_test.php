@@ -184,7 +184,9 @@ check('single sample blocked when insufficient',rejects(402,fn()=>SmsWebBulk::se
 Sms::$credit=2;Sms::$directCalls=[];
 DeliveryQueue::enqueue('sms','09120000001','','fallback',['kind'=>'bill_bulk_fixture','sent_by'=>1],'sms');
 $legacyId=(int)Db::one("SELECT MAX(id) id FROM delivery_queue WHERE channel='sms'")['id'];
-check('legacy queued SMS reserves same balance',rejects(402,fn()=>submit(1,'legacy reserved')));
+$legacyIgnored=submit(1,'legacy queue ignored');
+check('legacy queued SMS does not reserve new-send balance',$legacyIgnored['queued']===1);
+SmsWebBulk::cancel(1,$legacyIgnored['operation_id']);
 Sms::$credit=1;DeliveryQueue::process(50);
 check('legacy retry credit shortage cancels without provider call',Db::one("SELECT status FROM delivery_queue WHERE id=?",[$legacyId])['status']==='cancelled'
     &&Sms::$directCalls===[]);
