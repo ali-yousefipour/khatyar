@@ -10,9 +10,9 @@ function sc_public_mobile($value): string {
 }
 function sc_public_auth(array $jwt): array {
  if(($jwt['t']??'')!=='scp'||($jwt['scope']??'')!=='school-complaints-public'||($jwt['dt']??'')!=='web')Http::error('نشست معتبر نیست',401);
- $r=Db::one('SELECT id,mobile,full_name,token_version FROM complainants WHERE id=?',[(int)($jwt['sub']??0)]);
+ $r=Db::one('SELECT id,mobile,full_name,first_name,last_name,address,token_version FROM complainants WHERE id=?',[(int)($jwt['sub']??0)]);
  if(!$r||(int)$r['token_version']!==(int)($jwt['v']??0))Http::error('نشست معتبر نیست',401);
- return ['id'=>(int)$r['id'],'mobile'=>$r['mobile'],'full_name'=>$r['full_name'],'sc_complainant'=>true];
+ return ['id'=>(int)$r['id'],'mobile'=>$r['mobile'],'full_name'=>$r['full_name'],'first_name'=>$r['first_name']??null,'last_name'=>$r['last_name']??null,'address'=>$r['address']??null,'sc_complainant'=>true];
 }
 final class SchoolComplainantAuth {
  public static function requestOtp(string $mobile): array { return sc_public_issue_otp(sc_public_mobile($mobile)); }
@@ -57,5 +57,5 @@ route('POST','/api/school-complaints/otp/request',function($p,$b,$u){
 route('POST','/api/school-complaints/otp/verify',function($p,$b,$u){
  return SchoolComplainantAuth::verifyOtp((string)($b['mobile']??''),(string)($b['code']??''));
 },true);
-route('GET','/api/school-complaints/public/me',function($p,$b,$u){return ['id'=>$u['id'],'mobile'=>$u['mobile'],'full_name'=>$u['full_name']];});
+route('GET','/api/school-complaints/public/me',function($p,$b,$u){return ['id'=>$u['id'],'mobile'=>$u['mobile'],'full_name'=>$u['full_name'],'first_name'=>$u['first_name'],'last_name'=>$u['last_name'],'address'=>$u['address'],'profile_complete'=>!empty($u['first_name'])&&!empty($u['last_name'])&&!empty($u['address'])];});
 route('POST','/api/school-complaints/public/logout',function($p,$b,$u){SchoolComplainantAuth::logout((int)$u['id']);return ['ok'=>true];});
