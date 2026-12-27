@@ -18,13 +18,15 @@ export default function SetupScreen({ onDone }) {
       if (!/^https:\/\/[^\s/]+(?:\/[^\s]*)?$/i.test(clean)) throw new Error('آدرس سرور باید با https:// شروع شود.');
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 12000);
-      let r;
       try {
-        r = await fetch(`${clean.replace(/\/api$/, '')}/health`, { signal: controller.signal });
+        const r = await fetch(`${clean.replace(/\/api$/, '')}/health`, {
+          signal: controller.signal,
+          headers: { accept: 'application/json', 'cache-control': 'no-store' },
+        });
+        if (!r.ok) throw new Error(`خطای پاسخ سرور: ${r.status}`);
+        const d = await r.json();
+        if (!d || d.ok !== true) throw new Error('پاسخ نامعتبر از سرور');
       } finally { clearTimeout(timer); }
-      if (!r.ok) throw new Error(`خطای پاسخ سرور: ${r.status}`);
-      const d = await r.json();
-      if (!d.ok) throw new Error('پاسخ نامعتبر از سرور');
       await setApiBase(clean);
       setMsg({ ok: true, t: 'اتصال موفق بود ✓' });
       onDone?.();
