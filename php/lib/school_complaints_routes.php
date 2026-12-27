@@ -64,6 +64,34 @@ function sc_access($u): array {
 function sc_need($u,$cap='allowed'): array {
  $a=sc_access($u);if(empty($a[$cap]))Http::error('دسترسی مجاز نیست',403);return $a;
 }
+function sc_service_vehicle_details(int $id): ?array {
+ if($id<=0)return null;
+ if(function_exists('_ssv_tables'))_ssv_tables();
+ if(function_exists('_ssv_sepand_schema'))_ssv_sepand_schema();
+ $row=Db::one('SELECT * FROM school_service_vehicles WHERE id=? AND is_active=1 LIMIT 1',[$id]);
+ if(!$row)return null;
+ $ownerName=null;$companyName=null;
+ if(!empty($row['sepand_driver_national_code'])){
+  $driverTable=Db::one("SELECT COUNT(*) n FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='school_service_sepand_drivers'");
+  if((int)($driverTable['n']??0)>0){
+   $driver=Db::one('SELECT first_name,last_name,company_name FROM school_service_sepand_drivers WHERE national_code=? LIMIT 1',[$row['sepand_driver_national_code']]);
+   if($driver){$ownerName=trim((string)($driver['first_name']??'').' '.(string)($driver['last_name']??''))?:null;$companyName=$driver['company_name']??null;}
+  }
+ }
+ $two=(string)($row['plate_two']??'');$letter=(string)($row['plate_letter']??'');$three=(string)($row['plate_three']??'');$region=(string)($row['plate_region_code']??'');
+ $inspection=Db::one('SELECT COUNT(*) n FROM school_service_inspections WHERE plate_two=? AND plate_letter=? AND plate_three=? AND plate_region_code=?',[$two,$letter,$three,$region]);
+ return ['id'=>(int)$row['id'],'plate_two'=>$two,'plate_letter'=>$letter,'plate_three'=>$three,'plate_region_code'=>$region,
+  'vehicle_type'=>(string)($row['vehicle_type']??$row['sepand_tip']??''),'model_year'=>(string)($row['sepand_make_year']??''),
+  'owner_name'=>$ownerName,'company_name'=>$companyName,'inspection_count'=>(int)($inspection['n']??0)];
+}
+function sc_vehicle_snapshot_by_plate(array $plate): ?array {
+ $digits=static function($v){$v=(string)$v;return strtr($v,array_combine(preg_split('//u','۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩',-1,PREG_SPLIT_NO_EMPTY),str_split('01234567890123456789')));};
+ $two=preg_replace('/\D+/','',$digits($plate['plate_two']??''));$three=preg_replace('/\D+/','',$digits($plate['plate_three']??''));$region=preg_replace('/\D+/','',$digits($plate['plate_region_code']??''));
+ $letter=trim((string)($plate['plate_letter']??''));
+ if(!preg_match('/^\d{2}$/D',$two)||!preg_match('/^\d{3}$/D',$three)||!preg_match('/^\d{2}$/D',$region)||!preg_match('/^[\p{L}]{1,8}$/uD',$letter))Http::error('پلاک واردشده کامل و معتبر نیست.',422);
+ $row=Db::one('SELECT id FROM school_service_vehicles WHERE plate_two=? AND plate_letter=? AND plate_three=? AND plate_region_code=? AND is_active=1 LIMIT 1',[$two,$letter,$three,$region]);
+ return $row?sc_service_vehicle_details((int)$row['id']):null;
+}
 function sc_text($v,$max,$required=true): string {
  if(!is_string($v))Http::error('مقدار نامعتبر است',422);
  $v=trim($v);if(($required&&$v==='')||mb_strlen($v)>$max)Http::error('اطلاعات ناقص یا طولانی است',422);return $v;
@@ -126,6 +154,7 @@ function sc_case($id,$u): array {
  if(!empty($u['sc_complainant'])&&(int)($r['complainant_id']??0)!==(int)$u['id'])Http::error('دسترسی به پرونده مجاز نیست',403);
  if(empty($u['sc_complainant'])&&!$a['report']&&(int)$r['created_by']!==(int)$u['id']&&(int)$r['assigned_to']!==(int)$u['id']&&(int)$r['supervisor_id']!==(int)$u['id']&&!Db::one('SELECT id FROM school_complaint_events WHERE complaint_id=? AND actor_id=? LIMIT 1',[$id,$u['id']]))Http::error('دسترسی به پرونده مجاز نیست',403);
  $r['school_snapshot']=json_decode($r['school_snapshot'],true);$r['company_snapshot']=json_decode($r['company_snapshot'],true);
+ $r['service_vehicle_snapshot']=!empty($r['service_vehicle_snapshot'])?json_decode($r['service_vehicle_snapshot'],true):null;
  $r['can_edit_reception']=!empty($a['receive'])&&(!empty($a['admin'])||(int)$r['created_by']===(int)$u['id']);
  $r['reception_audit']=Db::all('SELECT actor_id,old_reception_type,new_reception_type,old_received_at,new_received_at,changed_at FROM school_complaint_reception_audit WHERE complaint_id=? ORDER BY id DESC LIMIT 50',[$id]);
  $r['allowed_actions']=sc_allowed_actions($r,$u);
@@ -184,12 +213,12 @@ function sc_list($u,$inbox=false,$summary=false): array {
 }
 require_once __DIR__.'/school_complaint_accounts.php';
 function sc_public_complaint_list(int $complainantId): array {
- $rows=Db::all("SELECT c.id,c.tracking_code,c.status,c.subject,c.created_at,
+ $rows=Db::all("SELECT c.id,c.tracking_code,c.status,c.subject,c.created_at,c.service_vehicle_snapshot,
  JSON_UNQUOTE(JSON_EXTRACT(c.school_snapshot,'$.name')) school_name,
  (SELECT MAX(e.created_at) FROM school_complaint_events e WHERE e.complaint_id=c.id) last_updated
  FROM school_complaints c WHERE c.complainant_id=? ORDER BY c.id DESC LIMIT 200",[$complainantId]);
  $publicActions=['created'=>'ثبت شد','start'=>'در حال بررسی','reply'=>'پاسخ داده شد','close'=>'مختومه شد'];
- foreach($rows as &$row){$events=Db::all('SELECT action,created_at FROM school_complaint_events WHERE complaint_id=? AND action IN (\'created\',\'start\',\'reply\',\'close\') ORDER BY created_at,id',[(int)$row['id']]);$row['history']=array_map(static fn($e)=>['status'=>$publicActions[$e['action']],'at'=>$e['created_at']],$events);unset($row['id']);}unset($row);
+ foreach($rows as &$row){$events=Db::all('SELECT action,created_at FROM school_complaint_events WHERE complaint_id=? AND action IN (\'created\',\'start\',\'reply\',\'close\') ORDER BY created_at,id',[(int)$row['id']]);$row['history']=array_map(static fn($e)=>['status'=>$publicActions[$e['action']],'at'=>$e['created_at']],$events);$row['service_vehicle_snapshot']=!empty($row['service_vehicle_snapshot'])?json_decode($row['service_vehicle_snapshot'],true):null;unset($row['id']);}unset($row);
  return $rows;
 }
 route('GET','/api/school-complaints/access',function($p,$b,$u){return sc_access($u);});
@@ -243,6 +272,10 @@ route('GET','/api/school-complaints/companies',function($p,$b,$u){
  if(!empty($_GET['school_id']))return Db::all("SELECT $cols FROM school_service_companies c JOIN school_service_school_companies m ON m.company_id=c.id WHERE m.school_id=? AND c.is_active=1 ORDER BY m.is_primary DESC,c.name",[(int)$_GET['school_id']]);
  return Db::all("SELECT $cols FROM school_service_companies c WHERE c.is_active=1 AND c.name LIKE ? ORDER BY c.name LIMIT 100",['%'.$q.'%']);
 });
+route('GET','/api/school-complaints/vehicles/lookup',function($p,$b,$u){
+ sc_need($u);$vehicle=sc_vehicle_snapshot_by_plate(['plate_two'=>$_GET['plate_two']??'','plate_letter'=>$_GET['plate_letter']??'','plate_three'=>$_GET['plate_three']??'','plate_region_code'=>$_GET['plate_region_code']??'']);
+ return ['found'=>(bool)$vehicle,'vehicle'=>$vehicle];
+});
 route('POST','/api/school-complaints',function($p,$b,$u){
  $public=!empty($u['sc_complainant']);if(!$public)sc_need($u,'receive');$key=$b['submission_key']??null;
  if($public)return SchoolComplaintWizard::submitComplainantComplaint((int)$u['id'],is_array($b)?$b:[]);
@@ -262,10 +295,12 @@ route('POST','/api/school-complaints',function($p,$b,$u){
  foreach(['address','manager_name','manager_mobile','landline_phone'] as $k)if(isset($b['company_snapshot'][$k]))$company[$k]=sc_text($b['company_snapshot'][$k],500,false);
  $subject=sc_text($b['subject']??'',255);if($subject==='سایر')$subject=sc_text($b['custom_subject']??'',255);elseif(!in_array($subject,(array)($c['topics']??[]),true))Http::error('موضوع معتبر انتخاب کنید',422);$body=sc_text($b['body']??'',12000);
  $reception=$public?'direct':sc_reception_type($b['reception_type']??null);$received=sc_received_date($b['received_at']??'');$rh=(int)$c['review_hours'];$sh=(int)$c['supervisor_hours'];
- $result=generateTrackingCodeWithRetry(function($code)use($key,$public,$u,$type,$reception,$first,$last,$phone,$address,$school,$company,$subject,$body,$received,$review,$super,$rh,$sh,$c){
+ $vehicleId=!empty($b['service_vehicle_id'])?(int)$b['service_vehicle_id']:0;$vehicle=$vehicleId?sc_service_vehicle_details($vehicleId):null;
+ if(!empty($b['vehicle_check_enabled'])&&!$vehicle)Http::error('خودروی تأییدشده برای این شکایت معتبر نیست؛ پلاک را دوباره بررسی کنید.',422);
+ $result=generateTrackingCodeWithRetry(function($code)use($key,$public,$u,$type,$reception,$first,$last,$phone,$address,$school,$company,$subject,$body,$received,$review,$super,$rh,$sh,$c,$vehicle){
  $db=Db::pdo();$db->beginTransaction();
  try{
- $id=Db::insert('INSERT INTO school_complaints(tracking_code,submission_key,complainant_id,complaint_type,complainant_type,reception_type,first_name,last_name,phone,address,school_id,company_id,school_snapshot,company_snapshot,subject,body,received_at,created_by,assigned_to,supervisor_id,review_hours,supervisor_hours,due_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[$code,$key,$public?$u['id']:null,$public?'direct':$reception,$type,$reception,$first,$last,$phone,$address,$school['id'],$company['id'],json_encode($school,JSON_UNESCAPED_UNICODE),json_encode($company,JSON_UNESCAPED_UNICODE),$subject,$body,$received,$u['id'],$review,$super,$rh,$sh,sc_deadline($rh)]);
+ $id=Db::insert('INSERT INTO school_complaints(tracking_code,submission_key,complainant_id,complaint_type,complainant_type,reception_type,first_name,last_name,phone,address,school_id,company_id,school_snapshot,company_snapshot,service_vehicle_id,service_vehicle_snapshot,subject,body,received_at,created_by,assigned_to,supervisor_id,review_hours,supervisor_hours,due_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[$code,$key,$public?$u['id']:null,$public?'direct':$reception,$type,$reception,$first,$last,$phone,$address,$school['id'],$company['id'],json_encode($school,JSON_UNESCAPED_UNICODE),json_encode($company,JSON_UNESCAPED_UNICODE),$vehicle['id']??null,$vehicle?json_encode($vehicle,JSON_UNESCAPED_UNICODE):null,$subject,$body,$received,$u['id'],$review,$super,$rh,$sh,sc_deadline($rh)]);
  $eventId=Db::insert("INSERT INTO school_complaint_events(complaint_id,actor_id,action,body) VALUES(?,?,'created','')",[$id,$public?-$u['id']:$u['id']]);
  SchoolComplaintNotifications::queue((int)$id,(int)$eventId,'created',$c);
  if($public)SchoolComplaintNotifications::enqueueComplainant((int)$id,(int)$eventId,'created');
