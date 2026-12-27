@@ -110,7 +110,7 @@ function SchoolMap({school}){
 function VehiclePlateLookup({get,selected,onConfirm}){
  const [plate,P]=useState({plate_two:'',plate_letter:'',plate_three:'',plate_region_code:''});
  const [result,R]=useState(null),[error,E]=useState(''),[loading,L]=useState(false);
- const letters=['الف','ب','پ','ت','ج','د','س','ص','ط','ع','ف','ق','ک','گ','ل','م','ن','و','ه','ی'];
+ const letters=['ب','ج','د','س','ص','ط','ق','ل','م','ن','و','هـ','ی','ع','ک','الف','پ','ث','ش','ز','ف','گ','ژ','ت'];
  const digits=(key,max)=>h('input',{className:'sc-iran-plate-digit',type:'text',inputMode:'numeric',dir:'ltr',maxLength:max,
   value:fa(plate[key]),placeholder:'۰'.repeat(max),'aria-label':key==='plate_two'?'دو رقم اول پلاک':key==='plate_three'?'سه رقم اصلی پلاک':'کد دو رقمی ایران',
   onChange:e=>{const value=en(e.target.value).replace(/\D/g,'').slice(0,max);P(p=>({...p,[key]:value}));R(null);onConfirm(null);E('');}});
