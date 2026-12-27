@@ -9,8 +9,8 @@ const ADMIN = 3; // سطح ۳ و بالاتر = مدیریتی
 // همیشه یکسان و هماهنگ نگه داشته می‌شوند (به‌جای دو شمارندهٔ جداگانه مثل قبل).
 const SITE_VERSION = '2.0.51';   // نسخهٔ سایت — همیشه با نسخهٔ اپ و نام فایل پروژه یکی است
 const APP_VERSION = '2.0.51'; // نسخهٔ اپ اندروید — با هر تغییر افزایش می‌یابد
-// Public update fallback must only advance after a signed APK is published.
-const PUBLISHED_APP_VERSION = '2.0.50';
+// Keep the public updater aligned with the signed release paired with this backend rollout.
+const PUBLISHED_APP_VERSION = '2.0.51';
 
 /* Radio v2 public, client-safe configuration. Sensitive and invariant values are never exposed. */
 route('GET', '/api/mobile/config', static function($p,$b,$u) {

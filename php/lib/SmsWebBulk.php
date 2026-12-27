@@ -208,20 +208,25 @@ class SmsWebBulk
     {
         // Global, not owner-scoped: all senders draw from the same SMS account.
         // Reserve only recipients tied to a live delivery job. Orphaned recipient
-        // states and stale processing claims cannot block unrelated sends.
-        return Db::all("SELECT o.body message, q.n AS `count` FROM
-            (SELECT r.operation_id,COUNT(*) n FROM sms_web_recipients r
-             JOIN delivery_queue d ON d.channel='sms_web_bulk'
-                AND d.target_type='sms_web_operation' AND d.target_id=r.operation_id
-                AND CAST(d.to_value AS UNSIGNED)=r.batch_no
-             WHERE (
-                (r.state='pending' AND d.status='pending' AND d.attempts<d.max_attempts
-                    AND (d.last_error IS NULL OR d.last_error=''))
-                OR (r.state='processing' AND d.status='processing'
-                    AND d.updated_at>=DATE_SUB(NOW(),INTERVAL 5 MINUTE))
-             )".
+        // states and duplicate queue rows must not inflate the reservation.
+        return Db::all("SELECT o.body message,COUNT(*) AS `count`
+            FROM sms_web_recipients r JOIN sms_web_operations o ON o.id=r.operation_id
+            WHERE (
+                (r.state='pending' AND EXISTS (
+                    SELECT 1 FROM delivery_queue d WHERE d.channel='sms_web_bulk'
+                        AND d.target_type='sms_web_operation' AND d.target_id=r.operation_id
+                        AND CAST(d.to_value AS UNSIGNED)=r.batch_no AND d.status='pending'
+                        AND d.attempts<d.max_attempts AND (d.last_error IS NULL OR d.last_error='')
+                ))
+                OR (r.state='processing' AND EXISTS (
+                    SELECT 1 FROM delivery_queue d WHERE d.channel='sms_web_bulk'
+                        AND d.target_type='sms_web_operation' AND d.target_id=r.operation_id
+                        AND CAST(d.to_value AS UNSIGNED)=r.batch_no AND d.status='processing'
+                        AND d.updated_at>=DATE_SUB(NOW(),INTERVAL 5 MINUTE)
+                ))
+            )".
             ($excludeOperation!==null?' AND r.operation_id<>?':'').
-            " GROUP BY r.operation_id) q JOIN sms_web_operations o ON o.id=q.operation_id",
+            " GROUP BY r.operation_id,o.body",
             $excludeOperation!==null?[$excludeOperation]:[]);
     }
 
@@ -686,8 +691,13 @@ class SmsWebBulk
             $claimed=self::transaction(function() use($job) {
                 if (Db::exec("UPDATE delivery_queue SET status='processing',attempts=attempts+1,updated_at=NOW()
                     WHERE id=? AND status='pending'",[(int)$job['id']])!==1) return false;
-                Db::run("UPDATE sms_web_recipients SET state='processing' WHERE operation_id=? AND batch_no=? AND state='pending'",
+                $recipients=Db::exec("UPDATE sms_web_recipients SET state='processing' WHERE operation_id=? AND batch_no=? AND state='pending'",
                     [(int)$job['target_id'],(int)$job['to_value']]);
+                if ($recipients<1) {
+                    Db::run("UPDATE delivery_queue SET status='cancelled',last_error='sms_web_batch_already_claimed_or_finished',updated_at=NOW()
+                        WHERE id=? AND status='processing'",[(int)$job['id']]);
+                    return false;
+                }
                 return true;
             });
             if (!$claimed) return ['ok'=>true,'skipped'=>'claim_lost','retry_after_ms'=>self::PACE_MS];

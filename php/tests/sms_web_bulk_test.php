@@ -148,11 +148,14 @@ check('mid-campaign credit drop stops all remaining batches without resending ac
     $s['sent']===50&&$s['failed']===50&&count(Sms::$calls)===1);
 // Web operations across different users share the same reserved balance.
 Sms::$credit=12;$r=submit(3,'reserve credit');$reserveId=$r['operation_id'];
+Db::run("INSERT INTO delivery_queue(channel,target_type,target_id,to_value,title,status,attempts,max_attempts,next_attempt_at)
+    SELECT channel,target_type,target_id,to_value,title,status,attempts,max_attempts,next_attempt_at
+    FROM delivery_queue WHERE channel='sms_web_bulk' AND target_id=? ORDER BY id LIMIT 1",[$reserveId]);
 $otherUser=['id'=>2,'can_send_sms'=>1,'is_admin'=>0];
 $submitOther=fn($n)=>SmsWebBulk::submit($otherUser,['mobiles'=>numbers($n),'message'=>'other sender','idempotency_key'=>bin2hex(random_bytes(16))]);
 check('other sender cannot double-spend active reservation',rejects(402,fn()=>$submitOther(4)));
 $r2=$submitOther(3);
-check('exact unreserved credit may be used by another sender',$r2['queued']===3);
+check('duplicate queue rows do not inflate reserved credit',$r2['queued']===3);
 $other->query("SELECT GET_LOCK('khatyar:smsweb:dispatch',0)");
 check('admission cannot race dispatch or direct campaign credit check',rejects(409,fn()=>submit(1,'credit lock')));
 $other->query("SELECT RELEASE_LOCK('khatyar:smsweb:dispatch')");
@@ -308,4 +311,14 @@ check('new queue entry does not falsely throttle first batch',$first['sent']===5
 $hold=SmsWebBulk::processOne($fastId);
 check('provider pacing remains enforced after actual attempts',$hold['skipped']==='rate_limit'&&$hold['retry_after_ms']>=5000);
 check('paced remaining recipient drains',drain($fastId,51)['sent']===51);
+Sms::$credit=100000000;Sms::$calls=[];$duplicate=submit(51,'duplicate queue row');$duplicateId=$duplicate['operation_id'];
+Db::run("INSERT INTO delivery_queue(channel,target_type,target_id,to_value,title,status,attempts,max_attempts,next_attempt_at)
+    SELECT channel,target_type,target_id,to_value,title,status,attempts,max_attempts,next_attempt_at
+    FROM delivery_queue WHERE channel='sms_web_bulk' AND target_id=? ORDER BY id LIMIT 1",[$duplicateId]);
+ready();SmsWebBulk::processOne($duplicateId);ready();SmsWebBulk::processOne($duplicateId);ready();
+$dedupWorker=SmsWebBulk::processOne($duplicateId);
+$duplicateJobs=Db::all("SELECT status FROM delivery_queue WHERE channel='sms_web_bulk' AND target_id=? ORDER BY id",[$duplicateId]);
+check('duplicate queue row is cancelled without resending a completed batch',$dedupWorker['skipped']==='claim_lost'
+    &&count(Sms::$calls)===2&&count($duplicateJobs)===3&&$duplicateJobs[2]['status']==='cancelled');
+check('duplicate queue campaign still completes exactly once',drain($duplicateId,51)['sent']===51&&count(Sms::$calls)===2);
 check('no live SMS provider used',true);
