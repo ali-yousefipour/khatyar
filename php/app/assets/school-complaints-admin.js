@@ -24,7 +24,7 @@ const date=v=>{
 };
 const validTimestamp=v=>/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$/.test(v);
 const now=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Tehran',dateStyle:'short',timeStyle:'medium'}).format(new Date()).replace(' ','T').slice(0,16);
-const receptionLabel=v=>v==='phone'?'تلفنی':v==='in_person'?'حضوری':'نامشخص';
+const receptionLabel=v=>v==='phone'?'تلفنی':v==='in_person'?'حضوری':v==='direct'?'مستقیم توسط شاکی':'نامشخص';
 const fresh=()=>({reception_type:'',complainant_type:'parent',first_name:'',last_name:'',phone:'',address:'',school_id:'',company_id:'',subject:'',custom_subject:'',body:'',received_at:now(),school_snapshot:{},company_snapshot:{}});
 const btn=(label,fn,disabled=false,primary=false)=>h('button',{type:'button',className:'btn'+(primary?' p':''),onClick:fn,disabled},label);
 const field=(label,props)=>h('label',{className:'sc-field'},h('span',null,label),h('input',{className:'input',...props}));

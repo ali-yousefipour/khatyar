@@ -37,7 +37,7 @@ assert.match(trackingTool,/random_int\(10000,99999\)/);
 assert.match(trackingTool,/CHAR_LENGTH\(tracking_code\)<>5/);
 assert.match(wizard,/'direct','parent','direct'/);
 assert.match(notify,/notifyComplainant\(/);
-assert.match(ui,/publicComplainant/);
+assert.match(ui,/publicComplainant/);\nassert.match(ui,/v==='direct'\\?'مستقیم توسط شاکی'/);
 assert.match(ui,/tab==='mine'/);
 assert.match(ui,/readOnly:true,'aria-readonly':true/);
 assert.match(ui,/phone:publicComplainant\?complainantMobile:en\(draft\.phone\)/);
