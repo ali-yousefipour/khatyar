@@ -138,9 +138,19 @@ class SmsWebBulk
         if ($includeQueued) {
             $used+=(int)(Db::one("SELECT COUNT(*) n FROM sms_web_recipients r JOIN sms_web_operations o
                 ON o.id=r.operation_id WHERE o.user_id=? AND r.state IN ('pending','processing')",[$uid])['n']??0);
+            $used+=SmsBillBulk::pendingCount($uid);
         }
         return self::quotaAllows($used,$requested,self::setting('sms_daily_limit'),self::setting('sms_limit_user_'.$uid));
     }
+
+    public static function quotaAvailable(int $uid,int $requested=0,bool $includeQueued=true): bool
+    {
+        return self::quota($uid,$requested,$includeQueued);
+    }
+
+    public static function tariff(string $key): int { return self::setting($key); }
+
+    public static function withDispatchLock(callable $fn) { return self::creditLock($fn); }
 
     private static function unicode(string $message): bool
     {
@@ -254,24 +264,30 @@ class SmsWebBulk
         return $out;
     }
 
-    private static function checkCredit(array $messages,bool $includeQueue,?int $excludeOperation=null,?int $excludeLegacyId=null): void
+    public static function checkEstimatedCost(float $required,bool $includeQueue,?int $excludeBill=null,?int $excludeOperation=null): void
     {
         $fa=self::setting('sms_cost_fa'); $en=self::setting('sms_cost_en');
-        $required=self::estimatedCost($messages,$fa,$en);
         $webPending=$includeQueue?self::pendingMessages($excludeOperation):[];
         $webReserved=$webPending?self::estimatedCost($webPending,$fa,$en):0.0;
+        $billReserved=$includeQueue?SmsBillBulk::reservedCost($fa,$en,$excludeBill):0.0;
         // Legacy delivery_queue rows are not reliable reservations: they can be
         // stale, unrelated, or represent historical sends. Only active web-bulk
         // recipients reserve shared-account credit.
         // Always read pCredit from the provider, never the cached UI or result code.
         try {
-            self::assertCredit(Sms::credit(true),$required,$webReserved);
+            self::assertCredit(Sms::credit(true),$required,$webReserved+$billReserved);
         } catch (SmsWebBulkError $e) {
             if (!$includeQueue || $e->getCode()!==402) throw $e;
             $webCount=array_sum(array_map(static fn($row)=>(int)($row['count']??1),$webPending));
             throw new SmsWebBulkError($e->getMessage().' رزرو فعال وب‌صف: '.
                 number_format($webCount,0,'.',',').' پیام.',402);
         }
+    }
+
+    private static function checkCredit(array $messages,bool $includeQueue,?int $excludeOperation=null,?int $excludeLegacyId=null): void
+    {
+        self::checkEstimatedCost(self::estimatedCost($messages,self::setting('sms_cost_fa'),self::setting('sms_cost_en')),
+            $includeQueue,null,$excludeOperation);
     }
 
     /** Serialize admission with edits/dispatch/direct sends across all users. */
@@ -662,7 +678,7 @@ class SmsWebBulk
         });
     }
 
-    public static function processOne(?int $operationId=null): array
+    public static function processOne(?int $operationId=null,string $targetType='sms_web_operation'): array
     {
         self::ensure();
         $lock=self::CREDIT_LOCK;
@@ -670,8 +686,9 @@ class SmsWebBulk
             return ['ok'=>true,'skipped'=>'already_running','retry_after_ms'=>self::PACE_MS];
         try {
             $job=Db::one("SELECT * FROM delivery_queue WHERE channel='sms_web_bulk' AND status='processing'
-                AND updated_at<DATE_SUB(NOW(),INTERVAL 5 MINUTE)".($operationId!==null?' AND target_id=?':'')." ORDER BY id LIMIT 1",$operationId!==null?[$operationId]:[]);
+                AND updated_at<DATE_SUB(NOW(),INTERVAL 5 MINUTE)".($operationId!==null?' AND target_id=? AND target_type=?':'')." ORDER BY id LIMIT 1",$operationId!==null?[$operationId,$targetType]:[]);
             if ($job) {
+                if ($job['target_type']==='sms_bill_operation') return SmsBillBulk::recoverUnknown($job);
                 self::ensure();
                 $op=Db::one("SELECT * FROM sms_web_operations WHERE id=?",[(int)$job['target_id']]);
                 self::finish($job,$op,self::outcomes(self::batchRows($job),['state'=>'unknown','error'=>'اجرای قبلی بدون پاسخ قطعی متوقف شد']));
@@ -683,8 +700,9 @@ class SmsWebBulk
                 AND ((status='processing' AND (updated_at IS NULL OR updated_at>=DATE_SUB(NOW(),INTERVAL 5 MINUTE))) OR (attempts>0 AND updated_at>=DATE_SUB(NOW(),INTERVAL 5 SECOND))) LIMIT 1"))
                 return ['ok'=>true,'skipped'=>'rate_limit','retry_after_ms'=>self::PACE_MS];
             $job=Db::one("SELECT * FROM delivery_queue WHERE channel='sms_web_bulk' AND status='pending'
-                AND attempts<max_attempts AND next_attempt_at<=NOW()".($operationId!==null?' AND target_id=?':'')." ORDER BY id LIMIT 1",$operationId!==null?[$operationId]:[]);
+                AND attempts<max_attempts AND next_attempt_at<=NOW()".($operationId!==null?' AND target_id=? AND target_type=?':'')." ORDER BY id LIMIT 1",$operationId!==null?[$operationId,$targetType]:[]);
             if (!$job) return ['ok'=>true,'processed'=>0,'retry_after_ms'=>10000];
+            if ($job['target_type']==='sms_bill_operation') return SmsBillBulk::processJob($job);
             self::ensure();
             $op=Db::one("SELECT * FROM sms_web_operations WHERE id=?",[(int)$job['target_id']]);
             if (!$op) throw new RuntimeException('Missing web SMS operation');
@@ -745,10 +763,418 @@ class SmsWebBulk
             $sent=array_column(array_filter($results,static fn($r)=>$r['state']==='sent'),'mobile');
             $result=['ok'=>true,'processed'=>count($results),'sent'=>count($sent),'retry_after_ms'=>self::PACE_MS,
                 'credit_rejected'=>!empty($response['credit_rejected']) || ($response['code']??null)===14];
-        } finally { Db::one('SELECT RELEASE_LOCK(?) released',[$lock]); }
+        } finally {
+            Db::one('SELECT RELEASE_LOCK(?) released',[$lock]);
+            SmsBillBulk::drainMirrors();
+        }
         // The authoritative SMS outcome is committed already. Do not hold the
         // SMS credit/dispatch lock during optional messenger network calls.
         Sms::mirrorWebBatch($sent,$op['body']);
         return $result;
+    }
+}
+
+/** Durable, personalized bill messages. A row is a bill, not a phone number. */
+class SmsBillBulk
+{
+    // Each personalized bill requires its own SOAP call (up to 25 seconds).
+    // Keep one HTTP/cron invocation below the configured 180-second PHP limit.
+    const BATCH = 5;
+    private static array $mirrors=[];
+
+    public static function drainMirrors(): void
+    {
+        foreach (self::$mirrors as [$mobile,$body]) Sms::mirrorWebBatch([$mobile],$body);
+        self::$mirrors=[];
+    }
+
+    public static function ensure(): void
+    {
+        static $ready=false;
+        if ($ready) return;
+        DeliveryQueue::ensure();
+        Db::run("CREATE TABLE IF NOT EXISTS sms_bill_operations (
+            id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL,
+            request_key CHAR(32) NOT NULL, fingerprint CHAR(64) NOT NULL,
+            sample_body TEXT NOT NULL, invalid_count INT NOT NULL DEFAULT 0,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY uq_bill_request(user_id,request_key),
+            KEY idx_bill_fingerprint(user_id,fingerprint,created_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        Db::run("CREATE TABLE IF NOT EXISTS sms_bill_recipients (
+            id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, operation_id BIGINT UNSIGNED NOT NULL,
+            batch_no INT NOT NULL, bill_row_id INT NULL, mobile VARCHAR(11) NOT NULL,
+            body TEXT NOT NULL, parts SMALLINT UNSIGNED NOT NULL, is_unicode TINYINT(1) NOT NULL,
+            extra TINYINT(1) NOT NULL DEFAULT 0,
+            state ENUM('pending','processing','sent','failed','unknown') NOT NULL DEFAULT 'pending',
+            provider_id VARCHAR(64) NULL, error VARCHAR(255) NULL,
+            UNIQUE KEY uq_bill_row(operation_id,bill_row_id),
+            KEY idx_bill_batch(operation_id,batch_no,state), KEY idx_bill_state(operation_id,state)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        Db::run("CREATE TABLE IF NOT EXISTS sms_bill_retry_keys (
+            user_id INT NOT NULL, request_key CHAR(32) NOT NULL, operation_id BIGINT UNSIGNED NOT NULL,
+            PRIMARY KEY(user_id,request_key)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        $ready=true;
+    }
+
+    private static function transaction(callable $fn)
+    {
+        $pdo=Db::pdo(); $pdo->beginTransaction();
+        try { $out=$fn(); $pdo->commit(); return $out; }
+        catch (Throwable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $e; }
+    }
+
+    public static function pendingCount(int $uid): int
+    {
+        self::ensure();
+        return (int)(Db::one("SELECT COUNT(*) n FROM sms_bill_recipients r JOIN sms_bill_operations o ON o.id=r.operation_id
+            WHERE o.user_id=? AND r.state IN ('pending','processing')",[$uid])['n']??0);
+    }
+
+    public static function reservedCost(int $fa,int $en,?int $exclude=null): float
+    {
+        self::ensure();
+        $row=Db::one("SELECT COALESCE(SUM(r.parts*IF(r.is_unicode=1,?,?)),0) amount
+            FROM sms_bill_recipients r WHERE r.state IN ('pending','processing')".
+            ($exclude!==null?' AND r.operation_id<>?':'')." AND EXISTS (
+                SELECT 1 FROM delivery_queue d WHERE d.channel='sms_web_bulk' AND d.target_type='sms_bill_operation'
+                AND d.target_id=r.operation_id AND CAST(d.to_value AS UNSIGNED)=r.batch_no
+                AND d.status IN ('pending','processing'))",
+            $exclude!==null?[$fa,$en,$exclude]:[$fa,$en]);
+        return (float)($row['amount']??0);
+    }
+
+    private static function render(array $r,string $tpl): string
+    {
+        $url=(!empty($r['bill_id'])&&!empty($r['pay_id']))
+            ? "https://epay.mashhad.ir/CityUsers/OnLineBillPay.aspx?BillId={$r['bill_id']}&PayId={$r['pay_id']}&Cell={$r['phone']}" : '';
+        return strtr($tpl,[
+            '{name}'=>$r['person_title']?:'راننده','{bill_id}'=>$r['bill_id']?:'',
+            '{pay_id}'=>$r['pay_id']?:'','{amount}'=>number_format((int)$r['amount']),
+            '{plate}'=>$r['plate']?:'','{line}'=>$r['line_text']?:'','{pay_url}'=>$url,
+        ]);
+    }
+
+    private static function insertRows(array $rows): void
+    {
+        if (!$rows) return;
+        $values=[]; $args=[];
+        foreach ($rows as $r) {
+            $values[]='(?,?,?,?,?,?,?,?)';
+            foreach ($r as $v) $args[]=$v;
+        }
+        Db::run('INSERT INTO sms_bill_recipients(operation_id,batch_no,bill_row_id,mobile,body,parts,is_unicode,extra) VALUES '.implode(',',$values),$args);
+    }
+
+    public static function submit(array $user,array $body,string $where,array $params,string $template): array
+    {
+        if (!_can_send_sms($user) || !Sms::isEnabled()) throw new SmsWebBulkError('دسترسی یا سرویس ارسال پیامک فعال نیست',403);
+        $key=$body['idempotency_key']??null;
+        if (!is_string($key)||!preg_match('/^[a-f0-9]{32}$/D',$key)) throw new SmsWebBulkError('شناسه یکتای درخواست نامعتبر است',400);
+        $extra=$body['extra_numbers']??[];
+        if (!is_array($extra)) throw new SmsWebBulkError('فهرست گیرندگان اضافی نامعتبر است',400);
+        $fingerprint=hash('sha256',json_encode([$where,$params,$template,$extra],JSON_UNESCAPED_UNICODE|JSON_THROW_ON_ERROR));
+        $uid=(int)$user['id']; self::ensure();
+        return SmsWebBulk::withDispatchLock(function() use($uid,$key,$fingerprint,$where,$params,$template,$extra) {
+            $lock='khatyar:smsweb:user:'.$uid;
+            if ((int)(Db::one('SELECT GET_LOCK(?,0) acquired',[$lock])['acquired']??0)!==1)
+                throw new SmsWebBulkError('درخواست ارسال دیگری در حال ثبت است؛ دوباره تلاش کنید',409);
+            try {
+                $old=Db::one('SELECT id,fingerprint FROM sms_bill_operations WHERE user_id=? AND request_key=?',[$uid,$key]);
+                if ($old) {
+                    if (!hash_equals($old['fingerprint'],$fingerprint)) throw new SmsWebBulkError('شناسه درخواست برای محتوای دیگری استفاده شده است',409);
+                    return self::status($uid,(int)$old['id'])+['duplicate'=>true];
+                }
+                $old=Db::one("SELECT o.id FROM sms_bill_operations o WHERE o.user_id=? AND o.fingerprint=?
+                    AND (o.created_at>=DATE_SUB(NOW(),INTERVAL 10 MINUTE) OR EXISTS (
+                        SELECT 1 FROM sms_bill_recipients r WHERE r.operation_id=o.id AND r.state IN ('pending','processing')))
+                    ORDER BY o.id DESC LIMIT 1",[$uid,$fingerprint]);
+                if ($old) return self::status($uid,(int)$old['id'])+['duplicate'=>true];
+                $result=self::transaction(function() use($uid,$key,$fingerprint,$where,$params,$template,$extra) {
+                    $id=Db::insert('INSERT INTO sms_bill_operations(user_id,request_key,fingerprint,sample_body) VALUES(?,?,?,?)',
+                        [$uid,$key,$fingerprint,'']);
+                    $fa=SmsWebBulk::tariff('sms_cost_fa'); $en=SmsWebBulk::tariff('sms_cost_en');
+                    $cursor=0; $n=0; $invalid=0; $cost=0.0; $last=''; $pending=[];
+                    do {
+                        $rows=Db::all("SELECT id,bill_id,pay_id,person_title,amount,phone,plate,line_text FROM bills
+                            WHERE $where AND phone IS NOT NULL AND phone<>'' AND id>? ORDER BY id LIMIT 500",
+                            array_merge($params,[$cursor]));
+                        foreach ($rows as $r) {
+                            $cursor=(int)$r['id'];
+                            $mobile=SmsWebBulk::normalise($r['phone']);
+                            if ($mobile===null) { $invalid++; continue; }
+                            $message=self::render($r,$template);
+                            if (strlen($message)>65535) throw new SmsWebBulkError('متن پیامک بیش از حد طولانی است',400);
+                            $cost+=SmsWebBulk::estimatedCost([['message'=>$message]],$fa,$en);
+                            $pending[]=[$id,intdiv($n,self::BATCH),(int)$r['id'],$mobile,$message,SmsWebBulk::parts($message),
+                                preg_match('/[^\x0A\x0C\x0D\x20-\x5F\x61-\x7E]/',$message)?1:0,0];
+                            $last=$message; $n++;
+                            if (count($pending)>=100) { self::insertRows($pending); $pending=[]; }
+                        }
+                    } while (count($rows)===500);
+                    if ($n===0) throw new SmsWebBulkError('هیچ فیش بدهی دارای موبایل معتبر با این فیلتر یافت نشد',404);
+                    $extraMessage=$last."\n(جهت استحضار)";
+                    foreach ($extra as $value) {
+                        $mobile=SmsWebBulk::normalise(is_array($value)?($value['phone']??null):$value);
+                        if ($mobile===null) { $invalid++; continue; }
+                        $cost+=SmsWebBulk::estimatedCost([['message'=>$extraMessage]],$fa,$en);
+                        $pending[]=[$id,intdiv($n,self::BATCH),null,$mobile,$extraMessage,SmsWebBulk::parts($extraMessage),
+                            preg_match('/[^\x0A\x0C\x0D\x20-\x5F\x61-\x7E]/',$extraMessage)?1:0,1];
+                        $n++;
+                        if (count($pending)>=100) { self::insertRows($pending); $pending=[]; }
+                    }
+                    self::insertRows($pending);
+                    if (!SmsWebBulk::quotaAvailable($uid)) throw new SmsWebBulkError('سهمیه روزانه پیامک برای تمام گیرندگان کافی نیست',400);
+                    SmsWebBulk::checkEstimatedCost($cost,true,$id);
+                    Db::run('UPDATE sms_bill_operations SET sample_body=?,invalid_count=? WHERE id=?',[$last,$invalid,$id]);
+                    for ($batch=0;$batch<intdiv($n+self::BATCH-1,self::BATCH);$batch++)
+                        Db::run("INSERT INTO delivery_queue(channel,target_type,target_id,to_value,title,status,attempts,max_attempts,next_attempt_at)
+                            VALUES('sms_web_bulk','sms_bill_operation',?,?,?,'pending',0,3,NOW())",[$id,(string)$batch,'Bill SMS']);
+                    return $id;
+                });
+                return self::status($uid,$result)+['duplicate'=>false];
+            } finally { Db::one('SELECT RELEASE_LOCK(?) released',[$lock]); }
+        });
+    }
+
+    public static function status(int $uid,int $id): array
+    {
+        self::ensure();
+        $op=Db::one('SELECT id,invalid_count,sample_body,created_at FROM sms_bill_operations WHERE id=? AND user_id=?',[$id,$uid]);
+        if (!$op) throw new SmsWebBulkError('عملیات آبونمان یافت نشد',404);
+        $counts=['total'=>0,'pending'=>0,'processing'=>0,'queued'=>0,'sent'=>0,'failed'=>0,'unknown'=>0,'cancelled'=>0,'retryable'=>0];
+        foreach (Db::all("SELECT state,CASE WHEN error IN ('cancelled_by_user','bill_no_longer_eligible') THEN 'cancelled' ELSE NULL END disposition,
+            COUNT(*) n,SUM(CASE WHEN state='failed' AND provider_id IS NULL
+                AND (error IS NULL OR error NOT IN ('cancelled_by_user','bill_no_longer_eligible')) THEN 1 ELSE 0 END) retryable
+            FROM sms_bill_recipients WHERE operation_id=? GROUP BY state,CASE WHEN error IN ('cancelled_by_user','bill_no_longer_eligible') THEN 'cancelled' ELSE NULL END",[$id]) as $r) {
+            $count=(int)$r['n']; $counts['total']+=$count;
+            $state=$r['disposition']==='cancelled'?'cancelled':$r['state'];
+            $counts[$state]+=$count; $counts['retryable']+=(int)$r['retryable'];
+        }
+        $counts['queued']=$counts['pending']+$counts['processing'];
+        $attempted=(int)(Db::one("SELECT COALESCE(SUM(attempts),0) n FROM delivery_queue
+            WHERE channel='sms_web_bulk' AND target_type='sms_bill_operation' AND target_id=?",[$id])['n']??0);
+        $errors=Db::all("SELECT error,COUNT(*) n FROM sms_bill_recipients WHERE operation_id=?
+            AND state IN ('failed','unknown') AND error IS NOT NULL GROUP BY error ORDER BY n DESC LIMIT 5",[$id]);
+        return ['ok'=>true,'operation_id'=>$id,'invalid'=>(int)$op['invalid_count'],'body'=>$op['sample_body'],
+            'created_at'=>$op['created_at'],'attempted'=>$attempted,'errors'=>$errors]+$counts;
+    }
+
+    public static function listing(int $uid): array
+    {
+        self::ensure();
+        $ops=Db::all('SELECT id,sample_body,invalid_count,created_at FROM sms_bill_operations WHERE user_id=? ORDER BY id DESC LIMIT 100',[$uid]);
+        if (!$ops) return ['ok'=>true,'items'=>[]];
+        $ids=array_map('intval',array_column($ops,'id'));
+        $marks=implode(',',array_fill(0,count($ids),'?'));
+        $groups=[];
+        foreach (Db::all("SELECT operation_id,state,
+            CASE WHEN error IN ('cancelled_by_user','bill_no_longer_eligible') THEN 'cancelled' ELSE NULL END disposition,
+            COUNT(*) n,SUM(CASE WHEN state='failed' AND provider_id IS NULL
+                AND (error IS NULL OR error NOT IN ('cancelled_by_user','bill_no_longer_eligible')) THEN 1 ELSE 0 END) retryable
+            FROM sms_bill_recipients WHERE operation_id IN ($marks)
+            GROUP BY operation_id,state,CASE WHEN error IN ('cancelled_by_user','bill_no_longer_eligible') THEN 'cancelled' ELSE NULL END",$ids) as $row)
+            $groups[(int)$row['operation_id']][]=$row;
+        $attempts=array_column(Db::all("SELECT target_id,COALESCE(SUM(attempts),0) n FROM delivery_queue
+            WHERE channel='sms_web_bulk' AND target_type='sms_bill_operation' AND target_id IN ($marks) GROUP BY target_id",$ids),'n','target_id');
+        $out=[];
+        foreach ($ops as $op) {
+            $id=(int)$op['id'];
+            $counts=['total'=>0,'pending'=>0,'processing'=>0,'queued'=>0,'sent'=>0,'failed'=>0,'unknown'=>0,'cancelled'=>0,'retryable'=>0];
+            foreach ($groups[$id]??[] as $row) {
+                $n=(int)$row['n'];$counts['total']+=$n;
+                $counts[$row['disposition']==='cancelled'?'cancelled':$row['state']]+=$n;
+                $counts['retryable']+=(int)$row['retryable'];
+            }
+            $counts['queued']=$counts['pending']+$counts['processing'];
+            $out[]=['ok'=>true,'operation_id'=>$id,'body'=>$op['sample_body'],'invalid'=>(int)$op['invalid_count'],
+                'created_at'=>$op['created_at'],'attempted'=>(int)($attempts[$id]??0)]+$counts;
+        }
+        return ['ok'=>true,'items'=>$out];
+    }
+
+    private static function finishRecipient(array $op,array $row,array $outcome): void
+    {
+        self::transaction(function() use($op,$row,$outcome) {
+            $state=$outcome['state'];
+            if (Db::exec("UPDATE sms_bill_recipients SET state=?,provider_id=?,error=? WHERE id=? AND state='processing'",
+                [$state,$outcome['provider_id']??null,$outcome['error']??null,$row['id']])!==1)
+                throw new RuntimeException('Bill SMS recipient claim lost');
+            Db::run('INSERT INTO sms_log(to_mobile,body,kind,status,message_id,sent_by) VALUES(?,?,?,?,?,?)',
+                [$row['mobile'],$row['body'],'bill_bulk_'.$op['id'],$state==='sent'?'ok':'error',
+                    $outcome['provider_id']??null,$op['user_id']]);
+        });
+    }
+
+    private static function allowedLineCodes(array $user): ?array
+    {
+        $scope=user_line_ids($user);
+        if ($scope===null) return null;
+        if (!$scope) return [];
+        $marks=implode(',',array_fill(0,count($scope),'?'));
+        return array_values(array_filter(array_column(Db::all("SELECT code FROM `lines` WHERE id IN ($marks)",$scope),'code'),
+            static fn($code)=>is_string($code)&&trim($code)!==''));
+    }
+
+    private static function billStillEligible(array $row,?array $allowedCodes): bool
+    {
+        if ($row['bill_row_id']===null) return true;
+        $bill=Db::one("SELECT phone,line_text FROM bills WHERE id=? AND (status IS NULL OR
+            (REPLACE(status,'‌','') NOT LIKE '%پرداخت شده%' AND REPLACE(status,'‌','') NOT LIKE '%پرداختشده%'))",
+            [(int)$row['bill_row_id']]);
+        if (!$bill || SmsWebBulk::normalise($bill['phone'])!==$row['mobile']) return false;
+        if ($allowedCodes===null) return true;
+        foreach ($allowedCodes as $code) {
+            $line=(string)$bill['line_text'];
+            if ($line===$code || str_starts_with($line,$code.' - ') || str_starts_with($line,$code.'-')
+                || str_starts_with($line,$code.' ')) return true;
+        }
+        return false;
+    }
+
+    private static function abortPending(int $id,string $reason): void
+    {
+        Db::run("UPDATE sms_bill_recipients SET state='failed',error=? WHERE operation_id=? AND state='pending'",[$reason,$id]);
+        Db::run("UPDATE delivery_queue SET status='cancelled',last_error=?,updated_at=NOW() WHERE channel='sms_web_bulk'
+            AND target_type='sms_bill_operation' AND target_id=? AND status IN ('pending','processing')",[$reason,$id]);
+    }
+
+    public static function recoverUnknown(array $job): array
+    {
+        $id=(int)$job['target_id']; $op=Db::one('SELECT * FROM sms_bill_operations WHERE id=?',[$id]);
+        if (!$op) throw new RuntimeException('Missing bill SMS operation');
+        foreach (Db::all("SELECT * FROM sms_bill_recipients WHERE operation_id=? AND batch_no=? AND state='processing'",
+            [$id,(int)$job['to_value']]) as $row)
+            self::finishRecipient($op,$row,['state'=>'unknown','error'=>'اجرای قبلی بدون پاسخ قطعی متوقف شد']);
+        $remaining=(int)(Db::one("SELECT COUNT(*) n FROM sms_bill_recipients WHERE operation_id=? AND batch_no=? AND state='pending'",
+            [$id,(int)$job['to_value']])['n']??0);
+        Db::run("UPDATE delivery_queue SET status=?,attempts=IF(?='pending',GREATEST(0,attempts-1),attempts),
+            next_attempt_at=NOW(),updated_at=NOW() WHERE id=? AND status='processing'",
+            [$remaining?'pending':'sent',$remaining?'pending':'sent',(int)$job['id']]);
+        return ['ok'=>true,'recovered_unknown'=>1,'retry_after_ms'=>SmsWebBulk::PACE_MS];
+    }
+
+    public static function processJob(array $job): array
+    {
+        $id=(int)$job['target_id']; $op=Db::one('SELECT * FROM sms_bill_operations WHERE id=?',[$id]);
+        if (!$op) throw new RuntimeException('Missing bill SMS operation');
+        if (Db::exec("UPDATE delivery_queue SET status='processing',attempts=attempts+1,updated_at=NOW()
+            WHERE id=? AND status='pending'",[(int)$job['id']])!==1)
+            return ['ok'=>true,'skipped'=>'claim_lost','retry_after_ms'=>SmsWebBulk::PACE_MS];
+        $fa=SmsWebBulk::tariff('sms_cost_fa'); $en=SmsWebBulk::tariff('sms_cost_en');
+        try {
+            $user=Db::one('SELECT u.*,r.is_admin FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=? AND u.is_active=1',[$op['user_id']]);
+            $allowedCodes=$user?self::allowedLineCodes($user):[];
+            $remaining=(float)(Db::one("SELECT COALESCE(SUM(parts*IF(is_unicode=1,?,?)),0) amount
+                FROM sms_bill_recipients WHERE operation_id=? AND state IN ('pending','processing')",[$fa,$en,$id])['amount']??0);
+            $batchCount=(int)(Db::one("SELECT COUNT(*) n FROM sms_bill_recipients WHERE operation_id=? AND batch_no=? AND state='pending'",
+                [$id,(int)$job['to_value']])['n']??0);
+            if (!$user || !_can_send_sms($user)) throw new SmsWebBulkError('دسترسی ارسال پیامک فعال نیست',403);
+            if (!SmsWebBulk::quotaAvailable((int)$op['user_id'],$batchCount,false)) throw new SmsWebBulkError('سهمیه روزانه پیامک کافی نیست',400);
+            if (!Sms::isEnabled()) throw new SmsWebBulkError('سرویس پیامک فعال نیست',400);
+            SmsWebBulk::checkEstimatedCost($remaining,true,$id);
+        } catch (Throwable $e) {
+            if (!($e instanceof SmsWebBulkError) || in_array($e->getCode(),[424,409],true)) {
+                Db::run("UPDATE delivery_queue SET status='pending',attempts=GREATEST(0,attempts-1),
+                    next_attempt_at=DATE_ADD(NOW(),INTERVAL 30 SECOND),updated_at=NOW() WHERE id=?",[(int)$job['id']]);
+                return ['ok'=>true,'deferred'=>1,'retry_after_ms'=>30000];
+            }
+            self::abortPending($id,$e->getMessage());
+            return ['ok'=>true,'processed'=>0,'credit_rejected'=>$e->getCode()===402,'retry_after_ms'=>10000];
+        }
+        $processed=0; $sent=0; $creditRejected=false;
+        foreach (Db::all("SELECT * FROM sms_bill_recipients WHERE operation_id=? AND batch_no=? AND state='pending' ORDER BY id",
+            [$id,(int)$job['to_value']]) as $row) {
+            if (!self::billStillEligible($row,$allowedCodes)) {
+                Db::run("UPDATE sms_bill_recipients SET state='failed',error='bill_no_longer_eligible'
+                    WHERE id=? AND state='pending'",[$row['id']]);
+                $processed++;
+                continue;
+            }
+            if (Db::exec("UPDATE sms_bill_recipients SET state='processing' WHERE id=? AND state='pending'",[$row['id']])!==1) continue;
+            $response=Sms::sendWebBatch([$row['mobile']],$row['body']);
+            if (($response['state']??'')==='rate_limited') {
+                Db::run("UPDATE sms_bill_recipients SET state='pending' WHERE id=? AND state='processing'",[$row['id']]);
+                Db::run("UPDATE delivery_queue SET status='pending',attempts=GREATEST(0,attempts-1),next_attempt_at=DATE_ADD(NOW(),INTERVAL 2 MINUTE),
+                    last_error='provider_rejected_rate_limit',updated_at=NOW() WHERE id=?",[(int)$job['id']]);
+                return ['ok'=>true,'processed'=>$processed,'sent'=>$sent,'deferred'=>1,'retry_after_ms'=>30000];
+            }
+            $outcome=SmsWebBulk::outcomes([$row],$response)[0];
+            self::finishRecipient($op,$row,$outcome);
+            $processed++; if ($outcome['state']==='sent') $sent++;
+            if ($outcome['state']==='sent') self::$mirrors[]=[$row['mobile'],$row['body']];
+            if (!empty($response['credit_rejected']) || ($response['code']??null)===14) {
+                $creditRejected=true;
+                self::abortPending($id,$response['error']??'اعتبار پنل پیامک کافی نیست');
+                break;
+            }
+        }
+        if (!$creditRejected) Db::run("UPDATE delivery_queue SET status='sent',sent_at=NOW(),updated_at=NOW()
+            WHERE id=? AND status='processing'",[(int)$job['id']]);
+        return ['ok'=>true,'processed'=>$processed,'sent'=>$sent,'credit_rejected'=>$creditRejected,
+            'retry_after_ms'=>SmsWebBulk::PACE_MS];
+    }
+
+    public static function retryFailed(array $user,int $id,array $body): array
+    {
+        if (!_can_send_sms($user) || !Sms::isEnabled()) throw new SmsWebBulkError('دسترسی یا سرویس ارسال پیامک فعال نیست',403);
+        $uid=(int)$user['id']; $key=$body['idempotency_key']??null;
+        $expected=filter_var($body['expected_attempted']??null,FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
+        if (!is_string($key)||!preg_match('/^[a-f0-9]{32}$/D',$key)||$expected===false)
+            throw new SmsWebBulkError('شناسه یا نسخه درخواست نامعتبر است',400);
+        self::ensure();
+        return SmsWebBulk::withDispatchLock(function() use($user,$uid,$id,$key,$expected) {
+            $lock='khatyar:smsweb:user:'.$uid;
+            if ((int)(Db::one('SELECT GET_LOCK(?,0) acquired',[$lock])['acquired']??0)!==1)
+                throw new SmsWebBulkError('عملیات دیگری در حال ثبت است؛ دوباره تلاش کنید',409);
+            try {
+                return self::transaction(function() use($user,$uid,$id,$key,$expected) {
+                    $op=Db::one('SELECT * FROM sms_bill_operations WHERE id=? AND user_id=? FOR UPDATE',[$id,$uid]);
+                    if (!$op) throw new SmsWebBulkError('عملیات آبونمان یافت نشد',404);
+                    $old=Db::one('SELECT operation_id FROM sms_bill_retry_keys WHERE user_id=? AND request_key=?',[$uid,$key]);
+                    if ($old) {
+                        if ((int)$old['operation_id']!==$id) throw new SmsWebBulkError('شناسه درخواست برای عملیات دیگری استفاده شده است',409);
+                        return self::status($uid,$id)+['duplicate'=>true,'requeued'=>0];
+                    }
+                    $status=self::status($uid,$id);
+                    if ($status['queued'] || $status['attempted']!==$expected)
+                        throw new SmsWebBulkError('وضعیت عملیات تغییر کرده است؛ فهرست را تازه‌سازی کنید',409);
+                    $rows=Db::all("SELECT id,bill_row_id,mobile,parts,is_unicode FROM sms_bill_recipients WHERE operation_id=? AND state='failed'
+                        AND provider_id IS NULL AND (error IS NULL OR error NOT IN ('cancelled_by_user','bill_no_longer_eligible')) ORDER BY id",[$id]);
+                    if (!$rows) throw new SmsWebBulkError('پیامک ناموفق قطعی برای ارسال مجدد وجود ندارد',409);
+                    $allowedCodes=self::allowedLineCodes($user);
+                    $skipped=0;
+                    $rows=array_values(array_filter($rows,function($row) use($allowedCodes,&$skipped) {
+                        if (self::billStillEligible($row,$allowedCodes)) return true;
+                        Db::run("UPDATE sms_bill_recipients SET error='bill_no_longer_eligible' WHERE id=? AND state='failed'",[$row['id']]);
+                        $skipped++;
+                        return false;
+                    }));
+                    if (!$rows) {
+                        Db::run('INSERT INTO sms_bill_retry_keys(user_id,request_key,operation_id) VALUES(?,?,?)',[$uid,$key,$id]);
+                        return self::status($uid,$id)+['duplicate'=>false,'requeued'=>0,'skipped_recipients'=>$skipped];
+                    }
+                    if (!SmsWebBulk::quotaAvailable($uid,count($rows))) throw new SmsWebBulkError('سهمیه روزانه پیامک کافی نیست',400);
+                    $fa=SmsWebBulk::tariff('sms_cost_fa'); $en=SmsWebBulk::tariff('sms_cost_en'); $cost=0.0;
+                    foreach ($rows as $r) $cost+=(int)$r['parts']*((int)$r['is_unicode']?$fa:$en);
+                    SmsWebBulk::checkEstimatedCost($cost,true);
+                    $last=(int)(Db::one("SELECT COALESCE(MAX(CAST(to_value AS UNSIGNED)),-1) n FROM delivery_queue
+                        WHERE channel='sms_web_bulk' AND target_type='sms_bill_operation' AND target_id=?",[$id])['n']??-1);
+                    foreach (array_chunk($rows,self::BATCH) as $offset=>$chunk) {
+                        $batch=$last+1+$offset;
+                        $ids=array_map(fn($r)=>(int)$r['id'],$chunk);
+                        $marks=implode(',',array_fill(0,count($ids),'?'));
+                        $changed=Db::exec("UPDATE sms_bill_recipients SET state='pending',error=NULL,batch_no=?
+                            WHERE operation_id=? AND state='failed' AND id IN ($marks)",array_merge([$batch,$id],$ids));
+                        if ($changed!==count($ids)) throw new RuntimeException('Bill SMS retry claim lost');
+                        Db::run("INSERT INTO delivery_queue(channel,target_type,target_id,to_value,title,status,attempts,max_attempts,next_attempt_at)
+                            VALUES('sms_web_bulk','sms_bill_operation',?,?,?,'pending',0,3,NOW())",[$id,(string)$batch,'Bill SMS retry']);
+                    }
+                    Db::run('INSERT INTO sms_bill_retry_keys(user_id,request_key,operation_id) VALUES(?,?,?)',[$uid,$key,$id]);
+                    return self::status($uid,$id)+['duplicate'=>false,'requeued'=>count($rows),'skipped_recipients'=>$skipped];
+                });
+            } finally { Db::one('SELECT RELEASE_LOCK(?) released',[$lock]); }
+        });
     }
 }

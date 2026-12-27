@@ -43,7 +43,7 @@ function rejects($code,callable $fn){try{$fn();}catch(SmsWebBulkError $e){return
 function connection(){return new PDO('mysql:host=127.0.0.1;port=3306;dbname=khatyar_sms_test;charset=utf8mb4','root',getenv('SMS_TEST_PASSWORD'),[
     PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);}
 Db::$pdo=connection();
-foreach (['sms_web_request_keys','sms_web_recipients','sms_web_operations','delivery_queue','sms_log','drivers','vehicles','vehicle_drivers','users','roles','app_settings'] as $t)
+foreach (['sms_bill_retry_keys','sms_bill_recipients','sms_bill_operations','bills','lines','sms_web_request_keys','sms_web_recipients','sms_web_operations','delivery_queue','sms_log','drivers','vehicles','vehicle_drivers','users','roles','app_settings'] as $t)
     Db::run("DROP TABLE IF EXISTS $t");
 Db::run("CREATE TABLE roles(id INT PRIMARY KEY,is_admin INT)");
 Db::run("CREATE TABLE users(id INT PRIMARY KEY,role_id INT,is_active INT,can_send_sms INT,allow_web INT)");
@@ -321,4 +321,55 @@ $duplicateJobs=Db::all("SELECT status FROM delivery_queue WHERE channel='sms_web
 check('duplicate queue row is cancelled without resending a completed batch',$dedupWorker['skipped']==='claim_lost'
     &&count(Sms::$calls)===2&&count($duplicateJobs)===3&&$duplicateJobs[2]['status']==='cancelled');
 check('duplicate queue campaign still completes exactly once',drain($duplicateId,51)['sent']===51&&count(Sms::$calls)===2);
+// Bill campaigns retain one personalized SMS per bill, even when two bills
+// share a phone. Registration and progress have no 5,000-recipient ceiling.
+Db::run("CREATE TABLE `lines`(id INT PRIMARY KEY,code VARCHAR(20))");
+Db::run("INSERT INTO `lines` VALUES(1,'1'),(2,'2'),(3,'3')");
+Db::run("CREATE TABLE bills(id INT PRIMARY KEY,bill_id VARCHAR(40),pay_id VARCHAR(40),person_title VARCHAR(80),
+    phone VARCHAR(20),amount BIGINT,plate VARCHAR(40),line_text VARCHAR(80),status VARCHAR(60))");
+for ($start=1;$start<=5001;$start+=100) {
+    $values=[];$args=[];
+    for ($i=$start;$i<=min(5001,$start+99);$i++) {
+        $values[]='(?,?,?,?,?,?,?,?,?)';
+        foreach ([$i,'B'.$i,'P'.$i,'راننده',$i===5001?'09120000001':sprintf('0912%07d',$i),1000,'الف','1 - خط',null] as $v) $args[]=$v;
+    }
+    Db::run('INSERT INTO bills VALUES '.implode(',',$values),$args);
+}
+Sms::$credit=100000000;Sms::$calls=[];$billKey=bin2hex(random_bytes(16));
+$bill=SmsBillBulk::submit($user,['idempotency_key'=>$billKey,'extra_numbers'=>[]],'1=1',[],'Bill {bill_id}');
+$billId=$bill['operation_id'];
+check('bill campaign registers all 5001 bills including a shared phone',$bill['total']===5001&&$bill['queued']===5001
+    &&(int)Db::one('SELECT COUNT(*) n FROM sms_bill_recipients WHERE operation_id=?',[$billId])['n']===5001);
+check('shared phone keeps two distinct personalized messages',(int)Db::one("SELECT COUNT(DISTINCT body) n
+    FROM sms_bill_recipients WHERE operation_id=? AND mobile='09120000001'",[$billId])['n']===2);
+check('bill request key prevents duplicate registration',SmsBillBulk::submit($user,['idempotency_key'=>$billKey,'extra_numbers'=>[]],'1=1',[],'Bill {bill_id}')['duplicate']);
+check('bill operation is owner scoped',rejects(404,fn()=>SmsBillBulk::status(2,$billId)));
+ready();$billWork=SmsWebBulk::processOne($billId,'sms_bill_operation');$billStatus=SmsBillBulk::status(1,$billId);
+check('bill progress follows committed recipient results',$billWork['processed']===5&&$billStatus['sent']===5
+    &&$billStatus['queued']===4996&&$billStatus['total']===5001&&count(Sms::$calls)===5);
+check('bill messages use their own bill IDs',Sms::$calls[0]===['09120000001']
+    &&(int)Db::one("SELECT COUNT(DISTINCT body) n FROM sms_log WHERE kind=?",['bill_bulk_'.$billId])['n']===5);
+Sms::$calls=[];$small=SmsBillBulk::submit($user,['idempotency_key'=>bin2hex(random_bytes(16)),'extra_numbers'=>[]],
+    'id IN (?,?)',[1,2],'Retry {bill_id}');$smallId=$small['operation_id'];
+Sms::$responses=[['state'=>'failed','error'=>'provider rejected'],['state'=>'unknown','error'=>'ambiguous response']];
+ready();SmsWebBulk::processOne($smallId,'sms_bill_operation');$failed=SmsBillBulk::status(1,$smallId);
+check('bill failures distinguish retryable from unknown',$failed['failed']===1&&$failed['unknown']===1
+    &&$failed['retryable']===1&&$failed['queued']===0);
+$billRetry=['idempotency_key'=>bin2hex(random_bytes(16)),'expected_attempted'=>$failed['attempted']];
+$retryBill=SmsBillBulk::retryFailed($user,$smallId,$billRetry);
+check('bill retry queues only definite failure',$retryBill['requeued']===1&&$retryBill['queued']===1
+    &&SmsBillBulk::retryFailed($user,$smallId,$billRetry)['duplicate']);
+ready();SmsWebBulk::processOne($smallId,'sms_bill_operation');$fixed=SmsBillBulk::status(1,$smallId);
+check('bill retry preserves unknown and sends only failed bill',$fixed['sent']===1&&$fixed['unknown']===1
+    &&$fixed['queued']===0&&count(Sms::$calls)===3&&Sms::$calls[2]===['09120000001']);
+$paid=SmsBillBulk::submit($user,['idempotency_key'=>bin2hex(random_bytes(16)),'extra_numbers'=>[]],
+    'id=?',[3],'Paid {bill_id}');
+Sms::$responses=[['state'=>'failed','error'=>'provider rejected']];ready();
+SmsWebBulk::processOne($paid['operation_id'],'sms_bill_operation');
+$paidStatus=SmsBillBulk::status(1,$paid['operation_id']);
+Db::run("UPDATE bills SET status='پرداخت شده' WHERE id=3");
+$paidRetry=SmsBillBulk::retryFailed($user,$paid['operation_id'],[
+    'idempotency_key'=>bin2hex(random_bytes(16)),'expected_attempted'=>$paidStatus['attempted']]);
+check('paid bill is excluded from manual retry',$paidRetry['requeued']===0&&$paidRetry['skipped_recipients']===1
+    &&$paidRetry['cancelled']===1&&$paidRetry['queued']===0&&count(Sms::$calls)===4);
 check('no live SMS provider used',true);

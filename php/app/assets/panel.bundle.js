@@ -21667,7 +21667,7 @@ function smsWebPollDelay(worker) {
     const ms = Number(worker === null || worker === void 0 ? void 0 : worker.retry_after_ms);
     return Number.isFinite(ms) && ms >= 5500 ? Math.min(30000, ms) : 10000;
 }
-function SmsWebProgress({ initial, onClose, onUpdate, onCreditChanged, autoStart = true }) {
+function SmsWebProgress({ initial, onClose, onUpdate, onCreditChanged, autoStart = true, processOperation }) {
     var _a;
     const [status, setStatus] = useState(initial), [error, setError] = useState(""), [retry, setRetry] = useState(0), [open, setOpen] = useState(true);
     const id = initial.operation_id;
@@ -21683,7 +21683,7 @@ function SmsWebProgress({ initial, onClose, onUpdate, onCreditChanged, autoStart
             try {
                 // The owner-scoped process endpoint already reads authoritative
                 // status and processes at most one bounded batch. Avoid a redundant GET.
-                const next = await db.smsWebProcess(id);
+                const next = processOperation ? await processOperation(id) : await db.smsWebProcess(id);
                 if (!active)
                     return;
                 if (!(next === null || next === void 0 ? void 0 : next.ok) || Number(next.operation_id) !== Number(id))
@@ -21703,7 +21703,7 @@ function SmsWebProgress({ initial, onClose, onUpdate, onCreditChanged, autoStart
         return () => { active = false; clearTimeout(timer); };
     }, [id, retry, open, autoStart]);
     const total = Number(status.total) || 0, queued = Number(status.queued) || 0;
-    const percent = total > 0 ? Math.max(0, Math.min(100, Math.floor((total - queued) * 100 / total))) : 0;
+    const percent = total > 0 ? Math.max(0, Math.min(100, (total - queued) * 100 / total)) : 0;
     const creditNotified = useRef(false);
     useEffect(() => {
         if (queued === 0 && !creditNotified.current && total > 0) {
@@ -22173,6 +22173,7 @@ function SmsBillBulk({ onCreditChanged } = {}) {
     const [sending, setSending] = useState(false);
     const [result, setResult] = useState(null);
     const [showPrev, setShowPrev] = useState(false);
+    const sendingRef = useRef(false), requestKey = useRef(null);
     // گیرندگان خارج از لیست
     const [extra, setExtra] = useState([]); // [{name,phone}]
     const [exName, setExName] = useState("");
@@ -22208,21 +22209,27 @@ function SmsBillBulk({ onCreditChanged } = {}) {
         setLoading(false);
     };
     const doSend = async () => {
-        if (selLines === null || lineLoading || lineError || !preview || !preview.count || !previewValid || loading || sending)
+        if (sendingRef.current || selLines === null || lineLoading || lineError || !preview || !preview.count || !previewValid || loading || sending)
             return;
         if (!confirm(`ارسال پیامک به ${fa(preview.count)} راننده${extra.length ? ` و ${fa(extra.length)} گیرندهٔ خارج از لیست` : ""}؟\nخطوط گیرندگان: ${smsLineScopeText(lineChoices, selLines)}`))
             return;
+        sendingRef.current = true;
         setSending(true);
         try {
-            const r = await SEND("POST", "/admin/bill-sms/send", { ...filterBody(), extra_numbers: extra.map(e => e.phone) });
+            const numbers = extra.map(e => e.phone), key = smsWebKey(requestKey, [], numbers, filterKey);
+            const r = await SEND("POST", "/admin/bill-sms/send", { ...filterBody(), extra_numbers: numbers, idempotency_key: key });
+            if (!(r === null || r === void 0 ? void 0 : r.ok) || !r.operation_id)
+                throw new Error("ثبت عملیات ارسال تأیید نشد");
+            requestKey.current = null;
             setResult(r);
             setPreview(null);
             setShowPrev(false);
         }
         catch (e) {
-            alert(e.message || "خطا");
+            alert(e.message || "ثبت ارسال ناموفق بود؛ تلاش دوباره با همان شناسه بررسی می‌شود");
         }
         finally {
+            sendingRef.current = false;
             setSending(false);
             onCreditChanged === null || onCreditChanged === void 0 ? void 0 : onCreditChanged();
         }
@@ -22281,18 +22288,15 @@ function SmsBillBulk({ onCreditChanged } = {}) {
         React.createElement("div", { className: "row", style: { gap: 8, flexWrap: "wrap", marginBottom: 10 } },
             React.createElement("button", { className: "btn p", onClick: doPreview, disabled: loading || sending || selLines === null || lineLoading || !!lineError }, loading ? "در حال بارگذاری…" : "🔄 بارگذاری لیست فیش‌ها"),
             preview && preview.count > 0 && previewValid && React.createElement("button", { className: "btn g", onClick: () => setShowPrev(s => !s) }, "\uD83D\uDC41 \u067E\u06CC\u0634\u200C\u0646\u0645\u0627\u06CC\u0634 \u067E\u06CC\u0627\u0645\u06A9 \u0628\u0627 \u0627\u0637\u0644\u0627\u0639\u0627\u062A \u0648\u0627\u0642\u0639\u06CC")),
-        result && React.createElement("div", { role: result.credit_stopped ? "alert" : "status", className: result.credit_stopped ? "workspace-inline-error" : "", style: { border: "1px solid var(--line)", borderRadius: 10, padding: 12, marginBottom: 12 } },
-            result.credit_stopped ? result.error : "نتیجه ارسال:",
-            " ",
-            fa(result.sent),
-            " \u0645\u0648\u0641\u0642",
-            result.failed > 0 ? `، ${fa(result.failed)} ناموفق` : "",
-            " \u0627\u0632 \u0645\u062C\u0645\u0648\u0639 ",
+        result && React.createElement("p", { role: "status", className: "sms-sender-info" },
+            "\u0639\u0645\u0644\u06CC\u0627\u062A ",
+            fa(result.operation_id),
+            " \u062B\u0628\u062A \u0634\u062F\u061B ",
             fa(result.total),
-            " \u0631\u0627\u0646\u0646\u062F\u0647",
-            result.extra_sent > 0 ? ` + ${fa(result.extra_sent)} گیرندهٔ خارج از لیست` : "",
-            result.extra_failed > 0 ? `، ${fa(result.extra_failed)} گیرندهٔ اضافی ناموفق` : "",
-            "."),
+            " \u067E\u06CC\u0627\u0645 \u0627\u062E\u062A\u0635\u0627\u0635\u06CC \u062F\u0631 \u0635\u0641 \u0642\u0631\u0627\u0631 \u06AF\u0631\u0641\u062A",
+            result.invalid ? ` و ${fa(result.invalid)} شماره نامعتبر کنار گذاشته شد` : "",
+            ". \u062F\u0631\u0635\u062F \u0628\u0631 \u0627\u0633\u0627\u0633 \u0646\u062A\u06CC\u062C\u0647\u0654 \u062B\u0628\u062A\u200C\u0634\u062F\u0647\u0654 \u0647\u0631 \u067E\u06CC\u0627\u0645 \u0628\u0647\u200C\u0631\u0648\u0632 \u0645\u06CC\u200C\u0634\u0648\u062F."),
+        result && React.createElement(SmsWebProgress, { key: result.operation_id, initial: result, onCreditChanged: onCreditChanged, processOperation: id => SEND("POST", `/admin/bill-sms/operations/${id}/process`, {}), onUpdate: next => setResult(next) }),
         showPrev && preview && previewValid && React.createElement("div", { style: { background: "#fffdf3", border: "1px solid #f0d98a", borderRadius: 10, padding: 12, marginBottom: 12 } },
             React.createElement("b", { style: { fontSize: 13 } }, "\u0646\u0645\u0648\u0646\u0647\u0654 \u067E\u06CC\u0627\u0645\u06A9\u200C\u0647\u0627\u06CC \u0648\u0627\u0642\u0639\u06CC:"),
             React.createElement("div", { style: { marginTop: 8 } },
@@ -22316,10 +22320,10 @@ function SmsBillBulk({ onCreditChanged } = {}) {
             React.createElement("div", { style: { background: "var(--brand-soft)", borderRadius: 10, padding: 12, marginBottom: 10 } },
                 React.createElement("b", null,
                     fa(preview.count),
-                    " \u0631\u0627\u0646\u0646\u062F\u0647"),
+                    " \u0641\u06CC\u0634"),
                 " \u0628\u0627 \u0645\u062C\u0645\u0648\u0639 ",
                 React.createElement("b", null,
-                    fa(preview.total_amount.toLocaleString()),
+                    fa(preview.total_amount),
                     " \u0631\u06CC\u0627\u0644"),
                 " \u0628\u062F\u0647\u06CC \u0622\u0628\u0648\u0646\u0645\u0627\u0646 \u067E\u0631\u062F\u0627\u062E\u062A\u200C\u0646\u0634\u062F\u0647.",
                 preview.total_match !== undefined && preview.count === 0 && preview.total_match > 0 && React.createElement("div", { style: { color: "#b45309", fontSize: 12.5, marginTop: 6 } },
@@ -22380,12 +22384,19 @@ function SmsBillBulk({ onCreditChanged } = {}) {
                         React.createElement("td", null, r.national_id || "—"),
                         React.createElement("td", null, r.plate || "—"),
                         React.createElement("td", { style: { fontSize: 11 } }, r.line_text || "—"),
-                        React.createElement("td", null, fa(r.bill_count)),
-                        React.createElement("td", null, fa(Number(r.total_amount).toLocaleString())),
-                        React.createElement("td", null, r.phone))))))),
+                        React.createElement("td", null, fa(1)),
+                        React.createElement("td", null, fa(r.amount)),
+                        React.createElement("td", null, r.phone))))),
+                preview.count > preview.recipients.length && React.createElement("p", { className: "muted" },
+                    "\u0641\u0642\u0637 ",
+                    fa(preview.recipients.length),
+                    " \u0641\u06CC\u0634 \u0627\u0648\u0644 \u0628\u0631\u0627\u06CC \u0628\u0631\u0631\u0633\u06CC \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u0647\u0645\u0647\u0654 ",
+                    fa(preview.count),
+                    " \u0641\u06CC\u0634 \u0648\u0627\u062C\u062F \u0634\u0631\u0627\u06CC\u0637 \u062F\u0631 \u0627\u0631\u0633\u0627\u0644 \u0644\u062D\u0627\u0638 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F."))),
         preview && preview.count > 0 && React.createElement(SmsReview, { count: previewValid ? preview.count + extra.length : 0, lineScope: React.createElement(SmsLineScope, { choices: lineChoices, selection: selLines }), label: "\u067E\u06CC\u0627\u0645 \u0627\u062E\u062A\u0635\u0627\u0635\u06CC / \u06AF\u06CC\u0631\u0646\u062F\u0647 \u0627\u0636\u0627\u0641\u06CC", message: previewValid ? preview.last_msg || "" : "", note: "\u0645\u062A\u0646 \u0646\u0645\u0627\u06CC\u0634\u200C\u062F\u0627\u062F\u0647\u200C\u0634\u062F\u0647 \u0646\u0645\u0648\u0646\u0647 \u0627\u0633\u062A. \u0647\u0631 \u0641\u06CC\u0634 \u062C\u062F\u0627\u06AF\u0627\u0646\u0647 \u0627\u0631\u0633\u0627\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F." },
             React.createElement("button", { className: "btn p", onClick: doSend, disabled: sending || loading || !previewValid || selLines === null || lineLoading || !!lineError }, sending ? "در حال ارسال…" : `ارسال ${fa(previewValid ? preview.count + extra.length : 0)} پیام`)),
-        React.createElement(BillBulkReport, null)));
+        React.createElement(BillBulkReport, null),
+        React.createElement(BillBulkOperations, { currentStatus: result, onOperationUpdate: next => setResult(prev => (prev === null || prev === void 0 ? void 0 : prev.operation_id) === next.operation_id ? next : prev), onCreditChanged: onCreditChanged })));
 }
 function BillBulkReport() {
     const [rows, setRows] = useState([]);
@@ -22406,6 +22417,90 @@ function BillBulkReport() {
                     React.createElement("td", null, fj(r.sent_at)),
                     React.createElement("td", null, r.sender || "—"),
                     React.createElement("td", null, fa(r.total)))))))));
+}
+function BillBulkOperations({ currentStatus, onOperationUpdate, onCreditChanged }) {
+    const [items, setItems] = useState([]), [error, setError] = useState(""), [notice, setNotice] = useState(""), [busy, setBusy] = useState(false), [progress, setProgress] = useState(null);
+    const retryKeys = useRef({}), inFlight = useRef(false);
+    const load = async () => { try {
+        const data = await GET("/admin/bill-sms/operations", { ttl: 0 });
+        setItems(data.items || []);
+        const current = (data.items || []).find(row => row.operation_id === (currentStatus === null || currentStatus === void 0 ? void 0 : currentStatus.operation_id));
+        if (current)
+            onOperationUpdate === null || onOperationUpdate === void 0 ? void 0 : onOperationUpdate(current);
+        setError("");
+    }
+    catch (e) {
+        setError(e.message || "دریافت عملیات آبونمان ناموفق بود");
+    } };
+    useEffect(() => { load(); }, [currentStatus === null || currentStatus === void 0 ? void 0 : currentStatus.operation_id]);
+    const retry = async (row) => {
+        if (inFlight.current || row.queued || !row.retryable || !confirm(`ارسال مجدد ${fa(row.retryable)} پیامک ناموفق قطعی با همان متن و شماره؟`))
+            return;
+        inFlight.current = true;
+        setBusy(true);
+        setError("");
+        const id = row.operation_id;
+        try {
+            let request = retryKeys.current[id];
+            if (!request || request.expected_attempted !== Number(row.attempted)) {
+                request = { idempotency_key: Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, "0")).join(""), expected_attempted: Number(row.attempted) || 0 };
+                retryKeys.current[id] = request;
+            }
+            const next = await SEND("POST", `/admin/bill-sms/operations/${id}/retry-failed`, request);
+            if (!(next === null || next === void 0 ? void 0 : next.ok) || Number(next.operation_id) !== Number(id))
+                throw new Error("ثبت ارسال مجدد تأیید نشد");
+            delete retryKeys.current[id];
+            setItems(prev => prev.map(item => item.operation_id === id ? next : item));
+            onOperationUpdate === null || onOperationUpdate === void 0 ? void 0 : onOperationUpdate(next);
+            setNotice(next.duplicate ? "درخواست ارسال مجدد قبلاً ثبت شده است." : `${fa(next.requeued || 0)} پیامک ناموفق به صف برگشت${next.skipped_recipients ? `؛ ${fa(next.skipped_recipients)} فیش تغییرکرده یا پرداخت‌شده کنار گذاشته شد` : ""}.`);
+            if (next.queued)
+                setProgress(next);
+            onCreditChanged === null || onCreditChanged === void 0 ? void 0 : onCreditChanged();
+        }
+        catch (e) {
+            setError(e.message || "ارسال مجدد ناموفق بود؛ دوباره تلاش کنید");
+        }
+        finally {
+            inFlight.current = false;
+            setBusy(false);
+        }
+    };
+    return React.createElement("section", { style: { marginTop: 20 } },
+        React.createElement("div", { className: "row", style: { justifyContent: "space-between", gap: 8 } },
+            React.createElement("h4", null, "\u0639\u0645\u0644\u06CC\u0627\u062A \u0622\u0628\u0648\u0646\u0645\u0627\u0646"),
+            React.createElement("button", { type: "button", className: "btn g", onClick: load, disabled: busy }, "\u062A\u0627\u0632\u0647\u200C\u0633\u0627\u0632\u06CC")),
+        error && React.createElement("p", { role: "alert", className: "workspace-inline-error" }, error),
+        notice && React.createElement("p", { role: "status", className: "sms-sender-info" }, notice),
+        React.createElement("div", { style: { display: "grid", gap: 10 } }, items.map(item => (currentStatus === null || currentStatus === void 0 ? void 0 : currentStatus.operation_id) === item.operation_id ? { ...item, ...currentStatus } : item).map(row => {
+            const pct = row.total ? (row.total - row.queued) * 100 / row.total : 0;
+            return React.createElement("article", { key: row.operation_id, style: { border: "1px solid var(--line)", borderRadius: 10, padding: 12 } },
+                React.createElement("strong", null,
+                    "\u0639\u0645\u0644\u06CC\u0627\u062A ",
+                    fa(row.operation_id),
+                    " \u2014 ",
+                    fa(pct),
+                    "\u066A"),
+                " ",
+                React.createElement("span", { className: "muted" }, fj(row.created_at)),
+                React.createElement("p", { className: "muted" },
+                    "\u06A9\u0644 ",
+                    fa(row.total),
+                    " | \u062F\u0631 \u0627\u0646\u062A\u0638\u0627\u0631 ",
+                    fa(row.queued),
+                    " | \u0645\u0648\u0641\u0642 ",
+                    fa(row.sent),
+                    " | \u0646\u0627\u0645\u0648\u0641\u0642 ",
+                    fa(row.failed),
+                    " | \u0646\u0627\u0645\u0634\u062E\u0635 ",
+                    fa(row.unknown)),
+                React.createElement("div", { className: "row", style: { gap: 8, flexWrap: "wrap" } },
+                    !!row.queued && React.createElement("button", { type: "button", className: "btn p", onClick: () => setProgress(row) }, "\u0627\u062F\u0627\u0645\u0647 \u067E\u0631\u062F\u0627\u0632\u0634 \u0648 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0631\u0635\u062F"),
+                    !row.queued && !!row.retryable && React.createElement("button", { type: "button", className: "btn g", disabled: busy, onClick: () => retry(row) },
+                        "\u0627\u0631\u0633\u0627\u0644 \u0645\u062C\u062F\u062F \u0646\u0627\u0645\u0648\u0641\u0642\u200C\u0647\u0627 (",
+                        fa(row.retryable),
+                        ")")));
+        })),
+        progress && React.createElement(SmsWebProgress, { key: progress.operation_id, initial: progress, onCreditChanged: onCreditChanged, processOperation: id => SEND("POST", `/admin/bill-sms/operations/${id}/process`, {}), onUpdate: next => { setItems(prev => prev.map(row => row.operation_id === next.operation_id ? next : row)); onOperationUpdate === null || onOperationUpdate === void 0 ? void 0 : onOperationUpdate(next); }, onClose: () => { setProgress(null); load(); } }));
 }
 // تب رانندگان: انتخاب بر اساس خط، چک‌باکس، و ورود دستی شماره
 function SmsDrivers({ onCreditChanged } = {}) {
