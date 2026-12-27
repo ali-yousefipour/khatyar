@@ -16,7 +16,6 @@ on:
   push:
     branches:
       - "main"
-      - "codex/driver-search-detail-fix"
     paths:
       - 'mobile/**'
       - '.github/workflows/build-android-myket.yml'
