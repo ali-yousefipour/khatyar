@@ -47,6 +47,10 @@ const groups = [
     ],
   ],
   [
+    /MaintenanceGuard|device\.js|SetupScreen|network-probe/i,
+    ['mobile/scripts/test-network-probe-timeouts.cjs'],
+  ],
+  [
     /DatabaseLogRetention|database[_-]log[_-]retention/i,
     ['php/tests/radio_v2_pipeline_contract_test.php'],
   ],
