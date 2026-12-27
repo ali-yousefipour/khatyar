@@ -130,11 +130,14 @@ export async function getIpCountry() {
     try {
       const ctrl = new AbortController();
       const tm = setTimeout(() => ctrl.abort(), 5000);
-      const res = await fetch(src.url, { signal: ctrl.signal });
-      clearTimeout(tm);
-      const txt = await res.text();
-      const c = src.parse(txt);
-      if (c && /^[A-Z]{2}$/.test(c)) results.push(c);
+      try {
+        const res = await fetch(src.url, { signal: ctrl.signal, headers: { Accept: 'application/json,text/plain' } });
+        if (res.ok) {
+          const txt = await res.text();
+          const c = src.parse(txt);
+          if (c && /^[A-Z]{2}$/.test(c)) results.push(c);
+        }
+      } finally { clearTimeout(tm); }
     } catch (e) {}
     if (results.length >= 2) break;
   }
