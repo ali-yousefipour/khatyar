@@ -1,6 +1,14 @@
 const { changed, test } = require('./dev-runner.cjs');
 const groups = [
   [
+    /linecache|SearchScreen|ListScreens|test-search-lookup/i,
+    [
+      'mobile/scripts/test-search-lookup.cjs',
+      'mobile/scripts/test-search-cache-scope.cjs',
+      'mobile/scripts/test-driver-portrait-gate.cjs',
+    ],
+  ],
+  [
     /offline|queue|sync|api\.js|auth|session/i,
     [
       'mobile/scripts/test-background-queue.cjs',

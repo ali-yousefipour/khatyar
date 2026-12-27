@@ -278,10 +278,20 @@ export async function offlineSearch(q,mode=null) {
 export async function lookupTaxiOrDriver(term,kind){
   const owner=validOwner(await readVerifiedUser().catch(()=>null));
   if(!owner)throw new Error('ابتدا وارد حساب کاربری شوید.');
-  const epoch=cacheEpoch(owner),found=await offlineSearch(term,kind);
-  if(found.length)return {source:'offline',item:found[0]};
+  const epoch=cacheEpoch(owner);
   const path='/search?'+(kind==='plate'?'plate=':'national_id=')+encodeURIComponent(term);
-  const response=await request(path,{noStore:true,forceNetwork:true,queueIfOffline:false,timeoutMs:12000});
+  let response;
+  try{
+    response=await request(path,{noStore:true,forceNetwork:true,queueIfOffline:false,timeoutMs:10000,retry:false});
+  }catch(error){
+    // A server rejection is authoritative. Only transport failures can use
+    // the last verified, account-scoped snapshot.
+    if(Number(error?.status)>0&&![408,429].includes(Number(error.status))&&Number(error.status)<500)throw error;
+    const found=await offlineSearch(term,kind);
+    if(cacheEpoch(owner)!==epoch||validOwner(await readVerifiedUser().catch(()=>null))!==owner)throw new Error('نشست تغییر کرده است');
+    if(found.length)return {source:'offline',item:found.find(item=>kind==='plate'?item.offline_type==='vehicle':item.offline_type==='driver')||found[0]};
+    throw error;
+  }
   if(cacheEpoch(owner)!==epoch||validOwner(await readVerifiedUser().catch(()=>null))!==owner)throw new Error('نشست تغییر کرده است');
   const id=Number(kind==='plate'?response?.vehicle?.id:response?.driver?.id);
   if(response?.type!==(kind==='plate'?'vehicle':'driver')||!Number.isSafeInteger(id)||id<=0)throw Object.assign(new Error('پاسخ استعلام سرور معتبر نیست.'),{status:502});
