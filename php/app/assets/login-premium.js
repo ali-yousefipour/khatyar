@@ -59,9 +59,14 @@
       complaints.className='kh-complaints-login-link';
       complaints.textContent='ورود اختصاصی رسیدگی به شکایات سرویس مدارس';
       complaints.setAttribute('aria-label','ورود کاربران اختصاصی شکایات سرویس مدارس');
-      links.append(home,contact,complaints);
+      const complainant=document.createElement('a');
+      complainant.href='/school-complaints-portal';
+      complainant.className='kh-complainant-login-link';
+      complainant.textContent='ورود شاکی — ثبت و پیگیری شکایت با کد یکباررمز پیامکی';
+      complainant.setAttribute('aria-label','ورود شاکی به ثبت و پیگیری شکایت با کد یکبارمصرف پیامکی');
+      links.append(home,contact,complaints,complainant);
       const note=document.createElement('p');note.className='login-support-label';
-      note.textContent='ورود سازمانی و ورود اختصاصی شکایات دارای دسترسی‌های مستقل هستند.';
+      note.textContent='ورود کارکنان رسیدگی و ورود شاکیان با کد پیامکی، مسیرهای جداگانه دارند.';
       card.append(links,note);
     }
   }

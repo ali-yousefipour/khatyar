@@ -7,9 +7,12 @@ on:
       - 'php/lib/school_complaints_routes.php'
       - 'php/lib/school_complaint_accounts.php'
       - 'php/lib/SchoolComplaintNotifications.php'
+      - 'php/lib/SchoolComplaintWizard.php'
+      - 'php/lib/SchoolComplainantAuth.php'
       - 'php/app/cron_bale.php'
       - 'php/migrations/20261121_school_complaint_notification_outbox.sql'
       - 'php/tests/school_complaint_notifications_test.php'
+      - 'php/tests/school_complainant_portal_test.cjs'
       - 'php/tests/school_complaints_notification_ui_test.cjs'
       - 'php/app/index.php'
       - 'php/app/school-complaints-portal.html'
@@ -20,6 +23,8 @@ on:
       - 'php/tests/school_complaints_date_ui_test.cjs'
       - 'php/tests/school_complaints_reception_test.php'
       - 'php/migrations/20261125_school_complaints_reception_type.sql'
+      - 'php/migrations/20261227*.sql'
+      - 'php/tools/migrate_tracking_codes.php'
       - 'php/tests/school_complaints_wizard_pdf_test.cjs'
       - '.github/workflows/school-complaints-regression.yml'
   pull_request:
@@ -27,9 +32,12 @@ on:
       - 'php/lib/school_complaints_routes.php'
       - 'php/lib/school_complaint_accounts.php'
       - 'php/lib/SchoolComplaintNotifications.php'
+      - 'php/lib/SchoolComplaintWizard.php'
+      - 'php/lib/SchoolComplainantAuth.php'
       - 'php/app/cron_bale.php'
       - 'php/migrations/20261121_school_complaint_notification_outbox.sql'
       - 'php/tests/school_complaint_notifications_test.php'
+      - 'php/tests/school_complainant_portal_test.cjs'
       - 'php/tests/school_complaints_notification_ui_test.cjs'
       - 'php/app/index.php'
       - 'php/app/school-complaints-portal.html'
@@ -40,6 +48,8 @@ on:
       - 'php/tests/school_complaints_date_ui_test.cjs'
       - 'php/tests/school_complaints_reception_test.php'
       - 'php/migrations/20261125_school_complaints_reception_type.sql'
+      - 'php/migrations/20261227*.sql'
+      - 'php/tools/migrate_tracking_codes.php'
       - 'php/tests/school_complaints_wizard_pdf_test.cjs'
       - '.github/workflows/school-complaints-regression.yml'
 
@@ -62,6 +72,9 @@ jobs:
           php -l php/lib/school_complaints_routes.php
           php -l php/lib/school_complaint_accounts.php
           php -l php/lib/SchoolComplaintNotifications.php
+          php -l php/lib/SchoolComplaintWizard.php
+          php -l php/lib/SchoolComplainantAuth.php
+          php -l php/tools/migrate_tracking_codes.php
           php -l php/app/cron_bale.php
           php -l php/app/index.php
       - name: Validate JavaScript syntax
@@ -94,5 +107,6 @@ jobs:
         run: |
           php php/tests/school_complaint_notifications_test.php
           node php/tests/school_complaints_notification_ui_test.cjs
+          node php/tests/school_complainant_portal_test.cjs
       - name: Verify full case lifecycle and role enforcement
         run: php php/tools/test_school_complaint_workflow.php

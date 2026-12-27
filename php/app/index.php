@@ -645,14 +645,20 @@ if($resolved!==null){
   try {
   if (!$r['public']) {
     $tok = Http::bearer(); $payload = $tok ? Jwt::verify($tok, $GLOBALS['CONFIG']['jwt_secret']) : null;
-    if (is_array($payload) && ($payload['t'] ?? '') === 'sc') {
+    if (is_array($payload) && in_array(($payload['t'] ?? ''), ['sc','scp'], true)) {
       // Scoped tokens cannot authorize any organizational API endpoint.
       if (strpos($path,'/api/school-complaints/') !== 0)
         Http::error('توکن اختصاصی فقط برای شکایات سرویس مدارس مجاز است',403);
+      if (($payload['scope'] ?? '') === 'school-complaints-public') {
+        require_once "$ROOT/lib/SchoolComplainantAuth.php";
+        $user=sc_public_auth($payload);
+        Http::$currentToken=$tok;
+      } else {
       if (!function_exists('sc_operator_auth'))
         Http::error('ماژول کاربران شکایات نصب نشده است',503);
       $user=sc_operator_auth($payload);
       Http::$currentToken=$tok;
+      }
     } else {
     // Keep bootstrap authentication independent of newly deployed helper methods.
     // Legacy access tokens have no type claim; refresh/image tokens have explicit types.

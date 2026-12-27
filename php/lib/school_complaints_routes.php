@@ -1,6 +1,24 @@
 <?php
 // Independent school complaint workflow. Existing personnel identity is authoritative.
 require_once __DIR__.'/SchoolComplaintNotifications.php';
+require_once __DIR__.'/SchoolComplainantAuth.php';
+require_once __DIR__.'/SchoolComplaintWizard.php';
+function generateTrackingCode(): string {
+ for($i=0;$i<20;$i++){ $code=(string)random_int(10000,99999); $row=Db::one('SELECT COUNT(*) n FROM school_complaints WHERE tracking_code=?',[$code]); if((int)($row['n']??0)===0)return $code; }
+ Http::error('تولید کد رهگیری یکتا ممکن نشد',503);
+}
+/** Execute an insert that uses a fresh five-digit code; retry only tracking-code collisions. */
+function generateTrackingCodeWithRetry(callable $insert, int $maxAttempts=10) {
+ for($attempt=0;$attempt<$maxAttempts;$attempt++){
+  $code=generateTrackingCode();
+  try{return $insert($code);}catch(PDOException $e){
+   $info=$e->errorInfo??[];$message=(string)$e->getMessage();
+   $duplicate=(int)($info[1]??0)===1062 && (stripos($message,'tracking_code')!==false || stripos($message,'uniq_tracking_code')!==false);
+   if(!$duplicate)throw $e;
+  }
+ }
+ Http::error('تولید کد رهگیری یکتا ممکن نشد',503);
+}
 function sc_config(): array {
  $r=Db::one('SELECT config FROM school_complaint_settings WHERE id=1');
  return $r ? (json_decode($r['config'],true)?:[]) : [];
@@ -32,6 +50,7 @@ function sc_overdue_scan(): int {
 }
 function sc_access($u): array {
  $c=sc_config();$id=(int)$u['id'];$admin=!empty($u['is_admin']);
+ if(!empty($u['sc_complainant']))return ['allowed'=>true,'receive'=>false,'review'=>false,'supervisor'=>false,'report'=>false,'admin'=>false,'complaint:submit'=>true,'complaint:view_own'=>true,'otp:request'=>true,'otp:verify'=>true,'drivers:view'=>false];
  if(!empty($u['sc_only']))return ['allowed'=>true,'receive'=>!empty($u['sc_receive']),'review'=>$id===(int)($c['reviewer']??0),'supervisor'=>$id===(int)($c['supervisor']??0),'report'=>!empty($u['sc_report']),'admin'=>false];
  $role=Db::one("SELECT value FROM app_settings WHERE `key`='role_perms'");
  $perms=$role?json_decode($role['value'],true):[];
@@ -104,7 +123,8 @@ function sc_allowed_actions($r,$u): array {
 function sc_case($id,$u): array {
  $a=sc_need($u);$r=Db::one('SELECT * FROM school_complaints WHERE id=?',[$id]);
  if(!$r)Http::error('پرونده یافت نشد',404);
- if(!$a['report']&&(int)$r['created_by']!==(int)$u['id']&&(int)$r['assigned_to']!==(int)$u['id']&&(int)$r['supervisor_id']!==(int)$u['id']&&!Db::one('SELECT id FROM school_complaint_events WHERE complaint_id=? AND actor_id=? LIMIT 1',[$id,$u['id']]))Http::error('دسترسی به پرونده مجاز نیست',403);
+ if(!empty($u['sc_complainant'])&&(int)($r['complainant_id']??0)!==(int)$u['id'])Http::error('دسترسی به پرونده مجاز نیست',403);
+ if(empty($u['sc_complainant'])&&!$a['report']&&(int)$r['created_by']!==(int)$u['id']&&(int)$r['assigned_to']!==(int)$u['id']&&(int)$r['supervisor_id']!==(int)$u['id']&&!Db::one('SELECT id FROM school_complaint_events WHERE complaint_id=? AND actor_id=? LIMIT 1',[$id,$u['id']]))Http::error('دسترسی به پرونده مجاز نیست',403);
  $r['school_snapshot']=json_decode($r['school_snapshot'],true);$r['company_snapshot']=json_decode($r['company_snapshot'],true);
  $r['can_edit_reception']=!empty($a['receive'])&&(!empty($a['admin'])||(int)$r['created_by']===(int)$u['id']);
  $r['reception_audit']=Db::all('SELECT actor_id,old_reception_type,new_reception_type,old_received_at,new_received_at,changed_at FROM school_complaint_reception_audit WHERE complaint_id=? ORDER BY id DESC LIMIT 50',[$id]);
@@ -163,7 +183,24 @@ function sc_list($u,$inbox=false,$summary=false): array {
  return $result;
 }
 require_once __DIR__.'/school_complaint_accounts.php';
+function sc_public_complaint_list(int $complainantId): array {
+ $rows=Db::all('SELECT c.id,c.tracking_code,c.status,c.created_at,(SELECT MAX(e.created_at) FROM school_complaint_events e WHERE e.complaint_id=c.id) last_updated FROM school_complaints c WHERE c.complainant_id=? ORDER BY c.id DESC LIMIT 200',[$complainantId]);
+ $publicActions=['created'=>'ثبت شد','start'=>'در حال بررسی','reply'=>'پاسخ داده شد','close'=>'مختومه شد'];
+ foreach($rows as &$row){$events=Db::all('SELECT action,created_at FROM school_complaint_events WHERE complaint_id=? AND action IN (\'created\',\'start\',\'reply\',\'close\') ORDER BY created_at,id',[(int)$row['id']]);$row['history']=array_map(static fn($e)=>['status'=>$publicActions[$e['action']],'at'=>$e['created_at']],$events);unset($row['id']);}unset($row);
+ return $rows;
+}
 route('GET','/api/school-complaints/access',function($p,$b,$u){return sc_access($u);});
+route('GET','/api/school-complaints/public/mine',function($p,$b,$u){
+ if(empty($u['sc_complainant']))Http::error('دسترسی شاکی لازم است',403);return sc_public_complaint_list((int)$u['id']);
+});
+route('GET','/api/school-complaints/my',function($p,$b,$u){
+ if(empty($u['sc_complainant']))Http::error('دسترسی شاکی لازم است',403);
+ return sc_public_complaint_list((int)$u['id']);
+});
+route('POST','/api/school-complaints/submit',function($p,$b,$u){
+ if(empty($u['sc_complainant']))Http::error('دسترسی شاکی لازم است',403);
+ return SchoolComplaintWizard::submitComplainantComplaint((int)$u['id'],is_array($b)?$b:[]);
+});
 route('GET','/api/school-complaints/settings',function($p,$b,$u){sc_need($u,'admin');return sc_config();});
 route('PUT','/api/school-complaints/settings',function($p,$b,$u){
  sc_need($u,'admin');$review=(int)($b['reviewer']??0);$super=(int)($b['supervisor']??0);
@@ -186,10 +223,12 @@ route('GET','/api/school-complaints/users',function($p,$b,$u){
  return $staff;
 });
 route('GET','/api/school-complaints/drivers',function($p,$b,$u){
- sc_need($u,'receive');$q=sc_text((string)($_GET['q']??''),100,false);
+ if(!empty($u['sc_complainant']))Http::error('',403);
+ $access=sc_need($u,'receive');$q=sc_text((string)($_GET['q']??''),100,false);
  if(mb_strlen($q)<2)return [];
  $like='%'.$q.'%';
- return Db::all("SELECT first_name,last_name,mobile,national_code FROM school_service_sepand_drivers WHERE first_name LIKE ? OR last_name LIKE ? OR mobile LIKE ? OR national_code LIKE ? OR CONCAT_WS(' ',first_name,last_name) LIKE ? ORDER BY last_name,first_name LIMIT 30",array_fill(0,5,$like));
+ $rows=Db::all("SELECT first_name,last_name,mobile,national_code FROM school_service_sepand_drivers WHERE first_name LIKE ? OR last_name LIKE ? OR mobile LIKE ? OR national_code LIKE ? OR CONCAT_WS(' ',first_name,last_name) LIKE ? ORDER BY last_name,first_name LIMIT 30",array_fill(0,5,$like));
+ if(empty($access['admin']))foreach($rows as &$row){$mobile=preg_replace('/\D+/','',(string)($row['mobile']??''));$nid=preg_replace('/\D+/','',(string)($row['national_code']??''));$row['mobile']=strlen($mobile)>=7?substr($mobile,0,4).'***'.substr($mobile,-4):'***';$row['national_code']=strlen($nid)>=4?'***-**-'.substr($nid,-4):'***';}unset($row);return $rows;
 });
 route('GET','/api/school-complaints/schools',function($p,$b,$u){
  sc_need($u);$q=sc_text((string)($_GET['q']??''),100,false);
@@ -202,13 +241,14 @@ route('GET','/api/school-complaints/companies',function($p,$b,$u){
  return Db::all("SELECT $cols FROM school_service_companies c WHERE c.is_active=1 AND c.name LIKE ? ORDER BY c.name LIMIT 100",['%'.$q.'%']);
 });
 route('POST','/api/school-complaints',function($p,$b,$u){
- sc_need($u,'receive');$key=$b['submission_key']??null;
+ $public=!empty($u['sc_complainant']);if(!$public)sc_need($u,'receive');$key=$b['submission_key']??null;
+ if($public)return SchoolComplaintWizard::submitComplainantComplaint((int)$u['id'],is_array($b)?$b:[]);
  if($key!==null&&(!is_string($key)||!preg_match('/^[a-f0-9-]{32,36}$/D',$key)))Http::error('شناسه ثبت نامعتبر است',422);
- $code=$key===null?'SSC-'.strtoupper(bin2hex(random_bytes(8))):'SSC-'.strtoupper(substr(hash('sha256',(int)$u['id'].':'.$key),0,32));
- if($key!==null&&($existing=Db::one('SELECT id,tracking_code FROM school_complaints WHERE tracking_code=? AND created_by=?',[$code,$u['id']])))return $existing;
+ if($key!==null&&($existing=Db::one('SELECT id,tracking_code FROM school_complaints WHERE submission_key=?',[$key])))return $existing;
  $c=sc_config();$review=(int)($c['reviewer']??0);$super=(int)($c['supervisor']??0);
  if(!$review||!$super)Http::error('ابتدا گردش رسیدگی را تنظیم کنید',422);
  foreach([$review,$super] as $id)if(!sc_identity_active($id))Http::error('مسئول فعال تعیین نشده است',422);
+ if($public){$b['phone']=$u['mobile'];$b['complainant_type']='parent';}
  $type=$b['complainant_type']??'';if(!in_array($type,['parent','driver'],true))Http::error('نوع شاکی نامعتبر است',422);
  $first=sc_text($b['first_name']??'',100);$last=sc_text($b['last_name']??'',100);
  $phone=sc_phone($b['phone']??'',$type);$address=sc_text($b['address']??'',700,$type==='parent');
@@ -218,21 +258,26 @@ route('POST','/api/school-complaints',function($p,$b,$u){
  foreach(['address','educational_district','education_level','school_type','phone'] as $k)if(isset($b['school_snapshot'][$k]))$school[$k]=sc_text($b['school_snapshot'][$k],700,false);
  foreach(['address','manager_name','manager_mobile','landline_phone'] as $k)if(isset($b['company_snapshot'][$k]))$company[$k]=sc_text($b['company_snapshot'][$k],500,false);
  $subject=sc_text($b['subject']??'',255);if($subject==='سایر')$subject=sc_text($b['custom_subject']??'',255);elseif(!in_array($subject,(array)($c['topics']??[]),true))Http::error('موضوع معتبر انتخاب کنید',422);$body=sc_text($b['body']??'',12000);
- $reception=sc_reception_type($b['reception_type']??null);$received=sc_received_date($b['received_at']??'');$rh=(int)$c['review_hours'];$sh=(int)$c['supervisor_hours'];
+ $reception=$public?'direct':sc_reception_type($b['reception_type']??null);$received=sc_received_date($b['received_at']??'');$rh=(int)$c['review_hours'];$sh=(int)$c['supervisor_hours'];
+ $result=generateTrackingCodeWithRetry(function($code)use($key,$public,$u,$type,$reception,$first,$last,$phone,$address,$school,$company,$subject,$body,$received,$review,$super,$rh,$sh,$c){
  $db=Db::pdo();$db->beginTransaction();
  try{
- $id=Db::insert('INSERT INTO school_complaints(tracking_code,complainant_type,reception_type,first_name,last_name,phone,address,school_id,company_id,school_snapshot,company_snapshot,subject,body,received_at,created_by,assigned_to,supervisor_id,review_hours,supervisor_hours,due_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[$code,$type,$reception,$first,$last,$phone,$address,$school['id'],$company['id'],json_encode($school,JSON_UNESCAPED_UNICODE),json_encode($company,JSON_UNESCAPED_UNICODE),$subject,$body,$received,$u['id'],$review,$super,$rh,$sh,sc_deadline($rh)]);
- $eventId=Db::insert("INSERT INTO school_complaint_events(complaint_id,actor_id,action,body) VALUES(?,?,'created','')",[$id,$u['id']]);
+ $id=Db::insert('INSERT INTO school_complaints(tracking_code,submission_key,complainant_id,complaint_type,complainant_type,reception_type,first_name,last_name,phone,address,school_id,company_id,school_snapshot,company_snapshot,subject,body,received_at,created_by,assigned_to,supervisor_id,review_hours,supervisor_hours,due_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[$code,$key,$public?$u['id']:null,$public?'direct':$reception,$type,$reception,$first,$last,$phone,$address,$school['id'],$company['id'],json_encode($school,JSON_UNESCAPED_UNICODE),json_encode($company,JSON_UNESCAPED_UNICODE),$subject,$body,$received,$u['id'],$review,$super,$rh,$sh,sc_deadline($rh)]);
+ $eventId=Db::insert("INSERT INTO school_complaint_events(complaint_id,actor_id,action,body) VALUES(?,?,'created','')",[$id,$public?-$u['id']:$u['id']]);
  SchoolComplaintNotifications::queue((int)$id,(int)$eventId,'created',$c);
+ if($public)SchoolComplaintNotifications::enqueueComplainant((int)$id,(int)$eventId,'created');
  sc_notify($review,$id,'شکایت جدید سرویس مدارس');$db->commit();
- }catch(Throwable $e){if($db->inTransaction())$db->rollBack();if($key!==null&&$e instanceof PDOException&&(int)($e->errorInfo[1]??0)===1062&&($existing=Db::one('SELECT id,tracking_code FROM school_complaints WHERE tracking_code=? AND created_by=?',[$code,$u['id']])))return $existing;throw $e;}
+ if($public)SchoolComplaintNotifications::dispatchAfterCommit(10);
  return ['id'=>$id,'tracking_code'=>$code];
+ }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
+ });
+ return $result;
 });
 route('GET','/api/school-complaints/inbox',function($p,$b,$u){return sc_list($u,true);});
 route('GET','/api/school-complaints/search',function($p,$b,$u){return sc_list($u);});
 route('GET','/api/school-complaints/dashboard',function($p,$b,$u){return sc_list($u,false,true);});
 route('GET','/api/school-complaints/{id}',function($p,$b,$u){
- $r=sc_case((int)$p['id'],$u);$r['events']=Db::all("SELECT e.*,COALESCE(NULLIF(CONCAT_WS(' ',u.first_name,u.last_name),''),a.display_name) actor_name FROM school_complaint_events e LEFT JOIN users u ON u.id=e.actor_id LEFT JOIN school_complaint_accounts a ON a.id=-e.actor_id WHERE e.complaint_id=? ORDER BY e.id",[$r['id']]);return $r;
+ $r=sc_case((int)$p['id'],$u);if(!empty($u['sc_complainant'])){$allowed=['created','start','reply','close'];$events=Db::all("SELECT action,created_at FROM school_complaint_events WHERE complaint_id=? AND action IN ('created','start','reply','close') ORDER BY created_at,id",[$r['id']]);$labels=['created'=>'ثبت شد','start'=>'در حال بررسی','reply'=>'پاسخ داده شد','close'=>'مختومه شد'];$r['events']=array_map(static fn($e)=>['action'=>$e['action'],'public_note'=>null,'created_at'=>$e['created_at'],'status_label'=>$labels[$e['action']]],$events);return $r;}$r['events']=Db::all("SELECT e.*,COALESCE(NULLIF(CONCAT_WS(' ',u.first_name,u.last_name),''),a.display_name) actor_name FROM school_complaint_events e LEFT JOIN users u ON u.id=e.actor_id LEFT JOIN school_complaint_accounts a ON a.id=-e.actor_id WHERE e.complaint_id=? ORDER BY e.id",[$r['id']]);return $r;
 });
 route('PATCH','/api/school-complaints/{id}/reception',function($p,$b,$u){
  $a=sc_need($u,'receive');$id=(int)$p['id'];
@@ -316,10 +361,12 @@ route('POST','/api/school-complaints/{id}/action',function($p,$b,$u){
  if($act==='close')Db::run("UPDATE school_complaints SET status='closed',closed_at=NOW() WHERE id=?",[$id]);
  $eventId=Db::insert('INSERT INTO school_complaint_events(complaint_id,actor_id,action,body) VALUES(?,?,?,?)',[$id,$u['id'],$act,$note]);
  SchoolComplaintNotifications::queue($id,(int)$eventId,$act,sc_config());
+ if(!empty($r['complainant_id'])&&in_array($act,['start','reply','close','escalate','return'],true))SchoolComplaintNotifications::enqueueComplainant($id,(int)$eventId,$act);
  if($act==='escalate')sc_notify($r['supervisor_id'],$id,'ارجاع شکایت سرویس مدارس');
  if($act==='return')sc_notify($reviewer,$id,'بازگشت شکایت برای بررسی تکمیلی');
  if($act==='close')sc_notify($r['created_by'],$id,'مختومه شدن شکایت سرویس مدارس');
  $db->commit();
+ if(!empty($r['complainant_id'])&&in_array($act,['start','reply','close','escalate','return'],true))SchoolComplaintNotifications::dispatchAfterCommit(10);
  }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}
  return ['ok'=>true];
 });

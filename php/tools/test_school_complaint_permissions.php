@@ -27,7 +27,8 @@ class Db {
   return null;
  }
 }
-function route($method,$path,$callback,$public=false,$level=99):void {}
+$TEST_ROUTES=[];
+function route($method,$path,$callback,$public=false,$level=99):void {global $TEST_ROUTES;$TEST_ROUTES[$method.' '.$path]=$callback;}
 require dirname(__DIR__).'/lib/school_complaints_routes.php';
 function ok($condition,string $message): void {if(!$condition)throw new RuntimeException($message);}
 function denied(callable $test,int $status): void {
@@ -45,6 +46,11 @@ ok(sc_access($person(51))['report'],'Explicit reporter can report');
 ok(!sc_access($person(55,10))['report'],'Module-only role cannot browse every case');
 ok(!sc_access($person(51))['receive'],'Reporter cannot register a complaint');
 ok(sc_access($person(1,99,true))['admin'],'Admin can manage');
+// Dedicated complainant tokens have only self-service capabilities, never staff receive access.
+$complainant=['id'=>77,'sc_complainant'=>true];$complainantAccess=sc_access($complainant);
+ok($complainantAccess['allowed']&&!$complainantAccess['receive'],'Complainant has no staff receive capability');
+ok($complainantAccess['complaint:submit']&&$complainantAccess['complaint:view_own']&&!$complainantAccess['drivers:view'],'Complainant capabilities are self-scoped');
+denied(static fn()=>($TEST_ROUTES['GET /api/school-complaints/drivers'])([],[],$complainant),403);
 denied(static fn()=>sc_need($person(55),'allowed'),403);
 denied(static fn()=>sc_need($person(55,10),'receive'),403);
 $created=(new DateTimeImmutable('now'))->format('Y-m-d H:i:s');

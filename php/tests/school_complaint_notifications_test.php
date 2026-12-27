@@ -4,6 +4,7 @@ class Db {
  public static array $rows=[];
  public static int $reads=0;
  public static function one($sql,$args=[]) {
+  if(str_contains($sql,'LEFT JOIN complainants'))return ['tracking_code'=>'SSC-TEST123','phone'=>'09123456789','mobile'=>'09123456789'];
   self::$reads++;
   if(str_contains($sql,'FROM school_complaints WHERE id='))return [
     'tracking_code'=>'SSC-TEST123','phone'=>'09123456789',
@@ -17,7 +18,7 @@ class Db {
  }
  public static function run($sql,$args=[]) {
   if(str_contains($sql,'INSERT IGNORE INTO school_complaint_notification_outbox')) {
-   $key=$args[0].':'.$args[3].':'.$args[4];
+   if(str_contains($sql,"VALUES(?,?,?,'complainant','sms'")){$key=$args[0].':complainant:sms';}else{$key=$args[0].':'.$args[3].':'.$args[4];}
    self::$rows[$key]=$args;
   }
  }
@@ -42,4 +43,7 @@ check(Db::$rows['101:operator:sms'][5]==='09127777777','dedicated operator mobil
 check(!isset(Db::$rows['101:reviewer:sms']),'same mobile must not receive two SMS for the same event');
 $cls::queue(9,101,'created',['notifications'=>$raw]);
 check(count(Db::$rows)===4,'event/audience/channel must stay idempotent');
+$cls::enqueueComplainant(9,102,'created');
+check(isset(Db::$rows['102:complainant:sms']),'complainant notification is queued, not sent inline');
+check(str_contains(Db::$rows['102:complainant:sms'][4],'SSC-TEST123'),'queued complainant SMS includes tracking code');
 echo "PASS scoped opt-in event notification routing and confidential payload\n";

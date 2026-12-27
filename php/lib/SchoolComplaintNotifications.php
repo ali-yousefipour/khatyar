@@ -5,6 +5,27 @@
  * The dispatcher never sends from a transaction and never retries ambiguous sends automatically.
  */
 final class SchoolComplaintNotifications {
+  public static function notifyComplainant(int $complaintId,string $status): void {
+    $event=Db::one('SELECT id FROM school_complaint_events WHERE complaint_id=? AND action=? ORDER BY id DESC LIMIT 1',[$complaintId,$status]);
+    if($event)self::enqueueComplainant($complaintId,(int)$event['id'],$status);
+  }
+  /** Queue the complainant SMS inside the caller's transaction; the unique event key prevents duplicates. */
+  public static function enqueueComplainant(int $complaintId,int $eventId,string $status): void {
+    if(!in_array($status,self::EVENTS,true))return;
+    $r=Db::one('SELECT c.tracking_code,c.phone,p.mobile FROM school_complaints c LEFT JOIN complainants p ON p.id=c.complainant_id WHERE c.id=?',[$complaintId]);
+    if(!$r)return;
+    $mobile=self::mobile((string)(($r['mobile']??'')?:($r['phone']??'')));
+    if(!$mobile)return;
+    $labels=['created'=>'ثبت شد','start'=>'در حال بررسی است','reply'=>'پاسخ داده شد','escalate'=>'به مسئول واحد ارجاع شد','return'=>'برای بررسی تکمیلی بازگشت','close'=>'مختومه شد'];
+    $message='خطیار - شکایات سرویس مدارس' . "\n" . 'پرونده '.(string)$r['tracking_code'].' '.($labels[$status]??'به‌روزرسانی شد').'.';
+    Db::run("INSERT IGNORE INTO school_complaint_notification_outbox(event_id,complaint_id,event_key,audience,channel,mobile,message,status) VALUES(?,?,?,'complainant','sms',?,?,'queued')",
+      [$eventId,$complaintId,$status,$mobile,$message]);
+  }
+  /** Best-effort post-commit drain; the durable queued row remains available to cron on failure. */
+  public static function dispatchAfterCommit(int $limit=10): void {
+    try { self::dispatch($limit); }
+    catch(Throwable $e) { error_log('school complaint notification outbox dispatch failed'); }
+  }
   public const EVENTS = ['created','start','reply','escalate','return','close'];
   public const AUDIENCES = ['complainant','company','operator','reviewer','supervisor'];
   public const CHANNELS = ['sms','bale'];
