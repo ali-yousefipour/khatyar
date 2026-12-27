@@ -23,14 +23,33 @@ export default function MaintenanceGuard({ children }) {
   const [status, setStatus] = useState(null); // {enabled, message}
   const [checking, setChecking] = useState(false);
   const timerRef = useRef(null);
+  const requestRef = useRef(null);
+  const inFlightRef = useRef(false);
 
   const check = useCallback(async () => {
+    if (inFlightRef.current) return false;
+    inFlightRef.current = true;
+    const controller = new AbortController();
+    requestRef.current = controller;
+    const timeout = setTimeout(() => controller.abort(), 8000);
     try {
-      const res = await fetch(`${apiBase()}/system/maintenance-status`);
+      const res = await fetch(`${apiBase()}/system/maintenance-status`, {
+        headers: { accept: 'application/json', 'cache-control': 'no-store' },
+        signal: controller.signal,
+      });
+      if (!res.ok) throw new Error(`maintenance_status_http_${res.status}`);
       const data = await res.json();
-      setStatus(data && typeof data === 'object' ? data : null);
+      if (!data || typeof data !== 'object' || Array.isArray(data) || typeof data.enabled !== 'boolean')
+        throw new Error('maintenance_status_invalid');
+      if (requestRef.current === controller) setStatus(data);
+      return true;
     } catch {
       // در صورت خطای شبکه، وضعیت فعلی حفظ می‌شود؛ در چرخهٔ بعدی دوباره تلاش می‌شود
+      return false;
+    } finally {
+      clearTimeout(timeout);
+      if (requestRef.current === controller) requestRef.current = null;
+      inFlightRef.current = false;
     }
   }, []);
 
@@ -39,13 +58,16 @@ export default function MaintenanceGuard({ children }) {
     check();
     timerRef.current = setInterval(check, CHECK_INTERVAL_MS);
     const sub = AppState.addEventListener('change', (s) => { if (s === 'active') check(); });
-    return () => { clearInterval(timerRef.current); sub.remove(); };
+    return () => {
+      clearInterval(timerRef.current);
+      sub.remove();
+      requestRef.current?.abort();
+    };
   }, [check, active]);
 
   const recheck = async () => {
     setChecking(true);
-    await check();
-    setChecking(false);
+    try { await check(); } finally { setChecking(false); }
   };
 
   if (!active || !status?.enabled) return children ? <>{children}</> : null;
