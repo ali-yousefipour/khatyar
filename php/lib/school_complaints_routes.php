@@ -184,7 +184,10 @@ function sc_list($u,$inbox=false,$summary=false): array {
 }
 require_once __DIR__.'/school_complaint_accounts.php';
 function sc_public_complaint_list(int $complainantId): array {
- $rows=Db::all('SELECT c.id,c.tracking_code,c.status,c.created_at,(SELECT MAX(e.created_at) FROM school_complaint_events e WHERE e.complaint_id=c.id) last_updated FROM school_complaints c WHERE c.complainant_id=? ORDER BY c.id DESC LIMIT 200',[$complainantId]);
+ $rows=Db::all("SELECT c.id,c.tracking_code,c.status,c.subject,c.created_at,
+ JSON_UNQUOTE(JSON_EXTRACT(c.school_snapshot,'$.name')) school_name,
+ (SELECT MAX(e.created_at) FROM school_complaint_events e WHERE e.complaint_id=c.id) last_updated
+ FROM school_complaints c WHERE c.complainant_id=? ORDER BY c.id DESC LIMIT 200",[$complainantId]);
  $publicActions=['created'=>'ثبت شد','start'=>'در حال بررسی','reply'=>'پاسخ داده شد','close'=>'مختومه شد'];
  foreach($rows as &$row){$events=Db::all('SELECT action,created_at FROM school_complaint_events WHERE complaint_id=? AND action IN (\'created\',\'start\',\'reply\',\'close\') ORDER BY created_at,id',[(int)$row['id']]);$row['history']=array_map(static fn($e)=>['status'=>$publicActions[$e['action']],'at'=>$e['created_at']],$events);unset($row['id']);}unset($row);
  return $rows;
