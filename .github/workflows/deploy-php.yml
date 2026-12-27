@@ -1155,24 +1155,50 @@ jobs:
               $pdo->exec($scNotificationsSql);
               $pdo->query("SELECT event_id,complaint_id,audience,channel,status FROM school_complaint_notification_outbox LIMIT 0");
 
-              $stage = 'school_complainant_schema';
-              // Apply the idempotent complainant tables and ownership columns through
-              // the authenticated host PHP process; the SQL file uses prepared DDL.
-              $complainantMigration=dirname(__DIR__,2).'/migrations/20261227_school_complainants.sql';
-              if(!is_file($complainantMigration))throw new RuntimeException('School complainant migration missing');
-              $complainantSql=file_get_contents($complainantMigration);
-              if($complainantSql===false)throw new RuntimeException('School complainant migration unreadable');
-              foreach(explode(';',$complainantSql) as $statement){
-                  $statement=trim(preg_replace('/^\s*--[^\n]*(?:\n|$)/m','',$statement));
-                  if($statement!=='')$pdo->exec($statement);
+              $stage = 'school_complainant_tables';
+              $pdo->exec("CREATE TABLE IF NOT EXISTS complainants (
+                  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                  mobile VARCHAR(20) NOT NULL,
+                  full_name VARCHAR(200) NULL,
+                  token_version INT UNSIGNED NOT NULL DEFAULT 1,
+                  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                  UNIQUE KEY uq_school_complainant_mobile (mobile)
+              ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+              $pdo->exec("CREATE TABLE IF NOT EXISTS complainant_otp (
+                  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+                  mobile VARCHAR(20) NOT NULL,
+                  code_hash VARCHAR(255) NOT NULL,
+                  attempts_count TINYINT UNSIGNED NOT NULL DEFAULT 0,
+                  expires_at DATETIME NOT NULL,
+                  used_at DATETIME NULL,
+                  ip VARBINARY(16) NULL,
+                  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                  KEY idx_complainant_otp_rate (mobile,created_at),
+                  KEY idx_complainant_otp_expiry (expires_at),
+                  KEY idx_complainant_otp_ip_created (ip,created_at)
+              ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+              $stage = 'school_complainant_otp_attempts';
+              $otpAttemptsExists=(int)$pdo->query("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='complainant_otp' AND column_name='attempts_count'")->fetchColumn();
+              if(!$otpAttemptsExists)$pdo->exec('ALTER TABLE complainant_otp ADD COLUMN attempts_count TINYINT UNSIGNED NOT NULL DEFAULT 0 AFTER code_hash');
+              $stage = 'school_complainant_columns';
+              $hasColumn=$pdo->prepare("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='school_complaints' AND column_name=?");
+              foreach([
+                  'complainant_id'=>'BIGINT UNSIGNED NULL',
+                  'submission_key'=>'CHAR(36) NULL',
+                  'complaint_type'=>"VARCHAR(16) NOT NULL DEFAULT 'phone'",
+              ] as $column=>$definition){
+                  $hasColumn->execute([$column]);
+                  if(!(int)$hasColumn->fetchColumn())$pdo->exec('ALTER TABLE school_complaints ADD COLUMN `'.$column.'` '.$definition);
               }
-              $otpAttemptsMigration=dirname(__DIR__,2).'/migrations/20261227_02_complainant_otp_attempts.sql';
-              if(!is_file($otpAttemptsMigration))throw new RuntimeException('Complainant OTP attempts migration missing');
-              $otpAttemptsSql=file_get_contents($otpAttemptsMigration);
-              if($otpAttemptsSql===false)throw new RuntimeException('Complainant OTP attempts migration unreadable');
-              foreach(explode(';',$otpAttemptsSql) as $statement){
-                  $statement=trim(preg_replace('/^\s*--[^\n]*(?:\n|$)/m','',$statement));
-                  if($statement!=='')$pdo->exec($statement);
+              $stage = 'school_complainant_indexes';
+              $hasIndex=$pdo->prepare("SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema=DATABASE() AND table_name=? AND index_name=?");
+              foreach([
+                  ['school_complaints','uq_school_complaint_submission_key','UNIQUE KEY uq_school_complaint_submission_key (submission_key)'],
+                  ['school_complaints','idx_school_complaints_complainant','KEY idx_school_complaints_complainant (complainant_id,created_at)'],
+                  ['complainant_otp','idx_complainant_otp_ip_created','KEY idx_complainant_otp_ip_created (ip,created_at)'],
+              ] as [$table,$index,$definition]){
+                  $hasIndex->execute([$table,$index]);
+                  if(!(int)$hasIndex->fetchColumn())$pdo->exec('ALTER TABLE `'.$table.'` ADD '.$definition);
               }
               $pdo->query("SELECT id,mobile,full_name,token_version,created_at FROM complainants LIMIT 0");
               $pdo->query("SELECT id,mobile,code_hash,attempts_count,expires_at,used_at,ip,created_at FROM complainant_otp LIMIT 0");
