@@ -11773,7 +11773,7 @@ function smsWebPollDelay(worker){
   const ms=Number(worker?.retry_after_ms);
   return Number.isFinite(ms)&&ms>=5500?Math.min(30000,ms):10000;
 }
-function SmsWebProgress({initial,onClose,onUpdate,onCreditChanged,autoStart=true}){
+function SmsWebProgress({initial,onClose,onUpdate,onCreditChanged,autoStart=true,processOperation}){
   const [status,setStatus]=useState(initial),[error,setError]=useState(""),[retry,setRetry]=useState(0),[open,setOpen]=useState(true);
   const id=initial.operation_id;
   const updateRef=useRef(onUpdate);updateRef.current=onUpdate;
@@ -11785,7 +11785,7 @@ function SmsWebProgress({initial,onClose,onUpdate,onCreditChanged,autoStart=true
       try{
         // The owner-scoped process endpoint already reads authoritative
         // status and processes at most one bounded batch. Avoid a redundant GET.
-        const next=await db.smsWebProcess(id);
+        const next=processOperation?await processOperation(id):await db.smsWebProcess(id);
         if(!active)return;
         if(!next?.ok||Number(next.operation_id)!==Number(id))throw new Error("وضعیت پردازش معتبر نیست");
         setStatus(next);updateRef.current?.(next);
@@ -11796,7 +11796,7 @@ function SmsWebProgress({initial,onClose,onUpdate,onCreditChanged,autoStart=true
     return()=>{active=false;clearTimeout(timer);};
   },[id,retry,open,autoStart]);
   const total=Number(status.total)||0,queued=Number(status.queued)||0;
-  const percent=total>0?Math.max(0,Math.min(100,Math.floor((total-queued)*100/total))):0;
+  const percent=total>0?Math.max(0,Math.min(100,(total-queued)*100/total)):0;
   const creditNotified=useRef(false);
   useEffect(()=>{
     if(queued===0&&!creditNotified.current&&total>0){
@@ -12093,6 +12093,7 @@ function SmsBillBulk({onCreditChanged}={}){
   const [selLines,setSelLines]=useState([]); // کدهای خط انتخاب‌شده
   const [preview,setPreview]=useState(null); const [loading,setLoading]=useState(false); const [sending,setSending]=useState(false); const [result,setResult]=useState(null);
   const [showPrev,setShowPrev]=useState(false);
+  const sendingRef=useRef(false),requestKey=useRef(null);
   // گیرندگان خارج از لیست
   const [extra,setExtra]=useState([]); // [{name,phone}]
   const [exName,setExName]=useState(""); const [exPhone,setExPhone]=useState("");const [contactQuery,setContactQuery]=useState("");const [lineLoading,setLineLoading]=useState(true);const [lineError,setLineError]=useState("");const contactDialog=useRef(null);const contactTrigger=useRef(null);
@@ -12105,11 +12106,17 @@ function SmsBillBulk({onCreditChanged}={}){
   const doPreview=async()=>{ if(selLines===null||lineLoading||lineError||loading||sending)return;setLoading(true); setResult(null); setShowPrev(false);
     try{ const r=await SEND("POST","/admin/bill-sms/preview",filterBody()); setPreview(r);setPreviewKey(filterKey); }
     catch(e){ alert(e.message||"خطا"); setPreview(null); } setLoading(false); };
-  const doSend=async()=>{ if(selLines===null||lineLoading||lineError||!preview||!preview.count||!previewValid||loading||sending) return;
+  const doSend=async()=>{ if(sendingRef.current||selLines===null||lineLoading||lineError||!preview||!preview.count||!previewValid||loading||sending) return;
     if(!confirm(`ارسال پیامک به ${fa(preview.count)} راننده${extra.length?` و ${fa(extra.length)} گیرندهٔ خارج از لیست`:""}؟\nخطوط گیرندگان: ${smsLineScopeText(lineChoices,selLines)}`)) return;
-    setSending(true);
-    try{ const r=await SEND("POST","/admin/bill-sms/send",{...filterBody(),extra_numbers:extra.map(e=>e.phone)}); setResult(r); setPreview(null); setShowPrev(false); }
-    catch(e){ alert(e.message||"خطا"); } finally{setSending(false);onCreditChanged?.();} };
+    sendingRef.current=true;setSending(true);
+    try{
+      const numbers=extra.map(e=>e.phone),key=smsWebKey(requestKey,[],numbers,filterKey);
+      const r=await SEND("POST","/admin/bill-sms/send",{...filterBody(),extra_numbers:numbers,idempotency_key:key});
+      if(!r?.ok||!r.operation_id)throw new Error("ثبت عملیات ارسال تأیید نشد");
+      requestKey.current=null;setResult(r);setPreview(null);setShowPrev(false);
+    }
+    catch(e){ alert(e.message||"ثبت ارسال ناموفق بود؛ تلاش دوباره با همان شناسه بررسی می‌شود"); }
+    finally{sendingRef.current=false;setSending(false);onCreditChanged?.();} };
   const addExtra=()=>{ const ph=exPhone.trim(); if(!ph){alert("شماره را وارد کنید");return;} if(extra.find(e=>e.phone===ph)){alert("این شماره قبلاً اضافه شده");return;} setExtra([...extra,{name:exName.trim(),phone:ph}]); setExName(""); setExPhone(""); };
   const saveContact=async(c)=>{ try{ await SEND("POST","/admin/sms-contacts",{name:c.name,phone:c.phone}); loadOpts(); alert("در دفترچهٔ مخاطبین ذخیره شد."); }catch(e){alert(e.message||"خطا");} };
   const addFromContact=(c)=>{ if(extra.find(e=>e.phone===c.phone)){return;} setExtra([...extra,{name:c.name,phone:c.phone}]); };
@@ -12143,9 +12150,10 @@ function SmsBillBulk({onCreditChanged}={}){
       {preview&&preview.count>0&&previewValid&&<button className="btn g" onClick={()=>setShowPrev(s=>!s)}>👁 پیش‌نمایش پیامک با اطلاعات واقعی</button>}
     </div>
 
-    {result&&<div role={result.credit_stopped?"alert":"status"} className={result.credit_stopped?"workspace-inline-error":""} style={{border:"1px solid var(--line)",borderRadius:10,padding:12,marginBottom:12}}>
-      {result.credit_stopped?result.error:"نتیجه ارسال:"} {fa(result.sent)} موفق{result.failed>0?`، ${fa(result.failed)} ناموفق`:""} از مجموع {fa(result.total)} راننده{result.extra_sent>0?` + ${fa(result.extra_sent)} گیرندهٔ خارج از لیست`:""}{result.extra_failed>0?`، ${fa(result.extra_failed)} گیرندهٔ اضافی ناموفق`:""}.
-    </div>}
+    {result&&<p role="status" className="sms-sender-info">عملیات {fa(result.operation_id)} ثبت شد؛ {fa(result.total)} پیام اختصاصی در صف قرار گرفت{result.invalid?` و ${fa(result.invalid)} شماره نامعتبر کنار گذاشته شد`:""}. درصد بر اساس نتیجهٔ ثبت‌شدهٔ هر پیام به‌روز می‌شود.</p>}
+    {result&&<SmsWebProgress key={result.operation_id} initial={result} onCreditChanged={onCreditChanged}
+      processOperation={id=>SEND("POST",`/admin/bill-sms/operations/${id}/process`,{})}
+      onUpdate={next=>setResult(next)}/>}
 
     {/* پیش‌نمایش پیامک واقعی ۵ نفر اول و آخر */}
     {showPrev&&preview&&previewValid&&<div style={{background:"#fffdf3",border:"1px solid #f0d98a",borderRadius:10,padding:12,marginBottom:12}}>
@@ -12161,7 +12169,7 @@ function SmsBillBulk({onCreditChanged}={}){
     {preview&&!previewValid&&<p role="alert">فیلتر تغییر کرده است؛ پیش‌نمایش را دوباره دریافت کنید.</p>}
     {preview&&previewValid&&<div>
       <div style={{background:"var(--brand-soft)",borderRadius:10,padding:12,marginBottom:10}}>
-        <b>{fa(preview.count)} راننده</b> با مجموع <b>{fa(preview.total_amount.toLocaleString())} ریال</b> بدهی آبونمان پرداخت‌نشده.
+        <b>{fa(preview.count)} فیش</b> با مجموع <b>{fa(preview.total_amount)} ریال</b> بدهی آبونمان پرداخت‌نشده.
         {preview.total_match!==undefined&&preview.count===0&&preview.total_match>0&&<div style={{color:"#b45309",fontSize:12.5,marginTop:6}}>⚠ {fa(preview.total_match)} فیش با این فیلتر یافت شد اما {fa(preview.no_phone)} مورد شمارهٔ موبایل ندارند، یا همگی پرداخت‌شده‌اند. لطفاً فیلتر تاریخ/خط را بررسی کنید.</div>}
         {preview.no_phone>0&&preview.count>0&&<div style={{color:"#b45309",fontSize:12,marginTop:4}}>({fa(preview.no_phone)} فیش بدون موبایل از فهرست کنار گذاشته شد.)</div>}
       </div>
@@ -12193,11 +12201,13 @@ function SmsBillBulk({onCreditChanged}={}){
 
       {preview.count>0&&<div style={{overflowX:"auto",maxHeight:360,overflowY:"auto"}}>
         <table style={{fontSize:12,minWidth:560}}><thead><tr><th>راننده</th><th>کد ملی</th><th>پلاک</th><th>خط</th><th>تعداد فیش</th><th>مبلغ کل</th><th>موبایل</th></tr></thead>
-        <tbody>{preview.recipients.map((r,i)=><tr key={i}><td>{r.person_title||"—"}</td><td>{r.national_id||"—"}</td><td>{r.plate||"—"}</td><td style={{fontSize:11}}>{r.line_text||"—"}</td><td>{fa(r.bill_count)}</td><td>{fa(Number(r.total_amount).toLocaleString())}</td><td>{r.phone}</td></tr>)}</tbody></table>
+        <tbody>{preview.recipients.map((r,i)=><tr key={i}><td>{r.person_title||"—"}</td><td>{r.national_id||"—"}</td><td>{r.plate||"—"}</td><td style={{fontSize:11}}>{r.line_text||"—"}</td><td>{fa(1)}</td><td>{fa(r.amount)}</td><td>{r.phone}</td></tr>)}</tbody></table>
+        {preview.count>preview.recipients.length&&<p className="muted">فقط {fa(preview.recipients.length)} فیش اول برای بررسی نمایش داده می‌شود؛ همهٔ {fa(preview.count)} فیش واجد شرایط در ارسال لحاظ می‌شوند.</p>}
       </div>}
     </div>}
     {preview&&preview.count>0&&<SmsReview count={previewValid?preview.count+extra.length:0} lineScope={<SmsLineScope choices={lineChoices} selection={selLines}/>} label="پیام اختصاصی / گیرنده اضافی" message={previewValid?preview.last_msg||"":""} note="متن نمایش‌داده‌شده نمونه است. هر فیش جداگانه ارسال می‌شود."><button className="btn p" onClick={doSend} disabled={sending||loading||!previewValid||selLines===null||lineLoading||!!lineError}>{sending?"در حال ارسال…":`ارسال ${fa(previewValid?preview.count+extra.length:0)} پیام`}</button></SmsReview>}
     <BillBulkReport/>
+    <BillBulkOperations currentStatus={result} onOperationUpdate={next=>setResult(prev=>prev?.operation_id===next.operation_id?next:prev)} onCreditChanged={onCreditChanged}/>
   </div>);
 }
 
@@ -12211,6 +12221,52 @@ function BillBulkReport(){
     <div style={{overflowX:"auto"}}><table style={{fontSize:12,minWidth:480}}><thead><tr><th>تاریخ ارسال</th><th>ارسال‌کننده</th><th>تعداد پیامک</th></tr></thead>
       <tbody>{rows.map((r,i)=><tr key={i}><td>{fj(r.sent_at)}</td><td>{r.sender||"—"}</td><td>{fa(r.total)}</td></tr>)}</tbody></table></div>
   </div>);
+}
+
+function BillBulkOperations({currentStatus,onOperationUpdate,onCreditChanged}){
+  const [items,setItems]=useState([]),[error,setError]=useState(""),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false),[progress,setProgress]=useState(null);
+  const retryKeys=useRef({}),inFlight=useRef(false);
+  const load=async()=>{try{const data=await GET("/admin/bill-sms/operations",{ttl:0});setItems(data.items||[]);const current=(data.items||[]).find(row=>row.operation_id===currentStatus?.operation_id);if(current)onOperationUpdate?.(current);setError("");}catch(e){setError(e.message||"دریافت عملیات آبونمان ناموفق بود");}};
+  useEffect(()=>{load();},[currentStatus?.operation_id]);
+  const retry=async row=>{
+    if(inFlight.current||row.queued||!row.retryable||!confirm(`ارسال مجدد ${fa(row.retryable)} پیامک ناموفق قطعی با همان متن و شماره؟`))return;
+    inFlight.current=true;setBusy(true);setError("");
+    const id=row.operation_id;
+    try{
+      let request=retryKeys.current[id];
+      if(!request||request.expected_attempted!==Number(row.attempted)){
+        request={idempotency_key:Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,"0")).join(""),expected_attempted:Number(row.attempted)||0};
+        retryKeys.current[id]=request;
+      }
+      const next=await SEND("POST",`/admin/bill-sms/operations/${id}/retry-failed`,request);
+      if(!next?.ok||Number(next.operation_id)!==Number(id))throw new Error("ثبت ارسال مجدد تأیید نشد");
+      delete retryKeys.current[id];setItems(prev=>prev.map(item=>item.operation_id===id?next:item));onOperationUpdate?.(next);
+      setNotice(next.duplicate?"درخواست ارسال مجدد قبلاً ثبت شده است.":`${fa(next.requeued||0)} پیامک ناموفق به صف برگشت${next.skipped_recipients?`؛ ${fa(next.skipped_recipients)} فیش تغییرکرده یا پرداخت‌شده کنار گذاشته شد`:""}.`);
+      if(next.queued)setProgress(next);
+      onCreditChanged?.();
+    }catch(e){setError(e.message||"ارسال مجدد ناموفق بود؛ دوباره تلاش کنید");}
+    finally{inFlight.current=false;setBusy(false);}
+  };
+  return <section style={{marginTop:20}}>
+    <div className="row" style={{justifyContent:"space-between",gap:8}}><h4>عملیات آبونمان</h4><button type="button" className="btn g" onClick={load} disabled={busy}>تازه‌سازی</button></div>
+    {error&&<p role="alert" className="workspace-inline-error">{error}</p>}
+    {notice&&<p role="status" className="sms-sender-info">{notice}</p>}
+    <div style={{display:"grid",gap:10}}>{items.map(item=>currentStatus?.operation_id===item.operation_id?{...item,...currentStatus}:item).map(row=>{
+      const pct=row.total?(row.total-row.queued)*100/row.total:0;
+      return <article key={row.operation_id} style={{border:"1px solid var(--line)",borderRadius:10,padding:12}}>
+        <strong>عملیات {fa(row.operation_id)} — {fa(pct)}٪</strong> <span className="muted">{fj(row.created_at)}</span>
+        <p className="muted">کل {fa(row.total)} | در انتظار {fa(row.queued)} | موفق {fa(row.sent)} | ناموفق {fa(row.failed)} | نامشخص {fa(row.unknown)}</p>
+        <div className="row" style={{gap:8,flexWrap:"wrap"}}>
+          {!!row.queued&&<button type="button" className="btn p" onClick={()=>setProgress(row)}>ادامه پردازش و نمایش درصد</button>}
+          {!row.queued&&!!row.retryable&&<button type="button" className="btn g" disabled={busy} onClick={()=>retry(row)}>ارسال مجدد ناموفق‌ها ({fa(row.retryable)})</button>}
+        </div>
+      </article>;
+    })}</div>
+    {progress&&<SmsWebProgress key={progress.operation_id} initial={progress} onCreditChanged={onCreditChanged}
+      processOperation={id=>SEND("POST",`/admin/bill-sms/operations/${id}/process`,{})}
+      onUpdate={next=>{setItems(prev=>prev.map(row=>row.operation_id===next.operation_id?next:row));onOperationUpdate?.(next);}}
+      onClose={()=>{setProgress(null);load();}}/>}
+  </section>;
 }
 
 // تب رانندگان: انتخاب بر اساس خط، چک‌باکس، و ورود دستی شماره

@@ -1623,9 +1623,12 @@ route('GET', '/api/admin/bill-sms/options', function($p,$b,$u){
   $dates = array_column(Db::all("SELECT DISTINCT pay_date FROM bills WHERE pay_date IS NOT NULL AND pay_date <> '' ORDER BY pay_date DESC LIMIT 500"), 'pay_date');
   // خطوط در دسترس کاربر
   $myLines = user_line_ids($u); // null=همه (ادمین)، آرایه=محدود
-  if (is_array($myLines) && $myLines) {
-    $in = implode(',', array_fill(0, count($myLines), '?'));
-    $lines = Db::all("SELECT id, code, origin, destination FROM `lines` WHERE id IN ($in) ORDER BY code", $myLines);
+  if (is_array($myLines)) {
+    $lines = [];
+    if ($myLines) {
+      $in = implode(',', array_fill(0, count($myLines), '?'));
+      $lines = Db::all("SELECT id, code, origin, destination FROM `lines` WHERE id IN ($in) ORDER BY code", $myLines);
+    }
   } else {
     $lines = Db::all("SELECT id, code, origin, destination FROM `lines` ORDER BY code");
   }
@@ -1661,6 +1664,25 @@ function _bill_filter($b, $u) {
   } elseif (!empty($b['line'])) {
     list($cond,$prm) = $lineMatch($b['line']); $where .= " AND $cond"; foreach ($prm as $x) $params[] = $x;
   }
+  // An empty selection means all authorized lines, never all database lines.
+  $scope=user_line_ids($u);
+  if (is_array($scope)) {
+    $codes=[];
+    if ($scope) {
+      $in=implode(',',array_fill(0,count($scope),'?'));
+      $codes=array_values(array_filter(array_column(Db::all("SELECT code FROM `lines` WHERE id IN ($in)",$scope),'code'),
+        static fn($code)=>is_string($code)&&trim($code)!==''));
+    }
+    if (!$codes) $where.=' AND 1=0';
+    else {
+      $allowed=[];
+      foreach ($codes as $code) {
+        list($cond,$prm)=$lineMatch($code); $allowed[]=$cond;
+        foreach ($prm as $x) $params[]=$x;
+      }
+      $where.=' AND ('.implode(' OR ',$allowed).')';
+    }
+  }
   return [$where, $params];
 }
 
@@ -1670,10 +1692,15 @@ route('POST', '/api/admin/bill-sms/preview', function($p,$b,$u){
   // شمارش کل فیش‌های منطبق با فیلتر (بدون شرط موبایل) برای تشخیص
   $totalMatch = (int)(Db::one("SELECT COUNT(*) n, COALESCE(SUM(amount),0) s FROM bills WHERE $where", $params)['n'] ?? 0);
   $noPhone = (int)(Db::one("SELECT COUNT(*) n FROM bills WHERE $where AND (phone IS NULL OR phone='')", $params)['n'] ?? 0);
-  // هر فیش به‌صورت جداگانه (نه گروه‌بندی per phone) — مانند پیامک تکی
-  $rows = Db::all("SELECT bill_id, pay_id, person_title, national_id, amount, phone, plate, line_text
-    FROM bills WHERE $where AND phone IS NOT NULL AND phone <> '' ORDER BY amount DESC LIMIT 5000", $params);
-  $totalAmount = array_sum(array_map(fn($r)=>(int)$r['amount'], $rows));
+  // Count every matching bill; only the visible sample is loaded into the browser.
+  $summary = Db::one("SELECT COUNT(*) n, COALESCE(SUM(amount),0) s FROM bills
+    WHERE $where AND phone IS NOT NULL AND phone <> ''", $params);
+  $count = (int)($summary['n']??0);
+  $rows = Db::all("SELECT id, bill_id, pay_id, person_title, national_id, amount, phone, plate, line_text
+    FROM bills WHERE $where AND phone IS NOT NULL AND phone <> '' ORDER BY id LIMIT 100", $params);
+  $lastRows = $count>100 ? Db::all("SELECT id, bill_id, pay_id, person_title, national_id, amount, phone, plate, line_text
+    FROM bills WHERE $where AND phone IS NOT NULL AND phone <> '' ORDER BY id DESC LIMIT 5", $params) : array_slice($rows,-5);
+  if ($count>100) $lastRows = array_reverse($lastRows);
   $tpl = _req_setting('bill_bulk_sms_template', "راننده گرامی {name}، قبض آبونمان شما به شناسهٔ {bill_id} و مبلغ {amount} ریال در انتظار پرداخت است. پرداخت آنلاین:\n{pay_url}");
   $mk = function($r) use ($tpl) {
     $payUrl = (!empty($r['bill_id']) && !empty($r['pay_id']))
@@ -1684,46 +1711,39 @@ route('POST', '/api/admin/bill-sms/preview', function($p,$b,$u){
     ]);
   };
   $first5 = array_map(fn($r)=>['name'=>$r['person_title'],'phone'=>$r['phone'],'msg'=>$mk($r)], array_slice($rows, 0, 5));
-  $last5 = array_map(fn($r)=>['name'=>$r['person_title'],'phone'=>$r['phone'],'msg'=>$mk($r)], array_slice($rows, -5));
-  return ['count'=>count($rows), 'total_amount'=>$totalAmount, 'recipients'=>$rows, 'preview_first'=>$first5, 'preview_last'=>$last5,
+  $last5 = array_map(fn($r)=>['name'=>$r['person_title'],'phone'=>$r['phone'],'msg'=>$mk($r)], $lastRows);
+  return ['count'=>$count, 'total_amount'=>(int)($summary['s']??0), 'recipients'=>$rows, 'preview_first'=>$first5, 'preview_last'=>$last5,
           'total_match'=>$totalMatch, 'no_phone'=>$noPhone,
-          'last_msg'=>$rows?$mk($rows[count($rows)-1]):''];
+          'last_msg'=>$lastRows?$mk($lastRows[count($lastRows)-1]):''];
 }, false, 1);
 
 route('POST', '/api/admin/bill-sms/send', function($p,$b,$u){
   if (!_can_send_sms($u)) Http::error('شما دسترسی ارسال پیامک ندارید', 403);
   if (!Sms::isEnabled()) Http::error('سرویس پیامک پیکربندی نشده است', 400);
   list($where, $params) = _bill_filter($b, $u);
-  // هر فیش جداگانه ارسال می‌شود (شامل شناسهٔ قبض/پرداخت/مبلغ/لینک درگاه)
-  $rows = Db::all("SELECT bill_id, pay_id, person_title, amount, phone, plate, line_text
-    FROM bills WHERE $where AND phone IS NOT NULL AND phone <> '' ORDER BY amount DESC LIMIT 5000", $params);
-  if (!$rows) Http::error('هیچ فیش بدهی با این فیلتر یافت نشد', 404);
   $tpl = _req_setting('bill_bulk_sms_template', "راننده گرامی {name}، قبض آبونمان شما به شناسهٔ {bill_id} و مبلغ {amount} ریال در انتظار پرداخت است. پرداخت آنلاین:\n{pay_url}");
-  $items = [];
-  $campaign = 'bill_bulk_' . date('YmdHis');
-  $lastMsg = '';
-  foreach ($rows as $r) {
-    $payUrl = (!empty($r['bill_id']) && !empty($r['pay_id']))
-      ? "https://epay.mashhad.ir/CityUsers/OnLineBillPay.aspx?BillId={$r['bill_id']}&PayId={$r['pay_id']}&Cell={$r['phone']}" : '';
-    $msg = strtr($tpl, [
-      '{name}'=>$r['person_title']?:'راننده', '{bill_id}'=>$r['bill_id']?:'', '{pay_id}'=>$r['pay_id']?:'',
-      '{amount}'=>number_format((int)$r['amount']), '{plate}'=>$r['plate']?:'', '{line}'=>$r['line_text']?:'', '{pay_url}'=>$payUrl,
-    ]);
-    $lastMsg = $msg;
-    $items[]=['mobile'=>$r['phone'],'message'=>$msg];
-  }
-  // گیرندگان خارج از لیست: متن پیامک نفر آخر «برای استحضار» برای آنها ارسال می‌شود
-  $extra = $b['extra_numbers'] ?? [];
-  if (is_array($extra) && $extra && $lastMsg) {
-    $extraMsg = $lastMsg . "\n(جهت استحضار)";
-    foreach ($extra as $num) {
-      $num = trim(is_array($num) ? ($num['phone'] ?? '') : $num);
-      if ($num === '') continue;
-      $items[]=['mobile'=>$num,'message'=>$extraMsg,'extra'=>true];
-    }
-  }
-  // Preflight uses the full rendered campaign, including every extra recipient.
-  return _sms_checked_campaign($items,$campaign,(int)$u['id'])+['campaign'=>$campaign];
+  try { return SmsBillBulk::submit($u,$b,$where,$params,$tpl); }
+  catch (SmsWebBulkError $e) { Http::error($e->getMessage(),$e->getCode()); }
+}, false, 1);
+
+route('GET', '/api/admin/bill-sms/operations', function($p,$b,$u){
+  if (!_can_send_sms($u)) Http::error('شما دسترسی ارسال پیامک ندارید',403);
+  return SmsBillBulk::listing((int)$u['id']);
+}, false, 1);
+route('POST', '/api/admin/bill-sms/operations/{id}/process', function($p,$b,$u){
+  if (!_can_send_sms($u)) Http::error('شما دسترسی ارسال پیامک ندارید',403);
+  try {
+    $id=(int)$p['id']; $uid=(int)$u['id'];
+    $status=SmsBillBulk::status($uid,$id);
+    if (!$status['queued']) return $status;
+    $worker=SmsWebBulk::processOne($id,'sms_bill_operation');
+    return SmsBillBulk::status($uid,$id)+['worker'=>$worker];
+  } catch (SmsWebBulkError $e) { Http::error($e->getMessage(),$e->getCode()); }
+}, false, 1);
+route('POST', '/api/admin/bill-sms/operations/{id}/retry-failed', function($p,$b,$u){
+  if (!_can_send_sms($u)) Http::error('شما دسترسی ارسال پیامک ندارید',403);
+  try { return SmsBillBulk::retryFailed($u,(int)$p['id'],$b); }
+  catch (SmsWebBulkError $e) { Http::error($e->getMessage(),$e->getCode()); }
 }, false, 1);
 
 // دفترچهٔ مخاطبین کاربر (برای گیرندگان خارج از لیست)

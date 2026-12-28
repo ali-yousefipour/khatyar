@@ -97,7 +97,7 @@ assert(css.includes('.sms-workspace .sms-credit-grid'));
 const capRoute=routes.slice(routes.indexOf("route('GET', '/api/sms/web/capacity'"),routes.indexOf("route('GET', '/api/sms/web/lines'"));
 assert(capRoute.includes("($u['device_type']??'')!=='web'")&&capRoute.includes('_can_send_sms($u)')&&capRoute.includes('private, no-store')&&capRoute.includes('Sms::capacity()'));
 for(const [start,contract] of [
-  ['bill-sms/send','_sms_checked_campaign($items,$campaign'],
+  ['bill-sms/send','SmsBillBulk::submit($u,$b,$where,$params,$tpl)'],
   ['sms-expiry/send',"_sms_checked_campaign($items,'exp_'.$type"],
   ['sms-expiry/sample',"_sms_checked_send([$to]"],
   ['sms/test',"_sms_checked_send([$to]"]
@@ -106,7 +106,13 @@ for(const [start,contract] of [
   const tail=routes.slice(from,routes.indexOf("\nroute(",from+1));
   assert(from>=0&&tail.includes(contract),'server credit guard '+start);
 }
-assert(section.includes('در حال بررسی اعتبار و ثبت…')&&section.includes('result.credit_stopped'));
+const billBulk=fs.readFileSync(path.join(__dirname,'../lib/SmsWebBulk.php'),'utf8');
+assert(billBulk.includes('class SmsBillBulk')&&billBulk.includes('function retryFailed('));
+assert(billBulk.includes("Sms::sendWebBatch([$row['mobile']],$row['body'])"),'each bill retains its personalized text');
+assert(billBulk.includes('function recoverUnknown('),'an interrupted provider call is never retried automatically');
+assert(section.includes('function BillBulkOperations(')&&section.includes('/admin/bill-sms/operations/${id}/retry-failed'));
+assert(section.includes('const pct=row.total?(row.total-row.queued)*100/row.total:0'));
+assert(section.includes('در حال بررسی اعتبار و ثبت…')&&section.includes('r.credit_stopped'));
 assert(section.includes('r.credit_stopped?r.error'));
 const html=fs.readFileSync(path.join(__dirname,'../app/panel.html'),'utf8');
 assert(/panel\.bundle\.js\?v=[^"]+sms-credit-20261221/.test(html)&&/panel\.bundle\.css\?v=[^"]+sms-credit-20261221/.test(html));
@@ -231,6 +237,7 @@ assert(retryRoute>=0&&routes.slice(retryRoute,retryRoute+500).includes('_can_sen
 const progressSource=section.slice(section.indexOf('function SmsWebProgress('),section.indexOf('function SmsWebQueue('));
 assert(!progressSource.includes('db.smsWebStatus(id)'),'process returns authoritative status; no redundant status GET');
 assert(progressSource.includes('smsWebPollDelay(next.worker)'));
+assert(progressSource.includes('(total-queued)*100/total'),'progress uses authoritative recipient counts without truncating small percentages');
 const delayStart=bundle.indexOf('function smsWebPollDelay('),delayEnd=bundle.indexOf('function SmsWebProgress(',delayStart);
 const pollDelay=new Function(bundle.slice(delayStart,delayEnd)+';return smsWebPollDelay')();
 assert.equal(pollDelay({retry_after_ms:5500}),5500);
@@ -238,6 +245,19 @@ assert.equal(pollDelay({retry_after_ms:10000}),10000);
 assert.equal(pollDelay({retry_after_ms:1}),10000,'legacy or invalid hints use conservative delay');
 assert.equal(pollDelay({retry_after_ms:999999}),30000);
 assert.equal(pollDelay(undefined),10000);
+const progressStart=bundle.indexOf('function SmsWebProgress('),progressEnd=bundle.indexOf('function SmsWebQueue(',progressStart);
+function progressValue(initial){
+  let stateIndex=0;const React={createElement:(type,props,...children)=>({type,props:props||{},children})};
+  const component=new Function('React','useState','useRef','useEffect','db','fa','smsWebResultText','Modal',
+    bundle.slice(progressStart,progressEnd)+';return SmsWebProgress')(
+    React,v=>{stateIndex++;return [v,()=>{}]},v=>({current:v}),()=>{},
+    {smsWebProcess:async()=>initial},String,()=>'',()=>null);
+  const tree=component({initial,onClose:()=>{}});let value=null;
+  function walk(n){if(Array.isArray(n))return n.forEach(walk);if(!n||typeof n!=='object')return;if(n.type==='progress')value=n.props.value;(n.children||[]).forEach(walk);}
+  walk(tree);return value;
+}
+assert(Math.abs(progressValue({operation_id:1,total:5001,queued:4981,sent:20})-20*100/5001)<0.000001,'large campaign shows fractional progress');
+assert.equal(progressValue({operation_id:1,total:5001,queued:0,sent:5000,failed:1}),100,'terminal failure still resolves progress');
 assert(/panel\.bundle\.js\?v=[^"]+sms-retry-20261221/.test(html));
 const queueStart=bundle.indexOf('function SmsWebQueue('),queueEnd=bundle.indexOf('function SmsCustomList(',queueStart);
 const queueCode=bundle.slice(queueStart,queueEnd);
