@@ -24,6 +24,7 @@ final class UserFullReport {
       'id'=>'شناسه کاربری','personnel_photo'=>'عکس پرسنلی','personnel_signature'=>'امضای پرسنلی',
       'personnel_code'=>'شماره پرسنلی','username'=>'نام کاربری',
       'first_name'=>'نام','last_name'=>'نام خانوادگی','role_title'=>'سمت',
+      'activity_zone'=>'منطقه فعالیت','attendance_lines'=>'خطوط مجاز ورود و خروج',
       'mobile'=>'تلفن همراه ثبت‌شده','employment_end_date'=>'پایان همکاری','rank_stars'=>'درجه',
       'phone'=>'شماره همراه','email'=>'ایمیل','national_code'=>'کد ملی',
       'birth_date'=>'تاریخ تولد','marital_status'=>'وضعیت تأهل',
@@ -45,6 +46,16 @@ final class UserFullReport {
   private static function schema(): array {
     $base=[];
     foreach(self::base() as $key=>$label) {
+      if($key==='activity_zone') {
+        if(self::hasColumn('users','zone_id')&&self::hasTable('zones'))
+          $base[]=['key'=>$key,'label'=>$label,'group'=>'هویتی و سازمانی'];
+        continue;
+      }
+      if($key==='attendance_lines') {
+        if(self::hasTable('lines')&&self::hasTable('user_lines')&&self::hasTable('user_line_checkin_permissions'))
+          $base[]=['key'=>$key,'label'=>$label,'group'=>'دسترسی حضور و غیاب'];
+        continue;
+      }
       if($key==='commitments_count') {
         if(self::hasTable('user_commitments'))
           $base[]=['key'=>$key,'label'=>$label,'group'=>'اطلاعات اداری'];
@@ -113,6 +124,19 @@ final class UserFullReport {
       if(!isset($ordered[$row['key']])&&!isset($excluded[$row['key']]))$ordered[$row['key']]=$row;
     }
     return array_values($ordered);
+  }
+  public static function formatAttendanceLines(array $lines): string {
+    $labels=[];
+    foreach($lines as $line) {
+      $id=(int)($line['id']??0);
+      $code=trim((string)($line['code']??''));
+      $origin=trim((string)($line['origin']??''));
+      $destination=trim((string)($line['destination']??''));
+      $label=$code!==''?$code:('خط #'.$id);
+      if($origin!==''||$destination!=='')$label.=' ('.trim($origin.' ← '.$destination,' ← ').')';
+      if($label!==''&&!in_array($label,$labels,true))$labels[]=$label;
+    }
+    return implode("\n",$labels);
   }
   public static function formatRepeatRows(string $raw,array $columns): string {
     if($raw==='')return '';
@@ -187,9 +211,10 @@ final class UserFullReport {
     $requestedLevels=is_array($body['sorts']??null)?$body['sorts']:[];
     $extraSortKeys=[];foreach($requestedLevels as $level)if(is_array($level)&&is_string($level['key']??null)&&isset($lookup[$level['key']]))$extraSortKeys[]=$level['key'];
     $userKeys=array_filter(array_unique(array_merge($columns,[$sort],$extraSortKeys)),static fn($k)=>strpos($k,'custom:')!==0);
-    $select=['u.id','r.title AS role_title'];
+    $select=['u.id','r.title AS role_title','r.is_admin AS role_is_admin'];
+    if(in_array('activity_zone',$userKeys,true))$select[]='(SELECT z.name FROM zones z WHERE z.id=u.zone_id LIMIT 1) AS activity_zone';
     foreach($userKeys as $key) {
-      if(in_array($key,['id','role_title','personnel_code','personnel_photo','personnel_signature'],true))continue;
+      if(in_array($key,['id','role_title','role_is_admin','activity_zone','attendance_lines','personnel_code','personnel_photo','personnel_signature'],true))continue;
       if($key==='commitments_count'){$select[]='(SELECT COUNT(*) FROM user_commitments uc WHERE uc.user_id=u.id) AS commitments_count';continue;}
       $select[]='u.`'.$key.'`';
     }
@@ -238,6 +263,52 @@ final class UserFullReport {
     }
     $where=$conditions?' WHERE '.implode(' AND ',$conditions):'';
     $users=Db::all("SELECT ".implode(',',$select)." FROM users u LEFT JOIN roles r ON r.id=u.role_id".$where." ORDER BY u.id",$params);
+    $attendanceLinesByUser=[];
+    $reportKeys=array_merge($columns,[$sort],$extraSortKeys);
+    if(in_array('attendance_lines',$reportKeys,true)&&$users) {
+      $userIdsForLines=array_map(static fn($row)=>(int)$row['id'],$users);
+      $viewByUser=[];$allowedByUser=[];$lineIds=[];
+      foreach(array_chunk($userIdsForLines,400) as $ids) {
+        $marks=implode(',',array_fill(0,count($ids),'?'));
+        foreach(Db::all("SELECT user_id,line_id FROM user_lines WHERE user_id IN ($marks)",$ids) as $row) {
+          $uid=(int)$row['user_id'];$lid=(int)$row['line_id'];
+          if($lid>0){$viewByUser[$uid][]=$lid;$lineIds[$lid]=$lid;}
+        }
+        foreach(Db::all("SELECT user_id,line_id FROM user_line_checkin_permissions WHERE user_id IN ($marks)",$ids) as $row) {
+          $uid=(int)$row['user_id'];$lid=(int)$row['line_id'];
+          if($lid>0){$allowedByUser[$uid][]=$lid;$lineIds[$lid]=$lid;}
+        }
+      }
+      $allLines=[];
+      foreach($users as $user) {
+        $uid=(int)$user['id'];
+        if(!empty($viewByUser[$uid])) {
+          $attendanceLinesByUser[$uid]=array_values(array_unique($allowedByUser[$uid]??[]));
+        } elseif(!empty($user['role_is_admin'])) {
+          $attendanceLinesByUser[$uid]=null;
+          $allLines[$uid]=true;
+        } else {
+          $attendanceLinesByUser[$uid]=[];
+        }
+      }
+      if($allLines) {
+        foreach(Db::all('SELECT id FROM `lines`') as $line)$lineIds[(int)$line['id']]=(int)$line['id'];
+      }
+      $lineRows=[];
+      if($lineIds) {
+        foreach(array_chunk(array_values($lineIds),500) as $ids) {
+          $marks=implode(',',array_fill(0,count($ids),'?'));
+          foreach(Db::all("SELECT id,code,origin,destination FROM `lines` WHERE id IN ($marks)",$ids) as $line)
+            $lineRows[(int)$line['id']]=$line;
+        }
+      }
+      foreach($attendanceLinesByUser as $uid=>$ids) {
+        if($ids===null)$ids=array_keys($lineRows);
+        $rows=[];foreach($ids as $id)if(isset($lineRows[$id]))$rows[]=$lineRows[$id];
+        usort($rows,static fn($a,$b)=>strnatcasecmp((string)$a['code'],(string)$b['code']));
+        $attendanceLinesByUser[$uid]=self::formatAttendanceLines($rows);
+      }
+    }
     $customIds=[];
     foreach(array_merge($columns,[$sort],$extraSortKeys) as $key) if(strpos($key,'custom:')===0)$customIds[]=(int)substr($key,7);
     // Personnel number may be stored as a custom field in older deployments.
@@ -285,8 +356,10 @@ final class UserFullReport {
         }
       }
     }
-    $getter=static function(array $u,string $key)use(&$values,$personnelIds) {
+    $getter=static function(array $u,string $key)use(&$values,$personnelIds,$attendanceLinesByUser) {
       if(strpos($key,'custom:')===0)return $values[(int)$u['id']][(int)substr($key,7)]??'';
+      if($key==='activity_zone')return (string)($u['activity_zone']??'');
+      if($key==='attendance_lines')return (string)($attendanceLinesByUser[(int)$u['id']]??'');
       if($key==='personnel_photo')return !empty($u['photo_path'])||!empty($u['personnel_photo_b64'])?'ثبت شده':'';
       if($key==='personnel_signature')return !empty($u['signature_data'])?'ثبت شده':'';
       if($key==='personnel_code') {

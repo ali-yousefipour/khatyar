@@ -39,4 +39,14 @@ verifyProfileReport('private document columns retain metadata-only type',
 $documentForm['sections'][0]['fields'][0]['report_visible']=false;
 verifyProfileReport('private documents excluded when reports are disabled',
   UserFullReport::orderedByProfile($documentColumns,$documentForm)===[]);
+$attendanceLines=UserFullReport::formatAttendanceLines([
+ ['id'=>3,'code'=>'L-03','origin'=>'میدان آزادی','destination'=>'ترمینال شرق'],
+ ['id'=>4,'code'=>'L-04','origin'=>'پایانه غرب','destination'=>''],
+ ['id'=>3,'code'=>'L-03','origin'=>'میدان آزادی','destination'=>'ترمینال شرق']
+]);
+verifyProfileReport('attendance export lists only supplied authorized lines and formats route names',
+  substr_count($attendanceLines,'L-03')===1&&str_contains($attendanceLines,'میدان آزادی')&&
+  str_contains($attendanceLines,'L-04')&&!str_contains($attendanceLines,'L-99'));
+verifyProfileReport('empty attendance permissions export as an empty cell',
+  UserFullReport::formatAttendanceLines([])==='');
 echo "User full report form integration passed\n";
