@@ -44,7 +44,7 @@ function connection(){return new PDO('mysql:host=127.0.0.1;port=3306;dbname=khat
     PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_EMULATE_PREPARES=>false]);}
 Db::$pdo=connection();
 foreach (['sms_bill_retry_keys','sms_bill_recipients','sms_bill_operations','bills','lines','sms_web_request_keys','sms_web_recipients','sms_web_operations','delivery_queue','sms_log','drivers','vehicles','vehicle_drivers','users','roles','app_settings'] as $t)
-    Db::run("DROP TABLE IF EXISTS $t");
+    Db::run("DROP TABLE IF EXISTS `$t`");
 Db::run("CREATE TABLE roles(id INT PRIMARY KEY,is_admin INT)");
 Db::run("CREATE TABLE users(id INT PRIMARY KEY,role_id INT,is_active INT,can_send_sms INT,allow_web INT)");
 Db::run("CREATE TABLE drivers(id INT PRIMARY KEY,first_name VARCHAR(30),last_name VARCHAR(30),mobile VARCHAR(30),national_id VARCHAR(15))");
