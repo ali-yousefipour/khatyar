@@ -26332,6 +26332,23 @@ console.log('SCHOOL SERVICE ADMIN BUILD: 2026-10-05-v245');
         root.appendChild(host);
         return { host, owned: true };
     }
+    async function ssvEnsureSchoolPhotoUrls(rows) {
+        const digits = '۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩', latin = '01234567890123456789';
+        return Promise.all((rows || []).map(async (row) => {
+            var _a;
+            if (row.school_photo_url || !String(row.code || '').trim() || !((_a = window.crypto) === null || _a === void 0 ? void 0 : _a.subtle) || !window.TextEncoder)
+                return row;
+            try {
+                const code = String(row.code).trim().replace(/[۰-۹٠-٩]/g, d => latin[digits.indexOf(d)] || d);
+                const digest = await window.crypto.subtle.digest('SHA-256', new window.TextEncoder().encode(code));
+                const hash = Array.from(new Uint8Array(digest), x => x.toString(16).padStart(2, '0')).join('');
+                return { ...row, school_photo_url: '/assets/school-photos/' + hash + '.jpg' };
+            }
+            catch (_) {
+                return row;
+            }
+        }));
+    }
     function mountSchoolMap(container, rows) {
         if (S.schoolMap && S.schoolMap.remove) {
             try {
@@ -26790,6 +26807,8 @@ console.log('SCHOOL SERVICE ADMIN BUILD: 2026-10-05-v245');
                         rows = mapRows.slice(0, 25);
                         x = { items: rows, page: 1, page_size: 25, total: mapRows.length, pages: Math.max(1, Math.ceil(mapRows.length / 25)) };
                     }
+                    rows = await ssvEnsureSchoolPhotoUrls(rows);
+                    mapRows = await ssvEnsureSchoolPhotoUrls(mapRows);
                 }
                 if (t === 'vehicles') {
                     let page = 1;
