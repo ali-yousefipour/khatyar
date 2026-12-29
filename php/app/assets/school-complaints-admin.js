@@ -78,7 +78,7 @@ const btn=(label,fn,disabled=false,primary=false)=>h('button',{type:'button',cla
 const field=(label,props)=>h('label',{className:'sc-field'},h('span',null,label),h('input',{className:'input',...props}));
 const select=(label,value,onChange,options)=>h('label',{className:'sc-field'},h('span',null,label),h('select',{className:'input',value,onChange:e=>onChange(e.target.value)},...options.map(([v,t])=>h('option',{key:v,value:v},t))));
 const errorText=e=>e?.message||'خطا در ارتباط با سرور';
-function Lookup({get,path,label,display,onPick,min=0,initial='',extra='',seed=[],optionContent=null}){
+function Lookup({get,path,label,display,onPick,min=0,initial='',extra='',seed=[],optionContent=null,resultTitle='',loadingMessage='در حال جستجو…',emptyMessage='موردی یافت نشد',minMessage=''}){
  const [q,setQ]=useState(initial),[rows,setRows]=useState(seed),[err,setErr]=useState(''),[loading,setLoading]=useState(false),[open,setOpen]=useState(false);
  const boxRef=useRef(null),inputRef=useRef(null),listId=useRef('sc-lookup-results-'+Math.random().toString(36).slice(2));
  useEffect(()=>{
@@ -87,7 +87,7 @@ function Lookup({get,path,label,display,onPick,min=0,initial='',extra='',seed=[]
   document.addEventListener('pointerdown',outside);
   return()=>document.removeEventListener('pointerdown',outside);
  },[open]);
- useEffect(()=>{if(!open)return;let live=true;if(q.length<min){setRows([]);setLoading(false);return;}setLoading(true);const t=setTimeout(()=>get(base+'/'+path+'?q='+encodeURIComponent(q)+extra).then(v=>{if(live){setRows(Array.isArray(v)?v:[]);setErr('');}}).catch(e=>{if(live){setErr(errorText(e));setRows([]);}}).finally(()=>{if(live)setLoading(false);}),300);return()=>{live=false;clearTimeout(t);};},[q,extra,open,path]);
+ useEffect(()=>{if(!open)return;let live=true;if(q.trim().length<min){setRows([]);setLoading(false);return;}setLoading(true);const t=setTimeout(()=>get(base+'/'+path+'?q='+encodeURIComponent(q.trim())+extra).then(v=>{if(live){setRows(Array.isArray(v)?v:[]);setErr('');}}).catch(e=>{if(live){setErr(errorText(e));setRows([]);}}).finally(()=>{if(live)setLoading(false);}),300);return()=>{live=false;clearTimeout(t);};},[q,extra,open,path]);
  const suppressFocus=useRef(false);
  const dismiss=()=>{setOpen(false);if(inputRef.current&&document.activeElement!==inputRef.current){suppressFocus.current=true;inputRef.current.focus();suppressFocus.current=false;}};
  const onInputKey=e=>{
@@ -106,11 +106,15 @@ function Lookup({get,path,label,display,onPick,min=0,initial='',extra='',seed=[]
   field(label,{value:q,ref:inputRef,role:'combobox','aria-controls':listId.current,'aria-haspopup':'listbox',
     'aria-expanded':open,'aria-autocomplete':'list','aria-busy':loading,autoComplete:'off',
     onFocus:()=>{if(!suppressFocus.current)setOpen(true);},onChange:e=>{setQ(e.target.value);setOpen(true);},onKeyDown:onInputKey}),
-  open&&h('div',{className:'sc-results',id:listId.current,role:'listbox','aria-label':'نتایج '+label},
-   loading?h('p',{role:'status'},'در حال جستجو…'):err?h('p',{role:'alert'},err):
-   rows.length?rows.map((x,i)=>h('button',{key:x.id||x.national_code||i,type:'button',role:'option','aria-selected':false,
-    onKeyDown:onOptionKey,onClick:()=>{onPick(x);setQ(display(x));dismiss();}},optionContent?optionContent(x):display(x))):
-   h('p',{role:'status'},'موردی یافت نشد')));
+  open&&h('div',{className:'sc-results'+(resultTitle?' sc-school-results':'')},
+   resultTitle&&h('div',{className:'sc-school-results-head'},h('strong',null,resultTitle),h('span',{role:'status','aria-live':'polite'},q.trim().length<min?minMessage:err?'خطا در دریافت فهرست':loading?'در حال جستجو…':fa(rows.length)+' مورد')),
+   q.trim().length<min&&h('p',{className:'sc-results-state is-prompt',role:'status'},minMessage),
+   loading&&h('p',{className:'sc-results-state is-loading',role:'status'},loadingMessage),
+   !loading&&err&&h('p',{className:'sc-results-state is-error',role:'alert'},err),
+   !loading&&!err&&q.trim().length>=min&&!rows.length&&h('p',{className:'sc-results-state is-empty',role:'status'},emptyMessage),
+   h('div',{className:'sc-school-option-list',id:listId.current,role:'listbox','aria-label':'نتایج '+label},
+    !loading&&!err&&q.trim().length>=min&&rows.map((x,i)=>h('button',{key:x.id||x.national_code||i,type:'button',role:'option','aria-selected':false,
+     onKeyDown:onOptionKey,onClick:()=>{onPick(x);setQ(display(x));dismiss();}},optionContent?optionContent(x):display(x))))));
 }
 function Snapshot({value,fields,onChange}){
  return h('div',{className:'sc-grid'},...fields.map(([key,label])=>field(label,{key,value:value[key]??'',readOnly:!onChange||!['address','educational_district','education_level','school_type','phone','manager_name','manager_mobile','landline_phone'].includes(key),onChange:e=>onChange?.({...value,[key]:e.target.value})})));
@@ -442,7 +446,8 @@ function Module({get,send,DatePicker,publicComplainant=false,complainantMobile='
    if(step===1)body=h('div',{className:'sc-wizard-stage'},
      h('p',{className:'sc-wizard-lead'},'مدرسه را با نام یا کد جستجو کنید؛ سپس اطلاعات و موقعیت آن را بررسی کنید.'),
      h('div',{className:'sc-wizard-search'},
-       h(Lookup,{key:'school-lookup',get,path:'schools',label:'نام، کد یا ناحیهٔ مدرسه را جستجو کنید',initial:school.name||'',display:x=>x.name+' — '+fa(x.educational_district),optionContent:x=>h('span',{className:'sc-school-option'},h('strong',null,x.name),h('small',null,'ناحیه '+fa(x.educational_district||'—')+' · کد '+fa(x.code||'ثبت نشده')),x.address&&h('span',null,x.address)),
+       h('div',{className:'sc-school-search-context'},h('span',{className:'sc-school-search-context-mark','aria-hidden':'true'}),h('div',null,h('strong',null,school.name?'مدرسهٔ انتخاب‌شده را بررسی کنید':'مدرسهٔ مرتبط را پیدا کنید'),h('small',null,'نام، کد مدرسه یا ناحیه را وارد کنید؛ کد و ناحیهٔ هر نتیجه را برای انتخاب دقیق ببینید.'))),
+       h(Lookup,{key:'school-lookup',get,path:'schools',label:'نام، کد یا ناحیهٔ مدرسه را جستجو کنید',min:2,minMessage:'برای نمایش مدارس، دست‌کم ۲ حرف یا رقم وارد کنید.',initial:school.name||'',resultTitle:'مدارس منطبق با جستجو',loadingMessage:'در حال دریافت فهرست مدارس…',emptyMessage:'مدرسه‌ای با این نام، کد یا ناحیه پیدا نشد. عبارت جستجو را کوتاه‌تر یا اصلاح کنید.',display:x=>x.name+' — '+fa(x.educational_district),optionContent:x=>h('span',{className:'sc-school-option'},h('span',{className:'sc-school-option-head'},h('strong',null,x.name),x.education_level&&h('span',{className:'sc-school-option-level'},x.education_level)),h('span',{className:'sc-school-option-meta'},h('span',null,h('b',null,'ناحیه'),fa(x.educational_district||'ثبت نشده')),h('span',null,h('b',null,'کد مدرسه'),fa(x.code||'ثبت نشده')),x.school_type&&h('span',null,h('b',null,'نوع'),x.school_type)),x.address&&h('span',{className:'sc-school-option-address'},x.address)),
          onPick:x=>{const linked=(complainantProfile.students||[]).find(student=>String(student.national_code)===String(draft.student_national_code));const keep=!!linked&&String(linked.school_code||'')===String(x.code||'');D(d=>({...d,student_national_code:keep?d.student_national_code:'',school_id:x.id,school_snapshot:x,company_id:'',company_snapshot:{},vehicle_check_enabled:keep?d.vehicle_check_enabled:false,service_vehicle_id:keep?d.service_vehicle_id:null,service_vehicle_snapshot:keep?d.service_vehicle_snapshot:null}));C([]);E('');}})),
      draft.school_id&&h('div',{className:'sc-wizard-selection'},
        h('div',{className:'sc-wizard-selection-header'},h('div',null,h('strong',null,school.name||'مدرسه انتخاب‌شده'),h('small',null,'ناحیه '+fa(school.educational_district||'—')+' · کد '+fa(school.code||'—'))),
