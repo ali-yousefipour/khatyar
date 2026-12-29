@@ -14687,7 +14687,7 @@ function App(){
       <div id="panel-content" className="page-content" data-page={vk} tabIndex={-1}><View canNavigate={can}/></div></main></div>);
 }
 
-const PANEL_BUILD_VERSION = "2.0.51";
+const PANEL_BUILD_VERSION = "2.0.52";
 /* خطیار: تضمین می‌کند بعد از هر بار انتشار نسخهٔ جدید، کاربر با اولین بار باز کردن/ورود به پنل،
    نسخهٔ تازهٔ فایل‌ها (نه نسخهٔ کش‌شدهٔ قدیمی مرورگر) را ببیند — بدون این‌که مجبور شود دوباره وارد شود،
    چون این بررسی همیشه پیش از نمایش صفحهٔ ورود انجام می‌شود. */
@@ -14711,7 +14711,7 @@ async function khForceFreshReloadAfterLogin(){
 (async ()=>{
   const ok = await checkConnection();
   const root = document.getElementById("root");
-  if(!ok){ const loader=document.getElementById("kh-initial-loader"); if(loader) loader.classList.add("kh-loader-hide"); root.innerHTML = '<div style="min-height:100vh;display:grid;place-items:center;text-align:center;padding:24px;font-family:Vazirmatn"><div><h2 style="color:#e23b54">اتصال به سرور برقرار نشد</h2><p style="color:#6b7890;max-width:420px;line-height:2">این پنل باید از آدرس سرور باز شود (مثل https://app.yousefipour.ir/). لطفاً آدرس <b>/api/health</b> را بررسی کنید و مطمئن شوید نصب کامل شده است.</p></div></div>'; return; }
+  if(!ok){ const loader=document.getElementById("kh-initial-loader"); if(loader) loader.classList.add("kh-loader-hide"); root.innerHTML = '<div style="min-height:100vh;display:grid;place-items:center;text-align:center;padding:24px;font-family:Vazirmatn"><div><h2 style="color:#e23b54">اتصال به سرور برقرار نشد</h2><p style="color:#6b7890;max-width:420px;line-height:2">این پنل باید از آدرس سرور باز شود (مثل https://khat-yar.ir/). لطفاً آدرس <b>/api/health</b> را بررسی کنید و مطمئن شوید نصب کامل شده است.</p></div></div>'; return; }
   await khEnsureFreshBuild();
   console.log("PANEL BUILD:",PANEL_BUILD_VERSION);
   ReactDOM.createRoot(root).render(<App/>); requestAnimationFrame(()=>requestAnimationFrame(()=>{const loader=document.getElementById("kh-initial-loader");if(loader)loader.classList.add("kh-loader-hide");}));
