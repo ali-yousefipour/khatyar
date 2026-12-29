@@ -23,7 +23,7 @@ for(const [,key,component] of declared){
 }
 
 assert.match(source, /const MENU=PANEL_MENU_SECTIONS\.flatMap/, 'Permissions must use the canonical sidebar');
-assert.match(source, /const can=\(k\)=>!allowed\|\|allowed\.includes\(k\)/, 'No role bypass in menu visibility');
+assert.match(source, /const can=\(k\)=>\{const grant=roleAccess\?\.\[String\(me\.role_id\)\]\?\.items\?\.\[k\];return typeof grant\?\.view==='boolean'\?grant\.view:\(!allowed\|\|allowed\.includes\(k\)\);\}/, 'Role item grants and legacy permissions both guard menu visibility');
 assert.doesNotMatch(source, /CORE_VIEWS|CORE\.includes\(k\)/, 'Core view bypass removed');
 assert.ok(keys.includes('schoolservice') && keys.includes('complaints'));
 assert.ok(!keys.includes('platetraining'), 'Removed sidebar keys cannot be configured');
