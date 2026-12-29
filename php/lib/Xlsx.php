@@ -128,15 +128,32 @@ class Importer {
     @ini_set('memory_limit', '512M'); @set_time_limit(is_array($rowsOverride) ? 150 : 900);
     $pdo = Db::pdo();
     $ZW = "\u{200c}";
-    $h = null; $imported = 0; $skipped = 0; $errors = [];
+    $h = null; $imported = 0; $skipped = 0; $newBills = 0; $existingUpdated = 0; $existingUnchanged = 0; $errors = [];
     $pdo->beginTransaction(); $sinceCommit = 0;
+    $existingBillRows = [];
+    // Resolve existing bill IDs once per browser batch. Monthly exports usually
+    // contain mostly old receipts, which only need their payment fields refreshed.
+    if ($kind === 'bills' && is_array($rowsOverride) && $rowOffset === 0 && count($rowsOverride) > 1) {
+      $billHeader = [];
+      foreach (($rowsOverride[0] ?? []) as $idx => $value) $billHeader[trim((string)$value)] = $idx;
+      $billIds = [];
+      foreach (array_slice($rowsOverride, 1) as $row) {
+        $billId = self::val(self::ga($row, $billHeader, ['شناسه قبض','شناسه بیل','شناسهٔ قبض','bill_id','شناسه_قبض']));
+        if ($billId !== null) $billIds[$billId] = true;
+      }
+      foreach (array_chunk(array_keys($billIds), 500) as $batch) {
+        $marks = implode(',', array_fill(0, count($batch), '?'));
+        $existingRows = Db::all("SELECT bill_id,pay_id,status FROM bills WHERE bill_id IN ($marks) FOR UPDATE", $batch);
+        foreach ($existingRows as $existing) if (isset($existing['bill_id'])) $existingBillRows[(string)$existing['bill_id']] = $existing;
+      }
+    }
     // Bill imports touch several indexed tables per row. Bound transaction duration
     // and lock retention on large datasets without changing other import formats.
     $commitEvery = ($kind === 'bills') ? 50 : 400;
     $noHeader = ($kind === 'vehicles'); // فایل خودروها ممکن است سرستون داشته یا نداشته باشد
     $vehHeader = false;
 
-    $handler = function($row, $i) use (&$h, &$imported, &$skipped, &$errors, &$sinceCommit, &$vehHeader, $commitEvery, $kind, $ZW, $pdo, $noHeader) {
+    $handler = function($row, $i) use (&$h, &$imported, &$skipped, &$newBills, &$existingUpdated, &$existingUnchanged, &$errors, &$sinceCommit, &$vehHeader, &$existingBillRows, $commitEvery, $kind, $ZW, $pdo, $noHeader) {
       if ($kind === 'vehicles' && $i === 0) {
         $vals = array_map(fn($x)=>trim((string)$x), $row);
         if (in_array('شماره پلاک', $vals, true) || (isset($row[0]) && trim((string)$row[0])==='ردیف')) {
@@ -286,20 +303,13 @@ class Importer {
           $op = self::ga($row,$h,['کد بهره'.$ZW.'برداری','کد بهره‌برداری']);
           $lineTxt = self::ga($row,$h,['خط','کد خط','نام خط']);
           $lcil = self::ga($row,$h,['کد تاکسیران در خط','کد در خط']);
-          $billId = self::ga($row,$h,['شناسه قبض','شناسه بیل','شناسهٔ قبض','bill_id','شناسه_قبض']); if ($billId === '' || $billId === null) $billId = null;
+          $billId = self::val(self::ga($row,$h,['شناسه قبض','شناسه بیل','شناسهٔ قبض','bill_id','شناسه_قبض']));
           $payId = self::ga($row,$h,['شناسه پرداخت']);
           $statusVal = self::ga($row,$h,['وضعیت پرداخت','وضعیت']);
           $personTitle = self::ga($row,$h,['عنوان شخص/شرکت','عنوان شخص','نام']);
           // رد ردیف خالی: اگر هیچ‌کدام از فیلدهای کلیدی مقدار نداشته باشند، ردیف معتبر نیست (مثلاً ردیف هدر یا خالی)
           if ($billId === null && !$nid && !$plate && ($amount === '' || $amount === null) && !$payId && !$personTitle) {
             $skipped++; return;
-          }
-          // پیدا کردن driver_id و vehicle_id برای ثبت مستقیم در فیش
-          $billDriverId = null; $billVehicleId = null;
-          if ($nid) { $dd = Db::one("SELECT id FROM drivers WHERE national_id=?", [$nid]); if ($dd) $billDriverId = $dd['id']; }
-          if ($plate) { $vv = Db::one("SELECT id FROM vehicles WHERE plate=?", [$plate]); if ($vv) $billVehicleId = $vv['id'];
-            // اگر راننده از کد ملی پیدا نشد، از طریق پلاک بهره‌بردار را بیاب
-            if (!$billDriverId && $vv) { $vd = Db::one("SELECT driver_id FROM vehicle_drivers WHERE vehicle_id=? ORDER BY (role='beneficiary') DESC LIMIT 1", [$vv['id']]); if ($vd) $billDriverId = $vd['driver_id']; }
           }
           // تاریخ صدور فیش = تاریخ تراکنش (همیشه پر است، حتی برای فیش‌های پرداخت‌نشده).
           // اگر تاریخ تراکنش نبود، از تاریخ پرداخت استفاده می‌شود.
@@ -308,40 +318,62 @@ class Importer {
           // تاریخ پرداخت توسط راننده (فقط برای فیش‌های پرداخت‌شده پر است)
           $paidDate = self::ga($row,$h,['تاریخ پرداخت']);
           if ($paidDate === '') $paidDate = null;
-          // INSERT با همهٔ ستون‌ها (با fallback اگر ستون‌های جدید نباشند)
-          try {
-            Db::run("INSERT INTO bills(bill_id,pay_id,status,reason,person_title,national_id,phone,amount,pay_date,paid_date,plate,operating_code,line_text,driver_id,vehicle_id)
-              VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-              ON DUPLICATE KEY UPDATE pay_id=VALUES(pay_id),status=VALUES(status),reason=VALUES(reason),person_title=VALUES(person_title),national_id=VALUES(national_id),phone=VALUES(phone),amount=VALUES(amount),pay_date=VALUES(pay_date),paid_date=VALUES(paid_date),plate=VALUES(plate),operating_code=VALUES(operating_code),line_text=VALUES(line_text),driver_id=VALUES(driver_id),vehicle_id=VALUES(vehicle_id)",
-              [$billId, self::ga($row,$h,['شناسه پرداخت']), self::ga($row,$h,['وضعیت پرداخت','وضعیت']),
-               self::ga($row,$h,['بابت']), self::ga($row,$h,['عنوان شخص/شرکت']), $nid, $phone,
-               $amount!==''?$amount:null, $issueDate, $paidDate, $plate, $op?:null, $lineTxt?:null, $billDriverId, $billVehicleId]);
-          } catch (Throwable $e) {
-            // fallback: نسخهٔ قدیمی بدون ستون‌های جدید (paid_date)
-            try {
-              Db::run("INSERT INTO bills(bill_id,pay_id,status,reason,person_title,national_id,phone,amount,pay_date,plate,operating_code,line_text,driver_id,vehicle_id)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-                ON DUPLICATE KEY UPDATE pay_id=VALUES(pay_id),status=VALUES(status),reason=VALUES(reason),person_title=VALUES(person_title),national_id=VALUES(national_id),phone=VALUES(phone),amount=VALUES(amount),pay_date=VALUES(pay_date),plate=VALUES(plate),operating_code=VALUES(operating_code),line_text=VALUES(line_text),driver_id=VALUES(driver_id),vehicle_id=VALUES(vehicle_id)",
-                [$billId, self::ga($row,$h,['شناسه پرداخت']), self::ga($row,$h,['وضعیت پرداخت','وضعیت']),
-                 self::ga($row,$h,['بابت']), self::ga($row,$h,['عنوان شخص/شرکت']), $nid, $phone,
-                 $amount!==''?$amount:null, $issueDate, $plate, $op?:null, $lineTxt?:null, $billDriverId, $billVehicleId]);
-            } catch (Throwable $e2) {
-              // fallback نهایی: حداقل ستون‌ها
-              Db::run("INSERT INTO bills(bill_id,pay_id,status,reason,person_title,national_id,phone,amount,pay_date,plate)
-                VALUES(?,?,?,?,?,?,?,?,?,?)
-                ON DUPLICATE KEY UPDATE pay_id=VALUES(pay_id),status=VALUES(status),reason=VALUES(reason),person_title=VALUES(person_title),national_id=VALUES(national_id),phone=VALUES(phone),amount=VALUES(amount),pay_date=VALUES(pay_date),plate=VALUES(plate)",
-                [$billId, self::ga($row,$h,['شناسه پرداخت']), self::ga($row,$h,['وضعیت پرداخت','وضعیت']),
-                 self::ga($row,$h,['بابت']), self::ga($row,$h,['عنوان شخص/شرکت']), $nid, $phone,
-                 $amount!==''?$amount:null, $issueDate, $plate]);
+          $isExisting = $billId !== null && isset($existingBillRows[$billId]);
+          if ($isExisting) {
+            // Existing receipts keep historical details and relationships.
+            // Only payment fields change on monthly status refreshes.
+            $previous = $existingBillRows[$billId] ?? [];
+            $same = static fn($a,$b) => (string)($a ?? '') === (string)($b ?? '');
+            $changed = !$same($previous['pay_id'] ?? null, $payId) || !$same($previous['status'] ?? null, $statusVal);
+            if ($changed) {
+              try {
+                Db::run("UPDATE bills SET pay_id=?,status=?,paid_date=? WHERE bill_id=?", [$payId, $statusVal, $paidDate, $billId]);
+              } catch (Throwable $e) {
+                // Older installations may not have the optional paid_date column.
+                Db::run("UPDATE bills SET pay_id=?,status=? WHERE bill_id=?", [$payId, $statusVal, $billId]);
+              }
+              $existingUpdated++;
+            } else {
+              $existingUnchanged++;
             }
+            $existingBillRows[$billId] = ['bill_id'=>$billId,'pay_id'=>$payId,'status'=>$statusVal,'paid_date'=>$paidDate];
+          } else {
+            // New receipts still get full source data and relationship setup.
+            $billDriverId = null; $billVehicleId = null;
+            if ($nid) { $dd = Db::one("SELECT id FROM drivers WHERE national_id=?", [$nid]); if ($dd) $billDriverId = $dd['id']; }
+            if ($plate) { $vv = Db::one("SELECT id FROM vehicles WHERE plate=?", [$plate]); if ($vv) $billVehicleId = $vv['id'];
+              if (!$billDriverId && $vv) { $vd = Db::one("SELECT driver_id FROM vehicle_drivers WHERE vehicle_id=? ORDER BY (role='beneficiary') DESC LIMIT 1", [$vv['id']]); if ($vd) $billDriverId = $vd['driver_id']; }
+            }
+            try {
+              Db::run("INSERT INTO bills(bill_id,pay_id,status,reason,person_title,national_id,phone,amount,pay_date,paid_date,plate,operating_code,line_text,driver_id,vehicle_id)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                ON DUPLICATE KEY UPDATE pay_id=VALUES(pay_id),status=VALUES(status),reason=VALUES(reason),person_title=VALUES(person_title),national_id=VALUES(national_id),phone=VALUES(phone),amount=VALUES(amount),pay_date=VALUES(pay_date),paid_date=VALUES(paid_date),plate=VALUES(plate),operating_code=VALUES(operating_code),line_text=VALUES(line_text),driver_id=VALUES(driver_id),vehicle_id=VALUES(vehicle_id)",
+                [$billId, $payId, $statusVal, self::ga($row,$h,['بابت']), self::ga($row,$h,['عنوان شخص/شرکت']), $nid, $phone,
+                 $amount!==''?$amount:null, $issueDate, $paidDate, $plate, $op?:null, $lineTxt?:null, $billDriverId, $billVehicleId]);
+            } catch (Throwable $e) {
+              try {
+                Db::run("INSERT INTO bills(bill_id,pay_id,status,reason,person_title,national_id,phone,amount,pay_date,plate,operating_code,line_text,driver_id,vehicle_id)
+                  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                  ON DUPLICATE KEY UPDATE pay_id=VALUES(pay_id),status=VALUES(status),reason=VALUES(reason),person_title=VALUES(person_title),national_id=VALUES(national_id),phone=VALUES(phone),amount=VALUES(amount),pay_date=VALUES(pay_date),plate=VALUES(plate),operating_code=VALUES(operating_code),line_text=VALUES(line_text),driver_id=VALUES(driver_id),vehicle_id=VALUES(vehicle_id)",
+                  [$billId, $payId, $statusVal, self::ga($row,$h,['بابت']), self::ga($row,$h,['عنوان شخص/شرکت']), $nid, $phone,
+                   $amount!==''?$amount:null, $issueDate, $plate, $op?:null, $lineTxt?:null, $billDriverId, $billVehicleId]);
+              } catch (Throwable $e2) {
+                Db::run("INSERT INTO bills(bill_id,pay_id,status,reason,person_title,national_id,phone,amount,pay_date,plate)
+                  VALUES(?,?,?,?,?,?,?,?,?,?)
+                  ON DUPLICATE KEY UPDATE pay_id=VALUES(pay_id),status=VALUES(status),reason=VALUES(reason),person_title=VALUES(person_title),national_id=VALUES(national_id),phone=VALUES(phone),amount=VALUES(amount),pay_date=VALUES(pay_date),plate=VALUES(plate)",
+                  [$billId, $payId, $statusVal, self::ga($row,$h,['بابت']), self::ga($row,$h,['عنوان شخص/شرکت']), $nid, $phone,
+                   $amount!==''?$amount:null, $issueDate, $plate]);
+              }
+            }
+            if ($nid) self::upsertDriver($nid, [
+              'mobile'=>$phone, 'operating_code'=>$op,
+              'taxi_lic_expire'=>self::ga($row,$h,['اعتبار پروانه تاکسیرانی','انقضای تاکسیرانی']),
+              'op_lic_expire'=>self::ga($row,$h,['اعتبار پروانه بهره'.$ZW.'برداری','اعتبار پروانه بهره‌برداری','انقضای بهره‌برداری']),
+            ]);
+            if ($plate) { self::upsertVehicle($plate, ['owner_national_id'=>$nid, 'operating_code'=>$op, 'line_text'=>$lineTxt]); if ($nid) self::linkVehicleDriver($plate,$nid,null,$lcil?(string)$lcil:null,null,true); }
+            if ($billId !== null) $existingBillRows[$billId] = ['bill_id'=>$billId,'pay_id'=>$payId,'status'=>$statusVal,'paid_date'=>$paidDate];
+            $newBills++;
           }
-          // بروزرسانی متقابل از ستون‌های موجود در فایل فیش
-          if ($nid) self::upsertDriver($nid, [
-            'mobile'=>$phone, 'operating_code'=>$op,
-            'taxi_lic_expire'=>self::ga($row,$h,['اعتبار پروانه تاکسیرانی','انقضای تاکسیرانی']),
-            'op_lic_expire'=>self::ga($row,$h,['اعتبار پروانه بهره'.$ZW.'برداری','اعتبار پروانه بهره‌برداری','انقضای بهره‌برداری']),
-          ]);
-          if ($plate) { self::upsertVehicle($plate, ['owner_national_id'=>$nid, 'operating_code'=>$op, 'line_text'=>$lineTxt]); if ($nid) self::linkVehicleDriver($plate,$nid,null,$lcil?(string)$lcil:null,null,true); }
         }
         else throw new Exception('نوع نامعتبر');
         $imported++;
@@ -364,7 +396,7 @@ class Importer {
       if ($pdo->inTransaction()) $pdo->rollBack();
       throw $e;
     }
-    return ['imported'=>$imported, 'skipped'=>$skipped, 'errors'=>$errors];
+    return ['imported'=>$imported, 'skipped'=>$skipped, 'new_bills'=>$newBills, 'existing_updated'=>$existingUpdated, 'existing_unchanged'=>$existingUnchanged, 'errors'=>$errors];
   }
   // ورود قطعه‌قطعه: آرایه‌ای از ردیف‌ها (هر ردیف آرایه‌ای از سلول‌ها) + شمارهٔ شروع
   // rowOffset برای حفظ منطق سرستون: قطعهٔ اول با offset=0 (شامل سرستون)، قطعات بعدی با offset>0

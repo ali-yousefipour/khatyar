@@ -11672,8 +11672,8 @@ function ExcelImport() {
         const header = take(first, first)[0] || [];
         if (!header.length || !total)
             throw new Error("فایل فاقد ردیف قابل بارگذاری است");
-        const chunkSize = kind === "bills" ? 50 : 300;
-        let pos = 0, imported = 0, skipped = 0;
+        const chunkSize = kind === "bills" ? 75 : 300;
+        let pos = 0, imported = 0, skipped = 0, newBills = 0, existingUpdated = 0, existingUnchanged = 0;
         const errors = [];
         // Re-send the header with each slice so Importer can interpret each request independently.
         while (pos < total) {
@@ -11692,12 +11692,15 @@ function ExcelImport() {
             }
             imported += r.imported || 0;
             skipped += r.skipped || 0;
+            newBills += r.new_bills || 0;
+            existingUpdated += r.existing_updated || 0;
+            existingUnchanged += r.existing_unchanged || 0;
             if (r.errors && r.errors.length && errors.length < 8)
                 errors.push(...r.errors.slice(0, 8 - errors.length));
             pos += length;
         }
         setProgress(100);
-        return { imported, skipped, errors };
+        return { imported, skipped, new_bills: newBills, existing_updated: existingUpdated, existing_unchanged: existingUnchanged, errors };
     };
     const up = async (kind, input) => {
         const file = input.files[0];
@@ -11717,7 +11720,7 @@ function ExcelImport() {
         }
         try {
             const r = big ? await upChunked(kind, file) : await db.importExcel(kind, file);
-            setResult({ kind, imported: r.imported || 0, skipped: r.skipped || 0, errors: r.errors || [] });
+            setResult({ kind, imported: r.imported || 0, skipped: r.skipped || 0, new_bills: r.new_bills || 0, existing_updated: r.existing_updated || 0, existing_unchanged: r.existing_unchanged || 0, errors: r.errors || [] });
         }
         catch (e) {
             setResult({ kind, error: e.message });
@@ -11756,8 +11759,19 @@ function ExcelImport() {
             "\u062E\u0637\u0627: ",
             result.error) : React.createElement("div", null,
             React.createElement("p", null,
-                "\u2705 \u0648\u0627\u0631\u062F\u0634\u062F\u0647: ",
-                React.createElement("b", null, fa(result.imported)),
+                "\u2705 ",
+                result.kind === "bills" ? React.createElement(React.Fragment, null,
+                    React.createElement("span", null,
+                        "\u067E\u0631\u062F\u0627\u0632\u0634\u200C\u0634\u062F\u0647: ",
+                        React.createElement("b", null, fa(result.imported)),
+                        " \u00B7 \u0641\u06CC\u0634 \u062A\u0627\u0632\u0647: ",
+                        React.createElement("b", null, fa(result.new_bills || 0)),
+                        " \u00B7 \u0648\u0636\u0639\u06CC\u062A \u067E\u0631\u062F\u0627\u062E\u062A \u062A\u063A\u06CC\u06CC\u0631\u06A9\u0631\u062F\u0647: ",
+                        React.createElement("b", null, fa(result.existing_updated || 0)),
+                        " \u00B7 \u0628\u062F\u0648\u0646 \u062A\u063A\u06CC\u06CC\u0631: ",
+                        React.createElement("b", null, fa(result.existing_unchanged || 0)))) : React.createElement(React.Fragment, null,
+                    "\u0648\u0627\u0631\u062F\u0634\u062F\u0647: ",
+                    React.createElement("b", null, fa(result.imported))),
                 " \u00B7 \u0631\u062F\u0634\u062F\u0647: ",
                 React.createElement("b", null, fa(result.skipped))),
             result.errors.length > 0 && React.createElement("div", { style: { marginTop: 6 } },
