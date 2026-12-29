@@ -28218,7 +28218,7 @@ function App() {
             React.createElement("div", { id: "panel-content", className: "page-content", "data-page": vk, tabIndex: -1 },
                 React.createElement(View, { canNavigate: can, roleAccess: roleAccess, roleId: me.role_id })))));
 }
-const PANEL_BUILD_VERSION = "2.0.53";
+const PANEL_BUILD_VERSION = "2.0.54";
 /* خطیار: تضمین می‌کند بعد از هر بار انتشار نسخهٔ جدید، کاربر با اولین بار باز کردن/ورود به پنل،
    نسخهٔ تازهٔ فایل‌ها (نه نسخهٔ کش‌شدهٔ قدیمی مرورگر) را ببیند — بدون این‌که مجبور شود دوباره وارد شود،
    چون این بررسی همیشه پیش از نمایش صفحهٔ ورود انجام می‌شود. */

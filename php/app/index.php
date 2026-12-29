@@ -80,10 +80,10 @@ if ($path === '/health' || $path === '/api/health') {
     if (method_exists('Db', 'capacityResponse')) Db::capacityResponse($e);
     error_log('health db unavailable type='.get_class($e).' driver_code='.(int)($e instanceof PDOException ? ($e->errorInfo[1] ?? 0) : 0));
   } finally { Db::releaseIdle(); }
-  $siteV = '2.0.53'; $appV = '2.0.54';
+  $siteV = '2.0.54'; $appV = '2.0.54';
   $releaseNotes = [
     'version' => '2.0.54',
-    'title' => 'به‌روزرسانی نسخهٔ '.strtr($appV,['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹']).' خطیار',
+    'title' => 'به‌روزرسانی نسخهٔ '.strtr($siteV,['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹']).' خطیار',
     'items' => [
       'بهبود سرعت جست‌وجوی دقیق رانندگان و خودروهای ذخیره‌شده',
       'کاهش پرس‌وجوهای مجوز خط در استعلام راننده',
