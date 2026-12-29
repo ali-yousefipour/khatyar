@@ -27694,6 +27694,7 @@ function App() {
     const [authRetry, setAuthRetry] = useState(0);
     const [v, setV] = useState("dashboard");
     const [allowed, setAllowed] = useState([]);
+    const [roleAccess, setRoleAccess] = useState({});
     const [drawer, setDrawer] = useState(false);
     const [brand, setBrand] = useState({});
     const [navigationRestored, setNavigationRestored] = useState(false);
