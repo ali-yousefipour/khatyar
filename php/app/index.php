@@ -587,6 +587,7 @@ if(count($mobileBootstrapHandlers)===count($mobileBootstrapMap))route('GET','/ap
 });
 // Match static routes without compiling a regex. Dynamic routes retain the
 // existing first-match semantics, named captures, and legacy regex fallback.
+require_once "$ROOT/lib/RoleAccess.php";
 function kh_route_params(string $pattern,string $path): ?array {
   if($pattern!==''&&$pattern[0]==='/'&&strspn($pattern,'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789/_-')===strlen($pattern))
     return $pattern===$path||$pattern."\n"===$path?[]:null;
@@ -637,7 +638,6 @@ final class KhatyarRouteRegistry {
     return $literal===null?null:[$literal[1],[]];
   }
 }
-require_once "$ROOT/lib/RoleAccess.php";
 $registry=new KhatyarRouteRegistry($routes);
 $resolved=$registry->resolve($method,$path);
 if($resolved!==null){
