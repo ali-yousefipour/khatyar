@@ -13,8 +13,13 @@ for(const name of ['جدول حساب‌های اختصاصی شکایات','ف�
  assert.ok(js.includes(name),'missing table region name '+name);
 for(const term of ['sc-responsive-table',"'data-label':'نام'", "'data-label':'کد رهگیری'"])
  assert.ok(js.includes(term),'mobile table cells must preserve visible text labels '+term);
+for(const term of ['sc-dashboard-detail-group','sc-chart-drill','sc-view-heading','sc-active-filters','sc-queue-filter','sc-results-heading','sc-loading-panel','sc-wizard-aside'])
+ assert.ok(js.includes(term),'complaint workspace is missing the redesigned interaction '+term);
+assert.match(js,/aria-current':k===tab\?'page'/,'navigation must identify the active complaint workspace');
+assert.match(js,/\(\(step\+1\)\/steps\.length\*100\)/,'wizard progress must include the current step');
 assert.match(css, /\.sc-module \.sc-table\[role="region"\]:focus-visible/,'keyboard region requires a visible focus ring');
 assert.match(css, /max-width:390px/,'report card labels must work on narrow 320/375 screens');
+assert.match(css, /\.sc-module \.sc-worklist-results \.sc-table/,'inbox and report list layout must have its own responsive rules');
 const portal=fs.readFileSync(path.join(root,'app/school-complaints-portal.html'),'utf8');
 const html=fs.readFileSync(path.join(root,'app/panel.html'),'utf8');
 const version=(content,ext)=>{
