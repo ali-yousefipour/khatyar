@@ -637,6 +637,7 @@ final class KhatyarRouteRegistry {
     return $literal===null?null:[$literal[1],[]];
   }
 }
+require_once "$ROOT/lib/RoleAccess.php";
 $registry=new KhatyarRouteRegistry($routes);
 $resolved=$registry->resolve($method,$path);
 if($resolved!==null){
@@ -725,6 +726,9 @@ if($resolved!==null){
        && !in_array('workcontracts',is_array($permConfig[$rid])?$permConfig[$rid]:[],true))
       Http::error('دسترسی ایجاد و پرینت قرارداد برای سمت شما فعال نیست',403);
   }
+  $attendanceAccess=RoleAccess::attendanceRoute($method,$path,$_GET);
+  if($attendanceAccess!==null&&is_array($user))
+    RoleAccess::need($user,$attendanceAccess['item'],$attendanceAccess['action'],$attendanceAccess['tab']);
   // Avoid holding a database slot during expensive JPEG validation. The
   // matched route has already passed every applicable authorization check.
   if ($user && stripos((string)($_SERVER['CONTENT_TYPE']??''),'multipart/form-data')!==false) Db::releaseIdle();
