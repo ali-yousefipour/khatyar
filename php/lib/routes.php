@@ -20844,14 +20844,22 @@ function _ssv_school_photo_assets_root(){
   $candidates[]=__DIR__.DIRECTORY_SEPARATOR.'..'.DIRECTORY_SEPARATOR.'khat-yar.ir'.DIRECTORY_SEPARATOR.'assets';
   // Keep the repository layout usable for local development and tests.
   $candidates[]=__DIR__.DIRECTORY_SEPARATOR.'..'.DIRECTORY_SEPARATOR.'app'.DIRECTORY_SEPARATOR.'assets';
+  $fallback=null;
   foreach($candidates as $candidate){
     // cPanel may expose the document root through a symlink; resolve it before
     // validating individual school files and keep the photo directory itself
     // non-symlinked below.
     if(!is_dir($candidate))continue;
-    $root=realpath($candidate);if($root&&is_dir($root))return $root;
+    $root=realpath($candidate);if(!$root||!is_dir($root))continue;
+    if($fallback===null)$fallback=$root;
+    // A host can have more than one valid assets directory (for example a
+    // public_html alias and the application directory). Prefer the one that
+    // actually contains the school photos, instead of stopping at the first
+    // existing assets directory and making every URL silently resolve to null.
+    $photoDir=$root.DIRECTORY_SEPARATOR.'school-photos';
+    if(is_dir($photoDir)&&!is_link($photoDir))return $root;
   }
-  return null;
+  return $fallback;
 }
 function _ssv_attach_school_photo_urls($rows){
   foreach($rows as &$row)$row['school_photo_url']=_ssv_school_photo_url($row);unset($row);
