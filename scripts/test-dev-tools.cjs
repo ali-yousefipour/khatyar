@@ -6,6 +6,23 @@ const { spawnSync } = require('node:child_process');
 const { selectTests } = require('./test-changed.cjs');
 const { root, php, changed } = require('./dev-runner.cjs');
 const full = selectTests([], true).selected;
+const workflow = fs.readFileSync(
+  path.join(root, '.github/workflows/development-tools.yml'),
+  'utf8',
+);
+assert.match(workflow, /Select changed-file comparison base/);
+assert.match(workflow, /git merge-base HEAD origin\/main/);
+assert.match(workflow, /PUSH_BEFORE_SHA/);
+assert.doesNotMatch(
+  workflow,
+  /KHATYAR_BASE:\s*\$\{\{\s*github\.event\.pull_request\.base\.sha\s*\|\|\s*github\.event\.before/,
+  'feature pushes must not compare against an unrelated stale branch tip',
+);
+const quality = fs.readFileSync(
+  path.join(root, 'scripts/check-quality.cjs'),
+  'utf8',
+);
+assert.match(quality, /!p\.includes\('\/tools\/test_'\)/);
 assert.doesNotThrow(
   () => changed('0'.repeat(40)),
   'First branch push must accept GitHub zero SHA',

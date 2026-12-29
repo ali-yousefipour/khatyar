@@ -41,9 +41,22 @@ jobs:
           tools: composer:2.11.3
       - run: npm ci --prefix tools/dev --ignore-scripts --no-fund
       - run: composer install --working-dir=tools/dev --no-interaction --no-scripts --no-plugins --prefer-dist
-      - name: Validate tools and changed files
+      - name: Select changed-file comparison base
         env:
-          KHATYAR_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${PR_BASE_SHA}" ]]; then
+            base="${PR_BASE_SHA}"
+          elif [[ "${GITHUB_REF}" == "refs/heads/main" ]] && [[ -n "${PUSH_BEFORE_SHA}" ]] && [[ ! "${PUSH_BEFORE_SHA}" =~ ^0+$ ]]; then
+            base="${PUSH_BEFORE_SHA}"
+          else
+            base="$(git merge-base HEAD origin/main)"
+          fi
+          git cat-file -e "${base}^{commit}"
+          echo "KHATYAR_BASE=${base}" >> "$GITHUB_ENV"
+      - name: Validate tools and changed files
         run: |
           node scripts/test-dev-tools.cjs
           node scripts/check-quality.cjs
