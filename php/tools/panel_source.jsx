@@ -14753,7 +14753,7 @@ function App(){
       <div id="panel-content" className="page-content" data-page={vk} tabIndex={-1}><View canNavigate={can} roleAccess={roleAccess} roleId={me.role_id}/></div></main></div>);
 }
 
-const PANEL_BUILD_VERSION = "2.0.52";
+const PANEL_BUILD_VERSION = "2.0.53";
 /* خطیار: تضمین می‌کند بعد از هر بار انتشار نسخهٔ جدید، کاربر با اولین بار باز کردن/ورود به پنل،
    نسخهٔ تازهٔ فایل‌ها (نه نسخهٔ کش‌شدهٔ قدیمی مرورگر) را ببیند — بدون این‌که مجبور شود دوباره وارد شود،
    چون این بررسی همیشه پیش از نمایش صفحهٔ ورود انجام می‌شود. */
