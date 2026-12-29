@@ -173,7 +173,7 @@ function sc_case($id,$u): array {
  if(!empty($u['sc_complainant'])&&(int)($r['complainant_id']??0)!==(int)$u['id'])Http::error('دسترسی به پرونده مجاز نیست',403);
  if(empty($u['sc_complainant'])&&!$a['report']&&(int)$r['created_by']!==(int)$u['id']&&(int)$r['assigned_to']!==(int)$u['id']&&(int)$r['supervisor_id']!==(int)$u['id']&&!Db::one('SELECT id FROM school_complaint_events WHERE complaint_id=? AND actor_id=? LIMIT 1',[$id,$u['id']]))Http::error('دسترسی به پرونده مجاز نیست',403);
  $r['school_snapshot']=json_decode($r['school_snapshot'],true);$r['company_snapshot']=json_decode($r['company_snapshot'],true);
- $r['service_vehicle_snapshot']=!empty($r['service_vehicle_snapshot'])?json_decode($r['service_vehicle_snapshot'],true):null;
+ $r['service_vehicle_snapshot']=!empty($r['service_vehicle_snapshot'])?json_decode($r['service_vehicle_snapshot'],true):null;$r['student_snapshot']=!empty($r['student_snapshot'])?json_decode($r['student_snapshot'],true):null;
  $r['can_edit_reception']=!empty($a['receive'])&&(!empty($a['admin'])||(int)$r['created_by']===(int)$u['id']);
  $r['reception_audit']=Db::all('SELECT actor_id,old_reception_type,new_reception_type,old_received_at,new_received_at,changed_at FROM school_complaint_reception_audit WHERE complaint_id=? ORDER BY id DESC LIMIT 50',[$id]);
  $r['allowed_actions']=sc_allowed_actions($r,$u);
@@ -236,12 +236,12 @@ function sc_list($u,$inbox=false,$summary=false): array {
 }
 require_once __DIR__.'/school_complaint_accounts.php';
 function sc_public_complaint_list(int $complainantId): array {
- $rows=Db::all("SELECT c.id,c.tracking_code,c.status,c.subject,c.created_at,c.service_vehicle_snapshot,
+ $rows=Db::all("SELECT c.id,c.tracking_code,c.status,c.subject,c.created_at,c.service_vehicle_snapshot,c.student_national_code,c.student_snapshot,
  JSON_UNQUOTE(JSON_EXTRACT(c.school_snapshot,'$.name')) school_name,
  (SELECT MAX(e.created_at) FROM school_complaint_events e WHERE e.complaint_id=c.id) last_updated
  FROM school_complaints c WHERE c.complainant_id=? ORDER BY c.id DESC LIMIT 200",[$complainantId]);
  $publicActions=['created'=>'ثبت شد','start'=>'در حال بررسی','reply'=>'پاسخ ثبت شد','close'=>'مختومه شد'];
- foreach($rows as &$row){$events=Db::all("SELECT action,body,visibility,created_at FROM school_complaint_events WHERE complaint_id=? ORDER BY created_at,id",[(int)$row['id']]);$row['history']=[];foreach($events as $event){$visibility=json_decode((string)($event['visibility']??'[]'),true)?:[];$isPublic=in_array('complainant',$visibility,true);if(!$isPublic&&!in_array($event['action'],['created','start','reply','close'],true))continue;$row['history'][]=['status'=>$publicActions[$event['action']]??'به‌روزرسانی پرونده','at'=>$event['created_at'],'message'=>$isPublic?(trim((string)$event['body'])?:null):null];}$row['service_vehicle_snapshot']=!empty($row['service_vehicle_snapshot'])?json_decode($row['service_vehicle_snapshot'],true):null;unset($row['id']);}unset($row);
+ foreach($rows as &$row){$events=Db::all("SELECT action,body,visibility,created_at FROM school_complaint_events WHERE complaint_id=? ORDER BY created_at,id",[(int)$row['id']]);$row['history']=[];foreach($events as $event){$visibility=json_decode((string)($event['visibility']??'[]'),true)?:[];$isPublic=in_array('complainant',$visibility,true);if(!$isPublic&&!in_array($event['action'],['created','start','reply','close'],true))continue;$row['history'][]=['status'=>$publicActions[$event['action']]??'به‌روزرسانی پرونده','at'=>$event['created_at'],'message'=>$isPublic?(trim((string)$event['body'])?:null):null];}$row['service_vehicle_snapshot']=!empty($row['service_vehicle_snapshot'])?json_decode($row['service_vehicle_snapshot'],true):null;$row['student_snapshot']=!empty($row['student_snapshot'])?json_decode($row['student_snapshot'],true):null;unset($row['id']);}unset($row);
  return $rows;
 }
 route('GET','/api/school-complaints/access',function($p,$b,$u){return sc_access($u);});
