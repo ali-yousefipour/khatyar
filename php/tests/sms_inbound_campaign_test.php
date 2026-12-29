@@ -14,5 +14,3 @@ expect(str_contains($r['message'],'AB7 شماره گزینه'),'outbound message
 $thrown=false;try{Sms::createInboundCampaign(['id'=>9],['kind'=>'contest','keyword'=>'A','title'=>'x','question'=>'x','options'=>['one']]);}catch(InvalidArgumentException $e){$thrown=true;}
 expect($thrown,'rejects invalid keyword and option count');
 expect(count(array_filter(Db::$runs,fn($x)=>str_starts_with($x[0],'CREATE TABLE')))>=2,'creates durable campaign and response tables');
-
-
