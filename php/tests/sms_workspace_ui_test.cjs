@@ -72,11 +72,15 @@ for(const [method,suffix] of [['GET',''],['GET','/{id}/detail'],['PUT','/{id}'],
 assert(section.includes('normalizeSmsMobile'));
 assert(section.includes('previewKey===filterKey'));
 assert(section.includes('hidden={tab!==k}'));
-assert(section.includes('aria-pressed={tab===k}'));
+assert(section.includes('role="tablist"')&&section.includes('role="tab"')&&section.includes('aria-selected={tab===k}'));
+assert(section.includes('ArrowLeft')&&section.includes('ArrowRight'),'SMS tabs support keyboard navigation');
 assert(section.includes('lineRequest.current'));
 assert(section.includes('contactQuery'));
 assert(css.includes('.sms-workspace .sms-method-panel[hidden]'));
 assert(css.includes('.sms-workspace .sms-actionbar'));
+assert(css.includes('.sms-workspace .sms-methods{grid-template-columns:repeat(5,minmax(0,1fr));'));
+assert(css.includes('@media (max-width:560px)')&&css.includes('.sms-workspace .sms-methods{grid-template-columns:repeat(2,minmax(0,1fr))'));
+assert(css.includes('.sms-workspace .sms-inbox-message')&&css.includes('.sms-workspace .sms-campaign-card'));
 const deploy=fs.readFileSync(path.join(__dirname,'../../.github/workflows/deploy-php.yml'),'utf8');
 for(const library of ['Sms.php','SmsWebBulk.php','DeliveryQueue.php']){
   assert(deploy.includes('lib/'+library),'forced reconciliation: '+library);
@@ -85,6 +89,19 @@ for(const library of ['Sms.php','SmsWebBulk.php','DeliveryQueue.php']){
   assert(deploy.split('\n').some(l=>l.includes('for name in Db.php Jwt.php Http.php')&&l.includes(library)),'installer checksum: '+library);
 }
 console.log('SMS workspace static regression contracts: PASS');
+
+const smsSource=src.slice(src.indexOf('function SmsInbox(){'),src.indexOf('function SmsSend(){'));
+assert(smsSource.includes("smsInbox(from,startDate)"),'inbox paginates through provider IDs');
+assert(smsSource.includes("driver_name||'فرستنده ناشناس'"),'inbox distinguishes matched drivers');
+assert(smsSource.includes('smsCreateCampaign(preview)')&&smsSource.includes('smsSendMixed(ready.rows.map(x=>x.id)')&&smsSource.includes('requestId:crypto.randomUUID()'),'campaign confirmation gates queue submission and retries are idempotent');
+assert(smsSource.includes('بازبینی گیرندگان و پیام')&&smsSource.includes('تأیید و ارسال'),'campaign requires explicit pre-send review');
+assert(src.includes('Number(r.credit||0).toLocaleString(\'fa\')'),'SMS credit uses grouped Persian digits');
+assert(src.includes('function SmsBillDateChoice(')&&src.includes('slice(0,30)'),'bulk bill date selection is searchable and bounded');
+for(const [method,pathName] of [['GET','/api/sms/web/inbox'],['GET','/api/sms/web/campaigns'],['POST','/api/sms/web/campaigns']]){
+  const i=routes.indexOf("route('"+method+"', '"+pathName+"'");
+  assert(i>=0&&routes.slice(i,i+500).includes('_can_send_sms($u)'),'SMS inbox/campaign access '+method+' '+pathName);
+}
+console.log('SMS inbox, campaign review, grouped credit and responsive date selector contracts: PASS');
 
 // The workspace reads live credit using the same web-session and SMS permission
 // as the sending endpoints, never the admin-only endpoint or a fixed tariff.

@@ -324,6 +324,9 @@ const db = {
   smsWebCapacity: ()=> GET('/sms/web/capacity',{ttl:0,timeoutMs:60000}),
   smsWebStatus: id=>GET('/sms/web/operations/'+encodeURIComponent(id),{ttl:0}),
   smsWebQueue: ()=>GET('/sms/web/operations',{ttl:0}),
+  smsInbox: (id=0,startDate)=>GET('/sms/web/inbox?id='+encodeURIComponent(id)+'&count=100&startDate='+encodeURIComponent(startDate),{ttl:0}),
+  smsCampaigns: ()=>GET('/sms/web/campaigns',{ttl:0}),
+  smsCreateCampaign: body=>SEND('POST','/sms/web/campaigns',body),
   smsWebDetail: id=>GET('/sms/web/operations/'+encodeURIComponent(id)+'/detail',{ttl:0}),
   smsWebEdit: (id,body)=>SEND('PUT','/sms/web/operations/'+encodeURIComponent(id),body),
   smsWebCancel: id=>SEND('POST','/sms/web/operations/'+encodeURIComponent(id)+'/cancel',{}),
@@ -11986,7 +11989,7 @@ function SmsCreditOverview({revision=0}){
   // Wait until the provider's send interval has passed, then read once.
   useEffect(()=>{if(!revision)return;const timer=setTimeout(load,6000);return()=>clearTimeout(timer);},[revision]);
   const valid=!loading&&!error&&snapshot?.ok===true&&snapshot.credit!=null&&Number.isFinite(Number(snapshot.credit));
-  const number=v=>valid&&v!=null&&Number.isFinite(Number(v))?fa(v):"—";
+  const number=v=>valid&&v!=null&&Number.isFinite(Number(v))?Number(v).toLocaleString("fa-IR"):"—";
   const tariff=v=>Number(v)>0?fa(v)+" ریال / پارت":"تعرفه تنظیم نشده";
   const checked=valid&&Number.isFinite(Number(snapshot.checked_at))&&Number(snapshot.checked_at)>0?new Intl.DateTimeFormat("fa-IR",{hour:"2-digit",minute:"2-digit",timeZone:"Asia/Tehran"}).format(new Date(Number(snapshot.checked_at)*1000)):"";
   return <section className="sms-credit-overview" aria-label="اعتبار پنل پیامک" aria-busy={loading}>
@@ -12004,22 +12007,55 @@ function SmsCreditOverview({revision=0}){
     {valid&&<p className="muted sms-credit-note">تعدادها بر اساس پیامک تک‌پارت و تعرفهٔ تنظیم‌شده هستند. قبل از ارسال، سامانه اعتبار واقعی و هزینه پیام‌های در صف و تمام گیرندگان این درخواست را بررسی می‌کند؛ در صورت ناکافی بودن اعتبار، ارسال متوقف می‌شود.</p>}
   </section>;
 }
+function SmsInbox(){
+ const [items,setItems]=useState([]),[busy,setBusy]=useState(false),[error,setError]=useState(''),[cursor,setCursor]=useState(0),[search,setSearch]=useState('');
+ const startDate=new Date(Date.now()-30*86400000).toISOString().slice(0,10);
+ const load=async(reset=true)=>{setBusy(true);setError('');try{const from=reset?0:cursor;const r=await db.smsInbox(from,startDate);const next=r.items||[];setItems(old=>reset?next:[...old,...next.filter(x=>!old.some(y=>String(y.id)===String(x.id)))]);if(next.length)setCursor(Math.max(...next.map(x=>Number(x.id)||0)));}catch(e){setError(e.message||'دریافت صندوق ورودی ناموفق بود')}finally{setBusy(false)}};
+ useEffect(()=>{load(true)},[]);const visible=items.filter(m=>!search||`${m.mobile} ${m.driver_name||''} ${m.message||''}`.toLowerCase().includes(search.toLowerCase()));
+ return <div className="sms-inbox">
+   <header className="sms-subpage-heading"><div><span className="sms-kicker">پیام‌های دریافتی</span><h3>صندوق ورودی</h3><p>پیام‌های ۳۰ روز اخیر؛ فرستنده با شمارهٔ ثبت‌شدهٔ راننده تطبیق داده می‌شود.</p></div><button type="button" className="btn g" disabled={busy} onClick={()=>load(true)}>{busy?'در حال دریافت…':'به‌روزرسانی صندوق'}</button></header>
+   <div className="sms-inbox-toolbar"><label className="sms-search-field" htmlFor="sms-inbox-search"><span>جستجو</span><input id="sms-inbox-search" className="input" type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="نام راننده، شماره یا متن پیام"/></label><div className="sms-inbox-count" aria-live="polite"><strong>{visible.length.toLocaleString('fa-IR')}</strong><span>پیام نمایش‌داده‌شده</span></div></div>
+   {error&&<div role="alert" className="workspace-inline-error">{error}<button type="button" className="btn g" disabled={busy} onClick={()=>load(true)}>تلاش دوباره</button></div>}
+   {busy&&!items.length&&<div className="sms-inbox-loading" role="status">در حال دریافت پیام‌های صندوق ورودی…</div>}
+   {!busy&&!visible.length&&!error&&<div className="sms-inbox-empty"><strong>{items.length?'نتیجه‌ای پیدا نشد':'صندوق ورودی خالی است'}</strong><p>{items.length?'عبارت دیگری جستجو کنید.':'پیامی در بازهٔ انتخاب‌شده از پنل پیامک دریافت نشد.'}</p></div>}
+   {!!visible.length&&<div className="sms-inbox-list">{visible.map(m=><article key={m.id} className="sms-inbox-message"><div className="sms-inbox-message-top"><div className="sms-driver-match"><span className="sms-inbox-avatar" aria-hidden="true">{m.driver_name?m.driver_name.trim().slice(0,1):'؟'}</span><div><strong>{m.driver_name||'فرستنده ناشناس'}</strong><small>{m.driver_name?'رانندهٔ شناسایی‌شده':'شماره در فهرست رانندگان پیدا نشد'}</small></div></div><time>{m.date||'زمان نامشخص'}</time></div><div className="sms-inbox-sender" dir="ltr">{m.mobile||'—'}</div><p className="sms-inbox-body">{m.message||'پیام بدون متن'}</p><footer className="sms-inbox-message-meta"><span>خط دریافت: {m.line||'—'}</span>{m.campaign_keyword&&<span className="sms-campaign-tag">کمپین {m.campaign_keyword}{m.campaign_answer?` · پاسخ ${m.campaign_answer}`:''}</span>}</footer></article>)}</div>}
+   {items.length>=100&&<button type="button" className="btn g sms-inbox-more" disabled={busy} onClick={()=>load(false)}>{busy?'در حال دریافت…':'دریافت پیام‌های قدیمی‌تر'}</button>}
+ </div>
+}
+function SmsCampaign(){
+ const [kind,setKind]=useState('survey'),[keyword,setKeyword]=useState('KH'),[title,setTitle]=useState(''),[question,setQuestion]=useState(''),[options,setOptions]=useState('بله\nخیر'),[busy,setBusy]=useState(false),[historyBusy,setHistoryBusy]=useState(true),[result,setResult]=useState(''),[items,setItems]=useState([]),[preview,setPreview]=useState(null);
+ const load=async()=>{setHistoryBusy(true);try{const r=await db.smsCampaigns();setItems(r.items||[])}catch(e){setResult(e.message||'دریافت نتیجهٔ کمپین‌ها ناموفق بود')}finally{setHistoryBusy(false)}};useEffect(()=>{load()},[]);
+ const prepare=async()=>{setBusy(true);setResult('');try{const o=options.split('\n').map(x=>x.trim()).filter(Boolean);if(o.length<2||o.length>8)throw new Error('۲ تا ۸ گزینه وارد کنید');const rows=await db.smsWebDrivers();if(!rows.length)throw new Error('رانندهٔ مجاز برای ارسال پیدا نشد');setPreview({kind,keyword:keyword.trim().toUpperCase(),title:title.trim(),question:question.trim(),options:o,rows,requestId:crypto.randomUUID()});}catch(e){setResult(e.message||'آماده‌سازی کمپین ناموفق بود')}finally{setBusy(false)}};
+ const send=async()=>{if(!preview)return;setBusy(true);setResult('');try{const campaign=preview.campaign||await db.smsCreateCampaign(preview);const ready={...preview,campaign};setPreview(ready);const r=await db.smsSendMixed(ready.rows.map(x=>x.id),[],campaign.message,ready.requestId);setResult(`کمپین «${ready.title}» ساخته شد و برای ${Number(r.queued||0).toLocaleString('fa-IR')} راننده در صف قرار گرفت.`);setPreview(null);await load()}catch(e){setResult((preview.campaign?'کمپین ثبت شده؛ ارسال در صف کامل نشد. ':'')+(e.message||'ثبت کمپین ناموفق بود'))}finally{setBusy(false)}};
+ const fieldDisabled=busy||!!preview;
+ return <div className="sms-campaign-workspace">
+   <section className="sms-campaign-builder" aria-labelledby="sms-campaign-title"><header className="sms-subpage-heading"><div><span className="sms-kicker">ارسال هدفمند به رانندگان مجاز</span><h3 id="sms-campaign-title">نظرسنجی و مسابقه</h3><p>سؤال و گزینه‌ها را تنظیم کنید؛ پیش از ثبت، تعداد گیرندگان و متن پیام را بازبینی می‌کنید.</p></div></header>
+     <div className="sms-campaign-form-grid"><label className="sms-form-field"><span>نوع کمپین</span><select className="input" disabled={fieldDisabled} value={kind} onChange={e=>setKind(e.target.value)}><option value="survey">نظرسنجی</option><option value="contest">مسابقه</option></select></label><label className="sms-form-field"><span>کلید پاسخ یکتا</span><input className="input" disabled={fieldDisabled} value={keyword} maxLength={12} onChange={e=>setKeyword(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g,''))}/><small>۲ تا ۱۲ حرف انگلیسی یا عدد</small></label><label className="sms-form-field sms-field-wide"><span>عنوان</span><input className="input" disabled={fieldDisabled} value={title} onChange={e=>setTitle(e.target.value)} placeholder="مثلاً رضایت از خدمات"/></label><label className="sms-form-field sms-field-wide"><span>سؤال</span><textarea className="input" disabled={fieldDisabled} value={question} onChange={e=>setQuestion(e.target.value)} rows={3} placeholder="سؤال کوتاه و روشن را بنویسید"/></label><label className="sms-form-field sms-field-wide"><span>گزینه‌ها</span><textarea className="input" disabled={fieldDisabled} value={options} onChange={e=>setOptions(e.target.value)} rows={4} placeholder="هر گزینه را در یک سطر بنویسید"/><small>از ۲ تا ۸ گزینه؛ پاسخ راننده با «کلید شماره‌گزینه» ثبت می‌شود.</small></label></div>
+     {preview&&<section className="sms-campaign-preview" aria-label="بازبینی پیش از ارسال"><div className="sms-preview-heading"><div><span className="sms-kicker">بازبینی نهایی</span><h4>{preview.kind==='survey'?'نظرسنجی':'مسابقه'}: {preview.title}</h4></div><span className="sms-recipient-count">{preview.rows.length.toLocaleString('fa-IR')} گیرنده</span></div><p className="sms-preview-question">{preview.question}</p><ol className="sms-preview-options">{preview.options.map((o,i)=><li key={i}><span>{i+1}</span>{o}</li>)}</ol><p className="sms-preview-hint">هزینه و اعتبار پیش از ورود پیام‌ها به صف توسط سامانه کنترل می‌شود.</p><div className="sms-campaign-actions"><button className="btn p" disabled={busy} onClick={send}>{busy?'در حال ثبت و صف‌بندی…':preview.campaign?'تلاش دوباره برای صف‌بندی':'تأیید و ارسال کمپین'}</button>{!preview.campaign&&<button className="btn g" disabled={busy} onClick={()=>setPreview(null)}>بازگشت به ویرایش</button>}</div></section>}
+     {!preview&&<button className="btn p sms-campaign-review-action" disabled={busy||!question.trim()||!title.trim()||keyword.trim().length<2} onClick={prepare}>{busy?'در حال بررسی گیرندگان…':'بازبینی گیرندگان و پیام'}</button>}
+     {result&&<p role="status" className="sms-campaign-result">{result}</p>}
+   </section>
+   <section className="sms-campaign-history" aria-labelledby="sms-campaign-history-title"><div className="sms-subpage-heading"><div><span className="sms-kicker">گزارش پاسخ‌ها</span><h3 id="sms-campaign-history-title">کمپین‌های اخیر</h3><p>نتیجه‌ها بر اساس پاسخ‌های معتبرِ دریافت‌شده دسته‌بندی شده‌اند.</p></div><button type="button" className="btn g" disabled={historyBusy||busy} onClick={load}>{historyBusy?'در حال دریافت…':'به‌روزرسانی نتایج'}</button></div>{historyBusy&&!items.length?<div className="sms-inbox-loading" role="status">در حال دریافت کمپین‌ها…</div>:!items.length?<div className="sms-inbox-empty"><strong>هنوز کمپینی ثبت نشده</strong><p>با ساخت نخستین نظرسنجی یا مسابقه، نتیجه‌ها در این بخش نمایش داده می‌شوند.</p></div>:<div className="sms-campaign-list">{items.map(c=><article key={c.id} className="sms-campaign-card"><header><div><span className="sms-campaign-tag">{c.kind==='survey'?'نظرسنجی':'مسابقه'}</span><h4>{c.title}</h4></div><div className="sms-campaign-total"><strong>{Number(c.response_count||0).toLocaleString('fa-IR')}</strong><span>پاسخ معتبر</span></div></header><p className="sms-campaign-question">{c.question}</p><div className="sms-campaign-results">{(c.answer_counts||[]).map(a=><div className="sms-campaign-result-row" key={a.answer}><span><bdi>{/^\d+$/.test(a.answer)?`${a.answer})`:a.answer}</bdi> {/^\d+$/.test(a.answer)?c.options?.[Number(a.answer)-1]||'گزینهٔ نامشخص':a.answer}</span><strong>{Number(a.votes).toLocaleString('fa-IR')}</strong></div>)}</div><small className="sms-campaign-key">کلید پاسخ: <bdi>{c.keyword}</bdi></small></article>)}</div>}</section>
+ </div>
+}
 function SmsSend(){
-  const TABS=[["drivers","به رانندگان"],["custom","لیست دلخواه (تایپی/اکسل)"],["bill_bulk","آبونمان (گروهی)"],["taxi_lic","پروانهٔ تاکسیرانی"],["op_lic","پروانهٔ بهره‌برداری"],["inspection","معاینهٔ فنی"],["insurance","بیمهٔ شخص ثالث"],["queue","صف ارسال"]];
+  const TABS=[["drivers","به رانندگان"],["custom","لیست دلخواه (تایپی/اکسل)"],["bill_bulk","آبونمان (گروهی)"],["taxi_lic","پروانهٔ تاکسیرانی"],["op_lic","پروانهٔ بهره‌برداری"],["inspection","معاینهٔ فنی"],["insurance","بیمهٔ شخص ثالث"],["queue","صف ارسال"],["inbox","صندوق ورودی"],["campaign","نظرسنجی و مسابقه"]];
   const [tab,setTab]=useState("drivers");
   const [visited,setVisited]=useState(["drivers"]);
   const [creditRevision,setCreditRevision]=useState(0);
   const refreshCredit=React.useCallback(()=>setCreditRevision(n=>n+1),[]);
   const activate=k=>{setVisited(prev=>prev.includes(k)?prev:[...prev,k]);setTab(k);};
   return(<div className="panel admin-workspace-page admin-form-page sms-workspace" dir="rtl">
-    <header className="workspace-section-heading"><div><span>پیام‌ها و ارتباطات</span><h3>ارسال پیامک</h3><p>روش ارسال را انتخاب کنید و پیش از ارسال، گیرندگان و متن را بررسی کنید.</p></div></header>
+    <header className="sms-page-heading"><div><span className="sms-kicker">مرکز پیام‌ها و ارتباطات</span><h3>ارسال و مدیریت پیامک</h3><p>روش ارسال، گیرندگان و پیام را بررسی کنید؛ پاسخ‌ها و صف ارسال را از همین بخش پیگیری کنید.</p></div><div className="sms-page-badge"><span aria-hidden="true">SMS</span><strong>پنل پیامک</strong></div></header>
     <div className="sms-sender-info"><strong>فرستنده: سرویس پیامکی سامانه</strong><span>شماره فرستنده را سرویس پیامکی تعیین می‌کند؛ خط تاکسیرانی فقط برای انتخاب گیرندگان است.</span></div>
     <SmsCreditOverview revision={creditRevision}/>
-    <div className="tabbar sms-methods" aria-label="روش ارسال پیامک">
-      {TABS.map(([k,t])=><button type="button" key={k} className={"tabbtn"+(tab===k?" on":"")} aria-pressed={tab===k} onClick={()=>activate(k)}>{t}</button>)}
+    <div className="sms-tabs-shell"><div className="sms-tabs-heading"><div><span className="sms-kicker">ابزارهای پیامک</span><h4>بخش موردنظر را انتخاب کنید</h4></div><small>{(TABS.find(([k])=>k===tab)||[])[1]}</small></div>
+    <div className="tabbar sms-methods" role="tablist" aria-label="بخش‌های پیامک">
+      {TABS.map(([k,t],i)=><button type="button" role="tab" id={"sms-tab-"+k} aria-controls={"sms-panel-"+k} aria-selected={tab===k} tabIndex={tab===k?0:-1} key={k} className={"tabbtn"+(tab===k?" on":"")} onKeyDown={e=>{if(!["ArrowLeft","ArrowRight","Home","End"].includes(e.key))return;e.preventDefault();const buttons=Array.from(e.currentTarget.parentElement.querySelectorAll('[role="tab"]'));const next=e.key==="Home"?0:e.key==="End"?buttons.length-1:(i+(e.key==="ArrowLeft"?-1:1)+buttons.length)%buttons.length;buttons[next].focus();buttons[next].click();}} onClick={()=>activate(k)}><span className="sms-method-index" aria-hidden="true">{String(i+1).padStart(2,"0")}</span><span>{t}</span></button>)}
     </div>
-    {TABS.filter(([k])=>visited.includes(k)).map(([k,t])=><section key={k} hidden={tab!==k} className="sms-method-panel" aria-label={t}>
-      {k==="drivers"?<SmsDrivers onCreditChanged={refreshCredit}/>:k==="custom"?<SmsCustomList onCreditChanged={refreshCredit}/>:k==="bill_bulk"?<SmsBillBulk onCreditChanged={refreshCredit}/>:k==="queue"?<SmsWebQueue active={tab===k} onCreditChanged={refreshCredit}/>:<SmsExpiry type={k} title={t} onCreditChanged={refreshCredit}/>}
+    </div>
+    {TABS.map(([k,t])=><section key={k} id={"sms-panel-"+k} role="tabpanel" aria-labelledby={"sms-tab-"+k} hidden={tab!==k} className="sms-method-panel">
+      {visited.includes(k)&&<div className="sms-method-content">{k==="drivers"?<SmsDrivers onCreditChanged={refreshCredit}/>:k==="custom"?<SmsCustomList onCreditChanged={refreshCredit}/>:k==="bill_bulk"?<SmsBillBulk onCreditChanged={refreshCredit}/>:k==="queue"?<SmsWebQueue active={tab===k} onCreditChanged={refreshCredit}/>:k==="inbox"?<SmsInbox/>:k==="campaign"?<SmsCampaign/>:<SmsExpiry type={k} title={t} onCreditChanged={refreshCredit}/>}</div>}
     </section>)}
   </div>);
 }
@@ -12108,6 +12144,11 @@ function SmsLinePicker({choices,selection,onChange,pickerId,loading=false,error=
   </section>;
 }
 
+function SmsBillDateChoice({dates,value,onChange,label}){
+ const [query,setQuery]=useState(''),[open,setOpen]=useState(false);
+ const filtered=(dates||[]).filter(d=>!query||String(d).includes(query)).slice(0,30);
+ return <div className="sms-date-choice" style={{position:'relative',minWidth:150,flex:'1 1 150px'}}><label className="label">{label}<input className="input" value={open?query:(value||'')} placeholder="جستجوی تاریخ…" aria-label={label} aria-expanded={open} aria-controls={'sms-date-options-'+label} onFocus={()=>{setQuery('');setOpen(true)}} onBlur={()=>setTimeout(()=>setOpen(false),120)} onChange={e=>{setQuery(e.target.value);setOpen(true)}} onKeyDown={e=>{if(e.key==='Escape')setOpen(false);if(e.key==='Enter'&&filtered.length){onChange(filtered[0]);setQuery('');setOpen(false)}}}/></label>{open&&<div id={'sms-date-options-'+label} role="listbox" aria-label={label+' گزینه‌ها'} className="sms-date-choice-list" style={{position:'absolute',zIndex:30,top:'100%',right:0,left:0,maxHeight:240,overflowY:'auto',background:'var(--card)',border:'1px solid var(--line)',borderRadius:8,padding:6,boxShadow:'0 8px 24px rgba(0,0,0,.14)',display:'grid',gap:4}}>{filtered.map(d=><button type="button" role="option" aria-selected={value===d} key={d} className="btn g" style={{minHeight:40,textAlign:'right'}} onMouseDown={e=>e.preventDefault()} onClick={()=>{onChange(d);setQuery('');setOpen(false)}}>{d}</button>)}{!filtered.length&&<span className="muted">تاریخی پیدا نشد</span>}{(dates||[]).length>30&&<small className="muted">فهرست کوتاه شده؛ تاریخ را جستجو کنید.</small>}</div>}</div>
+}
 function SmsBillBulk({onCreditChanged}={}){
   const [opts,setOpts]=useState({dates:[],lines:[],contacts:[]});
   const [fromDate,setFromDate]=useState(""); const [toDate,setToDate]=useState(""); const [oneDate,setOneDate]=useState("");
@@ -12149,17 +12190,10 @@ function SmsBillBulk({onCreditChanged}={}){
       <b style={{fontSize:13}}>۱) انتخاب تاریخ فیش</b>
       <div className="row" style={{gap:8,flexWrap:"wrap",marginTop:8,alignItems:"center"}}>
         <span className="label">یک تاریخ مشخص:</span>
-        <select className="input" style={{maxWidth:180}} value={oneDate} onChange={e=>{setOneDate(e.target.value);setFromDate("");setToDate("");}}>
-          <option value="">— انتخاب از فیش‌های موجود —</option>
-          {opts.dates.map(d=><option key={d} value={d}>{d}</option>)}
-        </select>
+        <SmsBillDateChoice dates={opts.dates} value={oneDate} label="یک تاریخ مشخص" onChange={d=>{setOneDate(d);setFromDate("");setToDate("");}}/>
         <span className="label">یا بازه:</span>
-        <select className="input" style={{maxWidth:150}} value={fromDate} onChange={e=>{setFromDate(e.target.value);setOneDate("");}}>
-          <option value="">از تاریخ…</option>{opts.dates.map(d=><option key={d} value={d}>{d}</option>)}
-        </select>
-        <select className="input" style={{maxWidth:150}} value={toDate} onChange={e=>{setToDate(e.target.value);setOneDate("");}}>
-          <option value="">تا تاریخ…</option>{opts.dates.map(d=><option key={d} value={d}>{d}</option>)}
-        </select>
+        <SmsBillDateChoice dates={opts.dates} value={fromDate} label="از تاریخ" onChange={d=>{setFromDate(d);setOneDate("");}}/>
+        <SmsBillDateChoice dates={opts.dates} value={toDate} label="تا تاریخ" onChange={d=>{setToDate(d);setOneDate("");}}/>
       </div>
     </div>
 
