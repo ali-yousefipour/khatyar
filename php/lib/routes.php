@@ -20845,7 +20845,10 @@ function _ssv_school_photo_assets_root(){
   // Keep the repository layout usable for local development and tests.
   $candidates[]=__DIR__.DIRECTORY_SEPARATOR.'..'.DIRECTORY_SEPARATOR.'app'.DIRECTORY_SEPARATOR.'assets';
   foreach($candidates as $candidate){
-    if(is_link($candidate)||!is_dir($candidate))continue;
+    // cPanel may expose the document root through a symlink; resolve it before
+    // validating individual school files and keep the photo directory itself
+    // non-symlinked below.
+    if(!is_dir($candidate))continue;
     $root=realpath($candidate);if($root&&is_dir($root))return $root;
   }
   return null;
