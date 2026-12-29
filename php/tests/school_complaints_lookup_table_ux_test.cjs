@@ -56,9 +56,11 @@ assert.match(src,/const loadFallback=message=>err\?/, 'API errors must have a di
 assert.match(src,/btn\('تلاش مجدد',\(\)=>F\(n=>n\+1\)/, 'failed dashboards and tables offer explicit retry');
 for(const label of ['در حال دریافت آمار…','در حال دریافت اطلاعات…','در حال دریافت تنظیمات…']) assert.ok(src.includes('loadFallback(\''+label+'\')'),'loading state should switch to retryable errors for '+label);
 assert.match(src,/className:'sc-visually-hidden'/,'report table has accessible caption');
-for(const term of ['sc-school-search-context','resultTitle','loadingMessage','emptyMessage','minMessage','min:2','sc-school-option-meta','کد مدرسه','ناحیه'])assert.ok(src.includes(term),'school selector is missing its review detail or state: '+term);
+for(const term of ['sc-school-search-context','resultTitle','loadingMessage','emptyMessage','minMessage','min:2','sc-school-option-meta','sc-school-option-photo','sc-wizard-selection-photo','school_photo_url','کد مدرسه','ناحیه'])assert.ok(src.includes(term),'school selector is missing its review detail, photo support or state: '+term);
 assert.match(css,/\.sc-wizard \.sc-school-results button\[role="option"\]:hover/,'school rows need clear pointer feedback');
 assert.match(css,/\.sc-school-option-meta/,'each school result must expose structured identifying details');
+assert.match(css,/\.sc-school-option-photo/,'school photos should use a bounded thumbnail layout');
+assert.match(css,/school-option-photo[\s\S]*@media\(max-width:600px\)/,'school photo thumbnails must adapt to narrow screens');
 assert.match(css,/@media\(max-width:600px\)\{\.sc-module \.sc-wizard \.sc-school-results/,'school result cards must adapt on narrow screens');
 assert.match(css,/prefers-reduced-motion:reduce.*sc-school-results/s,'school lookup animations must honor reduced motion');
 assert.match(css,/\.sc-results \[role="option"\]:focus-visible/,'focused options are visibly highlighted');

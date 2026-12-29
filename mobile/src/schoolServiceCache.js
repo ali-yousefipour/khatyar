@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { request } from './api';
 
-const KEY='school_service_master_cache_v2';
+const KEY='school_service_master_cache_v3';
 const memory={data:null};
 let refreshPromise=null;
 let cacheEpoch=0;
@@ -24,7 +24,7 @@ async function fetchPages(path, pageSize=500){
 
 export async function readSchoolServiceCache(){
   if(memory.data)return memory.data;
-  try{const raw=await AsyncStorage.getItem(KEY);if(raw){const parsed=JSON.parse(raw);if(parsed?.data&&Number(parsed.data.version||0)>=3){memory.data=parsed.data;return parsed.data;}}}catch(_){}
+  try{const raw=await AsyncStorage.getItem(KEY);if(raw){const parsed=JSON.parse(raw);if(parsed?.data&&Number(parsed.data.version||0)>=4){memory.data=parsed.data;return parsed.data;}}}catch(_){}
   return null;
 }
 
@@ -50,7 +50,7 @@ export async function refreshSchoolServiceCache(){
     const companies=Array.isArray(boot?.companies)?boot.companies:[];
     const schools=Array.isArray(boot?.schools)?boot.schools:[];
   const data={
-    version:3,
+    version:4,
     savedAt:Date.now(),
     districts:Array.isArray(meta?.districts)?meta.districts:[],
     genders:Array.isArray(meta?.genders)?meta.genders:[],
@@ -75,6 +75,18 @@ export async function loadSchoolServiceCache({refresh=true}={}){
   const cached=await readSchoolServiceCache();
   if(!refresh)return cached;
   try{return await refreshSchoolServiceCache()}catch(_){return cached}
+}
+
+export async function updateCachedSchoolPhoto(schoolId,schoolPhotoUrl){
+  const cached=memory.data||await readSchoolServiceCache();
+  if(!cached)return false;
+  const id=Number(schoolId);if(!Number.isSafeInteger(id)||id<=0)return false;
+  let found=false;
+  const schools=(cached.schools||[]).map(s=>{if(Number(s?.id)!==id)return s;found=true;return{...s,school_photo_url:schoolPhotoUrl||null};});
+  if(!found)return false;
+  const next={...cached,schools};memory.data=next;
+  await AsyncStorage.setItem(KEY,JSON.stringify({data:next}));
+  return true;
 }
 
 export function clearSchoolServiceCache(){cacheEpoch++;memory.data=null;refreshPromise=null;return AsyncStorage.removeItem(KEY).catch(()=>{});}

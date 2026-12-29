@@ -288,7 +288,9 @@ route('GET','/api/school-complaints/drivers',function($p,$b,$u){
 });
 route('GET','/api/school-complaints/schools',function($p,$b,$u){
  sc_need($u);$q=sc_text((string)($_GET['q']??''),100,false);
- return Db::all('SELECT id,code,name,educational_district,address,education_level,school_type,gender,shift,student_count,phone,latitude,longitude FROM school_service_schools WHERE is_active=1 AND (name LIKE ? OR code LIKE ? OR educational_district LIKE ? OR address LIKE ?) ORDER BY name LIMIT 100',array_fill(0,4,'%'.$q.'%'));
+ $rows=Db::all('SELECT id,code,name,educational_district,address,education_level,school_type,gender,shift,student_count,phone,latitude,longitude FROM school_service_schools WHERE is_active=1 AND (name LIKE ? OR code LIKE ? OR educational_district LIKE ? OR address LIKE ?) ORDER BY name LIMIT 100',array_fill(0,4,'%'.$q.'%'));
+ $rows=_ssv_attach_school_photo_urls($rows);
+ return $rows;
 });
 route('GET','/api/school-complaints/companies',function($p,$b,$u){
  sc_need($u);$q=sc_text((string)($_GET['q']??''),100,false);
