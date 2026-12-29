@@ -39,7 +39,6 @@ final class RoleAccess {
     if($tab===null)return true;
     if($item==='attreport'&&!in_array($tab,['daily','work','incomplete','absent','vehicle'],true))return false;
     if($item==='attreport'&&$action==='edit'&&$tab!=='daily')return false;
-    if($item==='attreport'&&$action==='edit'&&$tab!=='daily')return false;
     if(!preg_match('/^[a-z][a-z0-9_-]{0,40}$/',$tab))return false;
     $tabGroups=is_array($roleAccess['tabs']??null)?$roleAccess['tabs']:[];
     $itemTabs=is_array($tabGroups[$item]??null)?$tabGroups[$item]:[];
@@ -67,6 +66,11 @@ final class RoleAccess {
   public static function attendanceRoute(string $method,string $path,array $query): ?array {
     $action=in_array($method,['GET','HEAD'],true)?'view':'edit';
     if($path==='/api/admin/attendance-report')return ['item'=>'attreport','tab'=>'daily','action'=>$action];
+    if(in_array($path,[
+      '/api/admin/shift-report','/api/admin/shift-report/export',
+      '/api/admin/shift-report/organization-export','/api/admin/shift-report/progress',
+      '/api/admin/shift-report/finalization',
+    ],true))return ['item'=>'attreport','tab'=>'work','action'=>$action];
     if($path==='/api/admin/shift-report/range'){
       $finding=(string)($query['finding_view']??'');
       $tab=$finding==='incomplete_grouped'?'incomplete':($finding==='absence_grouped'?'absent':'work');

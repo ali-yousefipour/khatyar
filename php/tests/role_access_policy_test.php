@@ -18,6 +18,8 @@ expect_access(true,RoleAccess::validConfig($viewOnly),'valid detailed grant acce
 expect_access(false,RoleAccess::validConfig([7=>['items'=>['attreport'=>['view'=>false,'edit'=>true]]]]),'edit cannot exceed view');
 expect_access(false,RoleAccess::validConfig([7=>['tabs'=>['attreport'=>['daily'=>['view'=>1,'edit'=>false]]]]]),'non-boolean access denied');
 expect_access(['item'=>'attreport','tab'=>'daily','action'=>'edit'],RoleAccess::attendanceRoute('POST','/api/admin/attendance-punch',[]),'punch mutation route');
+expect_access(['item'=>'attreport','tab'=>'work','action'=>'view'],RoleAccess::attendanceRoute('GET','/api/admin/shift-report/export',[]),'work export view route');
+expect_access(['item'=>'attreport','tab'=>'work','action'=>'edit'],RoleAccess::attendanceRoute('POST','/api/admin/shift-report/finalization',[]),'work finalization mutation route');
 expect_access(['item'=>'attreport','tab'=>'absent','action'=>'view'],RoleAccess::attendanceRoute('GET','/api/admin/shift-report/range',['finding_view'=>'absence_grouped']),'absence tab route');
 expect_access(['item'=>'attreport','tab'=>'vehicle','action'=>'view'],RoleAccess::attendanceRoute('GET','/api/admin/shift-report/vehicle-duty',[]),'vehicle tab route');
 expect_access(null,RoleAccess::attendanceRoute('GET','/api/admin/staff-attendance',[]),'separate attendance item remains separate');
