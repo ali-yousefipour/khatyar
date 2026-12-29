@@ -6490,8 +6490,8 @@ function ExcelImport(){
     });
     const header=take(first,first)[0]||[];
     if(!header.length || !total)throw new Error("فایل فاقد ردیف قابل بارگذاری است");
-    const chunkSize=kind==="bills"?50:300;
-    let pos=0,imported=0,skipped=0;
+    const chunkSize=kind==="bills"?75:300;
+    let pos=0,imported=0,skipped=0,newBills=0,existingUpdated=0,existingUnchanged=0;
     const errors=[];
     // Re-send the header with each slice so Importer can interpret each request independently.
     while(pos<total){
@@ -6502,12 +6502,12 @@ function ExcelImport(){
       let r;
       try{r=await withExcelImportRequest(3600000,()=>SEND("POST","/admin/import-chunk/"+kind,{rows:[header,...slice],offset:0}));if(r?.ok!==true)throw new Error("رسید ثبت قطعه معتبر نیست");}
       catch(e){throw new Error(`بارگذاری در ردیف ${fa(pos+1)} متوقف شد (تعداد ثبت‌شده: ${fa(imported)}). ${e.message}. برای جلوگیری از تکرار فیش‌های فاقد شناسه، بسته ناموفق خودکار ارسال نمی‌شود.`);}
-      imported+=r.imported||0;skipped+=r.skipped||0;
+      imported+=r.imported||0;skipped+=r.skipped||0;newBills+=r.new_bills||0;existingUpdated+=r.existing_updated||0;existingUnchanged+=r.existing_unchanged||0;
       if(r.errors&&r.errors.length&&errors.length<8)errors.push(...r.errors.slice(0,8-errors.length));
       pos+=length;
     }
     setProgress(100);
-    return {imported,skipped,errors};
+    return {imported,skipped,new_bills:newBills,existing_updated:existingUpdated,existing_unchanged:existingUnchanged,errors};
   };
   const up=async(kind,input)=>{ const file=input.files[0]; if(!file||importing.current)return; importing.current=true; setBusy(kind); setResult(null); setProgress(null);
     const big=kind==="bills" || file.size>1.5*1024*1024; // فایل‌های بزرگ‌تر از ۱.۵ مگابایت → قطعه‌قطعه
@@ -6516,7 +6516,7 @@ function ExcelImport(){
     if(!big){ setStage(msgs[0]); iv=setInterval(()=>{ mi=(mi+1)%msgs.length; setStage(msgs[mi]); },1600); }
     try{
       const r = big ? await upChunked(kind,file) : await db.importExcel(kind,file);
-      setResult({kind, imported:r.imported||0, skipped:r.skipped||0, errors:r.errors||[]});
+      setResult({kind, imported:r.imported||0, skipped:r.skipped||0, new_bills:r.new_bills||0, existing_updated:r.existing_updated||0, existing_unchanged:r.existing_unchanged||0, errors:r.errors||[]});
     }catch(e){ setResult({kind, error:e.message}); } finally{ importing.current=false; if(iv)clearInterval(iv); setStage(""); setBusy(null); setProgress(null); } };
   return(<div className="panel admin-workspace-page"><h3>بروزرسانی دیتابیس از فایل اکسل</h3>
     {busy&&<div style={{position:"fixed",inset:0,background:"rgba(15,27,45,.55)",display:"grid",placeItems:"center",zIndex:9999}}>
@@ -6537,7 +6537,7 @@ function ExcelImport(){
       <button className="btn p" onClick={()=>up(k,document.getElementById("f_"+k))} disabled={!!busy}>{busy===k?"در حال بارگذاری…":"بارگذاری"}</button></div></div>)}
     {result&&<div className="card" style={{marginTop:14}}>
       {result.error?<p style={{color:"var(--danger)"}}>خطا: {result.error}</p>:<div>
-        <p>✅ واردشده: <b>{fa(result.imported)}</b> · ردشده: <b>{fa(result.skipped)}</b></p>
+        <p>✅ {result.kind==="bills"?<><span>پردازش‌شده: <b>{fa(result.imported)}</b> · فیش تازه: <b>{fa(result.new_bills||0)}</b> · وضعیت پرداخت تغییرکرده: <b>{fa(result.existing_updated||0)}</b> · بدون تغییر: <b>{fa(result.existing_unchanged||0)}</b></span></>:<>واردشده: <b>{fa(result.imported)}</b></>} · ردشده: <b>{fa(result.skipped)}</b></p>
         {result.errors.length>0&&<div style={{marginTop:6}}><p className="muted">نمونهٔ خطاهای ردیف:</p>
           {result.errors.map((e,i)=><div key={i} style={{fontSize:12,color:"var(--danger)"}}>{e}</div>)}</div>}
       </div>}
