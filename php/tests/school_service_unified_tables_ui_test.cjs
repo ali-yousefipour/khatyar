@@ -5,7 +5,7 @@ const ui=fs.readFileSync(path.join(__dirname,'../app/assets/school-service-admin
 const routes=fs.readFileSync(path.join(__dirname,'../lib/routes.php'),'utf8');
 const sepand=fs.readFileSync(path.join(__dirname,'../lib/school_service_sepand.php'),'utf8');
 
-for(const label of ['فهرست شرکت‌های سرویس مدارس','فهرست مدارس سرویس مدارس','فهرست رانندگان سپند','جدول دسترسی سمت‌ها']){
+for(const label of ['فهرست شرکت‌های سرویس مدارس','فهرست مدارس سرویس مدارس','فهرست رانندگان سپند','فهرست دانش‌آموزان سپند','جدول دسترسی سمت‌ها']){
  assert.ok(ui.includes(label),`${label} needs an accessible scrollable region`);
 }
 assert.match(ui,/\.ssv-managed-table\{max-height:clamp/,'Unified tables need bounded scrolling');
@@ -24,4 +24,13 @@ for(const endpoint of ['companies-page','schools-page']){
 const driverRoute=sepand.split("route('GET','/api/school-service/sepand-drivers'")[1]?.split("route('GET','/api/school-service/sepand-drivers/")[0];
 assert.match(driverRoute,/\$sortColumns=\[/,'Driver sorting must use a whitelist');
 assert.match(driverRoute,/\$_GET\['page_size'\]/,'Driver page size must be adjustable');
+const studentRoute=sepand.split("route('GET','/api/school-service/sepand-students'")[1]?.split("route('GET','/api/school-service/sepand-students/export'")[0];
+assert.ok(studentRoute,'Sepand student list endpoint exists');
+assert.match(studentRoute,/\$sortColumns=\[/,'Student sorting must use a server-side whitelist');
+assert.match(studentRoute,/\$_GET\['page_size'\]/,'Student page size must be adjustable');
+assert.match(sepand,/'duplicate_rows'=>\$duplicateRows/,'Student import reports duplicate rows without exposing row contents');
+assert.match(sepand,/INSERT IGNORE INTO school_service_sepand_students/,'Student duplicates must never overwrite existing records');
+assert.match(ui,/data-sepand="students"/,'Sepand student import must be available');
+assert.match(ui,/sepand-student-export/,'Student report export control must exist');
+assert.match(ui,/نگاشت ستون‌های فایل/,'Student import preview must display source column mapping');
 console.log('PASS school service unified tables: filters, server sorting, sticky scroll and pagination');

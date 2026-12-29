@@ -37,7 +37,8 @@ function _ssv_sepand_schema(){
   $ready=true;
 }
 function _ssv_sepand_cell($row,$index){return _ssv_norm(_ssv_en($row[$index]??''));}
-function _ssv_sepand_import($type,$file,$dryRun){
+function _ssv_sepand_import($type,$file,$dryRun,$user=[]){
+  if($type==='students')return _ssv_sepand_import_students($file,$dryRun,$user);
   if(!in_array($type,['drivers','vehicles'],true))Http::error('نوع فایل سپند نامعتبر است.',422);
   if(($file['size']??0)>12*1024*1024)Http::error('حجم فایل از ۱۲ مگابایت بیشتر است.',413);
   $sheets=_ssv_xlsx_rows($file);$rows=[];
@@ -100,7 +101,7 @@ function _ssv_sepand_import($type,$file,$dryRun){
   return ['ok'=>true,'type'=>$type,'preview'=>$dryRun,'rows'=>count($rows),'created'=>$created,'updated'=>$updated,'duplicates'=>$skipped,'invalid'=>count($errors),'errors'=>array_slice($errors,0,60)];
 }
 route('POST','/api/school-service/sepand-import/{type}',function($p,$b,$u){
-  _ssv_need($u,'import');return _ssv_sepand_import((string)$p['type'],$_FILES['file']??null,!empty($_GET['preview']));
+  _ssv_need($u,'import');return _ssv_sepand_import((string)$p['type'],$_FILES['file']??null,!empty($_GET['preview']),$u);
 });
 route('GET','/api/school-service/sepand-drivers',function($p,$b,$u){
   _ssv_need($u,'view');_ssv_tables();_ssv_sepand_schema();
@@ -145,4 +146,92 @@ route('GET','/api/school-service/sepand-vehicles/{id}/inspections',function($p,$
     WHERE i.plate_two=? AND i.plate_letter=? AND i.plate_three=? AND i.plate_region_code=?
     ORDER BY i.id DESC LIMIT 200",[$vehicle['plate_two'],$vehicle['plate_letter'],$vehicle['plate_three'],$vehicle['plate_region_code']]);
   return ['vehicle'=>$vehicle,'inspections'=>$history,'count'=>count($history)];
+});
+
+
+/** Stream the large student export so 28k+ rows do not become a large PHP array. */
+function _ssv_sepand_student_rows($file){
+  if(!class_exists('ZipArchive')||!class_exists('XMLReader'))Http::error('امکان خواندن امن و جریانی فایل Excel روی سرور فعال نیست.',500);
+  if(!$file||($file['error']??UPLOAD_ERR_NO_FILE)!==UPLOAD_ERR_OK)Http::error('فایل Excel دریافت نشد.',422);
+  if(($file['size']??0)>12*1024*1024)Http::error('حجم فایل از ۱۲ مگابایت بیشتر است.',413);
+  $zip=new ZipArchive();if($zip->open($file['tmp_name'])!==true)Http::error('فایل Excel معتبر نیست.',422);
+  try{
+    $shared=[];$sharedXml=$zip->getFromName('xl/sharedStrings.xml');
+    if($sharedXml!==false){$sx=@simplexml_load_string($sharedXml,'SimpleXMLElement',LIBXML_NONET);if($sx){$ns=$sx->getDocNamespaces(true);$sx->registerXPathNamespace('m',$ns['']??'http://schemas.openxmlformats.org/spreadsheetml/2006/main');foreach($sx->xpath('//m:si') as $item){$item->registerXPathNamespace('m',$ns['']??'http://schemas.openxmlformats.org/spreadsheetml/2006/main');$parts=$item->xpath('.//m:t');$shared[]=implode('',array_map('strval',$parts?:[]));}}}
+    $wbXml=$zip->getFromName('xl/workbook.xml');$relXml=$zip->getFromName('xl/_rels/workbook.xml.rels');
+    $wb=$wbXml!==false?@simplexml_load_string($wbXml,'SimpleXMLElement',LIBXML_NONET):false;
+    $rels=$relXml!==false?@simplexml_load_string($relXml,'SimpleXMLElement',LIBXML_NONET):false;
+    if(!$wb||!$rels)Http::error('ساختار برگه‌های فایل Excel معتبر نیست.',422);
+    $wbNs=$wb->getDocNamespaces(true);$wb->registerXPathNamespace('m',$wbNs['']??'http://schemas.openxmlformats.org/spreadsheetml/2006/main');
+    $relNs=$rels->getDocNamespaces(true);$rels->registerXPathNamespace('r',$relNs['']??'http://schemas.openxmlformats.org/package/2006/relationships');
+    $targets=[];foreach($rels->Relationship as $rel)$targets[(string)$rel['Id']]=(string)$rel['Target'];
+    foreach($wb->xpath('//m:sheets/m:sheet') as $sheet){
+      $rid=(string)$sheet->attributes('http://schemas.openxmlformats.org/officeDocument/2006/relationships')['id'];$target=$targets[$rid]??'';$target=ltrim($target,'/');if($target!==''&&strpos($target,'xl/')!==0)$target='xl/'.$target;
+      $sheetXml=$target!==''?$zip->getFromName($target):false;if($sheetXml===false)continue;
+      $reader=new XMLReader();if(!$reader->XML($sheetXml,'UTF-8',LIBXML_NONET))continue;
+      $columns=null;
+      while($reader->read()){
+        if($reader->nodeType!==XMLReader::ELEMENT||$reader->localName!=='row')continue;
+        $rowNumber=(int)$reader->getAttribute('r');$rowXml=$reader->readOuterXML();if($rowXml==='')continue;
+        $rowNode=@simplexml_load_string($rowXml,'SimpleXMLElement',LIBXML_NONET);if(!$rowNode)continue;
+        $rowNs=$rowNode->getDocNamespaces(true);$rowNamespace=$rowNs['']??'';if($rowNamespace!=='')$rowNode->registerXPathNamespace('m',$rowNamespace);$cellPath=$rowNamespace!==''?'./m:c':'./c';$cells=[];
+        foreach($rowNode->xpath($cellPath)?:[] as $cell){if($rowNamespace!=='')$cell->registerXPathNamespace('m',$rowNamespace);$ref=(string)$cell['r'];if(!preg_match('/^([A-Z]+)\d+$/',$ref,$match))continue;$index=0;foreach(str_split($match[1]) as $letter)$index=$index*26+(ord($letter)-64);$type=(string)$cell['t'];$value='';$v=$cell->xpath($rowNamespace!==''?'./m:v':'./v');
+          if($type==='s')$value=$shared[(int)($v[0]??-1)]??'';
+          elseif($type==='inlineStr'){$parts=$cell->xpath($rowNamespace!==''?'.//m:is//m:t':'.//is//t');$value=implode('',array_map('strval',$parts?:[]));}
+          elseif($v)$value=(string)$v[0];
+          $cells[$index]=$value;
+        }
+        if(!$cells)continue;
+        if($columns===null){$headers=[];foreach($cells as $index=>$value)$headers[$index]=trim((string)$value);$columns=array_flip($headers);$required=['student_national_code','parent_mobile_number','school_code','school_name'];foreach($required as $name)if(!array_key_exists($name,$columns)){ $reader->close();Http::error('ستون الزامی «'.$name.'» در فایل دانش‌آموزان سپند وجود ندارد.',422); }continue;}
+        if(count(array_filter($cells,fn($value)=>trim((string)$value)!==''))>0)yield ['row_number'=>$rowNumber?:0,'cells'=>$cells,'columns'=>$columns,'sheet'=>(string)$sheet['name']];
+      }
+      $reader->close();
+      if($columns===null)Http::error('برگهٔ فایل دانش‌آموزان سربرگ قابل شناسایی ندارد.',422);
+    }
+  }finally{$zip->close();}
+}
+function _ssv_sepand_import_students($file,$dryRun,$user){
+  _ssv_need($user,'import');
+  $required=['student_national_code','parent_mobile_number','school_code','school_name'];
+  $optional=['address','gender','grade','service_request_status','watchful','service_type','close_service','exceptional_student','tavan_yab','car_type','co_national_id','driver_national_code'];
+  $labels=['student_national_code'=>'کد ملی دانش‌آموز','parent_mobile_number'=>'همراه ولی','address'=>'نشانی','gender'=>'جنسیت','grade'=>'پایه','service_request_status'=>'وضعیت درخواست سرویس','watchful'=>'وضعیت مراقب','service_type'=>'نوع سرویس','close_service'=>'وضعیت سرویس نزدیک','exceptional_student'=>'دانش‌آموز استثنایی','tavan_yab'=>'توان‌یاب','car_type'=>'نوع خودرو','school_code'=>'کد مدرسه','school_name'=>'نام مدرسه','co_national_id'=>'شناسه ملی شرکت','driver_national_code'=>'کد ملی راننده'];
+  $preview=(bool)$dryRun;$total=0;$created=0;$updated=0;$duplicates=0;$invalid=0;$errors=[];$duplicateRows=[];$seen=[];$batch=[];$maxRows=35000;$mapped=[];if(!$preview&&function_exists('set_time_limit'))@set_time_limit(300);
+  $pdo=Db::pdo();if(!$preview)$pdo->beginTransaction();
+  $flush=function()use(&$batch,&$created,&$updated,&$duplicates,&$duplicateRows,&$seen,$preview,$pdo){if(!$batch)return;
+    $codes=array_values(array_unique(array_column($batch,'national_code')));$existing=[];
+    foreach(array_chunk($codes,300) as $part){$marks=implode(',',array_fill(0,count($part),'?'));foreach(Db::all("SELECT national_code FROM school_service_sepand_students WHERE national_code IN ($marks)",$part) as $row)$existing[(string)$row['national_code']]=true;}
+    $insert=[];foreach($batch as $row){if(isset($seen[$row['national_code']]))continue;$seen[$row['national_code']]=true;if(isset($existing[$row['national_code']])){$duplicates++;if(count($duplicateRows)<2000)$duplicateRows[]='برگهٔ '.$row['sheet'].'، ردیف '.$row['row_number'].': رکورد از قبل موجود بود و دست‌نخورده باقی ماند';continue;}$created++;$insert[]=$row;}
+    if(!$preview){
+      foreach(array_chunk($insert,80) as $part){$fields=['national_code',...array_keys($part[0]['data'])];$values=[];$groups=[];foreach($part as $row){$data=['national_code'=>$row['national_code'],'parent_mobile_number'=>$row['data']['parent_mobile_number']]+array_diff_key($row['data'],['parent_mobile_number'=>true]);$groups[]='('.implode(',',array_fill(0,count($fields),'?')).')';foreach($fields as $field)$values[]=$data[$field]??'';}
+        Db::run('INSERT IGNORE INTO school_service_sepand_students ('.implode(',',$fields).') VALUES '.implode(',',$groups),$values);
+      }
+    }
+    $batch=[];
+  };
+  try{
+    foreach(_ssv_sepand_student_rows($file) as $source){$mapped=$source['columns'];$total++;if($total>$maxRows)Http::error('حداکثر ۳۵ هزار ردیف دانش‌آموز در هر فایل مجاز است.',422);$row=$source['cells'];$columns=$source['columns'];$get=fn($key)=>array_key_exists($key,$columns)?_ssv_sepand_cell($row,$columns[$key]):'';
+      $nationalCode=$get('student_national_code');$mobile=$get('parent_mobile_number');$mobile=preg_replace('/\D+/','',_ssv_en($mobile));if(str_starts_with($mobile,'0098'))$mobile='0'.substr($mobile,4);elseif(str_starts_with($mobile,'98')&&strlen($mobile)===12)$mobile='0'.substr($mobile,2);elseif(strlen($mobile)===10&&str_starts_with($mobile,'9'))$mobile='0'.$mobile;
+      $reason='';if(!preg_match('/^\d{10}$/D',$nationalCode))$reason='کد ملی دانش‌آموز باید ۱۰ رقم باشد';elseif(!preg_match('/^09\d{9}$/D',$mobile))$reason='شماره همراه ولی معتبر نیست';elseif($get('school_code')===''||$get('school_name')==='')$reason='کد و نام مدرسه باید تکمیل باشد';
+      if($reason!==''){$invalid++;if(count($errors)<2000)$errors[]='برگهٔ '.(string)$source['sheet'].'، ردیف '.(int)$source['row_number'].': '.$reason;continue;}
+      if(isset($seen[$nationalCode])||array_filter($batch,fn($x)=>$x['national_code']===$nationalCode)){$duplicates++;if(count($duplicateRows)<2000)$duplicateRows[]='برگهٔ '.$source['sheet'].'، ردیف '.$source['row_number'].': شناسهٔ دانش‌آموز در همین فایل تکرار شده است';continue;}
+      $data=['parent_mobile_number'=>$mobile];foreach($optional as $key)$data[$key]=$get($key);
+      foreach(['address'=>700,'gender'=>30,'grade'=>80,'service_request_status'=>100,'watchful'=>80,'service_type'=>100,'close_service'=>80,'exceptional_student'=>80,'tavan_yab'=>80,'car_type'=>100,'school_code'=>80,'school_name'=>255,'co_national_id'=>30,'driver_national_code'=>10] as $key=>$limit)$data[$key]=function_exists('mb_substr')?mb_substr($data[$key],0,$limit,'UTF-8'):substr($data[$key],0,$limit);
+      $batch[]=['national_code'=>$nationalCode,'data'=>$data,'cells'=>$row];if(count($batch)>=500)$flush();
+    }
+    $flush();if(!$preview)$pdo->commit();
+  }catch(Throwable $e){if(!$preview&&$pdo->inTransaction())$pdo->rollBack();throw $e;}
+  return ['ok'=>true,'type'=>'students','preview'=>$preview,'rows'=>$total,'created'=>$created,'updated'=>$updated,'duplicates'=>$duplicates,'duplicate_rows'=>$duplicateRows,'duplicate_row_count'=>$duplicates,'invalid'=>$invalid,'errors'=>$errors,'error_count'=>$invalid,'mapped_columns'=>array_map(fn($key)=>['source'=>$key,'label'=>$labels[$key]??$key],array_values(array_filter(array_merge($required,$optional),fn($key)=>array_key_exists($key,$mapped))))];
+}
+route('GET','/api/school-service/sepand-students',function($p,$b,$u){
+  _ssv_need($u,'view');$page=max(1,(int)($_GET['page']??1));$limit=max(10,min(100,(int)($_GET['page_size']??25)));$search=_ssv_norm($_GET['search']??'');$status=_ssv_norm($_GET['status']??'');$grade=_ssv_norm($_GET['grade']??'');$school=_ssv_norm($_GET['school']??'');$where=['1=1'];$args=[];
+  if($search!==''){$where[]='(s.national_code LIKE ? OR s.parent_mobile_number LIKE ? OR s.school_name LIKE ? OR s.school_code LIKE ? OR s.driver_national_code LIKE ?)';for($i=0;$i<5;$i++)$args[]='%'.$search.'%';}
+  if($status!==''){$where[]='s.service_request_status=?';$args[]=$status;}if($grade!==''){$where[]='s.grade=?';$args[]=$grade;}if($school!==''){$where[]='s.school_code=?';$args[]=$school;}
+  $filter=implode(' AND ',$where);$total=(int)(Db::one("SELECT COUNT(*) n FROM school_service_sepand_students s WHERE $filter",$args)['n']??0);$sortColumns=['national_code'=>'s.national_code','mobile'=>'s.parent_mobile_number','school'=>'s.school_name','grade'=>'s.grade','status'=>'s.service_request_status','id'=>'s.id'];$sort=$sortColumns[(string)($_GET['sort_by']??'id')]??'s.id';$direction=strtolower((string)($_GET['sort_dir']??'desc'))==='asc'?'ASC':'DESC';
+  $items=Db::all("SELECT s.id,s.national_code,s.parent_mobile_number,s.address,s.gender,s.grade,s.service_request_status,s.watchful,s.service_type,s.close_service,s.exceptional_student,s.tavan_yab,s.car_type,s.school_code,s.school_name,s.co_national_id,s.driver_national_code,s.updated_at,sc.id school_id,sc.name matched_school_name,d.first_name driver_first_name,d.last_name driver_last_name,d.mobile driver_mobile,v.id service_vehicle_id,v.plate_two,v.plate_letter,v.plate_three,v.plate_region_code,v.vehicle_type service_vehicle_type FROM school_service_sepand_students s LEFT JOIN school_service_schools sc ON sc.code=s.school_code LEFT JOIN school_service_sepand_drivers d ON d.national_code=s.driver_national_code LEFT JOIN school_service_vehicles v ON v.id=(SELECT MIN(v2.id) FROM school_service_vehicles v2 WHERE v2.sepand_student_national_code=s.national_code) WHERE $filter ORDER BY $sort $direction,s.id DESC LIMIT $limit OFFSET ".(($page-1)*$limit),$args);
+  return ['items'=>$items,'total'=>$total,'page'=>$page,'pages'=>max(1,(int)ceil($total/$limit))];
+});
+route('GET','/api/school-service/sepand-students/export',function($p,$b,$u){
+  _ssv_need($u,'report');$search=_ssv_norm($_GET['search']??'');$status=_ssv_norm($_GET['status']??'');$grade=_ssv_norm($_GET['grade']??'');$school=_ssv_norm($_GET['school']??'');$where=['1=1'];$args=[];
+  if($search!==''){$where[]='(national_code LIKE ? OR parent_mobile_number LIKE ? OR school_name LIKE ? OR school_code LIKE ? OR driver_national_code LIKE ?)';for($i=0;$i<5;$i++)$args[]='%'.$search.'%';}if($status!==''){$where[]='service_request_status=?';$args[]=$status;}if($grade!==''){$where[]='grade=?';$args[]=$grade;}if($school!==''){$where[]='school_code=?';$args[]=$school;}
+  $rows=Db::all('SELECT national_code,parent_mobile_number,school_name,school_code,grade,gender,service_request_status,service_type,car_type,driver_national_code FROM school_service_sepand_students WHERE '.implode(' AND ',$where).' ORDER BY school_name,grade,national_code LIMIT 35000',$args);$writer=new XlsxWriter(['کد ملی دانش‌آموز','شماره همراه ولی','مدرسه','کد مدرسه','پایه','جنسیت','وضعیت درخواست سرویس','نوع سرویس','نوع خودرو','کد ملی راننده']);foreach($rows as $row)$writer->addRow(array_values($row));$writer->output('گزارش_دانش‌آموزان_سپند.xlsx','دانش‌آموزان سپند');
 });
