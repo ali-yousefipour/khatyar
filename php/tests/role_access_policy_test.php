@@ -12,6 +12,7 @@ $viewOnly=[7=>['items'=>['attreport'=>['view'=>true,'edit'=>false]],'tabs'=>['at
 expect_access(true,RoleAccess::allows($user,'attreport','view','daily',$legacy,$viewOnly),'daily view');
 expect_access(false,RoleAccess::allows($user,'attreport','edit','daily',$legacy,$viewOnly),'daily edit denied');
 expect_access(false,RoleAccess::allows($user,'attreport','view','work',$legacy,$viewOnly),'work tab denied');
+expect_access(true,RoleAccess::allows($user,'attreport','edit','work',null,[7=>['items'=>['attreport'=>['view'=>true,'edit'=>true]],'tabs'=>['attreport'=>['work'=>['view'=>true,'edit'=>true]]]]]),'work finalization requires its explicit edit grant');
 expect_access(false,RoleAccess::allows($user,'attreport','view','unknown',$legacy,$viewOnly),'unknown tab denied');
 expect_access(false,RoleAccess::allows($user,'attreport','view','daily',$legacy,['__invalid_all'=>true]),'invalid config fails closed');
 expect_access(true,RoleAccess::validConfig($viewOnly),'valid detailed grant accepted');

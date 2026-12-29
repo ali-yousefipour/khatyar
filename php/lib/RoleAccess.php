@@ -38,7 +38,7 @@ final class RoleAccess {
     if(!$view||($action==='edit'&&!$edit))return false;
     if($tab===null)return true;
     if($item==='attreport'&&!in_array($tab,['daily','work','incomplete','absent','vehicle'],true))return false;
-    if($item==='attreport'&&$action==='edit'&&$tab!=='daily')return false;
+    if($item==='attreport'&&$action==='edit'&&!in_array($tab,['daily','work'],true))return false;
     if(!preg_match('/^[a-z][a-z0-9_-]{0,40}$/',$tab))return false;
     $tabGroups=is_array($roleAccess['tabs']??null)?$roleAccess['tabs']:[];
     $itemTabs=is_array($tabGroups[$item]??null)?$tabGroups[$item]:[];

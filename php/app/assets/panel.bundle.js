@@ -13625,16 +13625,16 @@ function RolePerms() {
                             "\u0648\u06CC\u0631\u0627\u06CC\u0634 \u0648 \u062A\u063A\u06CC\u06CC\u0631\u0627\u062A")))))),
             itemView('attreport') && React.createElement("section", { style: { margin: "12px 0", padding: 12, border: "1px solid var(--line)", borderRadius: 12 } },
                 React.createElement("strong", null, "\u062A\u0628\u200C\u0647\u0627\u06CC \u06AF\u0632\u0627\u0631\u0634 \u062A\u0631\u062F\u062F \u067E\u0631\u0633\u0646\u0644"),
-                React.createElement("p", { className: "muted", style: { margin: "5px 0 8px" } }, "\u0646\u0645\u0627\u06CC\u0634 \u062A\u0628\u200C\u0647\u0627 \u0645\u0633\u062A\u0642\u0644 \u0627\u0633\u062A\u061B \u0641\u0642\u0637 \u062A\u0628 \u0627\u0635\u0644\u06CC \u06AF\u0632\u0627\u0631\u0634 \u062A\u0631\u062F\u062F \u0627\u0645\u06A9\u0627\u0646 \u0627\u0635\u0644\u0627\u062D \u0633\u0648\u0627\u0628\u0642 \u062B\u0628\u062A\u200C\u0634\u062F\u0647 \u0631\u0627 \u062F\u0627\u0631\u062F."),
+                React.createElement("p", { className: "muted", style: { margin: "5px 0 8px" } }, "\u0646\u0645\u0627\u06CC\u0634 \u062A\u0628\u200C\u0647\u0627 \u0645\u0633\u062A\u0642\u0644 \u0627\u0633\u062A\u061B \u062A\u0628 \u06AF\u0632\u0627\u0631\u0634 \u0631\u0648\u0632\u0627\u0646\u0647 \u0627\u0645\u06A9\u0627\u0646 \u0627\u0635\u0644\u0627\u062D \u0633\u0648\u0627\u0628\u0642 \u062B\u0628\u062A\u200C\u0634\u062F\u0647 \u0648 \u062A\u0628 \u06A9\u0627\u0631\u06A9\u0631\u062F \u0627\u0645\u06A9\u0627\u0646 \u0646\u0647\u0627\u06CC\u06CC\u200C\u0633\u0627\u0632\u06CC \u06A9\u0627\u0631\u06A9\u0631\u062F \u0631\u0627 \u062F\u0627\u0631\u062F."),
                 ATTENDANCE_TABS.map(([key, label]) => { var _a, _b; const grant = ((_b = (_a = roleAccess.tabs) === null || _a === void 0 ? void 0 : _a.attreport) === null || _b === void 0 ? void 0 : _b[key]) || {}; const view = typeof grant.view === 'boolean' ? grant.view : itemView('attreport'); const edit = typeof grant.edit === 'boolean' ? grant.edit : itemEdit('attreport'); return React.createElement("div", { key: key, className: "row", style: { justifyContent: "space-between", gap: 10, flexWrap: "wrap", padding: "7px 2px", borderBottom: "1px solid var(--line)" } },
                     React.createElement("span", null, label),
                     React.createElement("div", { className: "row", style: { gap: 14 } },
                         React.createElement("label", { className: "row", style: { gap: 5, fontSize: 12 } },
                             React.createElement("input", { type: "checkbox", checked: view, onChange: event => setTab(key, { view: event.target.checked }) }),
                             "\u0645\u0634\u0627\u0647\u062F\u0647"),
-                        key === 'daily' ? React.createElement("label", { className: "row", style: { gap: 5, fontSize: 12 } },
+                        ['daily', 'work'].includes(key) ? React.createElement("label", { className: "row", style: { gap: 5, fontSize: 12 } },
                             React.createElement("input", { type: "checkbox", checked: edit, disabled: !view, onChange: event => setTab(key, { edit: event.target.checked }) }),
-                            "\u0648\u06CC\u0631\u0627\u06CC\u0634") : React.createElement("span", { className: "muted", style: { fontSize: 12 } }, "\u0641\u0642\u0637 \u0645\u0634\u0627\u0647\u062F\u0647"))); })),
+                            "\u0648\u06CC\u0631\u0627\u06CC\u0634 \u0648 \u062A\u063A\u06CC\u06CC\u0631\u0627\u062A") : React.createElement("span", { className: "muted", style: { fontSize: 12 } }, "\u0641\u0642\u0637 \u0645\u0634\u0627\u0647\u062F\u0647"))); })),
             React.createElement("button", { className: "btn p", style: { marginTop: 10 }, onClick: save }, "\u0630\u062E\u06CC\u0631\u0647\u0654 \u062F\u0633\u062A\u0631\u0633\u06CC\u200C\u0647\u0627"))));
 }
 function Reports() {
