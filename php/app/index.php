@@ -80,9 +80,9 @@ if ($path === '/health' || $path === '/api/health') {
     if (method_exists('Db', 'capacityResponse')) Db::capacityResponse($e);
     error_log('health db unavailable type='.get_class($e).' driver_code='.(int)($e instanceof PDOException ? ($e->errorInfo[1] ?? 0) : 0));
   } finally { Db::releaseIdle(); }
-  $siteV = '2.0.52'; $appV = '2.0.52';
+  $siteV = '2.0.53'; $appV = '2.0.53';
   $releaseNotes = [
-    'version' => '2.0.52',
+    'version' => '2.0.53',
     'title' => 'به‌روزرسانی نسخهٔ '.strtr($siteV,['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹']).' خطیار',
     'items' => [
       'همسان‌سازی نسخهٔ سایت و برنامه با ۲٫۰٫۵۱',
@@ -100,7 +100,7 @@ if ($path === '/health' || $path === '/api/health') {
     'db' => $db_ok,
     'site_version' => $siteV,
     'app_version' => $appV,
-    'api_build' => '2026-12-29-v2.0.52-domain-sync',
+    'api_build' => '2026-12-29-v2.0.53-domain-sync',
     'release_notes' => $releaseNotes,
   ], $db_ok ? 200 : 503);
 }
