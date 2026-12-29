@@ -61,6 +61,21 @@
 @media(prefers-reduced-motion:reduce){.sc-module *{transition:none!important}}
 @media print{.sc-module .sc-header{box-shadow:none;padding:0 0 12px;border-bottom:2px solid #087f67}.sc-module .sc-card{box-shadow:none;padding:10px}.sc-module .sc-table thead{display:table-header-group}.sc-module .sc-table tr{break-inside:avoid}.sc-module .sc-code{border-color:#333}}
 
+.sc-module .sc-filter-panel{align-items:end;gap:12px;padding:18px;border-color:#d6e5df;background:linear-gradient(180deg,#f7fbf9,#fff)}
+.sc-module .sc-filter-heading{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;padding-bottom:4px;border-bottom:1px solid var(--sc-border)}
+.sc-module .sc-filter-heading h3{margin:0;font-size:1.05rem}
+.sc-module .sc-filter-heading p{margin:2px 0 8px}
+.sc-module .sc-filter-panel>.sc-field,.sc-module .sc-filter-panel>.sc-lookup{min-width:0}
+.sc-module .sc-filter-advanced{grid-column:1/-1;min-width:0;border:1px solid var(--sc-border);border-radius:11px;background:#fff}
+.sc-module .sc-filter-advanced>summary{padding:10px 13px;cursor:pointer;font-weight:700;color:#07563f}
+.sc-module .sc-filter-advanced-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px;padding:12px;border-top:1px solid var(--sc-border)}
+.sc-module .sc-inbox-count{display:inline-grid;place-items:center;min-width:1.55rem;height:1.55rem;margin-inline-start:6px;padding:0 5px;border-radius:999px;background:#b42318;color:#fff;font-size:.78rem;font-weight:800;font-variant-numeric:tabular-nums}
+.sc-module .sc-visibility-picker{display:flex;flex-wrap:wrap;gap:8px 18px;margin:12px 0;padding:12px 14px;border:1px solid var(--sc-border);border-radius:12px;background:var(--sc-soft)}
+.sc-module .sc-visibility-picker legend{padding:0 6px;font-weight:750}
+.sc-module .sc-visibility-picker label,.sc-module .sc-setting-toggle{display:inline-flex;align-items:center;gap:7px;min-height:40px}
+.sc-module .sc-portal-reply{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0 0;padding:10px 12px;border-inline-start:3px solid #087f67;border-radius:8px;background:#eff8f4;color:#164e3b}
+@media(max-width:600px){.sc-module .sc-filter-panel{grid-template-columns:1fr;padding:12px}.sc-module .sc-filter-heading{align-items:flex-start}.sc-module .sc-visibility-picker{display:grid;grid-template-columns:1fr}}
+
 /* Accessible mobile-first refinement for registration, records and case workflow. */
 .sc-module{width:100%;max-width:100%;box-sizing:border-box;isolation:isolate}
 .sc-module :is(.sc-card,.sc-header,.sc-table,.sc-grid,.sc-review){min-width:0;max-width:100%;box-sizing:border-box}

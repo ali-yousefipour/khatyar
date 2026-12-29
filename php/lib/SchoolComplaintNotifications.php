@@ -12,6 +12,9 @@ final class SchoolComplaintNotifications {
   /** Queue the complainant SMS inside the caller's transaction; the unique event key prevents duplicates. */
   public static function enqueueComplainant(int $complaintId,int $eventId,string $status): void {
     if(!in_array($status,self::EVENTS,true))return;
+    $settings=Db::one('SELECT config FROM school_complaint_settings WHERE id=1');
+    $config=json_decode((string)($settings['config']??''),true)?:[];
+    if(empty($config['notifications'][$status]['complainant']['sms']))return;
     $r=Db::one('SELECT c.tracking_code,c.phone,p.mobile FROM school_complaints c LEFT JOIN complainants p ON p.id=c.complainant_id WHERE c.id=?',[$complaintId]);
     if(!$r)return;
     $mobile=self::mobile((string)(($r['mobile']??'')?:($r['phone']??'')));
@@ -51,9 +54,12 @@ final class SchoolComplaintNotifications {
     foreach ($rules[$event]??[] as $methods) {
       if (!empty($methods['sms'])||!empty($methods['bale'])) { $hasEnabled=true; break; }
     }
+    if(!empty($config['copy_notifications_to_observers']))$hasEnabled=true;
     if (!$hasEnabled) return;
     $r=Db::one('SELECT tracking_code,phone,company_snapshot,created_by,assigned_to,supervisor_id FROM school_complaints WHERE id=?',[$caseId]);
     if (!$r) return;
+    $eventRow=Db::one('SELECT body,visibility FROM school_complaint_events WHERE id=? AND complaint_id=?',[$eventId,$caseId]);
+    $eventVisibility=json_decode((string)($eventRow['visibility']??'[]'),true)?:[];
     $company=json_decode((string)($r['company_snapshot']??'{}'),true);
     $company=is_array($company)?$company:[];
     $mobiles=[
@@ -76,9 +82,17 @@ final class SchoolComplaintNotifications {
       $seen[$channel.':'.$mobile]=true;
       $labels=['created'=>'ثبت شد','start'=>'در حال رسیدگی است','reply'=>'پاسخ رسیدگی ثبت شد','escalate'=>'به مسئول واحد ارجاع شد','return'=>'برای بررسی تکمیلی بازگشت','close'=>'مختومه شد'];
       $text='خطیار - شکایات سرویس مدارس'."\n".'پرونده '.(string)$r['tracking_code'].' '.($labels[$event]??'به‌روزرسانی شد').'.';
-      // The content deliberately excludes claimant identity, complaint text, and internal notes.
+      if(in_array($audience,['complainant','company'],true)&&in_array($audience,$eventVisibility,true)&&trim((string)($eventRow['body']??''))!=='')$text.="\n".mb_substr(trim((string)$eventRow['body']),0,500);
+      // Private notes stay out of notifications; explicitly audience-visible text may be attached.
       Db::run("INSERT IGNORE INTO school_complaint_notification_outbox(event_id,complaint_id,event_key,audience,channel,mobile,message,status) VALUES(?,?,?,?,?,?,?,'queued')",
         [$eventId,$caseId,$event,$audience,$channel,$mobile,$text]);
+    }
+    if(!empty($config['copy_notifications_to_observers'])){
+      $channels=[];foreach($rules[$event]??[] as $methods)foreach(self::CHANNELS as $channel)if(!empty($methods[$channel]))$channels[$channel]=true;
+      foreach(Db::all('SELECT id,mobile FROM school_complaint_accounts WHERE can_observe=1 AND is_active=1 AND mobile<>\'\'') as $observer){
+        $mobile=self::mobile((string)$observer['mobile']);if(!$mobile)continue;
+        foreach(array_keys($channels) as $channel){$audience='observer_'.(int)$observer['id'];Db::run("INSERT IGNORE INTO school_complaint_notification_outbox(event_id,complaint_id,event_key,audience,channel,mobile,message,status) VALUES(?,?,?,?,?,?,?,'queued')",[$eventId,$caseId,$event,$audience,$channel,$mobile,$text]);}
+      }
     }
   }
   private static function userPhone(int $id): string {
