@@ -72,11 +72,15 @@ for(const [method,suffix] of [['GET',''],['GET','/{id}/detail'],['PUT','/{id}'],
 assert(section.includes('normalizeSmsMobile'));
 assert(section.includes('previewKey===filterKey'));
 assert(section.includes('hidden={tab!==k}'));
-assert(section.includes('aria-pressed={tab===k}'));
+assert(section.includes('role="tablist"')&&section.includes('role="tab"')&&section.includes('aria-selected={tab===k}'));
+assert(section.includes('ArrowLeft')&&section.includes('ArrowRight'),'SMS tabs support keyboard navigation');
 assert(section.includes('lineRequest.current'));
 assert(section.includes('contactQuery'));
 assert(css.includes('.sms-workspace .sms-method-panel[hidden]'));
 assert(css.includes('.sms-workspace .sms-actionbar'));
+assert(css.includes('.sms-workspace .sms-methods{grid-template-columns:repeat(5,minmax(0,1fr));'));
+assert(css.includes('@media (max-width:560px)')&&css.includes('.sms-workspace .sms-methods{grid-template-columns:repeat(2,minmax(0,1fr))'));
+assert(css.includes('.sms-workspace .sms-inbox-message')&&css.includes('.sms-workspace .sms-campaign-card'));
 const deploy=fs.readFileSync(path.join(__dirname,'../../.github/workflows/deploy-php.yml'),'utf8');
 for(const library of ['Sms.php','SmsWebBulk.php','DeliveryQueue.php']){
   assert(deploy.includes('lib/'+library),'forced reconciliation: '+library);

@@ -13579,16 +13579,25 @@ function DashboardConfig() {
 function RolePerms() {
     // تنها مرجع آیتم‌های دسترسی، همان فهرست واقعی منوی پنل است.
     const MENU = PANEL_MENU_SECTIONS.flatMap(([section, keys]) => keys.filter(k => VIEWS[k]).map(k => [k, VIEWS[k].t, section]));
+    const ATTENDANCE_TABS = [['daily', 'گزارش تردد'], ['work', 'بررسی کارکرد'], ['incomplete', 'ترددهای ناقص'], ['absent', 'گزارش‌گیری غایبین'], ['vehicle', 'گزارش محاسبه خودرویی و موتوری']];
     const [roles, setRoles] = useState([]);
     const [perms, setPerms] = useState({});
+    const [access, setAccess] = useState({});
     const [sel, setSel] = useState(null);
-    useEffect(() => { db.roles().then(rs => { setRoles(rs); }).catch(() => { }); db.settings().then(s => setPerms(s.role_perms || {})).catch(() => { }); }, []);
+    useEffect(() => { db.roles().then(rs => { setRoles(rs); }).catch(() => { }); db.settings().then(s => { setPerms(s.role_perms || {}); setAccess(s.role_access || {}); }).catch(() => { }); }, []);
     const allowed = sel != null ? (perms[sel] || MENU.map(m => m[0])) : [];
-    const toggle = (k) => { if (sel == null)
-        return; const cur = new Set(perms[sel] || MENU.map(m => m[0])); cur.has(k) ? cur.delete(k) : cur.add(k); setPerms({ ...perms, [sel]: [...cur] }); };
+    const roleAccess = sel != null ? (access[sel] || {}) : {};
+    const itemGrant = k => { var _a; return ((_a = roleAccess.items) === null || _a === void 0 ? void 0 : _a[k]) || {}; };
+    const itemView = k => typeof itemGrant(k).view === 'boolean' ? itemGrant(k).view : allowed.includes(k);
+    const itemEdit = k => typeof itemGrant(k).edit === 'boolean' ? itemGrant(k).edit : allowed.includes(k);
+    const setItem = (k, patch) => { var _a, _b; if (sel == null)
+        return; const view = (_a = patch.view) !== null && _a !== void 0 ? _a : itemView(k); const edit = (_b = patch.edit) !== null && _b !== void 0 ? _b : itemEdit(k); const next = { ...roleAccess, items: { ...(roleAccess.items || {}), [k]: { view, edit: view && edit } } }; setAccess({ ...access, [sel]: next }); const keys = new Set(perms[sel] || MENU.map(m => m[0])); view ? keys.add(k) : keys.delete(k); setPerms({ ...perms, [sel]: MENU.map(([key]) => key).filter(key => keys.has(key)) }); };
+    const setTab = (tab, patch) => { var _a, _b, _c, _e, _f; if (sel == null)
+        return; const current = ((_b = (_a = roleAccess.tabs) === null || _a === void 0 ? void 0 : _a.attreport) === null || _b === void 0 ? void 0 : _b[tab]) || {}; const view = (_c = patch.view) !== null && _c !== void 0 ? _c : (typeof current.view === 'boolean' ? current.view : itemView('attreport')); const edit = (_e = patch.edit) !== null && _e !== void 0 ? _e : (typeof current.edit === 'boolean' ? current.edit : itemEdit('attreport')); const tabs = { ...(roleAccess.tabs || {}), attreport: { ...(((_f = roleAccess.tabs) === null || _f === void 0 ? void 0 : _f.attreport) || {}), [tab]: { view, edit: view && edit } } }; setAccess({ ...access, [sel]: { ...roleAccess, tabs } }); };
     const toggleSection = (keys, enable) => { if (sel == null)
-        return; const cur = new Set(perms[sel] || MENU.map(m => m[0])); keys.forEach(k => enable ? cur.add(k) : cur.delete(k)); setPerms({ ...perms, [sel]: MENU.map(([k]) => k).filter(k => cur.has(k)) }); };
-    const save = async () => { await db.saveSettings({ role_perms: perms }); alert("دسترسی سمت‌ها ذخیره شد. (پس از ورود مجدد کاربران اعمال می‌شود)"); };
+        return; const current = new Set(perms[sel] || MENU.map(m => m[0])); keys.forEach(k => enable ? current.add(k) : current.delete(k)); const nextPerms = MENU.map(([k]) => k).filter(k => current.has(k)); const items = { ...(roleAccess.items || {}) }; for (const k of keys)
+        items[k] = { ...items[k], view: enable, edit: enable && itemEdit(k) }; setPerms({ ...perms, [sel]: nextPerms }); setAccess({ ...access, [sel]: { ...roleAccess, items } }); };
+    const save = async () => { await db.saveSettings({ role_perms: perms, role_access: access }); alert("دسترسی سمت‌ها ذخیره شد."); };
     return (React.createElement("div", null,
         React.createElement("p", { className: "muted", style: { marginBottom: 8 } }, "\u0628\u0631\u0627\u06CC \u0647\u0631 \u0633\u0645\u062A \u062A\u0639\u06CC\u06CC\u0646 \u06A9\u0646\u06CC\u062F \u06A9\u062F\u0627\u0645 \u0628\u062E\u0634\u200C\u0647\u0627\u06CC \u067E\u0646\u0644 \u0631\u0627 \u0628\u0628\u06CC\u0646\u062F. \u0627\u06AF\u0631 \u0628\u0631\u0627\u06CC \u0633\u0645\u062A\u06CC \u0686\u06CC\u0632\u06CC \u062A\u0639\u0631\u06CC\u0641 \u0646\u0634\u0648\u062F\u060C \u0647\u0645\u0647\u0654 \u0628\u062E\u0634\u200C\u0647\u0627 \u062F\u0631 \u062F\u0633\u062A\u0631\u0633 \u0627\u0633\u062A."),
         React.createElement("select", { className: "input", value: sel !== null && sel !== void 0 ? sel : "", onChange: e => setSel(e.target.value ? +e.target.value : null) },
@@ -13608,9 +13617,27 @@ function RolePerms() {
                     React.createElement("div", { className: "row", style: { gap: 6 } },
                         React.createElement("button", { type: "button", className: "btn", onClick: () => toggleSection(keys, true) }, "\u0627\u0646\u062A\u062E\u0627\u0628 \u0647\u0645\u0647"),
                         React.createElement("button", { type: "button", className: "btn", onClick: () => toggleSection(keys, false) }, "\u062D\u0630\u0641 \u0647\u0645\u0647"))),
-                keys.map(k => React.createElement("label", { key: k, className: "row", style: { justifyContent: "space-between", padding: "6px 2px", borderBottom: "1px solid var(--line)" } },
-                    React.createElement("span", { style: { fontSize: 13 } }, VIEWS[k].t),
-                    React.createElement("input", { type: "checkbox", checked: allowed.includes(k), onChange: () => toggle(k) }))))),
+                keys.map(k => React.createElement("div", { key: k, style: { padding: "8px 2px", borderBottom: "1px solid var(--line)" } },
+                    React.createElement("strong", { style: { fontSize: 13 } }, VIEWS[k].t),
+                    React.createElement("div", { className: "row", style: { gap: 14, flexWrap: "wrap", marginTop: 5 } },
+                        React.createElement("label", { className: "row", style: { gap: 5, fontSize: 12 } },
+                            React.createElement("input", { type: "checkbox", checked: itemView(k), onChange: event => setItem(k, { view: event.target.checked }) }),
+                            "\u0645\u0634\u0627\u0647\u062F\u0647"),
+                        React.createElement("label", { className: "row", style: { gap: 5, fontSize: 12 } },
+                            React.createElement("input", { type: "checkbox", checked: itemEdit(k), disabled: !itemView(k), onChange: event => setItem(k, { edit: event.target.checked }) }),
+                            "\u0648\u06CC\u0631\u0627\u06CC\u0634 \u0648 \u062A\u063A\u06CC\u06CC\u0631\u0627\u062A")))))),
+            itemView('attreport') && React.createElement("section", { style: { margin: "12px 0", padding: 12, border: "1px solid var(--line)", borderRadius: 12 } },
+                React.createElement("strong", null, "\u062A\u0628\u200C\u0647\u0627\u06CC \u06AF\u0632\u0627\u0631\u0634 \u062A\u0631\u062F\u062F \u067E\u0631\u0633\u0646\u0644"),
+                React.createElement("p", { className: "muted", style: { margin: "5px 0 8px" } }, "\u0628\u0631\u0627\u06CC \u0647\u0631 \u062A\u0628\u060C \u0645\u0634\u0627\u0647\u062F\u0647 \u0648 \u0627\u0645\u06A9\u0627\u0646 \u0627\u0635\u0644\u0627\u062D \u0627\u0637\u0644\u0627\u0639\u0627\u062A \u0631\u0627 \u062C\u062F\u0627\u06AF\u0627\u0646\u0647 \u062A\u0639\u06CC\u06CC\u0646 \u06A9\u0646\u06CC\u062F."),
+                ATTENDANCE_TABS.map(([key, label]) => { var _a, _b; const grant = ((_b = (_a = roleAccess.tabs) === null || _a === void 0 ? void 0 : _a.attreport) === null || _b === void 0 ? void 0 : _b[key]) || {}; const view = typeof grant.view === 'boolean' ? grant.view : itemView('attreport'); const edit = typeof grant.edit === 'boolean' ? grant.edit : itemEdit('attreport'); return React.createElement("div", { key: key, className: "row", style: { justifyContent: "space-between", gap: 10, flexWrap: "wrap", padding: "7px 2px", borderBottom: "1px solid var(--line)" } },
+                    React.createElement("span", null, label),
+                    React.createElement("div", { className: "row", style: { gap: 14 } },
+                        React.createElement("label", { className: "row", style: { gap: 5, fontSize: 12 } },
+                            React.createElement("input", { type: "checkbox", checked: view, onChange: event => setTab(key, { view: event.target.checked }) }),
+                            "\u0645\u0634\u0627\u0647\u062F\u0647"),
+                        React.createElement("label", { className: "row", style: { gap: 5, fontSize: 12 } },
+                            React.createElement("input", { type: "checkbox", checked: edit, disabled: !view, onChange: event => setTab(key, { edit: event.target.checked }) }),
+                            "\u0648\u06CC\u0631\u0627\u06CC\u0634"))); })),
             React.createElement("button", { className: "btn p", style: { marginTop: 10 }, onClick: save }, "\u0630\u062E\u06CC\u0631\u0647\u0654 \u062F\u0633\u062A\u0631\u0633\u06CC\u200C\u0647\u0627"))));
 }
 function Reports() {
@@ -16228,7 +16255,7 @@ function Holidays() {
 }
 // گزارش کارکرد ماهانه
 // گزارش تردد پرسنل (مدل فینتو) — سطر روزانه + پاپ‌آپ لیست ورود/خروج + ویرایش ساعت توسط ادمین
-function AttendanceDailyReport({ initialUserId = null, initialName = '', initialFrom = '', initialTo = '', initialFocusColumn = '', initialDetailDate = '', detailOnly = false, onDetailClose = null, onChanged = null } = {}) {
+function AttendanceDailyReport({ initialUserId = null, initialName = '', initialFrom = '', initialTo = '', initialFocusColumn = '', initialDetailDate = '', detailOnly = false, onDetailClose = null, onChanged = null, canEdit = true } = {}) {
     var _a, _b;
     const [users, setUsers] = useState([]);
     const [usersLoading, setUsersLoading] = useState(true);
@@ -16827,7 +16854,7 @@ function AttendanceDailyReport({ initialUserId = null, initialName = '', initial
                                 isGpsDeficit && mins(getter(d)) > 0
                                     ? React.createElement("button", { type: "button", className: "btn g", style: { padding: "2px 6px", fontSize: 11, cursor: "pointer", fontWeight: 800, color: "#1764cf" }, title: "\u0646\u0645\u0627\u06CC\u0634 \u062F\u0644\u0627\u06CC\u0644 \u0648 \u0631\u0641\u0639 \u06A9\u0633\u0631 \u06A9\u0627\u0631", onClick: () => setGpsDeficitModal({ kind: title === "کسر کار خاموشی اینترنت" ? 'internet' : 'gps', jdate: d.jdate, minutes: mins(getter(d)), details: title === "کسر کار خاموشی اینترنت" ? (d.internet_inactive_details || []) : (d.gps_inactive_details || []) }) }, attendanceCell(getter(d)))
                                     : (title === "مازاد حضور" && mins(d.surplus) > 0)
-                                        ? React.createElement("button", { type: "button", className: "btn g", style: { padding: "2px 6px", fontSize: 11, cursor: "pointer", fontWeight: 800 }, title: title === "مازاد حضور" ? "تبدیل مازاد حضور به اضافه‌کار" : "تبدیل کسری کار به مرخصی استحقاقی ساعتی", onClick: () => setConversionModal({ mode: title === "مازاد حضور" ? "surplus" : "shortage", jdate: d.jdate, minutes: mins(title === "مازاد حضور" ? d.surplus : d.shortage), day: d }) }, attendanceCell(getter(d)))
+                                        ? canEdit ? React.createElement("button", { type: "button", className: "btn g", style: { padding: "2px 6px", fontSize: 11, cursor: "pointer", fontWeight: 800 }, title: "\u062A\u0628\u062F\u06CC\u0644 \u0645\u0627\u0632\u0627\u062F \u062D\u0636\u0648\u0631 \u0628\u0647 \u0627\u0636\u0627\u0641\u0647\u200C\u06A9\u0627\u0631", onClick: () => setConversionModal({ mode: "surplus", jdate: d.jdate, minutes: mins(d.surplus), day: d }) }, attendanceCell(getter(d))) : attendanceCell(getter(d))
                                         : isShiftDeficit && deficitActive
                                             ? React.createElement("button", { type: "button", className: "btn g", style: { padding: "2px 6px", fontSize: 11, color: "#c62828" }, title: "\u0645\u0634\u0627\u0647\u062F\u0647 \u0633\u0627\u0639\u062A \u0645\u0648\u0638\u0641\u06CC \u0634\u06CC\u0641\u062A \u0648 \u062A\u0631\u062F\u062F \u0648\u0627\u0642\u0639\u06CC", onClick: () => { var _a, _b, _c, _e; return setShiftDeficitModal({ jdate: d.jdate, shift_start: d.shift_start || d.shift_in || ((_a = d.shift) === null || _a === void 0 ? void 0 : _a.start_time) || ((_b = d.data) === null || _b === void 0 ? void 0 : _b.shift_start), shift_end: d.shift_end || d.shift_out || ((_c = d.shift) === null || _c === void 0 ? void 0 : _c.end_time) || ((_e = d.data) === null || _e === void 0 ? void 0 : _e.shift_end), actual_in: dayVal(d, "in"), actual_out: dayVal(d, "out"), expected: mins(d.expected), shortage: mins(d.shortage) || mins(d.absence_shortage), day: d }); } }, attendanceCell(getter(d)))
                                             : attendanceCell(getter(d)),
@@ -16856,7 +16883,7 @@ function AttendanceDailyReport({ initialUserId = null, initialName = '', initial
                         React.createElement("strong", null, value)))),
                     React.createElement("p", { className: "attendance-shift-note" }, "\u0633\u0627\u0639\u062A\u200C\u0647\u0627\u06CC \u0645\u0648\u0638\u0641\u06CC \u0641\u0642\u0637 \u062F\u0631 \u0635\u0648\u0631\u062A \u0648\u062C\u0648\u062F \u062F\u0631 \u062A\u0639\u0631\u06CC\u0641 \u0634\u06CC\u0641\u062A \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F. \u0628\u0631\u0627\u06CC \u0634\u06CC\u0641\u062A \u0634\u0646\u0627\u0648\u0631\u060C \u0632\u0645\u0627\u0646 \u0641\u0631\u0636\u06CC \u062F\u0631\u062C \u0646\u0645\u06CC\u200C\u0634\u0648\u062F."),
                     React.createElement("div", { className: "attendance-shift-actions" },
-                        Number(shiftDeficitModal.shortage || 0) > 0 && React.createElement("button", { type: "button", className: "btn p", onClick: () => { setConversionModal({ mode: "shortage", jdate: shiftDeficitModal.jdate, minutes: shiftDeficitModal.shortage, day: shiftDeficitModal.day }); setShiftDeficitModal(null); } }, "\u062A\u0628\u062F\u06CC\u0644 \u06A9\u0633\u0631\u06CC \u06A9\u0627\u0631 \u0628\u0647 \u0645\u0631\u062E\u0635\u06CC \u0627\u0633\u062A\u062D\u0642\u0627\u0642\u06CC \u0633\u0627\u0639\u062A\u06CC"),
+                        canEdit && Number(shiftDeficitModal.shortage || 0) > 0 && React.createElement("button", { type: "button", className: "btn p", onClick: () => { setConversionModal({ mode: "shortage", jdate: shiftDeficitModal.jdate, minutes: shiftDeficitModal.shortage, day: shiftDeficitModal.day }); setShiftDeficitModal(null); } }, "\u062A\u0628\u062F\u06CC\u0644 \u06A9\u0633\u0631\u06CC \u06A9\u0627\u0631 \u0628\u0647 \u0645\u0631\u062E\u0635\u06CC \u0627\u0633\u062A\u062D\u0642\u0627\u0642\u06CC \u0633\u0627\u0639\u062A\u06CC"),
                         React.createElement("button", { type: "button", className: "btn g", onClick: () => setShiftDeficitModal(null) }, "\u0627\u0646\u0635\u0631\u0627\u0641")))),
             gpsDeficitModal && React.createElement("div", { role: "presentation", onClick: e => { if (e.target === e.currentTarget)
                     setGpsDeficitModal(null); }, style: { position: "fixed", inset: 0, zIndex: 100500, background: "rgba(0,0,0,.58)", display: "flex", alignItems: "center", justifyContent: "center", padding: "clamp(10px,2vw,24px)" } },
@@ -16886,7 +16913,7 @@ function AttendanceDailyReport({ initialUserId = null, initialName = '', initial
                                                 React.createElement("th", null, "\u062A\u0627 \u0633\u0627\u0639\u062A"),
                                                 React.createElement("th", null, "\u0645\u062F\u062A"),
                                                 React.createElement("th", null, "\u0639\u0644\u062A / \u0634\u0648\u0627\u0647\u062F \u062B\u0628\u062A\u200C\u0634\u062F\u0647"),
-                                                React.createElement("th", null, "\u062D\u0630\u0641 \u0648 \u0628\u06CC\u200C\u0627\u062B\u0631 \u06A9\u0631\u062F\u0646"))),
+                                                canEdit && React.createElement("th", null, "\u062D\u0630\u0641 \u0648 \u0628\u06CC\u200C\u0627\u062B\u0631 \u06A9\u0631\u062F\u0646"))),
                                         React.createElement("tbody", null, gpsDeficitModal.details.map((r, i) => {
                                             const start = String(r.start_at || "");
                                             const end = String(r.end_at || "");
@@ -16904,7 +16931,7 @@ function AttendanceDailyReport({ initialUserId = null, initialName = '', initial
                                                     React.createElement("div", { style: { fontSize: 10, color: "var(--muted)", marginTop: 3 } },
                                                         "\u0634\u0627\u0647\u062F: ",
                                                         r.evidence || "—")),
-                                                React.createElement("td", { style: { minWidth: 170, textAlign: "center" } },
+                                                canEdit && React.createElement("td", { style: { minWidth: 170, textAlign: "center" } },
                                                     React.createElement("button", { type: "button", className: "btn d", style: { display: "inline-flex", justifyContent: "center", alignItems: "center", background: "#b42318", color: "#fff", border: "1px solid #912018", fontWeight: 800, padding: "9px 12px", whiteSpace: "nowrap", cursor: "pointer" }, "aria-label": "\u062D\u0630\u0641 \u0648 \u0628\u06CC\u200C\u0627\u062B\u0631 \u06A9\u0631\u062F\u0646 \u0627\u06CC\u0646 \u0628\u0627\u0632\u0647 \u06A9\u0633\u0631 \u06A9\u0627\u0631 GPS", onClick: async () => {
                                                             const reason = prompt("دلیل لغو این بازه کسر کار را وارد کنید (در سوابق مدیریتی ثبت می‌شود):", "");
                                                             if (reason === null)
@@ -16926,7 +16953,7 @@ function AttendanceDailyReport({ initialUserId = null, initialName = '', initial
                                                         } }, "\u062D\u0630\u0641 \u0648 \u0628\u06CC\u200C\u0627\u062B\u0631 \u06A9\u0631\u062F\u0646")));
                                         }))))),
                         React.createElement("div", { style: { fontSize: 11, color: "var(--muted)", marginTop: 12 } }, "\u0646\u0628\u0648\u062F \u062A\u0623\u06CC\u06CC\u062F \u062F\u0648\u0631\u0647\u200C\u0627\u06CC\u060C \u0648\u0631\u0648\u062F \u0628\u0647 \u067E\u0633\u200C\u0632\u0645\u06CC\u0646\u0647 \u06CC\u0627 \u0642\u0637\u0639 \u0627\u0631\u062A\u0628\u0627\u0637 \u0628\u0647\u200C\u062A\u0646\u0647\u0627\u06CC\u06CC \u0639\u0644\u062A \u06A9\u0633\u0631 \u06A9\u0627\u0631 \u0646\u06CC\u0633\u062A\u061B \u0627\u06CC\u0646 \u06AF\u0632\u0627\u0631\u0634 \u0641\u0642\u0637 \u0628\u0627\u0632\u0647\u200C\u0647\u0627\u06CC \u062F\u0627\u0631\u0627\u06CC \u0631\u0648\u06CC\u062F\u0627\u062F \u0635\u0631\u06CC\u062D gps_off \u0631\u0627 \u0646\u0634\u0627\u0646 \u0645\u06CC\u200C\u062F\u0647\u062F.")))),
-            conversionModal && React.createElement(AttendanceConversionModal, { userId: uid, mode: conversionModal.mode, jdate: conversionModal.jdate, minutes: conversionModal.minutes, day: conversionModal.day, onSaved: async () => { setConversionModal(null); await refresh(); }, onClose: () => setConversionModal(null) })),
+            canEdit && conversionModal && React.createElement(AttendanceConversionModal, { userId: uid, mode: conversionModal.mode, jdate: conversionModal.jdate, minutes: conversionModal.minutes, day: conversionModal.day, onSaved: async () => { setConversionModal(null); await refresh(); }, onClose: () => setConversionModal(null) })),
         detailOnly && busy && React.createElement("div", { className: "attendance-report-state", role: "status", "aria-live": "polite" }, "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u062C\u0632\u0626\u06CC\u0627\u062A \u062A\u0631\u062F\u062F\u2026"),
         detailOnly && !busy && reportError && React.createElement("div", { className: "attendance-report-state", role: "alert" },
             React.createElement("strong", null, "\u062F\u0631\u06CC\u0627\u0641\u062A \u062C\u0632\u0626\u06CC\u0627\u062A \u062A\u0631\u062F\u062F \u0627\u0646\u062C\u0627\u0645 \u0646\u0634\u062F."),
@@ -16976,7 +17003,7 @@ function AttendanceDailyReport({ initialUserId = null, initialName = '', initial
                                         React.createElement("td", null,
                                             React.createElement("div", { style: { display: "flex", justifyContent: "center", alignItems: "center", gap: 6, flexWrap: "wrap" } },
                                                 hasGps && React.createElement("button", { className: "btn g", style: { padding: "5px 8px", fontSize: 11 }, onClick: () => setMapPunch(p) }, "\uD83D\uDCCD \u0646\u0645\u0627\u06CC\u0634 \u0648\u0631\u0648\u062F \u0648 \u062E\u0631\u0648\u062C \u062F\u0631 \u0646\u0642\u0634\u0647"),
-                                                React.createElement("button", { className: "btn g", style: { padding: "5px 8px", fontSize: 11 }, onClick: () => {
+                                                canEdit && React.createElement("button", { className: "btn g", style: { padding: "5px 8px", fontSize: 11 }, onClick: () => {
                                                         var _a, _b, _c, _e, _f, _g, _h, _j, _k, _l, _m, _p, _q, _r, _u, _v;
                                                         setOpenDay(null);
                                                         setEdit({
@@ -16985,7 +17012,7 @@ function AttendanceDailyReport({ initialUserId = null, initialName = '', initial
                                                             out: (_v = (_u = (_r = (_q = (_p = (_m = (_l = (_k = p === null || p === void 0 ? void 0 : p.out) !== null && _k !== void 0 ? _k : p === null || p === void 0 ? void 0 : p.out_full) !== null && _l !== void 0 ? _l : p === null || p === void 0 ? void 0 : p.check_out) !== null && _m !== void 0 ? _m : p === null || p === void 0 ? void 0 : p.last_out) !== null && _p !== void 0 ? _p : p === null || p === void 0 ? void 0 : p.last_exit) !== null && _q !== void 0 ? _q : d === null || d === void 0 ? void 0 : d.out) !== null && _r !== void 0 ? _r : d === null || d === void 0 ? void 0 : d.last_out) !== null && _u !== void 0 ? _u : d === null || d === void 0 ? void 0 : d.last_exit) !== null && _v !== void 0 ? _v : ""
                                                         });
                                                     } }, "\u0627\u0635\u0644\u0627\u062D"),
-                                                React.createElement("button", { className: "btn g", style: { padding: "5px 8px", fontSize: 11 }, onClick: () => delPunch(p) }, "\u062D\u0630\u0641"))));
+                                                canEdit && React.createElement("button", { className: "btn g", style: { padding: "5px 8px", fontSize: 11 }, onClick: () => delPunch(p) }, "\u062D\u0630\u0641"))));
                                 })))) : React.createElement("div", { className: "attendance-report-state", role: "status" }, "\u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u0631\u0648\u0632 \u062A\u0631\u062F\u062F\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A\u061B \u0627\u0637\u0644\u0627\u0639\u0627\u062A \u0634\u06CC\u0641\u062A \u0648 \u063A\u06CC\u0628\u062A \u062F\u0631 \u062E\u0644\u0627\u0635\u0647\u0654 \u0628\u0627\u0644\u0627 \u0622\u0645\u062F\u0647 \u0627\u0633\u062A."),
                         canViewDayAudit && React.createElement("div", { style: { marginTop: 16, paddingTop: 14, borderTop: "1px solid var(--line)" } },
                             React.createElement("div", { className: "attendance-audit-heading" },
@@ -17041,8 +17068,8 @@ function AttendanceDailyReport({ initialUserId = null, initialName = '', initial
                             React.createElement("div", { style: { marginBottom: 10 } },
                                 React.createElement("b", null, "\u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627\u06CC \u0627\u06CC\u0646 \u0631\u0648\u0632")),
                             React.createElement("div", { className: "attendance-day-actions" },
-                                React.createElement("button", { className: "btn p", style: { width: "100%" }, onClick: () => setRequestModal({ jdate: d.jdate }) }, "\u062B\u0628\u062A \u062F\u0631\u062E\u0648\u0627\u0633\u062A"),
-                                React.createElement("button", { className: "btn g", style: { width: "100%" }, onClick: () => setAddModal({ jdate: d.jdate }) }, "\u062B\u0628\u062A \u062A\u0631\u062F\u062F \u062F\u0633\u062A\u06CC")),
+                                canEdit && React.createElement("button", { className: "btn p", style: { width: "100%" }, onClick: () => setRequestModal({ jdate: d.jdate }) }, "\u062B\u0628\u062A \u062F\u0631\u062E\u0648\u0627\u0633\u062A"),
+                                canEdit && React.createElement("button", { className: "btn g", style: { width: "100%" }, onClick: () => setAddModal({ jdate: d.jdate }) }, "\u062B\u0628\u062A \u062A\u0631\u062F\u062F \u062F\u0633\u062A\u06CC")),
                             React.createElement("div", { style: { marginTop: 12 } }, dayRequestsBusy ? React.createElement("p", { className: "muted", role: "status" }, "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u062F\u0631\u062E\u0648\u0627\u0633\u062A\u200C\u0647\u0627\u06CC \u0627\u06CC\u0646 \u0631\u0648\u0632\u2026") : dayRequestsError ? React.createElement("div", { className: "attendance-audit-error", role: "alert" },
                                 dayRequestsError,
                                 React.createElement("button", { type: "button", className: "btn g", onClick: () => setDayRequestsReload(v => v + 1) }, "\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647")) : dayRequests.length === 0 ? React.createElement("div", { className: "muted", style: { fontSize: 12 } }, "\u062F\u0631\u062E\u0648\u0627\u0633\u062A\u06CC \u0628\u0631\u0627\u06CC \u0627\u06CC\u0646 \u0631\u0648\u0632 \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.") :
@@ -17089,8 +17116,8 @@ function AttendanceDailyReport({ initialUserId = null, initialName = '', initial
                         " \u00B7 ",
                         hasOut ? "خروج: " + mapPunch.out_lat + ", " + mapPunch.out_lng : "خروج: ثبت نشده"),
                     React.createElement("a", { className: "btn g", href: routeUrl, target: "_blank", rel: "noreferrer" }, hasIn && hasOut ? "نمایش مسیر ورود تا خروج در Google Maps" : "باز کردن نقطه ثبت‌شده در Google Maps")))); })(),
-        edit && React.createElement(PunchEditModal, { punch: edit, onSave: savePunch, onClose: () => setEdit(null) }),
-        addModal && React.createElement(PunchAddModal, { jdate: addModal.jdate, onSave: addPunch, onClose: () => setAddModal(null) }),
+        canEdit && edit && React.createElement(PunchEditModal, { punch: edit, onSave: savePunch, onClose: () => setEdit(null) }),
+        canEdit && addModal && React.createElement(PunchAddModal, { jdate: addModal.jdate, onSave: addPunch, onClose: () => setAddModal(null) }),
         requestModal && React.createElement(AttendanceRequestModal, { userId: uid, jdate: requestModal.jdate, onSaved: async () => { setRequestModal(null); await refresh(); setDayRequestsReload(v => v + 1); }, onClose: () => setRequestModal(null) })));
 }
 function AttendanceConversionModal({ userId, mode, jdate, minutes, onSaved, onClose }) {
@@ -18253,7 +18280,7 @@ function CompanyWorkReport({ year, month, onPeriodChange }) {
                                 faPlain(r.suggested_code),
                                 " \u2014 \u0641\u0627\u06CC\u0644 \u0633\u0627\u0632\u0645\u0627\u0646 \u0628\u0627\u06CC\u062F \u0627\u0635\u0644\u0627\u062D \u0634\u0648\u062F."))); }))))));
 }
-function WorkReviewReport() {
+function WorkReviewReport({ canEditAttendance = true } = {}) {
     const today = todayJ(), start = `${today[0]}/${String(today[1]).padStart(2, '0')}/01`, end = `${today[0]}/${String(today[1]).padStart(2, '0')}/${String(today[2]).padStart(2, '0')}`;
     const [from, setFrom] = useState(start), [to, setTo] = useState(end), [zone, setZone] = useState(''), [role, setRole] = useState('');
     const [zones, setZones] = useState([]), [roles, setRoles] = useState([]), [rows, setRows] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState('');
@@ -18875,9 +18902,9 @@ function AttendanceFindingsReport({ kind }) {
                                         (day.shift_mismatch_details || []).map(item => React.createElement("span", { key: item, className: "af-subtle" }, item)))));
                         })))))),
         detail && React.createElement(Modal, { title: `جزئیات تردد ${detail.name}${detail.jdate ? ' · ' + faPlain(detail.jdate) : ''}`, onClose: closeDetail, className: "attendance-findings-dialog", style: { width: 'min(98vw,1500px)', maxHeight: '94vh', overflow: 'auto' } },
-            React.createElement(AttendanceDailyReport, { initialUserId: detail.id, initialName: detail.name, initialFrom: detail.jdate || (applied === null || applied === void 0 ? void 0 : applied.from) || from, initialTo: detail.jdate || (applied === null || applied === void 0 ? void 0 : applied.to) || to, initialDetailDate: detail.jdate, onChanged: () => { detailEdited.current = true; } })));
+            React.createElement(AttendanceDailyReport, { initialUserId: detail.id, initialName: detail.name, initialFrom: detail.jdate || (applied === null || applied === void 0 ? void 0 : applied.from) || from, initialTo: detail.jdate || (applied === null || applied === void 0 ? void 0 : applied.to) || to, initialDetailDate: detail.jdate, canEdit: canEditAttendance, onChanged: () => { detailEdited.current = true; } })));
 }
-function GroupedAbsenceReport({ kind = 'absent' } = {}) {
+function GroupedAbsenceReport({ kind = 'absent', canEditAttendance = true } = {}) {
     var _a, _b, _c;
     const incomplete = kind === 'incomplete';
     const title = incomplete ? 'ترددهای ناقص' : 'گزارش‌گیری غایبین';
@@ -19212,11 +19239,21 @@ function GroupedAbsenceReport({ kind = 'absent' } = {}) {
     const wizardCaseNumber = wizardItem ? wizard.processed + wizard.index + 1 : 0;
     const wizardCaseTotal = wizard ? Math.max(Number(wizard.totalCases) || 0, wizardCaseNumber) : 0;
     const wizardBody = (wizard === null || wizard === void 0 ? void 0 : wizard.loading) ? h('div', { role: 'status', className: 'ag-box' }, 'در حال دریافت موارد فیلترشده…', h('div', { className: 'ag-skeleton', 'aria-hidden': true })) : (wizard === null || wizard === void 0 ? void 0 : wizard.error) ? h('div', { role: 'alert', className: 'ag-box' }, wizard.error, ' ', button('تلاش دوباره', () => { var _a; return ((_a = wizard.items) === null || _a === void 0 ? void 0 : _a.length) ? moveWizard(wizard.retryDirection || 1) : startWizard(); }, wizard.loading)) : (wizard === null || wizard === void 0 ? void 0 : wizard.empty) ? h('section', { className: 'ag-wizard-empty', role: 'status' }, h('h4', null, 'موردی برای نمایش پیدا نشد'), h('p', null, wizard.totalCases ? 'آمار گزارش با فهرست دریافت‌شده هم‌خوان نیست؛ گزارش را تازه کنید.' : 'با فیلترهای فعلی روز دارای مغایرتی برای رسیدگی وجود ندارد.')) : (wizard === null || wizard === void 0 ? void 0 : wizard.finished) ? h('section', { className: 'ag-wizard-finish', role: 'status' }, h('h4', null, 'به انتهای فهرست رسیدید'), h('p', null, 'در این مسیر ' + h('strong', null, fa(wizard.processed + wizard.items.length)) + ' روز دارای مغایرت پیموده شد؛ آمار گزارش ' + fa(wizard.totalCases) + ' روز است.'), h('p', null, 'ویزارد نتیجهٔ رسیدگی را ذخیره نمی‌کند. برای دیدن سابقه و اقدام مجاز، جزئیات هر تردد را باز کنید.'), wizard.processed + wizard.items.length !== wizard.totalCases ? h('p', { role: 'alert' }, 'فهرست هنگام مرور با آمار اولیه تفاوت دارد؛ گزارش را دوباره تهیه کنید.') : null) : wizardItem ? h('div', { className: 'ag-wizard-body' }, h('div', { className: 'ag-wizard-progress', role: 'status', 'aria-live': 'polite' }, h('div', { className: 'ag-wizard-progress-head' }, h('span', null, 'پیشروی در فهرست روزهای دارای مغایرت'), h('strong', null, fa(wizardCaseNumber) + ' از ' + fa(wizardCaseTotal))), h('progress', { value: wizardCaseNumber, max: Math.max(1, wizardCaseTotal), 'aria-label': 'پیشروی در فهرست نقص‌های تردد' }), h('small', null, 'صفحهٔ نتایج ' + fa(wizard.page) + ' از ' + fa(wizard.totalPages) + ' · مورد ' + fa(wizard.index + 1) + ' از ' + fa(wizard.items.length) + ' در این صفحه')), h('section', { className: 'ag-wizard-person' }, h('h4', null, wizardItem.person.name || 'نام ثبت نشده'), h('dl', null, h('div', null, h('dt', null, 'کد پرسنلی'), h('dd', null, dateText(wizardItem.person.personnel_code))), h('div', null, h('dt', null, 'تاریخ تردد'), h('dd', null, dateText(wizardItem.day.jdate))), h('div', null, h('dt', null, 'شیفت مؤثر'), h('dd', null, wizardItem.day.effective_shift_title || wizardItem.person.shift || 'شیفت نامشخص')), h('div', null, h('dt', null, 'بازه‌های شیفت'), h('dd', null, (wizardItem.day.shift_segments || []).map(segment => dateText(segment.s) + ' تا ' + dateText(segment.e)).join(' · ') || 'اطلاعات بازه ثبت نشده')), h('div', null, h('dt', null, 'موظفی روز'), h('dd', null, dateText(wizardItem.day.expected || '00:00'))), h('div', null, h('dt', null, 'تردد ثبت‌شده'), h('dd', null, (wizardItem.day.punches || []).map((punch, index) => h('span', { key: index, className: 'ag-wizard-punch' }, fmtTime(punch.in_full) + ' تا ' + (punch.out_full ? fmtTime(punch.out_full) : 'خروج ثبت نشده'))).concat((wizardItem.day.punches || []).length ? [] : ['ترددی در جزئیات ثبت نشده']))))), h('section', { className: 'ag-wizard-findings' }, h('h4', null, 'موارد شناسایی‌شده در این روز'), wizardItem.day.finding_reasons.map((reason, index) => { const guidance = wizardGuidance[reason] || { summary: 'جزئیات ثبت‌شده را با منبع معتبر تطبیق دهید.', checks: ['اطلاعات همین روز را در جزئیات تردد ببینید.', 'رسیدها و برنامهٔ تأییدشده را با دادهٔ سامانه مقایسه کنید.', 'در صورت باقی‌ماندن مغایرت، موضوع را به مسئول مجاز ارجاع دهید.'], action: 'هیچ تغییری بدون بررسی انسانی انجام نمی‌شود.' }; return h('article', { key: reason, className: 'ag-wizard-finding' }, h('div', { className: 'ag-wizard-finding-head' }, h('strong', null, reason), h('span', { className: 'ag-wizard-finding-count' }, fa(index + 1) + ' از ' + fa(wizardItem.day.finding_reasons.length) + ' مورد')), h('p', null, guidance.summary), h('h5', null, 'گام‌های پیشنهادی بررسی'), h('ol', { className: 'ag-wizard-checks', 'aria-label': 'گام‌های بررسی ' + reason }, guidance.checks.map((check, step) => h('li', { key: step }, check))), h('p', { className: 'ag-wizard-recommendation' }, h('strong', null, 'یادآوری: '), guidance.action)); }), (wizardItem.day.shift_mismatch_details || []).length ? h('details', { className: 'ag-wizard-details' }, h('summary', null, 'جزئیات ثبت‌شدهٔ مغایرت شیفت'), ...(wizardItem.day.shift_mismatch_details || []).map((detail, index) => h('div', { key: index }, detail))) : null), h('p', { className: 'ag-wizard-caution' }, 'این ویزارد فقط راهنمای بررسی انسانی است؛ تردد، ساعت کار، غیبت یا کسرکار را تغییر نمی‌دهد. هر اصلاحی باید با سند، دسترسی مجاز و ثبت سابقه در مسیر رسمی سامانه انجام شود.')) : h('p', { role: 'status' }, 'موردی در نتیجهٔ فعلی برای بررسی وجود ندارد.');
-    return h('section', { className: 'card-p ag-report' }, h('style', null, css + mobileCss + filterCss + guidedWizardCss), h('div', { className: 'ag-box' }, h('h3', null, title), h('p', { className: 'muted' }, incomplete ? 'جلسه باز، تردد تکراری یا مغایرت با شیفت؛ تأخیر ورود و تعجیل خروج فقط با فعال‌کردن گزینهٔ نمایش آن‌ها به گزارش افزوده می‌شوند. هر فرد یک ردیف و هر تاریخ قابل بررسی است. خطوط و ایستگاه‌ها، ارتباط فعلی دسترسی را نشان می‌دهند.' : 'غیبت روزهای کاری کامل‌شده براساس شیفت مؤثر و قوانین فعلی سامانه. هر فرد یک ردیف و هر روز غیبت قابل بررسی است. خطوط و ایستگاه‌ها، ارتباط فعلی دسترسی را نشان می‌دهند.'), h('div', { className: 'ag-filter-head' }, h('div', null, h('h3', null, 'فیلتر و جست‌وجو'), h('p', null, activeFilterCount ? fa(activeFilterCount) + ' فیلتر فعال' : 'بدون فیلتر اضافی')), h('button', { type: 'button', className: 'btn g ag-filter-toggle', 'aria-expanded': filtersOpen, 'aria-controls': 'ag-filter-panel-' + kind, onClick: () => setFiltersOpen(value => !value) }, filtersOpen ? 'جمع‌کردن فیلترها' : 'نمایش فیلترها')), !filtersOpen ? h('div', { className: 'ag-filter-collapsed-summary', id: 'ag-filter-panel-' + kind, role: 'status' }, h('div', { className: 'ag-filter-summary-chips', 'aria-label': 'فیلترهای انتخاب‌شده' }, collapsedFilterChips.map(([label, value]) => h('span', { key: label }, label + ' · ' + value))), h('strong', null, activeFilterCount ? fa(activeFilterCount) + ' فیلتر فعال' : 'فیلتر اضافی ثبت نشده'), result && !matches ? h('small', null, 'گزارش با انتخاب‌های قبلی است؛ برای اعمال تغییرها آن را دوباره تهیه کنید.') : null) : h(React.Fragment, { key: 'filter-panel-' + kind }, h('div', { className: 'ag-tools ag-range-shortcuts', 'aria-label': 'بازه‌های آماده' }, button(incomplete ? '۷ روز تا امروز' : '۷ روز کامل‌شده', () => shortcut('week'), locked), button(incomplete ? 'ماه جاری تا امروز' : 'ماه جاری تا دیروز', () => shortcut('month'), locked), button('ماه قبل', () => shortcut('previous'), locked)), h('div', { className: 'ag-filters', 'id': 'ag-filter-panel-' + kind }, h('section', { className: 'ag-filter-group' }, h('h4', null, 'جست‌وجوی پرسنل'), h('div', { className: 'ag-filter-grid' }, textField('name', 'نام و نام خانوادگی'), textField('personnel_code', 'کد پرسنلی'))), h('section', { className: 'ag-filter-group' }, h('h4', null, 'محدودهٔ سازمانی'), h('div', { className: 'ag-filter-grid' }, selectField('zone_id', 'منطقه', zones), h('div', { className: 'ag-field' }, h('span', null, 'سمت‌ها'), rolePicker, h('small', { className: 'ag-filter-hint' }, 'برای گزارش چند سمت، گزینه‌ها را تیک بزنید.')), textField('line', 'خط مرتبط'), textField('location', 'ایستگاه خدمت'))), h('section', { className: 'ag-filter-group' }, h('h4', null, 'بازه و شرایط گزارش'), h('div', { className: 'ag-filter-grid' }, field('from', 'از تاریخ', h(JDate, { value: filters.from, onChange: v => update({ from: v }), jalali: true })), field('to', 'تا تاریخ', h(JDate, { value: filters.to, onChange: v => update({ to: v }), jalali: true })), textField('shift', 'شیفت مؤثر'), textField('min_days', 'حداقل ' + dayLabel, 'number'), textField('max_days', 'حداکثر ' + dayLabel, 'number'), incomplete ? field('reason', 'نوع نقص تردد', h('select', { className: 'input', value: filters.reason, disabled: locked, onChange: e => update({ reason: e.target.value }) }, reasonOptions.map(v => h('option', { key: v, value: v }, v || 'همهٔ موارد')))) : null, incomplete ? h('div', { className: 'ag-check-field' }, h('span', null, 'نمایش موارد زمانی'), h('label', { className: 'ag-check-control' }, h('input', { type: 'checkbox', checked: filters.include_late_early === '1', disabled: locked, onChange: toggleLateEarly }), h('span', null, 'تأخیر ورود و تعجیل خروج')), h('small', { className: 'ag-filter-hint' }, 'به‌صورت پیش‌فرض در گزارش لحاظ نمی‌شوند.')) : null, field('sort', 'ترتیب نتایج', h('select', { className: 'input', value: filters.sort, disabled: locked, onChange: e => update({ sort: e.target.value }) }, h('option', { value: 'desc' }, incomplete ? 'بیشترین روز دارای ایراد' : 'بیشترین غیبت'), h('option', { value: 'asc' }, incomplete ? 'کمترین روز دارای ایراد' : 'کمترین غیبت')))))), h('div', { className: 'ag-tools ag-filter-actions' }, button('پاک‌کردن فیلترها', clearFilters, locked), button(busy ? 'در حال بررسی…' : 'تهیه گزارش', () => load(1), locked, { className: 'btn p' }), button(exporting ? 'در حال ساخت اکسل…' : '↓ خروجی اکسل', download, locked || !matches)))), preparedDownload ? h('div', { className: 'ag-tools ag-download-ready', role: 'status' }, h('span', null, 'فایل اکسل آماده است؛ برای شروع دانلود، دکمهٔ زیر را بزنید.'), h('a', { className: 'btn p', href: preparedDownload.url, download: preparedDownload.filename }, '↓ دانلود فایل آماده')) : null, error ? h('div', { role: 'alert', className: 'ag-box' }, error, ' ', button('تلاش دوباره', () => load(1), locked)) : null, exportError ? h('div', { role: 'alert', className: 'ag-box' }, exportError) : null, busy ? h('div', { className: 'ag-box', role: 'status' }, 'در حال دریافت گزارش…', [1, 2, 3].map(i => h('div', { key: i, className: 'ag-skeleton', 'aria-hidden': true }))) : null, !busy && !error && !matches ? h('p', { role: 'status', className: 'muted' }, result ? 'فیلترها تغییر کرده‌اند؛ گزارش را دوباره تهیه کنید.' : 'بازه و فیلترها را انتخاب کنید و گزارش را تهیه کنید.') : null, matches ? h('div', { className: 'ag-box' }, h('div', { className: 'ag-stats', role: 'status', 'aria-live': 'polite' }, [['people', incomplete ? 'افراد دارای مغایرت' : 'افراد دارای غیبت'], ['days', incomplete ? 'مجموع روزهای دارای ایراد' : 'مجموع روزهای غیبت'], ['single', incomplete ? 'یک روز دارای ایراد' : 'یک روز غیبت'], ['multiple', 'بیش از یک روز'], ['max', 'بیشترین ' + dayLabel]].map(([key, label]) => h('div', { key, className: 'ag-stat' }, label, h('strong', null, fa(result.stats[key]))))), h('p', { className: 'muted' }, 'بازه: ' + dateText(filters.from) + ' تا ' + dateText(filters.to)), rows.length ? h(React.Fragment, null, h('div', { className: 'ag-tools' }, button('باز کردن همه ردیف‌های این صفحه', () => setExpanded(Object.fromEntries(rows.map(r => [r.user_id, true])))), button('بستن همه', () => setExpanded({})), incomplete ? button('شروع ویزارد بررسی', startWizard, locked, { className: 'btn p' }) : null), h('div', { className: 'ag-desktop-results' }, h('div', { className: 'ag-scroll', role: 'region', tabIndex: 0, 'aria-label': 'جدول ' + title + '؛ قابل پیمایش' }, h('table', { className: 'ag-main' }, head(['جزئیات', ...headers]), h('tbody', null, rows.map((person, i) => h(React.Fragment, { key: person.user_id }, h('tr', null, h('td', null, h('button', { type: 'button', className: 'ag-toggle', 'aria-expanded': !!expanded[person.user_id], 'aria-label': (expanded[person.user_id] ? 'بستن' : 'باز کردن') + ' جزئیات ' + person.name, onClick: () => setExpanded(old => ({ ...old, [person.user_id]: !old[person.user_id] })) }, expanded[person.user_id] ? '−' : '+')), ...cells([fa((result.page - 1) * result.page_size + i + 1), person.name, dateText(person.personnel_code), person.role || '—', person.zone_name || '—', h('span', { className: 'ag-compact-meta', title: String(person.line || '') }, compactMeta(person.line)), h('span', { className: 'ag-compact-meta', title: String(person.location || '') }, compactMeta(person.location)), h('span', { className: 'ag-badge' }, fa(person.absence_days)), dateText(person.first_absence), dateText(person.last_absence)])), expanded[person.user_id] ? h('tr', { key: 'detail' }, h('td', { colSpan: 11 }, dailyTable(person))) : null)))))), h('div', { className: 'ag-mobile-results', 'aria-label': 'نتایج ' + title }, mobileRows), h('div', { className: 'ag-tools' }, button('صفحه قبل', () => load(result.page - 1), locked || result.page <= 1), h('span', null, 'صفحه ' + fa(result.page) + ' از ' + fa(pageCount)), button('صفحه بعد', () => load(result.page + 1), locked || result.page >= pageCount))) : h('p', { role: 'status' }, incomplete ? 'تردد ناقصی مطابق فیلترهای انتخاب‌شده یافت نشد.' : 'غیبتی مطابق فیلترهای انتخاب‌شده یافت نشد.')) : null, wizard ? h(Modal, { title: 'ویزارد هوشمند رسیدگی به ترددهای ناقص', onClose: closeWizard, className: 'attendance-findings-dialog', style: { width: 'min(96vw,760px)', minWidth: 0, maxHeight: '92dvh', overflow: 'auto', boxSizing: 'border-box' } }, h('div', { className: 'ag-wizard' }, wizardBody, h('div', { className: 'ag-tools ag-wizard-actions' }, wizard.finished ? h(React.Fragment, null, button('بازگشت به آخرین مورد', () => moveWizard(-1)), button('بستن ویزارد', closeWizard, false, { className: 'btn p' })) : wizard.empty ? h(React.Fragment, null, button('بستن', closeWizard), wizard.totalCases ? button('تازه‌سازی گزارش', () => { closeWizard(); load(1); }, false, { className: 'btn p' }) : null) : h(React.Fragment, null, button('بستن', closeWizard), button('قبلی', () => moveWizard(-1), wizard.loading || wizard.error || !wizardHasPrevious), !wizard.error && wizardItem ? button('مشاهده جزئیات تردد', openWizardDetail, wizard.loading, { className: 'btn g' }) : null, wizard.error ? null : button(wizardHasNext ? 'مورد بعدی' : 'نمایش جمع‌بندی', () => moveWizard(1), wizard.loading, { className: 'btn p' }))))) : null, detail ? h(Modal, { title: 'جزئیات تردد ' + detail.name + ' · ' + dateText(detail.jdate), onClose: closeDetail, className: 'attendance-findings-dialog', style: { width: 'min(98vw,1080px)', minWidth: 0, maxHeight: '92dvh', overflow: 'auto', boxSizing: 'border-box' } }, h(AttendanceDailyReport, { initialUserId: detail.id, initialName: detail.name, initialFrom: detail.jdate, initialTo: detail.jdate, initialDetailDate: detail.jdate, detailOnly: true, onDetailClose: closeDetail, onChanged: () => { edited.current = true; } })) : null);
+    return h('section', { className: 'card-p ag-report' }, h('style', null, css + mobileCss + filterCss + guidedWizardCss), h('div', { className: 'ag-box' }, h('h3', null, title), h('p', { className: 'muted' }, incomplete ? 'جلسه باز، تردد تکراری یا مغایرت با شیفت؛ تأخیر ورود و تعجیل خروج فقط با فعال‌کردن گزینهٔ نمایش آن‌ها به گزارش افزوده می‌شوند. هر فرد یک ردیف و هر تاریخ قابل بررسی است. خطوط و ایستگاه‌ها، ارتباط فعلی دسترسی را نشان می‌دهند.' : 'غیبت روزهای کاری کامل‌شده براساس شیفت مؤثر و قوانین فعلی سامانه. هر فرد یک ردیف و هر روز غیبت قابل بررسی است. خطوط و ایستگاه‌ها، ارتباط فعلی دسترسی را نشان می‌دهند.'), h('div', { className: 'ag-filter-head' }, h('div', null, h('h3', null, 'فیلتر و جست‌وجو'), h('p', null, activeFilterCount ? fa(activeFilterCount) + ' فیلتر فعال' : 'بدون فیلتر اضافی')), h('button', { type: 'button', className: 'btn g ag-filter-toggle', 'aria-expanded': filtersOpen, 'aria-controls': 'ag-filter-panel-' + kind, onClick: () => setFiltersOpen(value => !value) }, filtersOpen ? 'جمع‌کردن فیلترها' : 'نمایش فیلترها')), !filtersOpen ? h('div', { className: 'ag-filter-collapsed-summary', id: 'ag-filter-panel-' + kind, role: 'status' }, h('div', { className: 'ag-filter-summary-chips', 'aria-label': 'فیلترهای انتخاب‌شده' }, collapsedFilterChips.map(([label, value]) => h('span', { key: label }, label + ' · ' + value))), h('strong', null, activeFilterCount ? fa(activeFilterCount) + ' فیلتر فعال' : 'فیلتر اضافی ثبت نشده'), result && !matches ? h('small', null, 'گزارش با انتخاب‌های قبلی است؛ برای اعمال تغییرها آن را دوباره تهیه کنید.') : null) : h(React.Fragment, { key: 'filter-panel-' + kind }, h('div', { className: 'ag-tools ag-range-shortcuts', 'aria-label': 'بازه‌های آماده' }, button(incomplete ? '۷ روز تا امروز' : '۷ روز کامل‌شده', () => shortcut('week'), locked), button(incomplete ? 'ماه جاری تا امروز' : 'ماه جاری تا دیروز', () => shortcut('month'), locked), button('ماه قبل', () => shortcut('previous'), locked)), h('div', { className: 'ag-filters', 'id': 'ag-filter-panel-' + kind }, h('section', { className: 'ag-filter-group' }, h('h4', null, 'جست‌وجوی پرسنل'), h('div', { className: 'ag-filter-grid' }, textField('name', 'نام و نام خانوادگی'), textField('personnel_code', 'کد پرسنلی'))), h('section', { className: 'ag-filter-group' }, h('h4', null, 'محدودهٔ سازمانی'), h('div', { className: 'ag-filter-grid' }, selectField('zone_id', 'منطقه', zones), h('div', { className: 'ag-field' }, h('span', null, 'سمت‌ها'), rolePicker, h('small', { className: 'ag-filter-hint' }, 'برای گزارش چند سمت، گزینه‌ها را تیک بزنید.')), textField('line', 'خط مرتبط'), textField('location', 'ایستگاه خدمت'))), h('section', { className: 'ag-filter-group' }, h('h4', null, 'بازه و شرایط گزارش'), h('div', { className: 'ag-filter-grid' }, field('from', 'از تاریخ', h(JDate, { value: filters.from, onChange: v => update({ from: v }), jalali: true })), field('to', 'تا تاریخ', h(JDate, { value: filters.to, onChange: v => update({ to: v }), jalali: true })), textField('shift', 'شیفت مؤثر'), textField('min_days', 'حداقل ' + dayLabel, 'number'), textField('max_days', 'حداکثر ' + dayLabel, 'number'), incomplete ? field('reason', 'نوع نقص تردد', h('select', { className: 'input', value: filters.reason, disabled: locked, onChange: e => update({ reason: e.target.value }) }, reasonOptions.map(v => h('option', { key: v, value: v }, v || 'همهٔ موارد')))) : null, incomplete ? h('div', { className: 'ag-check-field' }, h('span', null, 'نمایش موارد زمانی'), h('label', { className: 'ag-check-control' }, h('input', { type: 'checkbox', checked: filters.include_late_early === '1', disabled: locked, onChange: toggleLateEarly }), h('span', null, 'تأخیر ورود و تعجیل خروج')), h('small', { className: 'ag-filter-hint' }, 'به‌صورت پیش‌فرض در گزارش لحاظ نمی‌شوند.')) : null, field('sort', 'ترتیب نتایج', h('select', { className: 'input', value: filters.sort, disabled: locked, onChange: e => update({ sort: e.target.value }) }, h('option', { value: 'desc' }, incomplete ? 'بیشترین روز دارای ایراد' : 'بیشترین غیبت'), h('option', { value: 'asc' }, incomplete ? 'کمترین روز دارای ایراد' : 'کمترین غیبت')))))), h('div', { className: 'ag-tools ag-filter-actions' }, button('پاک‌کردن فیلترها', clearFilters, locked), button(busy ? 'در حال بررسی…' : 'تهیه گزارش', () => load(1), locked, { className: 'btn p' }), button(exporting ? 'در حال ساخت اکسل…' : '↓ خروجی اکسل', download, locked || !matches)))), preparedDownload ? h('div', { className: 'ag-tools ag-download-ready', role: 'status' }, h('span', null, 'فایل اکسل آماده است؛ برای شروع دانلود، دکمهٔ زیر را بزنید.'), h('a', { className: 'btn p', href: preparedDownload.url, download: preparedDownload.filename }, '↓ دانلود فایل آماده')) : null, error ? h('div', { role: 'alert', className: 'ag-box' }, error, ' ', button('تلاش دوباره', () => load(1), locked)) : null, exportError ? h('div', { role: 'alert', className: 'ag-box' }, exportError) : null, busy ? h('div', { className: 'ag-box', role: 'status' }, 'در حال دریافت گزارش…', [1, 2, 3].map(i => h('div', { key: i, className: 'ag-skeleton', 'aria-hidden': true }))) : null, !busy && !error && !matches ? h('p', { role: 'status', className: 'muted' }, result ? 'فیلترها تغییر کرده‌اند؛ گزارش را دوباره تهیه کنید.' : 'بازه و فیلترها را انتخاب کنید و گزارش را تهیه کنید.') : null, matches ? h('div', { className: 'ag-box' }, h('div', { className: 'ag-stats', role: 'status', 'aria-live': 'polite' }, [['people', incomplete ? 'افراد دارای مغایرت' : 'افراد دارای غیبت'], ['days', incomplete ? 'مجموع روزهای دارای ایراد' : 'مجموع روزهای غیبت'], ['single', incomplete ? 'یک روز دارای ایراد' : 'یک روز غیبت'], ['multiple', 'بیش از یک روز'], ['max', 'بیشترین ' + dayLabel]].map(([key, label]) => h('div', { key, className: 'ag-stat' }, label, h('strong', null, fa(result.stats[key]))))), h('p', { className: 'muted' }, 'بازه: ' + dateText(filters.from) + ' تا ' + dateText(filters.to)), rows.length ? h(React.Fragment, null, h('div', { className: 'ag-tools' }, button('باز کردن همه ردیف‌های این صفحه', () => setExpanded(Object.fromEntries(rows.map(r => [r.user_id, true])))), button('بستن همه', () => setExpanded({})), incomplete ? button('شروع ویزارد بررسی', startWizard, locked, { className: 'btn p' }) : null), h('div', { className: 'ag-desktop-results' }, h('div', { className: 'ag-scroll', role: 'region', tabIndex: 0, 'aria-label': 'جدول ' + title + '؛ قابل پیمایش' }, h('table', { className: 'ag-main' }, head(['جزئیات', ...headers]), h('tbody', null, rows.map((person, i) => h(React.Fragment, { key: person.user_id }, h('tr', null, h('td', null, h('button', { type: 'button', className: 'ag-toggle', 'aria-expanded': !!expanded[person.user_id], 'aria-label': (expanded[person.user_id] ? 'بستن' : 'باز کردن') + ' جزئیات ' + person.name, onClick: () => setExpanded(old => ({ ...old, [person.user_id]: !old[person.user_id] })) }, expanded[person.user_id] ? '−' : '+')), ...cells([fa((result.page - 1) * result.page_size + i + 1), person.name, dateText(person.personnel_code), person.role || '—', person.zone_name || '—', h('span', { className: 'ag-compact-meta', title: String(person.line || '') }, compactMeta(person.line)), h('span', { className: 'ag-compact-meta', title: String(person.location || '') }, compactMeta(person.location)), h('span', { className: 'ag-badge' }, fa(person.absence_days)), dateText(person.first_absence), dateText(person.last_absence)])), expanded[person.user_id] ? h('tr', { key: 'detail' }, h('td', { colSpan: 11 }, dailyTable(person))) : null)))))), h('div', { className: 'ag-mobile-results', 'aria-label': 'نتایج ' + title }, mobileRows), h('div', { className: 'ag-tools' }, button('صفحه قبل', () => load(result.page - 1), locked || result.page <= 1), h('span', null, 'صفحه ' + fa(result.page) + ' از ' + fa(pageCount)), button('صفحه بعد', () => load(result.page + 1), locked || result.page >= pageCount))) : h('p', { role: 'status' }, incomplete ? 'تردد ناقصی مطابق فیلترهای انتخاب‌شده یافت نشد.' : 'غیبتی مطابق فیلترهای انتخاب‌شده یافت نشد.')) : null, wizard ? h(Modal, { title: 'ویزارد هوشمند رسیدگی به ترددهای ناقص', onClose: closeWizard, className: 'attendance-findings-dialog', style: { width: 'min(96vw,760px)', minWidth: 0, maxHeight: '92dvh', overflow: 'auto', boxSizing: 'border-box' } }, h('div', { className: 'ag-wizard' }, wizardBody, h('div', { className: 'ag-tools ag-wizard-actions' }, wizard.finished ? h(React.Fragment, null, button('بازگشت به آخرین مورد', () => moveWizard(-1)), button('بستن ویزارد', closeWizard, false, { className: 'btn p' })) : wizard.empty ? h(React.Fragment, null, button('بستن', closeWizard), wizard.totalCases ? button('تازه‌سازی گزارش', () => { closeWizard(); load(1); }, false, { className: 'btn p' }) : null) : h(React.Fragment, null, button('بستن', closeWizard), button('قبلی', () => moveWizard(-1), wizard.loading || wizard.error || !wizardHasPrevious), !wizard.error && wizardItem ? button('مشاهده جزئیات تردد', openWizardDetail, wizard.loading, { className: 'btn g' }) : null, wizard.error ? null : button(wizardHasNext ? 'مورد بعدی' : 'نمایش جمع‌بندی', () => moveWizard(1), wizard.loading, { className: 'btn p' }))))) : null, detail ? h(Modal, { title: 'جزئیات تردد ' + detail.name + ' · ' + dateText(detail.jdate), onClose: closeDetail, className: 'attendance-findings-dialog', style: { width: 'min(98vw,1080px)', minWidth: 0, maxHeight: '92dvh', overflow: 'auto', boxSizing: 'border-box' } }, h(AttendanceDailyReport, { initialUserId: detail.id, initialName: detail.name, initialFrom: detail.jdate, initialTo: detail.jdate, initialDetailDate: detail.jdate, detailOnly: true, canEdit: canEditAttendance, onDetailClose: closeDetail, onChanged: () => { edited.current = true; } })) : null);
 }
 function AttendanceReport(props) {
-    const [tab, setTab] = useState('daily');
-    const tabs = [['daily', 'گزارش تردد'], ['work', 'بررسی کارکرد'], ['incomplete', 'ترددهای ناقص'], ['absent', 'گزارش‌گیری غایبین'], ['vehicle', 'گزارش محاسبه خودرویی و موتوری']];
+    var _a, _b, _c;
+    const [selectedTab, setSelectedTab] = useState('daily');
+    const allTabs = [['daily', 'گزارش تردد'], ['work', 'بررسی کارکرد'], ['incomplete', 'ترددهای ناقص'], ['absent', 'گزارش‌گیری غایبین'], ['vehicle', 'گزارش محاسبه خودرویی و موتوری']];
+    const roleGrant = ((_a = props.roleAccess) === null || _a === void 0 ? void 0 : _a[String(props.roleId)]) || {};
+    const itemGrant = ((_b = roleGrant.items) === null || _b === void 0 ? void 0 : _b.attreport) || {};
+    const itemView = typeof itemGrant.view === 'boolean' ? itemGrant.view : (props.canNavigate ? props.canNavigate('attreport') : true);
+    const itemEdit = typeof itemGrant.edit === 'boolean' ? itemGrant.edit : itemView;
+    const tabGrant = key => { var _a, _b; return ((_b = (_a = roleGrant.tabs) === null || _a === void 0 ? void 0 : _a.attreport) === null || _b === void 0 ? void 0 : _b[key]) || {}; };
+    const canViewTab = key => { const grant = tabGrant(key); return itemView && (typeof grant.view === 'boolean' ? grant.view : true); };
+    const canEditTab = key => { const grant = tabGrant(key); return itemEdit && (typeof grant.edit === 'boolean' ? grant.edit : true); };
+    const tabs = allTabs.filter(([key]) => canViewTab(key));
+    const tab = tabs.some(([key]) => key === selectedTab) ? selectedTab : (((_c = tabs[0]) === null || _c === void 0 ? void 0 : _c[0]) || null);
     const tabRefs = useRef({});
     const tabId = key => 'attendance-report-tab-' + key;
     const panelId = key => 'attendance-report-panel-' + key;
@@ -19235,10 +19272,10 @@ function AttendanceReport(props) {
             return;
         event.preventDefault();
         const key = tabs[next][0];
-        setTab(key);
+        setSelectedTab(key);
         (_a = tabRefs.current[key]) === null || _a === void 0 ? void 0 : _a.focus();
     };
-    const renderTab = key => key === 'daily' ? React.createElement(AttendanceDailyReport, { ...props }) : key === 'vehicle' ? React.createElement(VehicleDutyReport, null) : key === 'work' ? React.createElement(WorkReviewReport, null) : React.createElement(GroupedAbsenceReport, { key: key, kind: key });
+    const renderTab = key => key === 'daily' ? React.createElement(AttendanceDailyReport, { ...props, canEdit: canEditTab('daily') }) : key === 'vehicle' ? React.createElement(VehicleDutyReport, null) : key === 'work' ? React.createElement(WorkReviewReport, { canEditAttendance: canEditTab('daily') }) : React.createElement(GroupedAbsenceReport, { key: key, kind: key, canEditAttendance: canEditTab('daily') });
     const tabCss = `
     .attendance-report-workspace{width:100%;min-width:0;direction:rtl}
     .attendance-report-tabs.tabbar{display:grid!important;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px!important;align-items:stretch!important;margin:0 0 16px!important;padding:8px!important;overflow:visible!important;border:1px solid #d5e5dc;border-radius:16px;background:#f2f7f4;box-shadow:0 3px 12px rgba(17,67,51,.045)}
@@ -19325,8 +19362,9 @@ function AttendanceReport(props) {
   `;
     return React.createElement("div", { className: "attendance-report-workspace" },
         React.createElement("style", null, tabCss),
-        React.createElement("div", { className: "tabbar attendance-report-tabs", role: "tablist", "aria-label": "\u0628\u062E\u0634\u200C\u0647\u0627\u06CC \u06AF\u0632\u0627\u0631\u0634 \u062A\u0631\u062F\u062F" }, tabs.map(([key, label], index) => React.createElement("button", { key: key, ref: element => { tabRefs.current[key] = element; }, type: "button", role: "tab", id: tabId(key), "aria-controls": panelId(key), "aria-selected": tab === key, tabIndex: tab === key ? 0 : -1, className: 'tabbtn' + (tab === key ? ' on' : ''), onClick: () => setTab(key), onKeyDown: event => selectTabByKeyboard(event, index) }, label))),
-        tabs.map(([key]) => React.createElement("div", { key: key, id: panelId(key), role: "tabpanel", "aria-labelledby": tabId(key), tabIndex: 0, hidden: tab !== key, className: "attendance-report-tab-panel" }, tab === key ? renderTab(key) : null)));
+        !tabs.length ? React.createElement("div", { className: "attendance-report-state", role: "status" }, "\u0628\u0631\u0627\u06CC \u0633\u0645\u062A \u0634\u0645\u0627 \u062F\u0633\u062A\u0631\u0633\u06CC \u0628\u0647 \u062A\u0628\u200C\u0647\u0627\u06CC \u0627\u06CC\u0646 \u06AF\u0632\u0627\u0631\u0634 \u0641\u0639\u0627\u0644 \u0646\u06CC\u0633\u062A.") : React.createElement(React.Fragment, null,
+            React.createElement("div", { className: "tabbar attendance-report-tabs", role: "tablist", "aria-label": "\u0628\u062E\u0634\u200C\u0647\u0627\u06CC \u06AF\u0632\u0627\u0631\u0634 \u062A\u0631\u062F\u062F" }, tabs.map(([key, label], index) => React.createElement("button", { key: key, ref: element => { tabRefs.current[key] = element; }, type: "button", role: "tab", id: tabId(key), "aria-controls": panelId(key), "aria-selected": tab === key, tabIndex: tab === key ? 0 : -1, className: 'tabbtn' + (tab === key ? ' on' : ''), onClick: () => setSelectedTab(key), onKeyDown: event => selectTabByKeyboard(event, index) }, label))),
+            tabs.map(([key]) => React.createElement("div", { key: key, id: panelId(key), role: "tabpanel", "aria-labelledby": tabId(key), tabIndex: 0, hidden: tab !== key, className: "attendance-report-tab-panel" }, tab === key ? renderTab(key) : null))));
 }
 function MonthlyMetricDetails({ detail, onClose }) {
     var _a;
@@ -19823,7 +19861,7 @@ function WorkTemplateControls({ year, month, forecast, surplus, beginWork, endWo
                     React.createElement("button", { type: "button", className: "btn g", onClick: () => setResolveOpen(false) }, "\u0627\u062F\u0627\u0645\u0647 \u062C\u0627\u0646\u0645\u0627\u06CC\u06CC \u062F\u0633\u062A\u06CC"),
                     React.createElement("button", { type: "button", className: "btn p", disabled: loading || working || expires <= 0 || unresolved.some(p => !resolveDraft[String(p.id)]), onClick: applyResolve }, "\u062A\u0623\u06CC\u06CC\u062F \u062C\u0627\u06CC\u06AF\u0627\u0647\u200C\u0647\u0627")))));
 }
-function ShiftReport() {
+function ShiftReport({ roleAccess, roleId, canNavigate } = {}) {
     var _a, _b;
     const [metricDetail, setMetricDetail] = useState(null);
     const [attendanceModal, setAttendanceModal] = useState(null);
@@ -20230,7 +20268,7 @@ function ShiftReport() {
                         "\u06AF\u0632\u0627\u0631\u0634 \u062A\u0631\u062F\u062F \u0645\u0627\u0647\u0627\u0646\u0647 \u0648 \u0648\u06CC\u0631\u0627\u06CC\u0634 \u2014 ",
                         attendanceModal.name),
                     React.createElement("button", { type: "button", className: "btn", onClick: () => { setAttendanceModal(null); run(); } }, "\u2715 \u0628\u0633\u062A\u0646")),
-                React.createElement(AttendanceReport, { key: attendanceModal.id + "-" + attendanceModal.year + "-" + attendanceModal.month, initialUserId: attendanceModal.id, initialName: attendanceModal.name, initialFrom: attendanceModal.year + "/" + String(attendanceModal.month).padStart(2, "0") + "/01", initialTo: attendanceModal.year + "/" + String(attendanceModal.month).padStart(2, "0") + "/" + (attendanceModal.month <= 6 ? "31" : attendanceModal.month <= 11 ? "30" : ((attendanceModal.year % 33) % 4 === 1 ? "30" : "29")), onChanged: () => run() })))));
+                React.createElement(AttendanceReport, { key: attendanceModal.id + "-" + attendanceModal.year + "-" + attendanceModal.month, roleAccess: roleAccess, roleId: roleId, canNavigate: canNavigate, initialUserId: attendanceModal.id, initialName: attendanceModal.name, initialFrom: attendanceModal.year + "/" + String(attendanceModal.month).padStart(2, "0") + "/01", initialTo: attendanceModal.year + "/" + String(attendanceModal.month).padStart(2, "0") + "/" + (attendanceModal.month <= 6 ? "31" : attendanceModal.month <= 11 ? "30" : ((attendanceModal.year % 33) % 4 === 1 ? "30" : "29")), onChanged: () => run() })))));
 }
 // تنظیم پایهٔ حقوق و مشاهدهٔ فیش حقوقی یک کاربر
 function PayrollEditor({ userId, userName }) {
@@ -21953,8 +21991,9 @@ function SmsCustomList({ onCreditChanged } = {}) {
             React.createElement("label", { className: "label" }, "\u0644\u06CC\u0633\u062A \u0634\u0645\u0627\u0631\u0647\u200C\u0647\u0627"),
             React.createElement("textarea", { className: "input", rows: 6, style: { width: "100%", fontFamily: "monospace" }, value: text, onChange: e => setText(e.target.value), placeholder: "مثال:\n09121234567\n09359876543\nیا: 09121234567,09359876543" })),
         React.createElement("div", { className: "row", style: { gap: 10, alignItems: "center", marginBottom: 10, flexWrap: "wrap" } },
-            React.createElement("label", { className: "btn g", style: { cursor: "pointer" } },
-                "\uD83D\uDCE5 \u0628\u0627\u0631\u06AF\u0630\u0627\u0631\u06CC \u0627\u0632 \u0641\u0627\u06CC\u0644 \u0627\u06A9\u0633\u0644",
+            React.createElement("label", { className: "btn g sms-upload-button", style: { cursor: "pointer" } },
+                React.createElement("span", { "aria-hidden": "true" }, "XLS"),
+                " \u0628\u0627\u0631\u06AF\u0630\u0627\u0631\u06CC \u0641\u0647\u0631\u0633\u062A \u0627\u0632 \u0641\u0627\u06CC\u0644 \u0627\u06A9\u0633\u0644",
                 React.createElement("input", { type: "file", accept: ".xlsx,.xls", hidden: true, onChange: onFile })),
             fileInfo && React.createElement("span", { style: { fontSize: 12, color: "var(--muted)" } },
                 "\u0627\u0632 \u00AB",
@@ -22055,31 +22094,58 @@ function SmsInbox() {
     useEffect(() => { load(true); }, []);
     const visible = items.filter(m => !search || `${m.mobile} ${m.driver_name || ''} ${m.message || ''}`.toLowerCase().includes(search.toLowerCase()));
     return React.createElement("div", { className: "sms-inbox" },
-        React.createElement("div", { className: "workspace-section-heading" },
+        React.createElement("header", { className: "sms-subpage-heading" },
             React.createElement("div", null,
-                React.createElement("span", null, "\u067E\u06CC\u0627\u0645\u200C\u0647\u0627\u06CC \u062F\u0631\u06CC\u0627\u0641\u062A\u06CC"),
-                React.createElement("h4", null, "\u0635\u0646\u062F\u0648\u0642 \u0648\u0631\u0648\u062F\u06CC"),
-                React.createElement("p", null, "\u067E\u06CC\u0627\u0645\u200C\u0647\u0627\u06CC \u06F3\u06F0 \u0631\u0648\u0632 \u0627\u062E\u06CC\u0631 \u00B7 \u0631\u0627\u0646\u0646\u062F\u0647 \u0628\u0627 \u062A\u0637\u0628\u06CC\u0642 \u0634\u0645\u0627\u0631\u0647\u0654 \u062B\u0628\u062A\u200C\u0634\u062F\u0647 \u0645\u0634\u062E\u0635 \u0645\u06CC\u200C\u0634\u0648\u062F.")),
-            React.createElement("button", { type: "button", className: "btn g", disabled: busy, onClick: () => load(true) }, busy ? 'در حال دریافت…' : 'به‌روزرسانی')),
-        React.createElement("label", { className: "label", htmlFor: "sms-inbox-search" }, "\u062C\u0633\u062A\u062C\u0648 \u062F\u0631 \u0645\u062A\u0646\u060C \u0634\u0645\u0627\u0631\u0647 \u06CC\u0627 \u0646\u0627\u0645 \u0631\u0627\u0646\u0646\u062F\u0647"),
-        React.createElement("input", { id: "sms-inbox-search", className: "input", value: search, onChange: e => setSearch(e.target.value), placeholder: "\u062C\u0633\u062A\u062C\u0648\u2026" }),
-        error && React.createElement("p", { role: "alert", className: "workspace-inline-error" }, error),
-        !busy && !visible.length && !error && React.createElement("p", { className: "muted" }, items.length ? 'موردی با این جستجو پیدا نشد.' : 'پیام ورودی تازه‌ای موجود نیست.'),
-        React.createElement("div", { style: { display: 'grid', gap: 10, marginTop: 12 } }, visible.map(m => React.createElement("article", { key: m.id, className: "card-p", style: { minWidth: 0, overflowWrap: 'anywhere' } },
-            React.createElement("div", { className: "row", style: { justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' } },
-                React.createElement("strong", null, m.driver_name || 'فرستنده ناشناس'),
-                React.createElement("time", null, m.date)),
-            React.createElement("div", { dir: "ltr", style: { textAlign: 'right' } }, m.mobile),
-            React.createElement("p", { style: { whiteSpace: 'pre-wrap' } }, m.message),
-            React.createElement("small", null,
-                "\u062E\u0637 \u062F\u0631\u06CC\u0627\u0641\u062A: ",
-                m.line,
-                m.campaign_keyword ? ` · کمپین ${m.campaign_keyword}${m.campaign_answer ? ` · پاسخ ${m.campaign_answer}` : ''}` : '')))),
-        items.length >= 100 && React.createElement("button", { type: "button", className: "btn g", disabled: busy, onClick: () => load(false) }, busy ? 'در حال دریافت…' : 'دریافت پیام‌های بعدی'));
+                React.createElement("span", { className: "sms-kicker" }, "\u067E\u06CC\u0627\u0645\u200C\u0647\u0627\u06CC \u062F\u0631\u06CC\u0627\u0641\u062A\u06CC"),
+                React.createElement("h3", null, "\u0635\u0646\u062F\u0648\u0642 \u0648\u0631\u0648\u062F\u06CC"),
+                React.createElement("p", null, "\u067E\u06CC\u0627\u0645\u200C\u0647\u0627\u06CC \u06F3\u06F0 \u0631\u0648\u0632 \u0627\u062E\u06CC\u0631\u061B \u0641\u0631\u0633\u062A\u0646\u062F\u0647 \u0628\u0627 \u0634\u0645\u0627\u0631\u0647\u0654 \u062B\u0628\u062A\u200C\u0634\u062F\u0647\u0654 \u0631\u0627\u0646\u0646\u062F\u0647 \u062A\u0637\u0628\u06CC\u0642 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F.")),
+            React.createElement("button", { type: "button", className: "btn g", disabled: busy, onClick: () => load(true) }, busy ? 'در حال دریافت…' : 'به‌روزرسانی صندوق')),
+        React.createElement("div", { className: "sms-inbox-toolbar" },
+            React.createElement("label", { className: "sms-search-field", htmlFor: "sms-inbox-search" },
+                React.createElement("span", null, "\u062C\u0633\u062A\u062C\u0648"),
+                React.createElement("input", { id: "sms-inbox-search", className: "input", type: "search", value: search, onChange: e => setSearch(e.target.value), placeholder: "\u0646\u0627\u0645 \u0631\u0627\u0646\u0646\u062F\u0647\u060C \u0634\u0645\u0627\u0631\u0647 \u06CC\u0627 \u0645\u062A\u0646 \u067E\u06CC\u0627\u0645" })),
+            React.createElement("div", { className: "sms-inbox-count", "aria-live": "polite" },
+                React.createElement("strong", null, visible.length.toLocaleString('fa-IR')),
+                React.createElement("span", null, "\u067E\u06CC\u0627\u0645 \u0646\u0645\u0627\u06CC\u0634\u200C\u062F\u0627\u062F\u0647\u200C\u0634\u062F\u0647"))),
+        error && React.createElement("div", { role: "alert", className: "workspace-inline-error" },
+            error,
+            React.createElement("button", { type: "button", className: "btn g", disabled: busy, onClick: () => load(true) }, "\u062A\u0644\u0627\u0634 \u062F\u0648\u0628\u0627\u0631\u0647")),
+        busy && !items.length && React.createElement("div", { className: "sms-inbox-loading", role: "status" }, "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u067E\u06CC\u0627\u0645\u200C\u0647\u0627\u06CC \u0635\u0646\u062F\u0648\u0642 \u0648\u0631\u0648\u062F\u06CC\u2026"),
+        !busy && !visible.length && !error && React.createElement("div", { className: "sms-inbox-empty" },
+            React.createElement("strong", null, items.length ? 'نتیجه‌ای پیدا نشد' : 'صندوق ورودی خالی است'),
+            React.createElement("p", null, items.length ? 'عبارت دیگری جستجو کنید.' : 'پیامی در بازهٔ انتخاب‌شده از پنل پیامک دریافت نشد.')),
+        !!visible.length && React.createElement("div", { className: "sms-inbox-list" }, visible.map(m => React.createElement("article", { key: m.id, className: "sms-inbox-message" },
+            React.createElement("div", { className: "sms-inbox-message-top" },
+                React.createElement("div", { className: "sms-driver-match" },
+                    React.createElement("span", { className: "sms-inbox-avatar", "aria-hidden": "true" }, m.driver_name ? m.driver_name.trim().slice(0, 1) : '؟'),
+                    React.createElement("div", null,
+                        React.createElement("strong", null, m.driver_name || 'فرستنده ناشناس'),
+                        React.createElement("small", null, m.driver_name ? 'رانندهٔ شناسایی‌شده' : 'شماره در فهرست رانندگان پیدا نشد'))),
+                React.createElement("time", null, m.date || 'زمان نامشخص')),
+            React.createElement("div", { className: "sms-inbox-sender", dir: "ltr" }, m.mobile || '—'),
+            React.createElement("p", { className: "sms-inbox-body" }, m.message || 'پیام بدون متن'),
+            React.createElement("footer", { className: "sms-inbox-message-meta" },
+                React.createElement("span", null,
+                    "\u062E\u0637 \u062F\u0631\u06CC\u0627\u0641\u062A: ",
+                    m.line || '—'),
+                m.campaign_keyword && React.createElement("span", { className: "sms-campaign-tag" },
+                    "\u06A9\u0645\u067E\u06CC\u0646 ",
+                    m.campaign_keyword,
+                    m.campaign_answer ? ` · پاسخ ${m.campaign_answer}` : ''))))),
+        items.length >= 100 && React.createElement("button", { type: "button", className: "btn g sms-inbox-more", disabled: busy, onClick: () => load(false) }, busy ? 'در حال دریافت…' : 'دریافت پیام‌های قدیمی‌تر'));
 }
 function SmsCampaign() {
-    const [kind, setKind] = useState('survey'), [keyword, setKeyword] = useState('KH'), [title, setTitle] = useState(''), [question, setQuestion] = useState(''), [options, setOptions] = useState('بله\nخیر'), [busy, setBusy] = useState(false), [result, setResult] = useState(''), [items, setItems] = useState([]), [preview, setPreview] = useState(null);
-    const load = () => db.smsCampaigns().then(r => setItems(r.items || [])).catch(e => setResult(e.message));
+    const [kind, setKind] = useState('survey'), [keyword, setKeyword] = useState('KH'), [title, setTitle] = useState(''), [question, setQuestion] = useState(''), [options, setOptions] = useState('بله\nخیر'), [busy, setBusy] = useState(false), [historyBusy, setHistoryBusy] = useState(true), [result, setResult] = useState(''), [items, setItems] = useState([]), [preview, setPreview] = useState(null);
+    const load = async () => { setHistoryBusy(true); try {
+        const r = await db.smsCampaigns();
+        setItems(r.items || []);
+    }
+    catch (e) {
+        setResult(e.message || 'دریافت نتیجهٔ کمپین‌ها ناموفق بود');
+    }
+    finally {
+        setHistoryBusy(false);
+    } };
     useEffect(() => { load(); }, []);
     const prepare = async () => { setBusy(true); setResult(''); try {
         const o = options.split('\n').map(x => x.trim()).filter(Boolean);
@@ -22113,55 +22179,81 @@ function SmsCampaign() {
         setBusy(false);
     } };
     const fieldDisabled = busy || !!preview;
-    return React.createElement("div", { className: "card-p" },
-        React.createElement("h4", null, "\u0646\u0638\u0631\u0633\u0646\u062C\u06CC \u0648 \u0645\u0633\u0627\u0628\u0642\u0647 \u067E\u06CC\u0627\u0645\u06A9\u06CC"),
-        React.createElement("p", { className: "muted" }, "\u067E\u0627\u0633\u062E \u0628\u0627 \u0642\u0627\u0644\u0628 \u00AB\u06A9\u0644\u06CC\u062F \u0634\u0645\u0627\u0631\u0647\u200C\u06AF\u0632\u06CC\u0646\u0647\u00BB \u062F\u0631\u06CC\u0627\u0641\u062A \u0645\u06CC\u200C\u0634\u0648\u062F\u061B \u0647\u0631 \u0631\u0627\u0646\u0646\u062F\u0647 \u0628\u0631\u0627\u06CC \u0647\u0631 \u06A9\u0645\u067E\u06CC\u0646 \u06CC\u06A9 \u067E\u0627\u0633\u062E \u0645\u0639\u062A\u0628\u0631 \u062F\u0627\u0631\u062F."),
-        React.createElement("label", { className: "label" }, "\u0646\u0648\u0639 \u06A9\u0645\u067E\u06CC\u0646"),
-        React.createElement("select", { className: "input", disabled: fieldDisabled, value: kind, onChange: e => setKind(e.target.value) },
-            React.createElement("option", { value: "survey" }, "\u0646\u0638\u0631\u0633\u0646\u062C\u06CC"),
-            React.createElement("option", { value: "contest" }, "\u0645\u0633\u0627\u0628\u0642\u0647")),
-        React.createElement("label", { className: "label" }, "\u06A9\u0644\u06CC\u062F \u067E\u0627\u0633\u062E \u06CC\u06A9\u062A\u0627"),
-        React.createElement("input", { className: "input", disabled: fieldDisabled, value: keyword, maxLength: 12, onChange: e => setKeyword(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '')) }),
-        React.createElement("label", { className: "label" }, "\u0639\u0646\u0648\u0627\u0646"),
-        React.createElement("input", { className: "input", disabled: fieldDisabled, value: title, onChange: e => setTitle(e.target.value) }),
-        React.createElement("label", { className: "label" }, "\u0633\u0624\u0627\u0644"),
-        React.createElement("textarea", { className: "input", disabled: fieldDisabled, value: question, onChange: e => setQuestion(e.target.value), rows: 2 }),
-        React.createElement("label", { className: "label" }, "\u06AF\u0632\u06CC\u0646\u0647\u200C\u0647\u0627 (\u0647\u0631 \u06AF\u0632\u06CC\u0646\u0647 \u06CC\u06A9 \u0633\u0637\u0631)"),
-        React.createElement("textarea", { className: "input", disabled: fieldDisabled, value: options, onChange: e => setOptions(e.target.value), rows: 4 }),
-        preview && React.createElement("section", { className: "sms-campaign-preview", "aria-label": "\u0628\u0627\u0632\u0628\u06CC\u0646\u06CC \u067E\u06CC\u0634 \u0627\u0632 \u0627\u0631\u0633\u0627\u0644" },
-            React.createElement("h5", null, preview.campaign ? 'کمپین ثبت شد؛ ارسال در صف مانده' : 'بازبینی نهایی'),
-            React.createElement("p", null,
-                "\u0627\u0631\u0633\u0627\u0644 \u0628\u0647 ",
-                React.createElement("strong", null, preview.rows.length.toLocaleString('fa-IR')),
-                " \u0631\u0627\u0646\u0646\u062F\u0647\u0654 \u0645\u062C\u0627\u0632"),
-            React.createElement("p", null,
-                preview.kind === 'survey' ? 'نظرسنجی' : 'مسابقه',
-                " \u00AB",
-                preview.title,
-                "\u00BB \u00B7 \u06A9\u0644\u06CC\u062F \u067E\u0627\u0633\u062E ",
-                React.createElement("bdi", null, preview.keyword)),
-            React.createElement("p", null, preview.question),
-            React.createElement("ol", null, preview.options.map((o, i) => React.createElement("li", { key: i }, o))),
-            React.createElement("p", { className: "muted" }, "\u0647\u0632\u06CC\u0646\u0647 \u0648 \u0627\u0639\u062A\u0628\u0627\u0631 \u067E\u06CC\u0634 \u0627\u0632 \u0648\u0631\u0648\u062F \u067E\u06CC\u0627\u0645\u200C\u0647\u0627 \u0628\u0647 \u0635\u0641 \u062A\u0648\u0633\u0637 \u0633\u0627\u0645\u0627\u0646\u0647 \u06A9\u0646\u062A\u0631\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F."),
-            React.createElement("div", { className: "row", style: { gap: 8, flexWrap: 'wrap' } },
-                React.createElement("button", { className: "btn p", disabled: busy, onClick: send }, busy ? 'در حال ثبت و صف‌بندی…' : preview.campaign ? 'تلاش دوباره برای صف‌بندی' : 'تأیید و ارسال'),
-                !preview.campaign && React.createElement("button", { className: "btn g", disabled: busy, onClick: () => setPreview(null) }, "\u0628\u0627\u0632\u06AF\u0634\u062A \u0628\u0647 \u0648\u06CC\u0631\u0627\u06CC\u0634"))),
-        !preview && React.createElement("button", { className: "btn p", disabled: busy || !question.trim() || !title.trim() || keyword.trim().length < 2, onClick: prepare }, busy ? 'در حال بررسی گیرندگان…' : 'بازبینی گیرندگان و پیام'),
-        result && React.createElement("p", { role: "status" }, result),
-        React.createElement("h4", null, "\u06A9\u0645\u067E\u06CC\u0646\u200C\u0647\u0627\u06CC \u0627\u062E\u06CC\u0631"),
-        items.map(c => React.createElement("article", { key: c.id, className: "card-p" },
-            React.createElement("strong", null, c.title),
-            React.createElement("p", { className: "muted" },
-                "\u06A9\u0644\u06CC\u062F ",
-                c.keyword,
-                " \u00B7 ",
-                Number(c.response_count || 0).toLocaleString('fa-IR'),
-                " \u067E\u0627\u0633\u062E \u0645\u0639\u062A\u0628\u0631 \u00B7 ",
-                c.kind === 'survey' ? 'نظرسنجی' : 'مسابقه'),
-            React.createElement("p", null, c.question),
-            (c.answer_counts || []).map(a => { var _a; return React.createElement("div", { key: a.answer, className: "row", style: { justifyContent: 'space-between' } },
-                React.createElement("span", null, /^\d+$/.test(a.answer) ? `${a.answer}) ${((_a = c.options) === null || _a === void 0 ? void 0 : _a[Number(a.answer) - 1]) || ''}` : a.answer),
-                React.createElement("strong", null, Number(a.votes).toLocaleString('fa-IR'))); }))));
+    return React.createElement("div", { className: "sms-campaign-workspace" },
+        React.createElement("section", { className: "sms-campaign-builder", "aria-labelledby": "sms-campaign-title" },
+            React.createElement("header", { className: "sms-subpage-heading" },
+                React.createElement("div", null,
+                    React.createElement("span", { className: "sms-kicker" }, "\u0627\u0631\u0633\u0627\u0644 \u0647\u062F\u0641\u0645\u0646\u062F \u0628\u0647 \u0631\u0627\u0646\u0646\u062F\u06AF\u0627\u0646 \u0645\u062C\u0627\u0632"),
+                    React.createElement("h3", { id: "sms-campaign-title" }, "\u0646\u0638\u0631\u0633\u0646\u062C\u06CC \u0648 \u0645\u0633\u0627\u0628\u0642\u0647"),
+                    React.createElement("p", null, "\u0633\u0624\u0627\u0644 \u0648 \u06AF\u0632\u06CC\u0646\u0647\u200C\u0647\u0627 \u0631\u0627 \u062A\u0646\u0638\u06CC\u0645 \u06A9\u0646\u06CC\u062F\u061B \u067E\u06CC\u0634 \u0627\u0632 \u062B\u0628\u062A\u060C \u062A\u0639\u062F\u0627\u062F \u06AF\u06CC\u0631\u0646\u062F\u06AF\u0627\u0646 \u0648 \u0645\u062A\u0646 \u067E\u06CC\u0627\u0645 \u0631\u0627 \u0628\u0627\u0632\u0628\u06CC\u0646\u06CC \u0645\u06CC\u200C\u06A9\u0646\u06CC\u062F."))),
+            React.createElement("div", { className: "sms-campaign-form-grid" },
+                React.createElement("label", { className: "sms-form-field" },
+                    React.createElement("span", null, "\u0646\u0648\u0639 \u06A9\u0645\u067E\u06CC\u0646"),
+                    React.createElement("select", { className: "input", disabled: fieldDisabled, value: kind, onChange: e => setKind(e.target.value) },
+                        React.createElement("option", { value: "survey" }, "\u0646\u0638\u0631\u0633\u0646\u062C\u06CC"),
+                        React.createElement("option", { value: "contest" }, "\u0645\u0633\u0627\u0628\u0642\u0647"))),
+                React.createElement("label", { className: "sms-form-field" },
+                    React.createElement("span", null, "\u06A9\u0644\u06CC\u062F \u067E\u0627\u0633\u062E \u06CC\u06A9\u062A\u0627"),
+                    React.createElement("input", { className: "input", disabled: fieldDisabled, value: keyword, maxLength: 12, onChange: e => setKeyword(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '')) }),
+                    React.createElement("small", null, "\u06F2 \u062A\u0627 \u06F1\u06F2 \u062D\u0631\u0641 \u0627\u0646\u06AF\u0644\u06CC\u0633\u06CC \u06CC\u0627 \u0639\u062F\u062F")),
+                React.createElement("label", { className: "sms-form-field sms-field-wide" },
+                    React.createElement("span", null, "\u0639\u0646\u0648\u0627\u0646"),
+                    React.createElement("input", { className: "input", disabled: fieldDisabled, value: title, onChange: e => setTitle(e.target.value), placeholder: "\u0645\u062B\u0644\u0627\u064B \u0631\u0636\u0627\u06CC\u062A \u0627\u0632 \u062E\u062F\u0645\u0627\u062A" })),
+                React.createElement("label", { className: "sms-form-field sms-field-wide" },
+                    React.createElement("span", null, "\u0633\u0624\u0627\u0644"),
+                    React.createElement("textarea", { className: "input", disabled: fieldDisabled, value: question, onChange: e => setQuestion(e.target.value), rows: 3, placeholder: "\u0633\u0624\u0627\u0644 \u06A9\u0648\u062A\u0627\u0647 \u0648 \u0631\u0648\u0634\u0646 \u0631\u0627 \u0628\u0646\u0648\u06CC\u0633\u06CC\u062F" })),
+                React.createElement("label", { className: "sms-form-field sms-field-wide" },
+                    React.createElement("span", null, "\u06AF\u0632\u06CC\u0646\u0647\u200C\u0647\u0627"),
+                    React.createElement("textarea", { className: "input", disabled: fieldDisabled, value: options, onChange: e => setOptions(e.target.value), rows: 4, placeholder: "\u0647\u0631 \u06AF\u0632\u06CC\u0646\u0647 \u0631\u0627 \u062F\u0631 \u06CC\u06A9 \u0633\u0637\u0631 \u0628\u0646\u0648\u06CC\u0633\u06CC\u062F" }),
+                    React.createElement("small", null, "\u0627\u0632 \u06F2 \u062A\u0627 \u06F8 \u06AF\u0632\u06CC\u0646\u0647\u061B \u067E\u0627\u0633\u062E \u0631\u0627\u0646\u0646\u062F\u0647 \u0628\u0627 \u00AB\u06A9\u0644\u06CC\u062F \u0634\u0645\u0627\u0631\u0647\u200C\u06AF\u0632\u06CC\u0646\u0647\u00BB \u062B\u0628\u062A \u0645\u06CC\u200C\u0634\u0648\u062F."))),
+            preview && React.createElement("section", { className: "sms-campaign-preview", "aria-label": "\u0628\u0627\u0632\u0628\u06CC\u0646\u06CC \u067E\u06CC\u0634 \u0627\u0632 \u0627\u0631\u0633\u0627\u0644" },
+                React.createElement("div", { className: "sms-preview-heading" },
+                    React.createElement("div", null,
+                        React.createElement("span", { className: "sms-kicker" }, "\u0628\u0627\u0632\u0628\u06CC\u0646\u06CC \u0646\u0647\u0627\u06CC\u06CC"),
+                        React.createElement("h4", null,
+                            preview.kind === 'survey' ? 'نظرسنجی' : 'مسابقه',
+                            ": ",
+                            preview.title)),
+                    React.createElement("span", { className: "sms-recipient-count" },
+                        preview.rows.length.toLocaleString('fa-IR'),
+                        " \u06AF\u06CC\u0631\u0646\u062F\u0647")),
+                React.createElement("p", { className: "sms-preview-question" }, preview.question),
+                React.createElement("ol", { className: "sms-preview-options" }, preview.options.map((o, i) => React.createElement("li", { key: i },
+                    React.createElement("span", null, i + 1),
+                    o))),
+                React.createElement("p", { className: "sms-preview-hint" }, "\u0647\u0632\u06CC\u0646\u0647 \u0648 \u0627\u0639\u062A\u0628\u0627\u0631 \u067E\u06CC\u0634 \u0627\u0632 \u0648\u0631\u0648\u062F \u067E\u06CC\u0627\u0645\u200C\u0647\u0627 \u0628\u0647 \u0635\u0641 \u062A\u0648\u0633\u0637 \u0633\u0627\u0645\u0627\u0646\u0647 \u06A9\u0646\u062A\u0631\u0644 \u0645\u06CC\u200C\u0634\u0648\u062F."),
+                React.createElement("div", { className: "sms-campaign-actions" },
+                    React.createElement("button", { className: "btn p", disabled: busy, onClick: send }, busy ? 'در حال ثبت و صف‌بندی…' : preview.campaign ? 'تلاش دوباره برای صف‌بندی' : 'تأیید و ارسال کمپین'),
+                    !preview.campaign && React.createElement("button", { className: "btn g", disabled: busy, onClick: () => setPreview(null) }, "\u0628\u0627\u0632\u06AF\u0634\u062A \u0628\u0647 \u0648\u06CC\u0631\u0627\u06CC\u0634"))),
+            !preview && React.createElement("button", { className: "btn p sms-campaign-review-action", disabled: busy || !question.trim() || !title.trim() || keyword.trim().length < 2, onClick: prepare }, busy ? 'در حال بررسی گیرندگان…' : 'بازبینی گیرندگان و پیام'),
+            result && React.createElement("p", { role: "status", className: "sms-campaign-result" }, result)),
+        React.createElement("section", { className: "sms-campaign-history", "aria-labelledby": "sms-campaign-history-title" },
+            React.createElement("div", { className: "sms-subpage-heading" },
+                React.createElement("div", null,
+                    React.createElement("span", { className: "sms-kicker" }, "\u06AF\u0632\u0627\u0631\u0634 \u067E\u0627\u0633\u062E\u200C\u0647\u0627"),
+                    React.createElement("h3", { id: "sms-campaign-history-title" }, "\u06A9\u0645\u067E\u06CC\u0646\u200C\u0647\u0627\u06CC \u0627\u062E\u06CC\u0631"),
+                    React.createElement("p", null, "\u0646\u062A\u06CC\u062C\u0647\u200C\u0647\u0627 \u0628\u0631 \u0627\u0633\u0627\u0633 \u067E\u0627\u0633\u062E\u200C\u0647\u0627\u06CC \u0645\u0639\u062A\u0628\u0631\u0650 \u062F\u0631\u06CC\u0627\u0641\u062A\u200C\u0634\u062F\u0647 \u062F\u0633\u062A\u0647\u200C\u0628\u0646\u062F\u06CC \u0634\u062F\u0647\u200C\u0627\u0646\u062F.")),
+                React.createElement("button", { type: "button", className: "btn g", disabled: historyBusy || busy, onClick: load }, historyBusy ? 'در حال دریافت…' : 'به‌روزرسانی نتایج')),
+            historyBusy && !items.length ? React.createElement("div", { className: "sms-inbox-loading", role: "status" }, "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u06A9\u0645\u067E\u06CC\u0646\u200C\u0647\u0627\u2026") : !items.length ? React.createElement("div", { className: "sms-inbox-empty" },
+                React.createElement("strong", null, "\u0647\u0646\u0648\u0632 \u06A9\u0645\u067E\u06CC\u0646\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647"),
+                React.createElement("p", null, "\u0628\u0627 \u0633\u0627\u062E\u062A \u0646\u062E\u0633\u062A\u06CC\u0646 \u0646\u0638\u0631\u0633\u0646\u062C\u06CC \u06CC\u0627 \u0645\u0633\u0627\u0628\u0642\u0647\u060C \u0646\u062A\u06CC\u062C\u0647\u200C\u0647\u0627 \u062F\u0631 \u0627\u06CC\u0646 \u0628\u062E\u0634 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.")) : React.createElement("div", { className: "sms-campaign-list" }, items.map(c => React.createElement("article", { key: c.id, className: "sms-campaign-card" },
+                React.createElement("header", null,
+                    React.createElement("div", null,
+                        React.createElement("span", { className: "sms-campaign-tag" }, c.kind === 'survey' ? 'نظرسنجی' : 'مسابقه'),
+                        React.createElement("h4", null, c.title)),
+                    React.createElement("div", { className: "sms-campaign-total" },
+                        React.createElement("strong", null, Number(c.response_count || 0).toLocaleString('fa-IR')),
+                        React.createElement("span", null, "\u067E\u0627\u0633\u062E \u0645\u0639\u062A\u0628\u0631"))),
+                React.createElement("p", { className: "sms-campaign-question" }, c.question),
+                React.createElement("div", { className: "sms-campaign-results" }, (c.answer_counts || []).map(a => { var _a; return React.createElement("div", { className: "sms-campaign-result-row", key: a.answer },
+                    React.createElement("span", null,
+                        React.createElement("bdi", null, /^\d+$/.test(a.answer) ? `${a.answer})` : a.answer),
+                        " ",
+                        /^\d+$/.test(a.answer) ? ((_a = c.options) === null || _a === void 0 ? void 0 : _a[Number(a.answer) - 1]) || 'گزینهٔ نامشخص' : a.answer),
+                    React.createElement("strong", null, Number(a.votes).toLocaleString('fa-IR'))); })),
+                React.createElement("small", { className: "sms-campaign-key" },
+                    "\u06A9\u0644\u06CC\u062F \u067E\u0627\u0633\u062E: ",
+                    React.createElement("bdi", null, c.keyword)))))));
 }
 function SmsSend() {
     const TABS = [["drivers", "به رانندگان"], ["custom", "لیست دلخواه (تایپی/اکسل)"], ["bill_bulk", "آبونمان (گروهی)"], ["taxi_lic", "پروانهٔ تاکسیرانی"], ["op_lic", "پروانهٔ بهره‌برداری"], ["inspection", "معاینهٔ فنی"], ["insurance", "بیمهٔ شخص ثالث"], ["queue", "صف ارسال"], ["inbox", "صندوق ورودی"], ["campaign", "نظرسنجی و مسابقه"]];
@@ -22171,17 +22263,29 @@ function SmsSend() {
     const refreshCredit = React.useCallback(() => setCreditRevision(n => n + 1), []);
     const activate = k => { setVisited(prev => prev.includes(k) ? prev : [...prev, k]); setTab(k); };
     return (React.createElement("div", { className: "panel admin-workspace-page admin-form-page sms-workspace", dir: "rtl" },
-        React.createElement("header", { className: "workspace-section-heading" },
+        React.createElement("header", { className: "sms-page-heading" },
             React.createElement("div", null,
-                React.createElement("span", null, "\u067E\u06CC\u0627\u0645\u200C\u0647\u0627 \u0648 \u0627\u0631\u062A\u0628\u0627\u0637\u0627\u062A"),
-                React.createElement("h3", null, "\u0627\u0631\u0633\u0627\u0644 \u067E\u06CC\u0627\u0645\u06A9"),
-                React.createElement("p", null, "\u0631\u0648\u0634 \u0627\u0631\u0633\u0627\u0644 \u0631\u0627 \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646\u06CC\u062F \u0648 \u067E\u06CC\u0634 \u0627\u0632 \u0627\u0631\u0633\u0627\u0644\u060C \u06AF\u06CC\u0631\u0646\u062F\u06AF\u0627\u0646 \u0648 \u0645\u062A\u0646 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F."))),
+                React.createElement("span", { className: "sms-kicker" }, "\u0645\u0631\u06A9\u0632 \u067E\u06CC\u0627\u0645\u200C\u0647\u0627 \u0648 \u0627\u0631\u062A\u0628\u0627\u0637\u0627\u062A"),
+                React.createElement("h3", null, "\u0627\u0631\u0633\u0627\u0644 \u0648 \u0645\u062F\u06CC\u0631\u06CC\u062A \u067E\u06CC\u0627\u0645\u06A9"),
+                React.createElement("p", null, "\u0631\u0648\u0634 \u0627\u0631\u0633\u0627\u0644\u060C \u06AF\u06CC\u0631\u0646\u062F\u06AF\u0627\u0646 \u0648 \u067E\u06CC\u0627\u0645 \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u06A9\u0646\u06CC\u062F\u061B \u067E\u0627\u0633\u062E\u200C\u0647\u0627 \u0648 \u0635\u0641 \u0627\u0631\u0633\u0627\u0644 \u0631\u0627 \u0627\u0632 \u0647\u0645\u06CC\u0646 \u0628\u062E\u0634 \u067E\u06CC\u06AF\u06CC\u0631\u06CC \u06A9\u0646\u06CC\u062F.")),
+            React.createElement("div", { className: "sms-page-badge" },
+                React.createElement("span", { "aria-hidden": "true" }, "SMS"),
+                React.createElement("strong", null, "\u067E\u0646\u0644 \u067E\u06CC\u0627\u0645\u06A9"))),
         React.createElement("div", { className: "sms-sender-info" },
             React.createElement("strong", null, "\u0641\u0631\u0633\u062A\u0646\u062F\u0647: \u0633\u0631\u0648\u06CC\u0633 \u067E\u06CC\u0627\u0645\u06A9\u06CC \u0633\u0627\u0645\u0627\u0646\u0647"),
             React.createElement("span", null, "\u0634\u0645\u0627\u0631\u0647 \u0641\u0631\u0633\u062A\u0646\u062F\u0647 \u0631\u0627 \u0633\u0631\u0648\u06CC\u0633 \u067E\u06CC\u0627\u0645\u06A9\u06CC \u062A\u0639\u06CC\u06CC\u0646 \u0645\u06CC\u200C\u06A9\u0646\u062F\u061B \u062E\u0637 \u062A\u0627\u06A9\u0633\u06CC\u0631\u0627\u0646\u06CC \u0641\u0642\u0637 \u0628\u0631\u0627\u06CC \u0627\u0646\u062A\u062E\u0627\u0628 \u06AF\u06CC\u0631\u0646\u062F\u06AF\u0627\u0646 \u0627\u0633\u062A.")),
         React.createElement(SmsCreditOverview, { revision: creditRevision }),
-        React.createElement("div", { className: "tabbar sms-methods", "aria-label": "\u0631\u0648\u0634 \u0627\u0631\u0633\u0627\u0644 \u067E\u06CC\u0627\u0645\u06A9" }, TABS.map(([k, t]) => React.createElement("button", { type: "button", key: k, className: "tabbtn" + (tab === k ? " on" : ""), "aria-pressed": tab === k, onClick: () => activate(k) }, t))),
-        TABS.filter(([k]) => visited.includes(k)).map(([k, t]) => React.createElement("section", { key: k, hidden: tab !== k, className: "sms-method-panel", "aria-label": t }, k === "drivers" ? React.createElement(SmsDrivers, { onCreditChanged: refreshCredit }) : k === "custom" ? React.createElement(SmsCustomList, { onCreditChanged: refreshCredit }) : k === "bill_bulk" ? React.createElement(SmsBillBulk, { onCreditChanged: refreshCredit }) : k === "queue" ? React.createElement(SmsWebQueue, { active: tab === k, onCreditChanged: refreshCredit }) : k === "inbox" ? React.createElement(SmsInbox, null) : k === "campaign" ? React.createElement(SmsCampaign, null) : React.createElement(SmsExpiry, { type: k, title: t, onCreditChanged: refreshCredit })))));
+        React.createElement("div", { className: "sms-tabs-shell" },
+            React.createElement("div", { className: "sms-tabs-heading" },
+                React.createElement("div", null,
+                    React.createElement("span", { className: "sms-kicker" }, "\u0627\u0628\u0632\u0627\u0631\u0647\u0627\u06CC \u067E\u06CC\u0627\u0645\u06A9"),
+                    React.createElement("h4", null, "\u0628\u062E\u0634 \u0645\u0648\u0631\u062F\u0646\u0638\u0631 \u0631\u0627 \u0627\u0646\u062A\u062E\u0627\u0628 \u06A9\u0646\u06CC\u062F")),
+                React.createElement("small", null, (TABS.find(([k]) => k === tab) || [])[1])),
+            React.createElement("div", { className: "tabbar sms-methods", role: "tablist", "aria-label": "\u0628\u062E\u0634\u200C\u0647\u0627\u06CC \u067E\u06CC\u0627\u0645\u06A9" }, TABS.map(([k, t], i) => React.createElement("button", { type: "button", role: "tab", id: "sms-tab-" + k, "aria-controls": "sms-panel-" + k, "aria-selected": tab === k, tabIndex: tab === k ? 0 : -1, key: k, className: "tabbtn" + (tab === k ? " on" : ""), onKeyDown: e => { if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key))
+                    return; e.preventDefault(); const buttons = Array.from(e.currentTarget.parentElement.querySelectorAll('[role="tab"]')); const next = e.key === "Home" ? 0 : e.key === "End" ? buttons.length - 1 : (i + (e.key === "ArrowLeft" ? -1 : 1) + buttons.length) % buttons.length; buttons[next].focus(); buttons[next].click(); }, onClick: () => activate(k) },
+                React.createElement("span", { className: "sms-method-index", "aria-hidden": "true" }, String(i + 1).padStart(2, "0")),
+                React.createElement("span", null, t))))),
+        TABS.map(([k, t]) => React.createElement("section", { key: k, id: "sms-panel-" + k, role: "tabpanel", "aria-labelledby": "sms-tab-" + k, hidden: tab !== k, className: "sms-method-panel" }, visited.includes(k) && React.createElement("div", { className: "sms-method-content" }, k === "drivers" ? React.createElement(SmsDrivers, { onCreditChanged: refreshCredit }) : k === "custom" ? React.createElement(SmsCustomList, { onCreditChanged: refreshCredit }) : k === "bill_bulk" ? React.createElement(SmsBillBulk, { onCreditChanged: refreshCredit }) : k === "queue" ? React.createElement(SmsWebQueue, { active: tab === k, onCreditChanged: refreshCredit }) : k === "inbox" ? React.createElement(SmsInbox, null) : k === "campaign" ? React.createElement(SmsCampaign, null) : React.createElement(SmsExpiry, { type: k, title: t, onCreditChanged: refreshCredit }))))));
 }
 // Shared SMS line scope. Never interpret removal of the last line as "all".
 function smsNextLineSelection(previous, id) {
@@ -27798,6 +27902,7 @@ function App() {
     const [authRetry, setAuthRetry] = useState(0);
     const [v, setV] = useState("dashboard");
     const [allowed, setAllowed] = useState([]);
+    const [roleAccess, setRoleAccess] = useState({});
     const [drawer, setDrawer] = useState(false);
     const [brand, setBrand] = useState({});
     const [navigationRestored, setNavigationRestored] = useState(false);
@@ -27885,6 +27990,7 @@ function App() {
             if (!live)
                 return;
             const all = s.role_perms || {};
+            setRoleAccess(s.role_access || {});
             const has = Object.prototype.hasOwnProperty.call(all, String(me.role_id)) || Object.prototype.hasOwnProperty.call(all, me.role_id);
             const rp = all[me.role_id];
             setAllowed(has && Array.isArray(rp) ? rp : null);
@@ -27946,7 +28052,7 @@ function App() {
                 React.createElement("p", null, "\u0628\u0631\u0627\u06CC \u062D\u0641\u0638 \u0627\u0645\u0646\u06CC\u062A\u060C \u0645\u0646\u0648\u0647\u0627 \u0648 \u0627\u0637\u0644\u0627\u0639\u0627\u062A \u0645\u062F\u06CC\u0631\u06CC\u062A\u06CC \u062A\u0627 \u062F\u0631\u06CC\u0627\u0641\u062A \u0645\u062C\u0648\u0632\u0647\u0627\u06CC \u0645\u0639\u062A\u0628\u0631 \u0628\u0627\u0631\u06AF\u0630\u0627\u0631\u06CC \u0646\u0645\u06CC\u200C\u0634\u0648\u0646\u062F."),
                 React.createElement("button", { type: "button", className: "btn p", onClick: () => { settingsLoadError.current = ''; setAuthRetry(n => n + 1); } }, "\u062A\u0644\u0627\u0634 \u0645\u062C\u062F\u062F")));
     const SECTIONS = PANEL_MENU_SECTIONS;
-    const can = (k) => !allowed || allowed.includes(k);
+    const can = (k) => { var _a, _b; const grant = (_b = (_a = roleAccess === null || roleAccess === void 0 ? void 0 : roleAccess[String(me.role_id)]) === null || _a === void 0 ? void 0 : _a.items) === null || _b === void 0 ? void 0 : _b[k]; return typeof (grant === null || grant === void 0 ? void 0 : grant.view) === 'boolean' ? grant.view : (!allowed || allowed.includes(k)); };
     const firstAllowed = SECTIONS.flatMap(([, keys]) => keys).find(k => VIEWS[k] && can(k));
     const vk = can(v) ? v : (firstAllowed || "dashboard");
     const View = firstAllowed || !allowed ? VIEWS[vk].c : () => React.createElement("div", { role: "status", className: "muted", style: { padding: 24, textAlign: "center" } }, "\u0628\u0631\u0627\u06CC \u0633\u0645\u062A \u0634\u0645\u0627 \u062F\u0633\u062A\u0631\u0633\u06CC \u0628\u0647 \u0647\u06CC\u0686 \u0635\u0641\u062D\u0647\u200C\u0627\u06CC \u062A\u0639\u0631\u06CC\u0641 \u0646\u0634\u062F\u0647 \u0627\u0633\u062A. \u0628\u0627 \u0645\u062F\u06CC\u0631 \u0633\u0627\u0645\u0627\u0646\u0647 \u062A\u0645\u0627\u0633 \u0628\u06AF\u06CC\u0631\u06CC\u062F.");
@@ -28069,7 +28175,7 @@ function App() {
                             } } }, "\u062E\u0631\u0648\u062C \u0627\u0632 \u0648\u0628\u200C\u0633\u0627\u06CC\u062A")))),
             passwordDialog && React.createElement(AccountPasswordDialog, { onClose: () => setPasswordDialog(false) }),
             React.createElement("div", { id: "panel-content", className: "page-content", "data-page": vk, tabIndex: -1 },
-                React.createElement(View, { canNavigate: can })))));
+                React.createElement(View, { canNavigate: can, roleAccess: roleAccess, roleId: me.role_id })))));
 }
 const PANEL_BUILD_VERSION = "2.0.52";
 /* خطیار: تضمین می‌کند بعد از هر بار انتشار نسخهٔ جدید، کاربر با اولین بار باز کردن/ورود به پنل،
