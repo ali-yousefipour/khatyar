@@ -20,6 +20,21 @@ assert.match(js,/\(\(step\+1\)\/steps\.length\*100\)/,'wizard progress must incl
 assert.match(css, /\.sc-module \.sc-table\[role="region"\]:focus-visible/,'keyboard region requires a visible focus ring');
 assert.match(css, /max-width:390px/,'report card labels must work on narrow 320/375 screens');
 assert.match(css, /\.sc-module \.sc-worklist-results \.sc-table/,'inbox and report list layout must have its own responsive rules');
+for(const term of ['data-fa-number','const fa=v=>','const en=v=>','faChild','sc-process-timeline','sc-process-entry','sc-process-current','sc-process-empty','مرحلهٔ '])
+ assert.ok(js.includes(term),'complaint UI is missing Persian digit or process timeline support: '+term);
+assert.match(js,/processTimeline\(d\.events\|\|\[\]\)/,'operator complaint details must show the redesigned process timeline');
+assert.match(js,/processTimeline\(x\.history\|\|\[\],true\)/,'complainant portal must show the redesigned process timeline');
+assert.ok(js.includes('event.status_label||event.status'),'complainant history must render the API status label');
+assert.match(css,/\.sc-process-step\.is-latest \.sc-process-entry/,'latest process step must be visually distinct');
+assert.match(css,/@media\(max-width:600px\)\{\.sc-process-summary/,'timeline must adapt to mobile screens');
+assert.match(css,/\.sc-process-history summary:focus-visible/,'process disclosure must have keyboard focus styling');
+const portalJs=fs.readFileSync(path.join(root,'app/assets/school-complaints-portal.js'),'utf8');
+const pdfJs=fs.readFileSync(path.join(root,'app/assets/school-complaints-pdf.js'),'utf8');
+assert.match(portalJs,/value:fa\(code\[index\]\|\|''\)/,'OTP digits must be displayed in Persian');
+assert.match(portalJs,/value:fa\(mobile\)/,'complainant mobile must be displayed in Persian');
+assert.match(portalJs,/const digits=value=>/,'login input must normalize localized digits before sending to API');
+assert.match(pdfJs,/const write=\(value,size=26,bold=false,color='#203a30'\)=>/,'PDF renderer must preserve its visible text writer');
+assert.match(pdfJs,/fa\(value\)/,'PDF visible values must use Persian numerals');
 const portal=fs.readFileSync(path.join(root,'app/school-complaints-portal.html'),'utf8');
 const html=fs.readFileSync(path.join(root,'app/panel.html'),'utf8');
 const version=(content,ext)=>{
@@ -34,8 +49,8 @@ for (const ext of ['js','css']) {
  const active=[html,portal].map(text=>version(text,ext));
  assert.ok(active.every(Boolean),'panel and portal load refreshed complaints asset: '+ext);
  assert.equal(new Set(active).size,1,'panel and portal use same refreshed asset key');
- assert.equal(active[0],'20261229.sepand-student-portal1','new complaints asset version must be cache-busted');
+ assert.equal(active[0],'20261229.fa-digits-timeline2','new complaints asset version must be cache-busted');
 }
-assert.ok(html.indexOf('school-complaints-admin.js?v=20261229.sepand-student-portal1')<html.indexOf('panel.bundle.js'),
+assert.ok(html.indexOf('school-complaints-admin.js?v=20261229.fa-digits-timeline2')<html.indexOf('panel.bundle.js'),
  'refreshed module must load before the compiled panel launcher');
 console.log('PASS complaints tables responsive cards, keyboard scroll and versioned modules');
