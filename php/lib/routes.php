@@ -20821,22 +20821,30 @@ route('GET','/api/school-service/access',function($p,$b,$u){
 function _ssv_school_photo_url($school){
   $id=(int)($school['id']??0);$code=trim((string)($school['code']??''));
   if($id<=0)return null;
-  $root=_ssv_school_photo_assets_root();if(!$root)return null;
-  $dir=$root.DIRECTORY_SEPARATOR.'school-photos';
   $names=['school-'.$id.'.jpg'];
   if($code!=='')$names[]=hash('sha256',$code).'.jpg';
   if($code!=='')$names[]=hash('sha256',$code).'.webp';
-  foreach($names as $name){
-    $file=$dir.DIRECTORY_SEPARATOR.$name;
-    if(is_link($file)||!is_file($file)||!is_readable($file))continue;
-    $real=realpath($file);if(!$real||!str_starts_with($real,$dir.DIRECTORY_SEPARATOR))continue;
-    $image=@getimagesize($real);$mime=(string)($image['mime']??'');
-    if(!in_array($mime,['image/jpeg','image/webp'],true))continue;
-    return '/assets/school-photos/'.$name.'?v='.(string)filemtime($real);
+  foreach(_ssv_school_photo_assets_roots() as $root){
+    $dir=$root.DIRECTORY_SEPARATOR.'school-photos';
+    if(!is_dir($dir)||is_link($dir))continue;
+    $realDir=realpath($dir);if(!$realDir||!str_starts_with($realDir,$root.DIRECTORY_SEPARATOR))continue;
+    foreach($names as $name){
+      $file=$realDir.DIRECTORY_SEPARATOR.$name;
+      if(is_link($file)||!is_file($file)||!is_readable($file))continue;
+      $real=realpath($file);if(!$real||!str_starts_with($real,$realDir.DIRECTORY_SEPARATOR))continue;
+      $image=@getimagesize($real);$mime=(string)($image['mime']??'');
+      if(!in_array($mime,['image/jpeg','image/webp'],true))continue;
+      return '/assets/school-photos/'.$name.'?v='.(string)filemtime($real);
+    }
   }
   return null;
 }
 function _ssv_school_photo_assets_root(){
+  $roots=_ssv_school_photo_assets_roots();
+  foreach($roots as $root){$photoDir=$root.DIRECTORY_SEPARATOR.'school-photos';if(is_dir($photoDir)&&!is_link($photoDir))return $root;}
+  return $roots[0]??null;
+}
+function _ssv_school_photo_assets_roots(){
   $candidates=[];
   $docRoot=isset($_SERVER['DOCUMENT_ROOT'])?rtrim((string)$_SERVER['DOCUMENT_ROOT'],"/\\"):'';
   if($docRoot!=='')$candidates[]=$docRoot.DIRECTORY_SEPARATOR.'assets';
@@ -20844,22 +20852,16 @@ function _ssv_school_photo_assets_root(){
   $candidates[]=__DIR__.DIRECTORY_SEPARATOR.'..'.DIRECTORY_SEPARATOR.'khat-yar.ir'.DIRECTORY_SEPARATOR.'assets';
   // Keep the repository layout usable for local development and tests.
   $candidates[]=__DIR__.DIRECTORY_SEPARATOR.'..'.DIRECTORY_SEPARATOR.'app'.DIRECTORY_SEPARATOR.'assets';
-  $fallback=null;
+  $roots=[];
   foreach($candidates as $candidate){
     // cPanel may expose the document root through a symlink; resolve it before
     // validating individual school files and keep the photo directory itself
     // non-symlinked below.
     if(!is_dir($candidate))continue;
     $root=realpath($candidate);if(!$root||!is_dir($root))continue;
-    if($fallback===null)$fallback=$root;
-    // A host can have more than one valid assets directory (for example a
-    // public_html alias and the application directory). Prefer the one that
-    // actually contains the school photos, instead of stopping at the first
-    // existing assets directory and making every URL silently resolve to null.
-    $photoDir=$root.DIRECTORY_SEPARATOR.'school-photos';
-    if(is_dir($photoDir)&&!is_link($photoDir))return $root;
+    if(!in_array($root,$roots,true))$roots[]=$root;
   }
-  return $fallback;
+  return $roots;
 }
 function _ssv_attach_school_photo_urls($rows){
   foreach($rows as &$row)$row['school_photo_url']=_ssv_school_photo_url($row);unset($row);
