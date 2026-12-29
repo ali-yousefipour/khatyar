@@ -27,28 +27,28 @@ CREATE TABLE IF NOT EXISTS school_service_sepand_students (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 SET @ssv_has_student_vehicle_column=(SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='school_service_vehicles' AND COLUMN_NAME='sepand_student_national_code');
-SET @ssv_ddl=IF(@ssv_has_student_vehicle_column=0,'ALTER TABLE school_service_vehicles ADD COLUMN sepand_student_national_code VARCHAR(10) NULL','SELECT 1');
+SET @ssv_ddl=IF(@ssv_has_student_vehicle_column=0,'ALTER TABLE school_service_vehicles ADD COLUMN sepand_student_national_code VARCHAR(10) NULL','SET @ssv_noop=1');
 PREPARE ssv_student_stmt FROM @ssv_ddl;
 EXECUTE ssv_student_stmt;
 DEALLOCATE PREPARE ssv_student_stmt;
 SET @ssv_has_student_vehicle_index=(SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='school_service_vehicles' AND INDEX_NAME='idx_ssv_sepand_student');
-SET @ssv_ddl=IF(@ssv_has_student_vehicle_index=0,'ALTER TABLE school_service_vehicles ADD KEY idx_ssv_sepand_student (sepand_student_national_code)','SELECT 1');
+SET @ssv_ddl=IF(@ssv_has_student_vehicle_index=0,'ALTER TABLE school_service_vehicles ADD KEY idx_ssv_sepand_student (sepand_student_national_code)','SET @ssv_noop=1');
 PREPARE ssv_student_stmt FROM @ssv_ddl;
 EXECUTE ssv_student_stmt;
 DEALLOCATE PREPARE ssv_student_stmt;
 
 SET @sc_has_student_code=(SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='school_complaints' AND COLUMN_NAME='student_national_code');
-SET @sc_ddl=IF(@sc_has_student_code=0,'ALTER TABLE school_complaints ADD COLUMN student_national_code VARCHAR(10) NULL AFTER service_vehicle_snapshot','SELECT 1');
+SET @sc_ddl=IF(@sc_has_student_code=0,'ALTER TABLE school_complaints ADD COLUMN student_national_code VARCHAR(10) NULL AFTER service_vehicle_snapshot','SET @ssv_noop=1');
 PREPARE sc_student_stmt FROM @sc_ddl;
 EXECUTE sc_student_stmt;
 DEALLOCATE PREPARE sc_student_stmt;
 SET @sc_has_student_snapshot=(SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='school_complaints' AND COLUMN_NAME='student_snapshot');
-SET @sc_ddl=IF(@sc_has_student_snapshot=0,'ALTER TABLE school_complaints ADD COLUMN student_snapshot LONGTEXT NULL AFTER student_national_code','SELECT 1');
+SET @sc_ddl=IF(@sc_has_student_snapshot=0,'ALTER TABLE school_complaints ADD COLUMN student_snapshot LONGTEXT NULL AFTER student_national_code','SET @ssv_noop=1');
 PREPARE sc_student_stmt FROM @sc_ddl;
 EXECUTE sc_student_stmt;
 DEALLOCATE PREPARE sc_student_stmt;
 SET @sc_has_student_index=(SELECT COUNT(*) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='school_complaints' AND INDEX_NAME='idx_school_complaints_student');
-SET @sc_ddl=IF(@sc_has_student_index=0,'ALTER TABLE school_complaints ADD KEY idx_school_complaints_student (student_national_code)','SELECT 1');
+SET @sc_ddl=IF(@sc_has_student_index=0,'ALTER TABLE school_complaints ADD KEY idx_school_complaints_student (student_national_code)','SET @ssv_noop=1');
 PREPARE sc_student_stmt FROM @sc_ddl;
 EXECUTE sc_student_stmt;
 DEALLOCATE PREPARE sc_student_stmt;

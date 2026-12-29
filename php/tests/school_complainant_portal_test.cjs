@@ -16,6 +16,7 @@ const trackingTool=fs.readFileSync(path.join(root,'tools/migrate_tracking_codes.
 const vehicleMigration=fs.readFileSync(path.join(root,'migrations/20261227_03_school_complaint_vehicle_snapshot.sql'),'utf8');
 const profileMigration=fs.readFileSync(path.join(root,'migrations/20261228_school_complainant_profiles.sql'),'utf8');
 const deploy=fs.readFileSync(path.join(root,'../.github/workflows/deploy-php.yml'),'utf8');
+const studentMigration=fs.readFileSync(path.join(root,'migrations/20261229_02_sepand_students_and_complaints.sql'),'utf8');
 for(const endpoint of ['/otp/request','/otp/verify','/my','/submit'])assert.ok(auth.includes(endpoint)||routes.includes(endpoint),`missing ${endpoint}`);
 assert.match(auth,/password_hash\(\$code/);
 assert.match(auth,/password_verify\(\$code/);
@@ -122,5 +123,7 @@ assert.match(ui,/دانش‌آموزان و سرویس‌های شما/);
 assert.match(deploy,/school_complainant_profile/);
 assert.match(deploy,/school_sepand_students_schema/);
 assert.match(deploy,/20261229_02_sepand_students_and_complaints\.sql/);
+assert.doesNotMatch(studentMigration,/'SELECT 1'/i,'idempotent prepared migration branches must not leave an unbuffered result set open');
+assert.match(studentMigration,/'SET @ssv_noop=1'/i,'migration no-op branches must use a statement without a result set');
 assert.match(deploy,/20261228_school_complainant_profiles\.sql/);
 console.log('PASS school complainant OTP, direct wizard, tracking and history contracts');
