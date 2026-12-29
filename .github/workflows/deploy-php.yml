@@ -1516,7 +1516,8 @@ jobs:
               http_response_code(500);
               error_log('Employment schema deployment ['.$stage.']: '.$error->getMessage());
               @unlink(__FILE__);
-              echo json_encode(['ok'=>false, 'error'=>'schema migration failed', 'stage'=>$stage]);
+              $diagnostic=str_replace(["\r","\n"],' ',get_class($error).': '. $error->getMessage());
+              echo json_encode(['ok'=>false, 'error'=>'schema migration failed', 'stage'=>$stage, 'diagnostic'=>substr($diagnostic,0,320)]);
           }
           PHP
           sed -i "s/__SCHEMA_TOKEN__/${token}/g" "/tmp/${installer}"
