@@ -38,4 +38,7 @@ assert.match(mobile,/schoolPhotoUri/);
 assert.match(mobile,/apiBase\(\)\.replace/);
 assert.match(cache,/updateCachedSchoolPhoto/);
 assert.match(panel,/school_photo_url/);
+assert.match(panel,/async function ssvEnsureSchoolPhotoUrls\(rows\)/);
+assert.match(panel,/window\.crypto\.subtle\.digest\('SHA-256'/);
+assert.match(panel,/rows=await ssvEnsureSchoolPhotoUrls\(rows\);mapRows=await ssvEnsureSchoolPhotoUrls\(mapRows\)/);
 console.log('school_service_school_photo_test: PASS');
