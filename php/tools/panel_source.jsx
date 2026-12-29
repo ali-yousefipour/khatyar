@@ -7628,12 +7628,18 @@ function DashboardConfig(){
 function RolePerms(){
   // تنها مرجع آیتم‌های دسترسی، همان فهرست واقعی منوی پنل است.
   const MENU=PANEL_MENU_SECTIONS.flatMap(([section,keys])=>keys.filter(k=>VIEWS[k]).map(k=>[k,VIEWS[k].t,section]));
-  const [roles,setRoles]=useState([]); const [perms,setPerms]=useState({}); const [sel,setSel]=useState(null);
-  useEffect(()=>{ db.roles().then(rs=>{setRoles(rs);}).catch(()=>{}); db.settings().then(s=>setPerms(s.role_perms||{})).catch(()=>{}); },[]);
+  const ATTENDANCE_TABS=[['daily','گزارش تردد'],['work','بررسی کارکرد'],['incomplete','ترددهای ناقص'],['absent','گزارش‌گیری غایبین'],['vehicle','گزارش محاسبه خودرویی و موتوری']];
+  const [roles,setRoles]=useState([]); const [perms,setPerms]=useState({}); const [access,setAccess]=useState({}); const [sel,setSel]=useState(null);
+  useEffect(()=>{ db.roles().then(rs=>{setRoles(rs);}).catch(()=>{}); db.settings().then(s=>{setPerms(s.role_perms||{});setAccess(s.role_access||{});}).catch(()=>{}); },[]);
   const allowed=sel!=null?(perms[sel]||MENU.map(m=>m[0])):[];
-  const toggle=(k)=>{ if(sel==null)return; const cur=new Set(perms[sel]||MENU.map(m=>m[0])); cur.has(k)?cur.delete(k):cur.add(k); setPerms({...perms,[sel]:[...cur]}); };
-  const toggleSection=(keys,enable)=>{if(sel==null)return;const cur=new Set(perms[sel]||MENU.map(m=>m[0]));keys.forEach(k=>enable?cur.add(k):cur.delete(k));setPerms({...perms,[sel]:MENU.map(([k])=>k).filter(k=>cur.has(k))});};
-  const save=async()=>{ await db.saveSettings({role_perms:perms}); alert("دسترسی سمت‌ها ذخیره شد. (پس از ورود مجدد کاربران اعمال می‌شود)"); };
+  const roleAccess=sel!=null?(access[sel]||{}):{};
+  const itemGrant=k=>roleAccess.items?.[k]||{};
+  const itemView=k=>typeof itemGrant(k).view==='boolean'?itemGrant(k).view:allowed.includes(k);
+  const itemEdit=k=>typeof itemGrant(k).edit==='boolean'?itemGrant(k).edit:allowed.includes(k);
+  const setItem=(k,patch)=>{if(sel==null)return;const view=patch.view??itemView(k);const edit=patch.edit??itemEdit(k);const next={...roleAccess,items:{...(roleAccess.items||{}),[k]:{view,edit:view&&edit}}};setAccess({...access,[sel]:next});const keys=new Set(perms[sel]||MENU.map(m=>m[0]));view?keys.add(k):keys.delete(k);setPerms({...perms,[sel]:MENU.map(([key])=>key).filter(key=>keys.has(key))});};
+  const setTab=(tab,patch)=>{if(sel==null)return;const current=roleAccess.tabs?.attreport?.[tab]||{};const view=patch.view??(typeof current.view==='boolean'?current.view:itemView('attreport'));const edit=patch.edit??(typeof current.edit==='boolean'?current.edit:itemEdit('attreport'));const tabs={...(roleAccess.tabs||{}),attreport:{...(roleAccess.tabs?.attreport||{}),[tab]:{view,edit:view&&edit}}};setAccess({...access,[sel]:{...roleAccess,tabs}});};
+  const toggleSection=(keys,enable)=>{if(sel==null)return;const current=new Set(perms[sel]||MENU.map(m=>m[0]));keys.forEach(k=>enable?current.add(k):current.delete(k));const nextPerms=MENU.map(([k])=>k).filter(k=>current.has(k));const items={...(roleAccess.items||{})};for(const k of keys)items[k]={...items[k],view:enable,edit:enable&&itemEdit(k)};setPerms({...perms,[sel]:nextPerms});setAccess({...access,[sel]:{...roleAccess,items}});};
+  const save=async()=>{ await db.saveSettings({role_perms:perms,role_access:access}); alert("دسترسی سمت‌ها ذخیره شد."); };
   return(<div>
     <p className="muted" style={{marginBottom:8}}>برای هر سمت تعیین کنید کدام بخش‌های پنل را ببیند. اگر برای سمتی چیزی تعریف نشود، همهٔ بخش‌ها در دسترس است.</p>
     <select className="input" value={sel??""} onChange={e=>setSel(e.target.value?+e.target.value:null)}>
@@ -7645,10 +7651,14 @@ function RolePerms(){
           <button type="button" className="btn" onClick={()=>toggleSection(keys,true)}>انتخاب همه</button>
           <button type="button" className="btn" onClick={()=>toggleSection(keys,false)}>حذف همه</button>
         </div></div>
-        {keys.map(k=><label key={k} className="row" style={{justifyContent:"space-between",padding:"6px 2px",borderBottom:"1px solid var(--line)"}}>
-          <span style={{fontSize:13}}>{VIEWS[k].t}</span><input type="checkbox" checked={allowed.includes(k)} onChange={()=>toggle(k)}/>
-        </label>)}
+        {keys.map(k=><div key={k} style={{padding:"8px 2px",borderBottom:"1px solid var(--line)"}}>
+          <strong style={{fontSize:13}}>{VIEWS[k].t}</strong><div className="row" style={{gap:14,flexWrap:"wrap",marginTop:5}}>
+            <label className="row" style={{gap:5,fontSize:12}}><input type="checkbox" checked={itemView(k)} onChange={event=>setItem(k,{view:event.target.checked})}/>مشاهده</label>
+            <label className="row" style={{gap:5,fontSize:12}}><input type="checkbox" checked={itemEdit(k)} disabled={!itemView(k)} onChange={event=>setItem(k,{edit:event.target.checked})}/>ویرایش و تغییرات</label>
+          </div>
+        </div>)}
       </section>)}
+      {itemView('attreport')&&<section style={{margin:"12px 0",padding:12,border:"1px solid var(--line)",borderRadius:12}}><strong>تب‌های گزارش تردد پرسنل</strong><p className="muted" style={{margin:"5px 0 8px"}}>نمایش تب‌ها مستقل است؛ تب گزارش روزانه امکان اصلاح سوابق ثبت‌شده و تب کارکرد امکان نهایی‌سازی کارکرد را دارد.</p>{ATTENDANCE_TABS.map(([key,label])=>{const grant=roleAccess.tabs?.attreport?.[key]||{};const view=typeof grant.view==='boolean'?grant.view:itemView('attreport');const edit=typeof grant.edit==='boolean'?grant.edit:itemEdit('attreport');return <div key={key} className="row" style={{justifyContent:"space-between",gap:10,flexWrap:"wrap",padding:"7px 2px",borderBottom:"1px solid var(--line)"}}><span>{label}</span><div className="row" style={{gap:14}}><label className="row" style={{gap:5,fontSize:12}}><input type="checkbox" checked={view} onChange={event=>setTab(key,{view:event.target.checked})}/>مشاهده</label>{['daily','work'].includes(key)?<label className="row" style={{gap:5,fontSize:12}}><input type="checkbox" checked={edit} disabled={!view} onChange={event=>setTab(key,{edit:event.target.checked})}/>ویرایش و تغییرات</label>:<span className="muted" style={{fontSize:12}}>فقط مشاهده</span>}</div></div>;})}</section>}
       <button className="btn p" style={{marginTop:10}} onClick={save}>ذخیرهٔ دسترسی‌ها</button></div>}
   </div>);
 }
@@ -9120,7 +9130,7 @@ function Holidays(){
 
 // گزارش کارکرد ماهانه
 // گزارش تردد پرسنل (مدل فینتو) — سطر روزانه + پاپ‌آپ لیست ورود/خروج + ویرایش ساعت توسط ادمین
-function AttendanceDailyReport({initialUserId=null,initialName='',initialFrom='',initialTo='',initialFocusColumn='',initialDetailDate='',detailOnly=false,onDetailClose=null,onChanged=null}={}){
+function AttendanceDailyReport({initialUserId=null,initialName='',initialFrom='',initialTo='',initialFocusColumn='',initialDetailDate='',detailOnly=false,onDetailClose=null,onChanged=null,canEdit=true}={}){
   const [users,setUsers]=useState([]);
   const [usersLoading,setUsersLoading]=useState(true);
   const [uid,setUid]=useState("");
@@ -9475,7 +9485,7 @@ function AttendanceDailyReport({initialUserId=null,initialName='',initialFrom=''
                 {isGpsDeficit&&mins(getter(d))>0
                   ? <button type="button" className="btn g" style={{padding:"2px 6px",fontSize:11,cursor:"pointer",fontWeight:800,color:"#1764cf"}} title="نمایش دلایل و رفع کسر کار" onClick={()=>setGpsDeficitModal({kind:title==="کسر کار خاموشی اینترنت"?'internet':'gps',jdate:d.jdate,minutes:mins(getter(d)),details:title==="کسر کار خاموشی اینترنت"?(d.internet_inactive_details||[]):(d.gps_inactive_details||[])})}>{attendanceCell(getter(d))}</button>
                   : (title==="مازاد حضور"&&mins(d.surplus)>0)
-                    ? <button type="button" className="btn g" style={{padding:"2px 6px",fontSize:11,cursor:"pointer",fontWeight:800}} title={title==="مازاد حضور"?"تبدیل مازاد حضور به اضافه‌کار":"تبدیل کسری کار به مرخصی استحقاقی ساعتی"} onClick={()=>setConversionModal({mode:title==="مازاد حضور"?"surplus":"shortage",jdate:d.jdate,minutes:mins(title==="مازاد حضور"?d.surplus:d.shortage),day:d})}>{attendanceCell(getter(d))}</button>
+                    ? canEdit?<button type="button" className="btn g" style={{padding:"2px 6px",fontSize:11,cursor:"pointer",fontWeight:800}} title="تبدیل مازاد حضور به اضافه‌کار" onClick={()=>setConversionModal({mode:"surplus",jdate:d.jdate,minutes:mins(d.surplus),day:d})}>{attendanceCell(getter(d))}</button>:attendanceCell(getter(d))
                     : isShiftDeficit&&deficitActive
                     ? <button type="button" className="btn g" style={{padding:"2px 6px",fontSize:11,color:"#c62828"}} title="مشاهده ساعت موظفی شیفت و تردد واقعی" onClick={()=>setShiftDeficitModal({jdate:d.jdate,shift_start:d.shift_start||d.shift_in||d.shift?.start_time||d.data?.shift_start,shift_end:d.shift_end||d.shift_out||d.shift?.end_time||d.data?.shift_end,actual_in:dayVal(d,"in"),actual_out:dayVal(d,"out"),expected:mins(d.expected),shortage:mins(d.shortage)||mins(d.absence_shortage),day:d})}>{attendanceCell(getter(d))}</button>
                     : attendanceCell(getter(d))}{title==="تاریخ"&&red&&<span style={{display:"block",fontSize:10}}>تعطیل</span>}
@@ -9494,7 +9504,7 @@ function AttendanceDailyReport({initialUserId=null,initialName='',initialFrom=''
           {[["ساعت موظفی ورود",attendanceCell(shiftDeficitModal.shift_start||"ثبت نشده")],["ساعت موظفی خروج",attendanceCell(shiftDeficitModal.shift_end||"ثبت نشده")],["ورود ثبت‌شده",attendanceCell(shiftDeficitModal.actual_in||"—")],["خروج ثبت‌شده",attendanceCell(shiftDeficitModal.actual_out||"—")],["موظفی روز",hm(shiftDeficitModal.expected||0)],["کسری کار",hm(shiftDeficitModal.shortage||0)]].map(([label,value],i)=><div className={'attendance-shift-stat'+(i===5?' is-shortage':'')} key={label}><span>{label}</span><strong>{value}</strong></div>)}
         </div>
         <p className="attendance-shift-note">ساعت‌های موظفی فقط در صورت وجود در تعریف شیفت نمایش داده می‌شوند. برای شیفت شناور، زمان فرضی درج نمی‌شود.</p>
-        <div className="attendance-shift-actions">{Number(shiftDeficitModal.shortage||0)>0&&<button type="button" className="btn p" onClick={()=>{setConversionModal({mode:"shortage",jdate:shiftDeficitModal.jdate,minutes:shiftDeficitModal.shortage,day:shiftDeficitModal.day});setShiftDeficitModal(null);}}>تبدیل کسری کار به مرخصی استحقاقی ساعتی</button>}<button type="button" className="btn g" onClick={()=>setShiftDeficitModal(null)}>انصراف</button></div>
+        <div className="attendance-shift-actions">{canEdit&&Number(shiftDeficitModal.shortage||0)>0&&<button type="button" className="btn p" onClick={()=>{setConversionModal({mode:"shortage",jdate:shiftDeficitModal.jdate,minutes:shiftDeficitModal.shortage,day:shiftDeficitModal.day});setShiftDeficitModal(null);}}>تبدیل کسری کار به مرخصی استحقاقی ساعتی</button>}<button type="button" className="btn g" onClick={()=>setShiftDeficitModal(null)}>انصراف</button></div>
       </div>
     </div>}
     {gpsDeficitModal&&<div role="presentation" onClick={e=>{if(e.target===e.currentTarget)setGpsDeficitModal(null);}} style={{position:"fixed",inset:0,zIndex:100500,background:"rgba(0,0,0,.58)",display:"flex",alignItems:"center",justifyContent:"center",padding:"clamp(10px,2vw,24px)"}}>
@@ -9507,10 +9517,10 @@ function AttendanceDailyReport({initialUserId=null,initialName='',initialFrom=''
           {gpsDeficitModal.details.length===0
             ? <div className="muted" style={{fontSize:13,padding:12}}>برای این کسری، بازه و علت جزئی در سوابق قابل دسترسی پیدا نشد. این مورد به‌تنهایی اثبات نمی‌کند که برنامه بسته یا GPS خاموش بوده است.</div>
             : <div><p style={{fontSize:12,margin:"0 0 10px",color:"var(--muted)"}}>برای حذف اثر هر بازه، دکمه «حذف و بی‌اثر کردن» همان ردیف را انتخاب کنید. دلیل حذف ثبت شده و شواهد GPS نگهداری می‌شود.</p><div className="attendance-punch-table" style={{overflowX:"auto",border:"1px solid var(--line)",borderRadius:10}}><table style={{width:"100%",minWidth:650}}>
-                <thead><tr><th>از ساعت</th><th>تا ساعت</th><th>مدت</th><th>علت / شواهد ثبت‌شده</th><th>حذف و بی‌اثر کردن</th></tr></thead>
+                <thead><tr><th>از ساعت</th><th>تا ساعت</th><th>مدت</th><th>علت / شواهد ثبت‌شده</th>{canEdit&&<th>حذف و بی‌اثر کردن</th>}</tr></thead>
                 <tbody>{gpsDeficitModal.details.map((r,i)=>{const start=String(r.start_at||"");const end=String(r.end_at||"");const startTime=start.slice(11,16)||"—";const endTime=end.slice(11,16)||"—";const nextDay=start.slice(0,10)!==end.slice(0,10);return <tr key={i}>
                   <td style={{whiteSpace:"nowrap"}}>{faPlain(startTime)}</td><td style={{whiteSpace:"nowrap"}}>{faPlain(endTime)}{nextDay?<span style={{fontSize:10,display:"block",color:"var(--muted)"}}>روز بعد</span>:null}</td><td style={{whiteSpace:"nowrap"}}>{hm(r.minutes||0)}</td><td style={{whiteSpace:"normal",minWidth:260}}><div>{r.reason||"علت مشخص نیست"}</div><div style={{fontSize:10,color:"var(--muted)",marginTop:3}}>شاهد: {r.evidence||"—"}</div></td>
-                  <td style={{minWidth:170,textAlign:"center"}}><button type="button" className="btn d" style={{display:"inline-flex",justifyContent:"center",alignItems:"center",background:"#b42318",color:"#fff",border:"1px solid #912018",fontWeight:800,padding:"9px 12px",whiteSpace:"nowrap",cursor:"pointer"}} aria-label="حذف و بی‌اثر کردن این بازه کسر کار GPS" onClick={async()=>{
+                  {canEdit&&<td style={{minWidth:170,textAlign:"center"}}><button type="button" className="btn d" style={{display:"inline-flex",justifyContent:"center",alignItems:"center",background:"#b42318",color:"#fff",border:"1px solid #912018",fontWeight:800,padding:"9px 12px",whiteSpace:"nowrap",cursor:"pointer"}} aria-label="حذف و بی‌اثر کردن این بازه کسر کار GPS" onClick={async()=>{
                     const reason=prompt("دلیل لغو این بازه کسر کار را وارد کنید (در سوابق مدیریتی ثبت می‌شود):","");
                     if(reason===null)return;
                     if(reason.trim().length<5){alert("برای لغو کسر کار، توضیح حداقل پنج‌حرفی الزامی است.");return;}
@@ -9519,14 +9529,14 @@ function AttendanceDailyReport({initialUserId=null,initialName='',initialFrom=''
                       await SEND("POST",gpsDeficitModal.kind==='internet'?"/admin/attendance-internet-waiver":"/admin/attendance-gps-waiver",{user_id:Number(uid),jdate:String(gpsDeficitModal.jdate||"").replaceAll("/","-"),start_at:r.start_at,end_at:r.end_at,reason:reason.trim()});
                       setGpsDeficitModal(null);await refresh();
                     }catch(error){alert(error.message||"لغو کسر کار انجام نشد");}
-                  }}>حذف و بی‌اثر کردن</button></td>
+                  }}>حذف و بی‌اثر کردن</button></td>}
                 </tr>})}</tbody>
               </table></div></div>}
           <div style={{fontSize:11,color:"var(--muted)",marginTop:12}}>نبود تأیید دوره‌ای، ورود به پس‌زمینه یا قطع ارتباط به‌تنهایی علت کسر کار نیست؛ این گزارش فقط بازه‌های دارای رویداد صریح gps_off را نشان می‌دهد.</div>
         </div>
       </div>
     </div>}
-    {conversionModal&&<AttendanceConversionModal userId={uid} mode={conversionModal.mode} jdate={conversionModal.jdate} minutes={conversionModal.minutes} day={conversionModal.day} onSaved={async()=>{setConversionModal(null);await refresh();}} onClose={()=>setConversionModal(null)}/>}
+    {canEdit&&conversionModal&&<AttendanceConversionModal userId={uid} mode={conversionModal.mode} jdate={conversionModal.jdate} minutes={conversionModal.minutes} day={conversionModal.day} onSaved={async()=>{setConversionModal(null);await refresh();}} onClose={()=>setConversionModal(null)}/>}
     </>}
     {detailOnly&&busy&&<div className="attendance-report-state" role="status" aria-live="polite">در حال دریافت جزئیات تردد…</div>}
     {detailOnly&&!busy&&reportError&&<div className="attendance-report-state" role="alert"><strong>دریافت جزئیات تردد انجام نشد.</strong><div>{reportError}</div><button type="button" className="btn p" onClick={()=>run(uid,initialFrom,initialTo)} style={{marginTop:10}}>تلاش دوباره</button></div>}
@@ -9551,12 +9561,12 @@ function AttendanceDailyReport({initialUserId=null,initialName='',initialFrom=''
                 <td style={{wordBreak:"break-word"}}>{p.device||"—"}</td>
                 <td><div style={{display:"flex",justifyContent:"center",alignItems:"center",gap:6,flexWrap:"wrap"}}>
                   {hasGps&&<button className="btn g" style={{padding:"5px 8px",fontSize:11}} onClick={()=>setMapPunch(p)}>📍 نمایش ورود و خروج در نقشه</button>}
-                  <button className="btn g" style={{padding:"5px 8px",fontSize:11}} onClick={()=>{setOpenDay(null);setEdit({
+                  {canEdit&&<button className="btn g" style={{padding:"5px 8px",fontSize:11}} onClick={()=>{setOpenDay(null);setEdit({
                     ...p,
                     in: p?.in ?? p?.in_full ?? p?.check_in ?? p?.first_in ?? p?.first_entry ?? d?.in ?? d?.first_in ?? d?.first_entry ?? "",
                     out: p?.out ?? p?.out_full ?? p?.check_out ?? p?.last_out ?? p?.last_exit ?? d?.out ?? d?.last_out ?? d?.last_exit ?? ""
-                  })}}>اصلاح</button>
-                  <button className="btn g" style={{padding:"5px 8px",fontSize:11}} onClick={()=>delPunch(p)}>حذف</button>
+                  })}}>اصلاح</button>}
+                  {canEdit&&<button className="btn g" style={{padding:"5px 8px",fontSize:11}} onClick={()=>delPunch(p)}>حذف</button>}
                 </div></td>
               </tr>})}</tbody>
             </table>
@@ -9576,8 +9586,8 @@ function AttendanceDailyReport({initialUserId=null,initialName='',initialFrom=''
           <div style={{marginTop:16,paddingTop:14,borderTop:"1px solid var(--line)"}}>
             <div style={{marginBottom:10}}><b>درخواست‌های این روز</b></div>
             <div className="attendance-day-actions">
-              <button className="btn p" style={{width:"100%"}} onClick={()=>setRequestModal({jdate:d.jdate})}>ثبت درخواست</button>
-              <button className="btn g" style={{width:"100%"}} onClick={()=>setAddModal({jdate:d.jdate})}>ثبت تردد دستی</button>
+              {canEdit&&<button className="btn p" style={{width:"100%"}} onClick={()=>setRequestModal({jdate:d.jdate})}>ثبت درخواست</button>}
+              {canEdit&&<button className="btn g" style={{width:"100%"}} onClick={()=>setAddModal({jdate:d.jdate})}>ثبت تردد دستی</button>}
             </div>
             <div style={{marginTop:12}}>
               {dayRequestsBusy?<p className="muted" role="status">در حال دریافت درخواست‌های این روز…</p>:dayRequestsError?<div className="attendance-audit-error" role="alert">{dayRequestsError}<button type="button" className="btn g" onClick={()=>setDayRequestsReload(v=>v+1)}>تلاش دوباره</button></div>:dayRequests.length===0?<div className="muted" style={{fontSize:12}}>درخواستی برای این روز ثبت نشده است.</div>:
@@ -9592,8 +9602,8 @@ function AttendanceDailyReport({initialUserId=null,initialName='',initialFrom=''
       </div>
     </div>:null})()}
     {mapPunch&&(()=>{const valid=(a,b)=>a!==null&&a!==undefined&&a!==""&&b!==null&&b!==undefined&&b!==""&&Number.isFinite(Number(a))&&Number.isFinite(Number(b))&&Math.abs(Number(a))<=90&&Math.abs(Number(b))<=180;const hasIn=valid(mapPunch.in_lat,mapPunch.in_lng),hasOut=valid(mapPunch.out_lat,mapPunch.out_lng);const routeUrl=hasIn&&hasOut?"https://www.google.com/maps/dir/?api=1&origin="+encodeURIComponent(mapPunch.in_lat+","+mapPunch.in_lng)+"&destination="+encodeURIComponent(mapPunch.out_lat+","+mapPunch.out_lng):"https://www.google.com/maps?q="+encodeURIComponent((hasIn?mapPunch.in_lat+","+mapPunch.in_lng:mapPunch.out_lat+","+mapPunch.out_lng));return <div style={{position:"fixed",inset:0,zIndex:100000,background:"rgba(0,0,0,.62)",display:"flex",alignItems:"center",justifyContent:"center",padding:16}} onClick={()=>setMapPunch(null)}><div className="card-p" style={{width:"min(900px,96vw)",height:"min(720px,92vh)",display:"flex",flexDirection:"column",gap:10,overflow:"hidden"}} onClick={e=>e.stopPropagation()}><div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10}}><div><h3 style={{margin:0}}>موقعیت ورود و خروج با GPS</h3><div style={{fontSize:12,color:"var(--muted)",marginTop:4}}>{hasIn?"نقطه ورود ثبت شده":"مختصات ورود ثبت نشده"} · {hasOut?"نقطه خروج ثبت شده":"مختصات خروج ثبت نشده"}</div></div><button className="btn g" onClick={()=>setMapPunch(null)}>بستن</button></div><div ref={mapContainerRef} style={{display:"block",position:"relative",width:"100%",height:"clamp(320px, 52vh, 460px)",minHeight:320,maxHeight:460,flex:"0 0 auto",background:"#e8edf0",borderRadius:10,overflow:"hidden",border:"1px solid var(--line)"}} aria-label="نقشه نقاط ورود و خروج"/><div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,flexWrap:"wrap"}}><div style={{fontSize:12,color:"var(--muted)"}}>{hasIn?"ورود: "+mapPunch.in_lat+", "+mapPunch.in_lng:"ورود: ثبت نشده"} · {hasOut?"خروج: "+mapPunch.out_lat+", "+mapPunch.out_lng:"خروج: ثبت نشده"}</div><a className="btn g" href={routeUrl} target="_blank" rel="noreferrer">{hasIn&&hasOut?"نمایش مسیر ورود تا خروج در Google Maps":"باز کردن نقطه ثبت‌شده در Google Maps"}</a></div></div></div>})()}
-    {edit&&<PunchEditModal punch={edit} onSave={savePunch} onClose={()=>setEdit(null)}/>}
-    {addModal&&<PunchAddModal jdate={addModal.jdate} onSave={addPunch} onClose={()=>setAddModal(null)}/>}
+    {canEdit&&edit&&<PunchEditModal punch={edit} onSave={savePunch} onClose={()=>setEdit(null)}/>}
+    {canEdit&&addModal&&<PunchAddModal jdate={addModal.jdate} onSave={addPunch} onClose={()=>setAddModal(null)}/>}
     {requestModal&&<AttendanceRequestModal userId={uid} jdate={requestModal.jdate} onSaved={async()=>{setRequestModal(null);await refresh();setDayRequestsReload(v=>v+1);}} onClose={()=>setRequestModal(null)}/>}
   </div>);
 }
@@ -10191,7 +10201,7 @@ function CompanyWorkReport({year,month,onPeriodChange}){
 }
 
 
-function WorkReviewReport(){
+function WorkReviewReport({canEditAttendance=true}={}){
   const today=todayJ(),start=`${today[0]}/${String(today[1]).padStart(2,'0')}/01`,end=`${today[0]}/${String(today[1]).padStart(2,'0')}/${String(today[2]).padStart(2,'0')}`;
   const [from,setFrom]=useState(start),[to,setTo]=useState(end),[zone,setZone]=useState(''),[role,setRole]=useState('');
   const [zones,setZones]=useState([]),[roles,setRoles]=useState([]),[rows,setRows]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -10507,12 +10517,12 @@ function AttendanceFindingsReport({kind}){
       </>}
     </div>}
     {detail&&<Modal title={`جزئیات تردد ${detail.name}${detail.jdate?' · '+faPlain(detail.jdate):''}`} onClose={closeDetail} className="attendance-findings-dialog" style={{width:'min(98vw,1500px)',maxHeight:'94vh',overflow:'auto'}}>
-      <AttendanceDailyReport initialUserId={detail.id} initialName={detail.name} initialFrom={detail.jdate||applied?.from||from} initialTo={detail.jdate||applied?.to||to} initialDetailDate={detail.jdate} onChanged={()=>{detailEdited.current=true;}}/>
+      <AttendanceDailyReport initialUserId={detail.id} initialName={detail.name} initialFrom={detail.jdate||applied?.from||from} initialTo={detail.jdate||applied?.to||to} initialDetailDate={detail.jdate} canEdit={canEditAttendance} onChanged={()=>{detailEdited.current=true;}}/>
     </Modal>}
   </section>;
 }
 
-function GroupedAbsenceReport({kind='absent'}={}) {
+function GroupedAbsenceReport({kind='absent',canEditAttendance=true}={}) {
   const incomplete=kind==='incomplete';
   const title=incomplete?'ترددهای ناقص':'گزارش‌گیری غایبین';
   const dayLabel=incomplete?'روز دارای ایراد':'روز غیبت';
@@ -10783,13 +10793,22 @@ function GroupedAbsenceReport({kind='absent'}={}) {
       ):h('p',{role:'status'},incomplete?'تردد ناقصی مطابق فیلترهای انتخاب‌شده یافت نشد.':'غیبتی مطابق فیلترهای انتخاب‌شده یافت نشد.')
     ):null,
     wizard?h(Modal,{title:'ویزارد هوشمند رسیدگی به ترددهای ناقص',onClose:closeWizard,className:'attendance-findings-dialog',style:{width:'min(96vw,760px)',minWidth:0,maxHeight:'92dvh',overflow:'auto',boxSizing:'border-box'}},h('div',{className:'ag-wizard'},wizardBody,h('div',{className:'ag-tools ag-wizard-actions'},wizard.finished?h(React.Fragment,null,button('بازگشت به آخرین مورد',()=>moveWizard(-1)),button('بستن ویزارد',closeWizard,false,{className:'btn p'})):wizard.empty?h(React.Fragment,null,button('بستن',closeWizard),wizard.totalCases?button('تازه‌سازی گزارش',()=>{closeWizard();load(1);},false,{className:'btn p'}):null):h(React.Fragment,null,button('بستن',closeWizard),button('قبلی',()=>moveWizard(-1),wizard.loading||wizard.error||!wizardHasPrevious),!wizard.error&&wizardItem?button('مشاهده جزئیات تردد',openWizardDetail,wizard.loading,{className:'btn g'}):null,wizard.error?null:button(wizardHasNext?'مورد بعدی':'نمایش جمع‌بندی',()=>moveWizard(1),wizard.loading,{className:'btn p'}))))) :null,
-    detail?h(Modal,{title:'جزئیات تردد '+detail.name+' · '+dateText(detail.jdate),onClose:closeDetail,className:'attendance-findings-dialog',style:{width:'min(98vw,1080px)',minWidth:0,maxHeight:'92dvh',overflow:'auto',boxSizing:'border-box'}},h(AttendanceDailyReport,{initialUserId:detail.id,initialName:detail.name,initialFrom:detail.jdate,initialTo:detail.jdate,initialDetailDate:detail.jdate,detailOnly:true,onDetailClose:closeDetail,onChanged:()=>{edited.current=true;}})):null
+    detail?h(Modal,{title:'جزئیات تردد '+detail.name+' · '+dateText(detail.jdate),onClose:closeDetail,className:'attendance-findings-dialog',style:{width:'min(98vw,1080px)',minWidth:0,maxHeight:'92dvh',overflow:'auto',boxSizing:'border-box'}},h(AttendanceDailyReport,{initialUserId:detail.id,initialName:detail.name,initialFrom:detail.jdate,initialTo:detail.jdate,initialDetailDate:detail.jdate,detailOnly:true,canEdit:canEditAttendance,onDetailClose:closeDetail,onChanged:()=>{edited.current=true;}})):null
   );
 }
 
 function AttendanceReport(props){
-  const [tab,setTab]=useState('daily');
-  const tabs=[['daily','گزارش تردد'],['work','بررسی کارکرد'],['incomplete','ترددهای ناقص'],['absent','گزارش‌گیری غایبین'],['vehicle','گزارش محاسبه خودرویی و موتوری']];
+  const [selectedTab,setSelectedTab]=useState('daily');
+  const allTabs=[['daily','گزارش تردد'],['work','بررسی کارکرد'],['incomplete','ترددهای ناقص'],['absent','گزارش‌گیری غایبین'],['vehicle','گزارش محاسبه خودرویی و موتوری']];
+  const roleGrant=props.roleAccess?.[String(props.roleId)]||{};
+  const itemGrant=roleGrant.items?.attreport||{};
+  const itemView=typeof itemGrant.view==='boolean'?itemGrant.view:(props.canNavigate?props.canNavigate('attreport'):true);
+  const itemEdit=typeof itemGrant.edit==='boolean'?itemGrant.edit:itemView;
+  const tabGrant=key=>roleGrant.tabs?.attreport?.[key]||{};
+  const canViewTab=key=>{const grant=tabGrant(key);return itemView&&(typeof grant.view==='boolean'?grant.view:true);};
+  const canEditTab=key=>{const grant=tabGrant(key);return itemEdit&&(typeof grant.edit==='boolean'?grant.edit:true);};
+  const tabs=allTabs.filter(([key])=>canViewTab(key));
+  const tab=tabs.some(([key])=>key===selectedTab)?selectedTab:(tabs[0]?.[0]||null);
   const tabRefs=useRef({});
   const tabId=key=>'attendance-report-tab-'+key;
   const panelId=key=>'attendance-report-panel-'+key;
@@ -10801,9 +10820,9 @@ function AttendanceReport(props){
     else if(event.key==='End')next=tabs.length-1;
     else return;
     event.preventDefault();
-    const key=tabs[next][0];setTab(key);tabRefs.current[key]?.focus();
+    const key=tabs[next][0];setSelectedTab(key);tabRefs.current[key]?.focus();
   };
-  const renderTab=key=>key==='daily'?<AttendanceDailyReport {...props}/>:key==='vehicle'?<VehicleDutyReport/>:key==='work'?<WorkReviewReport/>:<GroupedAbsenceReport key={key} kind={key}/>;
+  const renderTab=key=>key==='daily'?<AttendanceDailyReport {...props} canEdit={canEditTab('daily')}/>:key==='vehicle'?<VehicleDutyReport/>:key==='work'?<WorkReviewReport canEditAttendance={canEditTab('daily')}/>:<GroupedAbsenceReport key={key} kind={key} canEditAttendance={canEditTab('daily')}/>;
   const tabCss=`
     .attendance-report-workspace{width:100%;min-width:0;direction:rtl}
     .attendance-report-tabs.tabbar{display:grid!important;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px!important;align-items:stretch!important;margin:0 0 16px!important;padding:8px!important;overflow:visible!important;border:1px solid #d5e5dc;border-radius:16px;background:#f2f7f4;box-shadow:0 3px 12px rgba(17,67,51,.045)}
@@ -10890,10 +10909,12 @@ function AttendanceReport(props){
   `;
   return <div className="attendance-report-workspace">
     <style>{tabCss}</style>
+    {!tabs.length?<div className="attendance-report-state" role="status">برای سمت شما دسترسی به تب‌های این گزارش فعال نیست.</div>:<>
     <div className="tabbar attendance-report-tabs" role="tablist" aria-label="بخش‌های گزارش تردد">
-      {tabs.map(([key,label],index)=><button key={key} ref={element=>{tabRefs.current[key]=element;}} type="button" role="tab" id={tabId(key)} aria-controls={panelId(key)} aria-selected={tab===key} tabIndex={tab===key?0:-1} className={'tabbtn'+(tab===key?' on':'')} onClick={()=>setTab(key)} onKeyDown={event=>selectTabByKeyboard(event,index)}>{label}</button>)}
+      {tabs.map(([key,label],index)=><button key={key} ref={element=>{tabRefs.current[key]=element;}} type="button" role="tab" id={tabId(key)} aria-controls={panelId(key)} aria-selected={tab===key} tabIndex={tab===key?0:-1} className={'tabbtn'+(tab===key?' on':'')} onClick={()=>setSelectedTab(key)} onKeyDown={event=>selectTabByKeyboard(event,index)}>{label}</button>)}
     </div>
     {tabs.map(([key])=><div key={key} id={panelId(key)} role="tabpanel" aria-labelledby={tabId(key)} tabIndex={0} hidden={tab!==key} className="attendance-report-tab-panel">{tab===key?renderTab(key):null}</div>)}
+    </>}
   </div>;
 }
 
@@ -11058,7 +11079,7 @@ function WorkTemplateControls({year,month,forecast,surplus,beginWork,endWork,wor
   </div>;
 }
 
-function ShiftReport(){
+function ShiftReport({roleAccess,roleId,canNavigate}={}){
   const [metricDetail,setMetricDetail]=useState(null);
   const [attendanceModal,setAttendanceModal]=useState(null);
   const [reportTab,setReportTab]=useState("monthly");
@@ -11227,7 +11248,7 @@ function ShiftReport(){
     {attendanceModal&&<div role="dialog" aria-modal="true" aria-label={"گزارش تردد ماهانه "+attendanceModal.name} style={{position:"fixed",inset:0,zIndex:9900,background:"rgba(0,0,0,.65)",display:"flex",justifyContent:"center",alignItems:"center",padding:16}} onClick={e=>{if(e.target===e.currentTarget){setAttendanceModal(null);run();}}}>
       <div style={{background:"var(--card,#fff)",borderRadius:14,width:"min(98vw,1600px)",maxHeight:"94vh",overflow:"auto",padding:16}}>
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:12,marginBottom:10}}><strong>گزارش تردد ماهانه و ویرایش — {attendanceModal.name}</strong><button type="button" className="btn" onClick={()=>{setAttendanceModal(null);run();}}>✕ بستن</button></div>
-        <AttendanceReport key={attendanceModal.id+"-"+attendanceModal.year+"-"+attendanceModal.month} initialUserId={attendanceModal.id} initialName={attendanceModal.name} initialFrom={attendanceModal.year+"/"+String(attendanceModal.month).padStart(2,"0")+"/01"} initialTo={attendanceModal.year+"/"+String(attendanceModal.month).padStart(2,"0")+"/"+(attendanceModal.month<=6?"31":attendanceModal.month<=11?"30":((attendanceModal.year%33)%4===1?"30":"29"))} onChanged={()=>run()}/>
+      <AttendanceReport key={attendanceModal.id+"-"+attendanceModal.year+"-"+attendanceModal.month} roleAccess={roleAccess} roleId={roleId} canNavigate={canNavigate} initialUserId={attendanceModal.id} initialName={attendanceModal.name} initialFrom={attendanceModal.year+"/"+String(attendanceModal.month).padStart(2,"0")+"/01"} initialTo={attendanceModal.year+"/"+String(attendanceModal.month).padStart(2,"0")+"/"+(attendanceModal.month<=6?"31":attendanceModal.month<=11?"30":((attendanceModal.year%33)%4===1?"30":"29"))} onChanged={()=>run()}/>
       </div>
     </div>}
   </div>);
@@ -14544,7 +14565,7 @@ function PanelStartupLoading({title="در حال آماده‌سازی پنل م
 }
 
 function App(){
-  const [me,setMe]=useState(null); const [authReady,setAuthReady]=useState(false); const [authError,setAuthError]=useState(''); const [authRetry,setAuthRetry]=useState(0); const [v,setV]=useState("dashboard"); const [allowed,setAllowed]=useState([]); const [drawer,setDrawer]=useState(false); const [brand,setBrand]=useState({});
+  const [me,setMe]=useState(null); const [authReady,setAuthReady]=useState(false); const [authError,setAuthError]=useState(''); const [authRetry,setAuthRetry]=useState(0); const [v,setV]=useState("dashboard"); const [allowed,setAllowed]=useState([]); const [roleAccess,setRoleAccess]=useState({}); const [drawer,setDrawer]=useState(false); const [brand,setBrand]=useState({});
   const [navigationRestored,setNavigationRestored]=useState(false);
   useEffect(()=>{
     if(!me?.is_admin){setNavigationRestored(false);setV('dashboard');return;}
@@ -14591,10 +14612,12 @@ function App(){
     let live=true;
     const identity=String(me.id)+':'+String(me.role_id);
     setSettingsLoadedFor(null);
+    setRoleAccess({});
     settingsLoadError.current='';
     db.settings({timeoutMs:15000}).then(s=>{
       if(!live)return;
       const all=s.role_perms||{};
+      setRoleAccess(s.role_access||{});
       const has=Object.prototype.hasOwnProperty.call(all,String(me.role_id))||Object.prototype.hasOwnProperty.call(all,me.role_id);
       const rp=all[me.role_id];
       setAllowed(has&&Array.isArray(rp)?rp:null);
@@ -14627,7 +14650,7 @@ function App(){
     <button type="button" className="btn p" onClick={()=>{settingsLoadError.current='';setAuthRetry(n=>n+1);}}>تلاش مجدد</button>
   </div></div>;
   const SECTIONS=PANEL_MENU_SECTIONS;
-  const can=(k)=>!allowed||allowed.includes(k);
+  const can=(k)=>{const grant=roleAccess?.[String(me.role_id)]?.items?.[k];return typeof grant?.view==='boolean'?grant.view:(!allowed||allowed.includes(k));};
   const firstAllowed=SECTIONS.flatMap(([,keys])=>keys).find(k=>VIEWS[k]&&can(k));
   const vk=can(v)?v:(firstAllowed||"dashboard");
   const View=firstAllowed||!allowed?VIEWS[vk].c:()=> <div role="status" className="muted" style={{padding:24,textAlign:"center"}}>برای سمت شما دسترسی به هیچ صفحه‌ای تعریف نشده است. با مدیر سامانه تماس بگیرید.</div>;
@@ -14684,7 +14707,7 @@ function App(){
         {accountOpen&&<div className="account-dropdown" role="menu"><div className="account-dropdown-head">{me.name}<small>{me.role}</small></div><button role="menuitem" type="button" onClick={()=>{setAccountOpen(false);setPasswordDialog(true);}}>تغییر رمز عبور</button><button role="menuitem" type="button" className="account-logout" onClick={async()=>{setAccountOpen(false);try{await _clearWebSession();setMe(null);}catch(e){alert(e.message);}}}>خروج از وب‌سایت</button></div>}
       </div></div>
       {passwordDialog&&<AccountPasswordDialog onClose={()=>setPasswordDialog(false)}/>}
-      <div id="panel-content" className="page-content" data-page={vk} tabIndex={-1}><View canNavigate={can}/></div></main></div>);
+      <div id="panel-content" className="page-content" data-page={vk} tabIndex={-1}><View canNavigate={can} roleAccess={roleAccess} roleId={me.role_id}/></div></main></div>);
 }
 
 const PANEL_BUILD_VERSION = "2.0.52";

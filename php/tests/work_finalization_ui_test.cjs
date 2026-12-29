@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const bundle = fs.readFileSync(path.join(__dirname, '../app/assets/panel.bundle.js'), 'utf8');
-const start = bundle.indexOf('function ShiftReport()');
+const start = bundle.indexOf('function ShiftReport(');
 const source = bundle.slice(start, bundle.indexOf('\nfunction ', start + 1));
 assert.ok(bundle.includes('data.missing_frozen_person'), 'Missing historical snapshots have a visible warning');
 const settle = async () => { await new Promise(resolve => setImmediate(resolve)); await new Promise(resolve => setImmediate(resolve)); };

@@ -4891,14 +4891,9 @@ function _monthly_work_report_need($u){
 }
 
 // تب بررسی کارکرد، زیرمجموعه گزارش تردد است؛ مجوز گزارش ماهانه مستقل را نمی‌خواهد.
-function _attendance_work_review_need($u){
-  $row=Db::one("SELECT value FROM app_settings WHERE `key`='role_perms' LIMIT 1");
-  if(!$row)return;
-  $cfg=json_decode((string)$row['value'],true);
-  $rid=(string)($u['role_id']??'');
-  if(!is_array($cfg)||!array_key_exists($rid,$cfg))return;
-  $items=is_array($cfg[$rid])?$cfg[$rid]:[];
-  if(!in_array('attreport',$items,true))Http::error('دسترسی گزارش تردد برای سمت شما فعال نیست',403);
+function _attendance_work_review_need($u,?string $tab=null){
+  if($tab===null){$finding=(string)($_GET['finding_view']??'');$tab=$finding==='incomplete_grouped'?'incomplete':($finding==='absence_grouped'?'absent':'work');}
+  RoleAccess::need($u,'attreport','view',$tab);
 }
 
 function _attendance_finding_segments($shift,$jdate,$dayRow=null){
@@ -5696,7 +5691,7 @@ function _vehicle_duty_report($from,$to){
   return ['from'=>$from,'to'=>$to,'rows'=>$rows,'totals'=>$totals,'unknown_role_count'=>$unknown];
 }
 route('GET','/api/admin/shift-report/vehicle-duty',function($p,$b,$u){
-  _attendance_work_review_need($u);header('Cache-Control: no-store');
+  _attendance_work_review_need($u,'vehicle');header('Cache-Control: no-store');
   $report=_vehicle_duty_report($_GET['from']??'',$_GET['to']??'');
   if(($_GET['export']??'')==='1'){
     $xw=new XlsxWriter(['ردیف','نام و نام خانوادگی','سمت','روز عادی','جمعه','تعطیل غیرجمعه','جمع روز حضور','وضعیت داده']);
@@ -14348,6 +14343,7 @@ route('GET', '/api/admin/settings', function($p,$b,$u){
   return $out;
 },false,ADMIN);
 route('PUT', '/api/admin/settings', function($p,$b,$u){
+  if(array_key_exists('role_access',$b)&&!RoleAccess::validConfig($b['role_access']))Http::error('ساختار دسترسی‌های ریزدانه معتبر نیست.',422);
   foreach(['sms_low_credit_alert_config','sms_low_credit_alert_state'] as $protectedKey)
     if(array_key_exists($protectedKey,$b))Http::error('تنظیمات هشدار اعتبار فقط از بخش اختصاصی پیامک قابل ذخیره است.',422);
   foreach(['bale_management_state','bale_management_published'] as $protectedKey)

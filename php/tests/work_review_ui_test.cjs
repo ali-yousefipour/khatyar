@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const bundle = fs.readFileSync(path.join(__dirname, '../app/assets/panel.bundle.js'), 'utf8');
-const start = bundle.indexOf('function WorkReviewReport()');
+const start = bundle.indexOf('function WorkReviewReport(');
 const end = bundle.indexOf('function AttendanceReport(', start);
 assert.ok(start >= 0 && end > start, 'Work review component must be present');
 const report = bundle.slice(start, end);
