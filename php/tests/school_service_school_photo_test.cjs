@@ -16,6 +16,8 @@ assert.match(routes,/\$_SERVER\['DOCUMENT_ROOT'\]/);
 assert.match(routes,/DIRECTORY_SEPARATOR.'khat-yar\.ir'.DIRECTORY_SEPARATOR.'assets'/);
 assert.match(routes,/DIRECTORY_SEPARATOR.'app'.DIRECTORY_SEPARATOR.'assets'/);
 assert.match(routes,/if\(!is_dir\(\$candidate\)\)continue/);
+assert.match(routes,/\$photoDir=\$root\.DIRECTORY_SEPARATOR\.'school-photos';\s*if\(is_dir\(\$photoDir\)&&!is_link\(\$photoDir\)\)return \$root;/);
+assert.match(routes,/return \$fallback;/);
 assert.match(routes,/is_link\(\$dir\)/);
 assert.match(routes,/\$source=Media::fullPath\(\$saved\);\$root=_ssv_school_photo_assets_root\(\)/);
 assert.match(routes,/hash\('sha256',\$code\)\.'\.jpg'/);
