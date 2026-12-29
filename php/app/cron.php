@@ -64,6 +64,7 @@ if(PHP_SAPI==='cli'&&($argv[1]??'')==='host-error-log-retention'){
     $mode=$argv[2]??'preview';if(!in_array($mode,['preview','apply'],true))throw new InvalidArgumentException('invalid_mode');
     $webRoot=getenv('KHATYAR_WEB_ROOT');$privateRoot=getenv('KHATYAR_PRIVATE_ROOT');
     if(!is_string($webRoot)||$webRoot===''||!is_string($privateRoot)||$privateRoot==='')throw new RuntimeException('host_log_roots_required');
+    /** @phpstan-ignore class.notFound (The class is loaded immediately above; php/tools is intentionally outside the scan set.) */
     $result=HostErrorLogRetention::run($webRoot,$privateRoot,$mode==='apply');
     echo json_encode($result,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES).PHP_EOL;
     exit($result['ok']?0:1);
@@ -155,7 +156,7 @@ function cron_school_complaints(&$log) {
     $tables=Db::one("SELECT COUNT(*) n FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN ('school_complaints','school_complaint_overdue_notices')");
     if((int)$tables['n']!==2){$log['school_complaints']=['skipped'=>'migration_required'];return;}
     require_once $file;
-    $log['school_complaints']=['notices'=>sc_overdue_scan()];
+    $log['school_complaints']=['notices'=>sc_overdue_scan(),'auto_escalated'=>sc_auto_escalate_scan()];
   }catch(Throwable $e){error_log('school complaint deadline scan failed: '.$e->getMessage());$log['school_complaints']=['error'=>'deadline scan failed'];}
 }
 

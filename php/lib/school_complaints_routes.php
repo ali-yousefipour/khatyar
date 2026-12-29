@@ -48,10 +48,28 @@ function sc_overdue_scan(): int {
  }
  return $count;
 }
+function sc_auto_escalate_scan(): int {
+ $hours=(int)(sc_config()['auto_escalate_hours']??0);if($hours<1)return 0;
+ $rows=Db::all("SELECT c.id FROM school_complaints c WHERE c.status IN ('pending','in_progress','returned') AND COALESCE((SELECT MAX(e.created_at) FROM school_complaint_events e WHERE e.complaint_id=c.id),c.created_at)<=DATE_SUB(NOW(),INTERVAL ".(int)$hours." HOUR) ORDER BY c.id LIMIT 100");
+ $count=0;$db=Db::pdo();
+ foreach($rows as $item){$db->beginTransaction();try{
+  $r=Db::one("SELECT id,assigned_to,supervisor_id,supervisor_hours,status FROM school_complaints WHERE id=? AND status IN ('pending','in_progress','returned') FOR UPDATE",[(int)$item['id']]);
+  if(!$r||(int)$r['assigned_to']!==(int)(sc_config()['reviewer']??0)){$db->commit();continue;}
+  $last=Db::one('SELECT created_at,created_at<=DATE_SUB(NOW(),INTERVAL '.(int)$hours.' HOUR) stale FROM school_complaint_events WHERE complaint_id=? ORDER BY id DESC LIMIT 1',[(int)$r['id']]);
+  if(!$last||empty($last['stale'])){$db->commit();continue;}
+  $config=sc_config();$supervisor=(int)($config['supervisor']??$r['supervisor_id']);
+  if($supervisor<=0){$db->commit();continue;}
+  Db::run("UPDATE school_complaints SET status='escalated',assigned_to=?,supervisor_id=?,due_at=? WHERE id=?",[$supervisor,$supervisor,sc_deadline((int)$r['supervisor_hours']),(int)$r['id']]);
+  $eventId=Db::insert("INSERT INTO school_complaint_events(complaint_id,actor_id,action,body,visibility) VALUES(?,?,'escalate','ارجاع خودکار به علت نبود پیگیری در مهلت تنظیم‌شده',JSON_ARRAY('official'))",[(int)$r['id'],0]);
+  SchoolComplaintNotifications::queue((int)$r['id'],(int)$eventId,'escalate',$config);
+  sc_notify($supervisor,(int)$r['id'],'ارجاع هوشمند شکایت سرویس مدارس');$db->commit();$count++;
+ }catch(Throwable $e){if($db->inTransaction())$db->rollBack();throw $e;}}
+ return $count;
+}
 function sc_access($u): array {
  $c=sc_config();$id=(int)$u['id'];$admin=!empty($u['is_admin']);
  if(!empty($u['sc_complainant']))return ['allowed'=>true,'receive'=>false,'review'=>false,'supervisor'=>false,'report'=>false,'admin'=>false,'complaint:submit'=>true,'complaint:view_own'=>true,'otp:request'=>true,'otp:verify'=>true,'drivers:view'=>false];
- if(!empty($u['sc_only']))return ['allowed'=>true,'receive'=>!empty($u['sc_receive']),'review'=>$id===(int)($c['reviewer']??0),'supervisor'=>$id===(int)($c['supervisor']??0),'report'=>!empty($u['sc_report']),'admin'=>false];
+ if(!empty($u['sc_only']))return ['allowed'=>true,'receive'=>!empty($u['sc_receive'])&&empty($u['sc_observe']),'review'=>$id===(int)($c['reviewer']??0),'supervisor'=>$id===(int)($c['supervisor']??0),'report'=>!empty($u['sc_report']),'observer'=>!empty($u['sc_observe']),'admin'=>false];
  $role=Db::one("SELECT value FROM app_settings WHERE `key`='role_perms'");
  $perms=$role?json_decode($role['value'],true):[];
  $allowed=$admin||in_array('schoolcomplaints',(array)($perms[(string)$u['role_id']]??[]),true);
@@ -59,7 +77,7 @@ function sc_access($u): array {
  $review=$id===(int)($c['reviewer']??0);$super=$id===(int)($c['supervisor']??0);
  // Reporting is a separate, explicitly configured permission; role-based module access alone does not expose unrelated cases.
  $report=$admin||in_array($id,array_map('intval',(array)($c['reporters']??[])),true);
- return ['allowed'=>$allowed||$receive||$review||$super||$report,'receive'=>$receive,'review'=>$review,'supervisor'=>$super,'report'=>$report,'admin'=>$admin];
+ return ['allowed'=>$allowed||$receive||$review||$super||$report,'receive'=>$receive,'review'=>$review,'supervisor'=>$super,'report'=>$report,'observer'=>false,'admin'=>$admin];
 }
 function sc_need($u,$cap='allowed'): array {
  $a=sc_access($u);if(empty($a[$cap]))Http::error('دسترسی مجاز نیست',403);return $a;
@@ -139,6 +157,7 @@ function sc_completed_on_time_expr(): string {
  ))";
 }
 function sc_allowed_actions($r,$u): array {
+ if(!empty($u['sc_observe']))return [];
  if($r['status']==='closed'||(int)$r['assigned_to']!==(int)$u['id'])return [];
  $status=$r['status'];$actions=['note'];
  if(in_array($status,['pending','returned'],true))$actions[]='start';
@@ -163,7 +182,7 @@ function sc_case($id,$u): array {
  $r['overall_due_at']=$overall->format('Y-m-d H:i:s');
  $r['overall_remaining_minutes']=(int)floor(($overall->getTimestamp()-time())/60);
  $r['overall_overdue']=$r['status']==='closed' ? $r['closed_at']>$r['overall_due_at'] : $r['overall_remaining_minutes']<0;
- $r['can_attach']=$r['status']!=='closed'&&((int)$r['assigned_to']===(int)$u['id']||(int)$r['created_by']===(int)$u['id']);
+ $r['can_attach']=$r['status']!=='closed'&&(empty($u['sc_observe'])&&((int)$r['assigned_to']===(int)$u['id']||(int)$r['created_by']===(int)$u['id']));
  $r['assigned_name']=sc_identity_name((int)$r['assigned_to']);
  $r['remaining_minutes']=(int)floor(((new DateTimeImmutable($r['due_at'],new DateTimeZone('Asia/Tehran')))->getTimestamp()-time())/60);
  $r['overdue']=$r['status']!=='closed'&&new DateTimeImmutable($r['due_at'],new DateTimeZone('Asia/Tehran'))<new DateTimeImmutable('now');
@@ -171,7 +190,7 @@ function sc_case($id,$u): array {
 }
 function sc_list($u,$inbox=false,$summary=false): array {
  $a=sc_need($u);$w=['1=1'];$p=[];
- if($inbox){$w[]='(c.assigned_to=? OR c.created_by=? OR EXISTS (SELECT 1 FROM school_complaint_events e WHERE e.complaint_id=c.id AND e.actor_id=?))';array_push($p,$u['id'],$u['id'],$u['id']);}
+ if($inbox&&!$a['report']){$w[]='(c.assigned_to=? OR c.created_by=? OR EXISTS (SELECT 1 FROM school_complaint_events e WHERE e.complaint_id=c.id AND e.actor_id=?)'.((!empty($a['receive'])||!empty($a['supervisor']))?" OR c.status='pending'":'').')';array_push($p,$u['id'],$u['id'],$u['id']);}
  elseif(!$a['report']){$w[]='(c.created_by=? OR c.assigned_to=? OR c.supervisor_id=? OR EXISTS (SELECT 1 FROM school_complaint_events e WHERE e.complaint_id=c.id AND e.actor_id=?))';array_push($p,$u['id'],$u['id'],$u['id'],$u['id']);}
  foreach(['school_id','company_id'] as $k)if(!empty($_GET[$k])){$w[]="c.$k=?";$p[]=(int)$_GET[$k];}
  foreach(['first_name','last_name','phone'] as $k)if(!empty($_GET[$k])){$w[]="c.$k LIKE ?";$p[]='%'.sc_text($_GET[$k],100).'%';}
@@ -184,7 +203,9 @@ function sc_list($u,$inbox=false,$summary=false): array {
  $where=implode(' AND ',$w);
  if($summary){$onTime=sc_completed_on_time_expr();$overallDue=sc_overall_due_expr();$metrics=Db::one("SELECT COUNT(*) total,COALESCE(SUM(c.status='pending'),0) pending,COALESCE(SUM(c.status='in_progress'),0) in_progress,COALESCE(SUM(c.status='answered'),0) answered,COALESCE(SUM(c.status='returned'),0) returned,COALESCE(SUM(c.status='escalated'),0) escalated,COALESCE(SUM(c.status='closed'),0) closed,COALESCE(SUM(c.status<>'closed' AND c.due_at<NOW()),0) overdue,COALESCE(SUM(c.reception_type='phone'),0) phone,COALESCE(SUM(c.reception_type='in_person'),0) in_person,COALESCE(SUM(c.reception_type IS NULL),0) reception_unknown,COALESCE(SUM(c.complainant_type='parent'),0) parents,COALESCE(SUM(c.complainant_type='driver'),0) drivers,COALESCE(SUM(DATE(c.received_at)=CURRENT_DATE()),0) today,AVG(CASE WHEN c.closed_at IS NOT NULL THEN TIMESTAMPDIFF(MINUTE,c.created_at,c.closed_at) END) average_resolution_minutes,100*SUM(c.status='closed')/NULLIF(COUNT(*),0) resolved_percent,100*SUM($onTime)/NULLIF(SUM(c.status='closed'),0) on_time_percent,COALESCE(SUM(c.status<>'closed' AND $overallDue<NOW()),0) overall_overdue FROM school_complaints c WHERE $where",$p)??[];
  $metrics['charts']=[];
- foreach(['status'=>'c.status','reception'=>'c.reception_type','type'=>'c.complainant_type','subject'=>'c.subject','district'=>"JSON_UNQUOTE(JSON_EXTRACT(c.school_snapshot,'$.educational_district'))",'school'=>"JSON_UNQUOTE(JSON_EXTRACT(c.school_snapshot,'$.name'))",'company'=>"JSON_UNQUOTE(JSON_EXTRACT(c.company_snapshot,'$.name'))",'day'=>'DATE(c.received_at)', 'overdue'=>"(c.status<>'closed' AND c.due_at<NOW())",'receiver'=>'c.created_by','assignee'=>'c.assigned_to'] as $key=>$expr){$metrics['charts'][$key]=Db::all("SELECT $expr label,COUNT(*) total FROM school_complaints c WHERE $where GROUP BY $expr ORDER BY total DESC LIMIT 12",$p);}
+ $receiverName="COALESCE((SELECT CONCAT_WS(' ',u.first_name,u.last_name) FROM users u WHERE u.id=c.created_by),(SELECT a.display_name FROM school_complaint_accounts a WHERE a.id=-c.created_by))";
+ $assigneeName="COALESCE((SELECT CONCAT_WS(' ',u.first_name,u.last_name) FROM users u WHERE u.id=c.assigned_to),(SELECT a.display_name FROM school_complaint_accounts a WHERE a.id=-c.assigned_to))";
+ foreach(['status'=>'c.status','reception'=>'c.reception_type','type'=>'c.complainant_type','subject'=>'c.subject','district'=>"JSON_UNQUOTE(JSON_EXTRACT(c.school_snapshot,'$.educational_district'))",'school'=>"JSON_UNQUOTE(JSON_EXTRACT(c.school_snapshot,'$.name'))",'company'=>"JSON_UNQUOTE(JSON_EXTRACT(c.company_snapshot,'$.name'))",'day'=>'DATE(c.received_at)', 'overdue'=>"(c.status<>'closed' AND c.due_at<NOW())",'receiver'=>$receiverName,'assignee'=>$assigneeName] as $key=>$expr){$metrics['charts'][$key]=Db::all("SELECT $expr label,COUNT(*) total FROM school_complaints c WHERE $where GROUP BY $expr ORDER BY total DESC LIMIT 12",$p);}
  // Group by Persian calendar month using counts per Gregorian day, not top-N days.
  $days=Db::all("SELECT DATE(c.received_at) label,COUNT(*) total FROM school_complaints c WHERE $where GROUP BY DATE(c.received_at) ORDER BY label",$p);
  $metrics['charts']['month']=[];$metrics['month']=null;
@@ -207,7 +228,9 @@ function sc_list($u,$inbox=false,$summary=false): array {
  $total=(int)(Db::one("SELECT COUNT(*) n FROM school_complaints c WHERE $where",$p)['n']??0);
  $result=['rows'=>$rows,'total'=>$total,'page'=>$page,'page_size'=>$size];
  if($inbox){
-  $result['metrics']=Db::one("SELECT COUNT(*) total,COALESCE(SUM(c.status='pending'),0) pending,COALESCE(SUM(c.status IN ('in_progress','returned')),0) in_progress,COALESCE(SUM(c.status='escalated'),0) escalated,COALESCE(SUM(c.status='answered'),0) answered,COALESCE(SUM(c.status='closed'),0) closed,COALESCE(SUM(c.status<>'closed' AND c.due_at<NOW()),0) overdue FROM school_complaints c WHERE (c.assigned_to=? OR c.created_by=? OR EXISTS (SELECT 1 FROM school_complaint_events e WHERE e.complaint_id=c.id AND e.actor_id=?))",[$u['id'],$u['id'],$u['id']])??[];
+  $scope=!$a['report']?'(c.assigned_to=? OR c.created_by=? OR EXISTS (SELECT 1 FROM school_complaint_events e WHERE e.complaint_id=c.id AND e.actor_id=?)'.((!empty($a['receive'])||!empty($a['supervisor']))?" OR c.status='pending'":'').')':'1=1';
+  $args=!$a['report']?[$u['id'],$u['id'],$u['id']]:[];
+  $result['metrics']=Db::one("SELECT COUNT(*) total,COALESCE(SUM(c.status='pending'),0) pending,COALESCE(SUM(c.status IN ('in_progress','returned')),0) in_progress,COALESCE(SUM(c.status='escalated'),0) escalated,COALESCE(SUM(c.status='answered'),0) answered,COALESCE(SUM(c.status='closed'),0) closed,COALESCE(SUM(c.status<>'closed' AND c.due_at<NOW()),0) overdue FROM school_complaints c WHERE $scope",$args)??[];
  }
  return $result;
 }
@@ -217,8 +240,8 @@ function sc_public_complaint_list(int $complainantId): array {
  JSON_UNQUOTE(JSON_EXTRACT(c.school_snapshot,'$.name')) school_name,
  (SELECT MAX(e.created_at) FROM school_complaint_events e WHERE e.complaint_id=c.id) last_updated
  FROM school_complaints c WHERE c.complainant_id=? ORDER BY c.id DESC LIMIT 200",[$complainantId]);
- $publicActions=['created'=>'ثبت شد','start'=>'در حال بررسی','reply'=>'پاسخ داده شد','close'=>'مختومه شد'];
- foreach($rows as &$row){$events=Db::all('SELECT action,created_at FROM school_complaint_events WHERE complaint_id=? AND action IN (\'created\',\'start\',\'reply\',\'close\') ORDER BY created_at,id',[(int)$row['id']]);$row['history']=array_map(static fn($e)=>['status'=>$publicActions[$e['action']],'at'=>$e['created_at']],$events);$row['service_vehicle_snapshot']=!empty($row['service_vehicle_snapshot'])?json_decode($row['service_vehicle_snapshot'],true):null;unset($row['id']);}unset($row);
+ $publicActions=['created'=>'ثبت شد','start'=>'در حال بررسی','reply'=>'پاسخ ثبت شد','close'=>'مختومه شد'];
+ foreach($rows as &$row){$events=Db::all("SELECT action,body,visibility,created_at FROM school_complaint_events WHERE complaint_id=? ORDER BY created_at,id",[(int)$row['id']]);$row['history']=[];foreach($events as $event){$visibility=json_decode((string)($event['visibility']??'[]'),true)?:[];$isPublic=in_array('complainant',$visibility,true);if(!$isPublic&&!in_array($event['action'],['created','start','reply','close'],true))continue;$row['history'][]=['status'=>$publicActions[$event['action']]??'به‌روزرسانی پرونده','at'=>$event['created_at'],'message'=>$isPublic?(trim((string)$event['body'])?:null):null];}$row['service_vehicle_snapshot']=!empty($row['service_vehicle_snapshot'])?json_decode($row['service_vehicle_snapshot'],true):null;unset($row['id']);}unset($row);
  return $rows;
 }
 route('GET','/api/school-complaints/access',function($p,$b,$u){return sc_access($u);});
@@ -243,7 +266,8 @@ route('PUT','/api/school-complaints/settings',function($p,$b,$u){
  $topics=[];foreach((array)($b['topics']??[]) as $topic)$topics[]=sc_text($topic,255);
  $rh=(int)($b['review_hours']??24);$sh=(int)($b['supervisor_hours']??24);
  if(min($rh,$sh)<1||max($rh,$sh)>8760)Http::error('مهلت نامعتبر است',422);
- $c=['reviewer'=>$review,'supervisor'=>$super,'receivers'=>$receivers,'reporters'=>$reporters,'topics'=>array_values(array_unique($topics)),'review_hours'=>$rh,'supervisor_hours'=>$sh,'require_supervisor'=>($b['require_supervisor']??true)===true,'notifications'=>SchoolComplaintNotifications::normalize($b['notifications']??[])];
+ $auto=(int)($b['auto_escalate_hours']??0);if($auto<0||$auto>8760)Http::error('زمان ارجاع هوشمند نامعتبر است',422);
+ $c=['reviewer'=>$review,'supervisor'=>$super,'receivers'=>$receivers,'reporters'=>$reporters,'topics'=>array_values(array_unique($topics)),'review_hours'=>$rh,'supervisor_hours'=>$sh,'auto_escalate_hours'=>$auto,'copy_notifications_to_observers'=>($b['copy_notifications_to_observers']??false)===true,'require_supervisor'=>($b['require_supervisor']??true)===true,'notifications'=>SchoolComplaintNotifications::normalize($b['notifications']??[])];
  Db::run('INSERT INTO school_complaint_settings(id,config) VALUES(1,?) ON DUPLICATE KEY UPDATE config=VALUES(config)',[json_encode($c,JSON_UNESCAPED_UNICODE)]);return ['ok'=>true];
 });
 route('GET','/api/school-complaints/topics',function($p,$b,$u){sc_need($u);return array_values(array_unique(array_merge(sc_config()['topics']??[],['سایر'])));});
@@ -301,7 +325,7 @@ route('POST','/api/school-complaints',function($p,$b,$u){
  $db=Db::pdo();$db->beginTransaction();
  try{
  $id=Db::insert('INSERT INTO school_complaints(tracking_code,submission_key,complainant_id,complaint_type,complainant_type,reception_type,first_name,last_name,phone,address,school_id,company_id,school_snapshot,company_snapshot,service_vehicle_id,service_vehicle_snapshot,subject,body,received_at,created_by,assigned_to,supervisor_id,review_hours,supervisor_hours,due_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[$code,$key,$public?$u['id']:null,$public?'direct':$reception,$type,$reception,$first,$last,$phone,$address,$school['id'],$company['id'],json_encode($school,JSON_UNESCAPED_UNICODE),json_encode($company,JSON_UNESCAPED_UNICODE),$vehicle['id']??null,$vehicle?json_encode($vehicle,JSON_UNESCAPED_UNICODE):null,$subject,$body,$received,$u['id'],$review,$super,$rh,$sh,sc_deadline($rh)]);
- $eventId=Db::insert("INSERT INTO school_complaint_events(complaint_id,actor_id,action,body) VALUES(?,?,'created','')",[$id,$public?-$u['id']:$u['id']]);
+ $eventId=Db::insert("INSERT INTO school_complaint_events(complaint_id,actor_id,action,body,visibility) VALUES(?,?,'created','',JSON_ARRAY('official','complainant'))",[$id,$public?-$u['id']:$u['id']]);
  SchoolComplaintNotifications::queue((int)$id,(int)$eventId,'created',$c);
  if($public)SchoolComplaintNotifications::enqueueComplainant((int)$id,(int)$eventId,'created');
  sc_notify($review,$id,'شکایت جدید سرویس مدارس');$db->commit();
@@ -315,7 +339,7 @@ route('GET','/api/school-complaints/inbox',function($p,$b,$u){return sc_list($u,
 route('GET','/api/school-complaints/search',function($p,$b,$u){return sc_list($u);});
 route('GET','/api/school-complaints/dashboard',function($p,$b,$u){return sc_list($u,false,true);});
 route('GET','/api/school-complaints/{id}',function($p,$b,$u){
- $r=sc_case((int)$p['id'],$u);if(!empty($u['sc_complainant'])){$allowed=['created','start','reply','close'];$events=Db::all("SELECT action,created_at FROM school_complaint_events WHERE complaint_id=? AND action IN ('created','start','reply','close') ORDER BY created_at,id",[$r['id']]);$labels=['created'=>'ثبت شد','start'=>'در حال بررسی','reply'=>'پاسخ داده شد','close'=>'مختومه شد'];$r['events']=array_map(static fn($e)=>['action'=>$e['action'],'public_note'=>null,'created_at'=>$e['created_at'],'status_label'=>$labels[$e['action']]],$events);return $r;}$r['events']=Db::all("SELECT e.*,COALESCE(NULLIF(CONCAT_WS(' ',u.first_name,u.last_name),''),a.display_name) actor_name FROM school_complaint_events e LEFT JOIN users u ON u.id=e.actor_id LEFT JOIN school_complaint_accounts a ON a.id=-e.actor_id WHERE e.complaint_id=? ORDER BY e.id",[$r['id']]);return $r;
+ $r=sc_case((int)$p['id'],$u);if(!empty($u['sc_complainant'])){$events=Db::all("SELECT action,body,visibility,created_at FROM school_complaint_events WHERE complaint_id=? ORDER BY id",[$r['id']]);$labels=['created'=>'ثبت شد','start'=>'در حال بررسی','reply'=>'پاسخ ثبت شد','close'=>'مختومه شد'];$r['events']=[];foreach($events as $event){$visibility=json_decode((string)($event['visibility']??'[]'),true)?:[];$isPublic=in_array('complainant',$visibility,true);if(!$isPublic&&!in_array($event['action'],['created','start','reply','close'],true))continue;$r['events'][]=['action'=>$event['action'],'body'=>$isPublic?$event['body']:'','created_at'=>$event['created_at'],'status_label'=>$labels[$event['action']]??'به‌روزرسانی پرونده'];}unset($r['assigned_name'],$r['reception_audit'],$r['allowed_actions'],$r['can_act'],$r['can_attach'],$r['can_edit_reception']);return $r;}$r['events']=Db::all("SELECT e.*,COALESCE(NULLIF(CONCAT_WS(' ',u.first_name,u.last_name),''),a.display_name) actor_name FROM school_complaint_events e LEFT JOIN users u ON u.id=e.actor_id LEFT JOIN school_complaint_accounts a ON a.id=-e.actor_id WHERE e.complaint_id=? ORDER BY e.id",[$r['id']]);return $r;
 });
 route('PATCH','/api/school-complaints/{id}/reception',function($p,$b,$u){
  $a=sc_need($u,'receive');$id=(int)$p['id'];
@@ -397,7 +421,10 @@ route('POST','/api/school-complaints/{id}/action',function($p,$b,$u){
  if($act==='close'&&$r['status']==='escalated'&&(int)$r['supervisor_id']!==(int)$u['id']){$db->rollBack();Http::error('مختومه کردن فقط توسط مسئول واحد مجاز است',409);}
  if($act==='close'&&$r['status']!=='escalated'&&(sc_config()['require_supervisor']??true)){$db->rollBack();Http::error('تأیید مسئول واحد الزامی است',409);}
  if($act==='close')Db::run("UPDATE school_complaints SET status='closed',closed_at=NOW() WHERE id=?",[$id]);
- $eventId=Db::insert('INSERT INTO school_complaint_events(complaint_id,actor_id,action,body) VALUES(?,?,?,?)',[$id,$u['id'],$act,$note]);
+ $defaultVisibility=$act==='reply'?['official','complainant']:['official'];
+ $visibility=array_values(array_unique(array_filter((array)($b['visibility']??$defaultVisibility),static fn($value)=>in_array($value,['official','company','complainant'],true))));
+ if(!$visibility)$visibility=['official'];
+ $eventId=Db::insert('INSERT INTO school_complaint_events(complaint_id,actor_id,action,body,visibility) VALUES(?,?,?,?,?)',[$id,$u['id'],$act,$note,json_encode($visibility,JSON_UNESCAPED_UNICODE)]);
  SchoolComplaintNotifications::queue($id,(int)$eventId,$act,sc_config());
  if(!empty($r['complainant_id'])&&in_array($act,['start','reply','close','escalate','return'],true))SchoolComplaintNotifications::enqueueComplainant($id,(int)$eventId,$act);
  if($act==='escalate')sc_notify($r['supervisor_id'],$id,'ارجاع شکایت سرویس مدارس');

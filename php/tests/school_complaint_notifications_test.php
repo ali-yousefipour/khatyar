@@ -2,8 +2,12 @@
 declare(strict_types=1);
 class Db {
  public static array $rows=[];
+ public static array $settings=['notifications'=>['created'=>['complainant'=>['sms'=>true]]]];
+ public static ?array $event=null;
  public static int $reads=0;
  public static function one($sql,$args=[]) {
+  if(str_contains($sql,'school_complaint_settings'))return ['config'=>json_encode(self::$settings)];
+  if(str_contains($sql,'SELECT body,visibility FROM school_complaint_events'))return self::$event;
   if(str_contains($sql,'LEFT JOIN complainants'))return ['tracking_code'=>'SSC-TEST123','phone'=>'09123456789','mobile'=>'09123456789'];
   self::$reads++;
   if(str_contains($sql,'FROM school_complaints WHERE id='))return [
@@ -15,6 +19,10 @@ class Db {
   if(str_contains($sql,'school_complaint_accounts'))return ['phone'=>'09127777777'];
   if(str_contains($sql,'FROM users'))return ['phone'=>'09128888888'];
   return null;
+ }
+ public static function all($sql,$args=[]) {
+  if(str_contains($sql,'can_observe=1'))return [['id'=>4,'mobile'=>'09127777777']];
+  return [];
  }
  public static function run($sql,$args=[]) {
   if(str_contains($sql,'INSERT IGNORE INTO school_complaint_notification_outbox')) {
@@ -46,4 +54,13 @@ check(count(Db::$rows)===4,'event/audience/channel must stay idempotent');
 $cls::enqueueComplainant(9,102,'created');
 check(isset(Db::$rows['102:complainant:sms']),'complainant notification is queued, not sent inline');
 check(str_contains(Db::$rows['102:complainant:sms'][4],'SSC-TEST123'),'queued complainant SMS includes tracking code');
+Db::$settings=['notifications'=>['created'=>['operator'=>['sms'=>true]]],'copy_notifications_to_observers'=>true];
+$cls::queue(9,105,'created',Db::$settings);
+check(isset(Db::$rows['105:observer_4:sms']),'observer copy must be queued per observer account');
+Db::$event=['body'=>'پاسخ قابل مشاهده برای شاکی','visibility'=>'["official","complainant"]'];
+$cls::queue(9,106,'reply',['notifications'=>['reply'=>['complainant'=>['sms'=>true]]]]);
+check(str_contains(Db::$rows['106:complainant:sms'][6],'پاسخ قابل مشاهده برای شاکی'),'public reply text must be included in the opted-in complainant message');
+Db::$event=['body'=>'یادداشت داخلی','visibility'=>'["official"]'];
+$cls::queue(9,107,'reply',['notifications'=>['reply'=>['complainant'=>['sms'=>true]]]]);
+check(!str_contains(Db::$rows['107:complainant:sms'][6],'یادداشت داخلی'),'internal notes must never enter a complainant message');
 echo "PASS scoped opt-in event notification routing and confidential payload\n";

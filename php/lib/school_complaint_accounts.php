@@ -7,7 +7,7 @@
 function sc_operator_id(int $id): int { return -$id; }
 function sc_operator_account(int $id): ?array {
  if($id>=0)return null;
- return Db::one('SELECT id,username,display_name,can_receive,can_report,is_active,token_version FROM school_complaint_accounts WHERE id=?',[-$id]);
+ return Db::one('SELECT id,username,display_name,can_receive,can_report,can_observe,is_active,token_version FROM school_complaint_accounts WHERE id=?',[-$id]);
 }
 function sc_identity_active(int $id): bool {
  if($id<0)return (bool)Db::one('SELECT id FROM school_complaint_accounts WHERE id=? AND is_active=1',[-$id]);
@@ -27,7 +27,7 @@ function sc_operator_auth(array $jwt): array {
    Http::error('نشست منقضی یا حساب غیرفعال شده است',401);
  return ['id'=>$uid,'username'=>$a['username'],'first_name'=>$a['display_name'],
    'last_name'=>'','is_active'=>1,'is_admin'=>0,'role_id'=>0,'level'=>99,
-   'sc_only'=>true,'sc_receive'=>(bool)$a['can_receive'],'sc_report'=>(bool)$a['can_report'],
+   'sc_only'=>true,'sc_receive'=>(bool)$a['can_receive'],'sc_report'=>(bool)($a['can_report']||($a['can_observe']??false)),'sc_observe'=>(bool)($a['can_observe']??false),
    'device_type'=>'web'];
 }
 function sc_operator_name(string $value,int $max=200): string {
@@ -49,7 +49,7 @@ function sc_operator_password($value): string {
 function sc_account_view(array $r): array {
  return ['id'=>(int)$r['id'],'sc_id'=>(int)$r['id']*-1,'username'=>$r['username'],
   'display_name'=>$r['display_name'],'mobile'=>(string)($r['mobile']??''),'can_receive'=>(bool)$r['can_receive'],
-  'can_report'=>(bool)$r['can_report'],'is_active'=>(bool)$r['is_active']];
+  'can_report'=>(bool)$r['can_report'],'can_observe'=>(bool)($r['can_observe']??false),'is_active'=>(bool)$r['is_active']];
 }
 route('POST','/api/school-complaints/portal/login',function($p,$b,$u){
  $username=trim((string)($b['username']??''));
@@ -75,7 +75,7 @@ route('GET','/api/school-complaints/portal/me',function($p,$b,$u){
 });
 route('GET','/api/school-complaints/accounts',function($p,$b,$u){
  sc_need($u,'admin');
- return array_map('sc_account_view',Db::all('SELECT id,username,display_name,mobile,can_receive,can_report,is_active FROM school_complaint_accounts ORDER BY id DESC LIMIT 500'));
+ return array_map('sc_account_view',Db::all('SELECT id,username,display_name,mobile,can_receive,can_report,can_observe,is_active FROM school_complaint_accounts ORDER BY id DESC LIMIT 500'));
 });
 route('POST','/api/school-complaints/accounts',function($p,$b,$u){
  sc_need($u,'admin');
@@ -85,8 +85,8 @@ route('POST','/api/school-complaints/accounts',function($p,$b,$u){
  $password=sc_operator_password($b['password']??null);
  $mobile=sc_operator_mobile($b['mobile']??'');
  try {
-  $id=Db::insert('INSERT INTO school_complaint_accounts(username,display_name,password_hash,can_receive,can_report,mobile) VALUES(?,?,?,?,?,?)',
-    [$username,$name,password_hash($password,PASSWORD_BCRYPT),!empty($b['can_receive'])?1:0,!empty($b['can_report'])?1:0,$mobile]);
+  $id=Db::insert('INSERT INTO school_complaint_accounts(username,display_name,password_hash,can_receive,can_report,can_observe,mobile) VALUES(?,?,?,?,?,?,?)',
+    [$username,$name,password_hash($password,PASSWORD_BCRYPT),!empty($b['can_receive'])?1:0,!empty($b['can_report'])?1:0,!empty($b['can_observe'])?1:0,$mobile]);
  }catch(PDOException $e){
   if((int)($e->errorInfo[1]??0)===1062)Http::error('این نام کاربری قبلاً ثبت شده است',409);
   throw $e;
@@ -100,8 +100,8 @@ route('PUT','/api/school-complaints/accounts/{id}',function($p,$b,$u){
  $name=sc_operator_name($b['display_name']??'');
  $mobile=sc_operator_mobile($b['mobile']??'');
  $password=$b['password']??'';
- $args=[$name,!empty($b['can_receive'])?1:0,!empty($b['can_report'])?1:0,!empty($b['is_active'])?1:0,$mobile];
- $query='UPDATE school_complaint_accounts SET display_name=?,can_receive=?,can_report=?,is_active=?,mobile=?,token_version=token_version+1,failed_attempts=0,locked_until=NULL';
+ $args=[$name,!empty($b['can_receive'])?1:0,!empty($b['can_report'])?1:0,!empty($b['can_observe'])?1:0,!empty($b['is_active'])?1:0,$mobile];
+ $query='UPDATE school_complaint_accounts SET display_name=?,can_receive=?,can_report=?,can_observe=?,is_active=?,mobile=?,token_version=token_version+1,failed_attempts=0,locked_until=NULL';
  if($password!==''){$args[]=password_hash(sc_operator_password($password),PASSWORD_BCRYPT);$query.=',password_hash=?';}
  $args[]=$id;
  Db::run($query.' WHERE id=?',$args);

@@ -45,6 +45,9 @@ ok(sc_access($person(41))['supervisor'],'Supervisor can access');
 ok(sc_access($person(51))['report'],'Explicit reporter can report');
 ok(!sc_access($person(55,10))['report'],'Module-only role cannot browse every case');
 ok(!sc_access($person(51))['receive'],'Reporter cannot register a complaint');
+$observer=['id'=>-99,'sc_only'=>true,'sc_observe'=>true,'sc_report'=>true,'sc_receive'=>true];
+$observerAccess=sc_access($observer);
+ok($observerAccess['allowed']&&$observerAccess['report']&&!$observerAccess['receive'],'Observer can read all cases but cannot receive or change complaints');
 ok(sc_access($person(1,99,true))['admin'],'Admin can manage');
 // Dedicated complainant tokens have only self-service capabilities, never staff receive access.
 $complainant=['id'=>77,'sc_complainant'=>true];$complainantAccess=sc_access($complainant);
@@ -66,6 +69,7 @@ ok(sc_case(123,$person(21))['can_attach'],'Creator can attach before closing');
 ok(sc_case(123,$person(21))['can_edit_reception'],'Creator with receive permission may correct reception');
 ok(!sc_case(123,$person(51))['can_edit_reception'],'Reporter cannot correct reception');
 ok(sc_case(123,$person(31))['can_act'],'Assigned reviewer can act');
+ok(!sc_case(123,$observer)['can_act']&&!sc_case(123,$observer)['can_attach'],'Observer cannot act or attach even if accidentally assigned');
 ok(!sc_case(123,$person(41))['can_act'],'Supervisor cannot act until assigned');
 ok(sc_case(123,$person(1,99,true))['id']===123,'Admin can view');
 ok(sc_case(123,$person(51))['id']===123,'Configured reporter can view unrelated case');
