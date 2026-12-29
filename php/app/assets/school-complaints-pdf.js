@@ -6,7 +6,7 @@
 'use strict';
 const W=1240,H=1754,M=90,BOTTOM=145,MAX_PAGES=80;
 const clean=x=>String(x??'—');
-const fa=x=>clean(x).replace(/[0-9]/g,n=>'۰۱۲۳۴۵۶۷۸۹'[+n]);
+const fa=x=>clean(x).replace(/[0-9٠-٩]/g,n=>n>='٠'&&n<='٩'?'۰۱۲۳۴۵۶۷۸۹'[n.charCodeAt(0)-0x660]:'۰۱۲۳۴۵۶۷۸۹'[+n]);
 const labelStatus={pending:'در انتظار بررسی',in_progress:'در حال بررسی',answered:'پاسخ داده‌شده',escalated:'ارجاع به مسئول واحد',returned:'بررسی تکمیلی',closed:'مختومه'};
 const actionTitle={created:'ثبت شکایت',start:'شروع بررسی',note:'یادداشت',reply:'پاسخ',escalate:'ارجاع',return:'بازگشت برای تکمیل',close:'مختومه'};
 function tehran(value){
@@ -67,7 +67,7 @@ async function download(record,options={}){
  const write=(value,size=26,bold=false,color='#203a30')=>{
   font(size,bold);ctx.fillStyle=color;
   const max=W-2*M;
-  const paragraphs=clean(value).split(/\r?\n/);
+  const paragraphs=fa(value).split(/\r?\n/);
   for(const paragraph of paragraphs){
    const words=paragraph.split(/\s+/).filter(Boolean);
    let line='';
