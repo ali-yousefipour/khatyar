@@ -14830,9 +14830,9 @@ route('POST', '/api/admin/import-chunk/{kind}', function($p,$b,$u){
   @ini_set('memory_limit','512M'); @set_time_limit(150);
   $rows = $b['rows'] ?? null;
   if (!is_array($rows)) Http::error('داده‌ای برای ورود ارسال نشد', 400);
-  // Protect PHP workers and MySQL from long multi-table bill upserts.
+  // Keep the higher-write bill batches smaller; other imports use the 400-row client batch.
   // One header row is included by the client in each request.
-  $maxRows = ($p['kind'] === 'bills') ? 76 : 301;
+  $maxRows = ($p['kind'] === 'bills') ? 76 : 401;
   if (count($rows) > $maxRows) Http::error('تعداد ردیف‌های قطعه بیش از حد مجاز است؛ بسته را کوچک‌تر ارسال کنید', 413);
   if(!in_array($p['kind'],['vehicles','drivers','lines','bills','oplic','taxilic'],true)||count($rows)<2)Http::error('نوع یا ردیف‌های ورود اطلاعات نامعتبر است',400);
   $offset = (int)($b['offset'] ?? 0);

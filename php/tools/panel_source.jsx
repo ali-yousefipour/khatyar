@@ -6490,7 +6490,7 @@ function ExcelImport(){
     });
     const header=take(first,first)[0]||[];
     if(!header.length || !total)throw new Error("فایل فاقد ردیف قابل بارگذاری است");
-    const chunkSize=kind==="bills"?75:300;
+    const chunkSize=kind==="bills"?75:400;
     let pos=0,imported=0,skipped=0,newBills=0,existingUpdated=0,existingUnchanged=0;
     const errors=[];
     // Re-send the header with each slice so Importer can interpret each request independently.

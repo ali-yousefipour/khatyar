@@ -48,6 +48,7 @@ class Xlsx {
 }
 
 class Importer {
+  private static array $lineIdsByCode = [];
   private static function nid($v){ $s=preg_replace('/\D/','',(string)$v); return $s===''?null:str_pad($s,10,'0',STR_PAD_LEFT); }
   private static function g($row,$h,$name){ $i=$h[$name]??null; return ($i!==null && isset($row[$i]))?$row[$i]:null; }
   private static function ga($row,$h,$names){ foreach((array)$names as $nm){ $i=$h[$nm]??null; if($i!==null && isset($row[$i]) && $row[$i]!=='') return $row[$i]; } return null; }
@@ -65,20 +66,23 @@ class Importer {
   // بروزرسانی/ایجاد راننده با فیلدهای دلخواه (فقط مقادیر غیرتهی)
   private static function upsertDriver($nid, $fields){
     if (!$nid) return;
-    Db::run("INSERT INTO drivers(national_id,updated_at) VALUES(?,NOW()) ON DUPLICATE KEY UPDATE updated_at=NOW()", [$nid]);
-    $set=[]; $vals=[];
-    foreach ($fields as $k=>$v){ $v=self::val($v); if($v!==null){ $set[]="$k=?"; $vals[]=$v; } }
-    if ($set){ $vals[]=$nid; Db::run("UPDATE drivers SET ".implode(',',$set)." WHERE national_id=?", $vals); }
+    $columns=['national_id','updated_at']; $values=['?','NOW()']; $params=[$nid]; $updates=['updated_at=NOW()'];
+    foreach ($fields as $k=>$v){
+      $v=self::val($v);
+      if($v!==null){ $columns[]=$k; $values[]='?'; $params[]=$v; $updates[]="$k=VALUES($k)"; }
+    }
+    Db::run("INSERT INTO drivers(".implode(',',$columns).") VALUES(".implode(',',$values).") ON DUPLICATE KEY UPDATE ".implode(',',$updates), $params);
   }
   private static function lineIdByCode($lineVal){
     if ($lineVal===null) return null;
     $code = trim(preg_split('/\s*-\s*/u', trim((string)$lineVal))[0]);
     if ($code==='' || $code==='None') return null;
+    if (array_key_exists($code, self::$lineIdsByCode)) return self::$lineIdsByCode[$code];
     $r = Db::one("SELECT id FROM `lines` WHERE code=?", [$code]);
-    if ($r) return $r['id'];
+    if ($r) return self::$lineIdsByCode[$code] = $r['id'];
     Db::run("INSERT INTO `lines`(code,status) VALUES(?, 'فعال') ON DUPLICATE KEY UPDATE code=VALUES(code)", [$code]);
     $r = Db::one("SELECT id FROM `lines` WHERE code=?", [$code]);
-    return $r ? $r['id'] : null;
+    return self::$lineIdsByCode[$code] = ($r ? $r['id'] : null);
   }
   private static function upsertVehicle($plate, $fields){
     if (!$plate) return;
@@ -87,10 +91,12 @@ class Importer {
       $lid = self::lineIdByCode($fields['line_text']);
       if ($lid) $fields['line_id'] = $lid;
     }
-    Db::run("INSERT INTO vehicles(plate) VALUES(?) ON DUPLICATE KEY UPDATE plate=VALUES(plate)", [$plate]);
-    $set=[]; $vals=[];
-    foreach ($fields as $k=>$v){ $v=self::val($v); if($v!==null){ $set[]="$k=?"; $vals[]=$v; } }
-    if ($set){ $vals[]=$plate; Db::run("UPDATE vehicles SET ".implode(',',$set)." WHERE plate=?", $vals); }
+    $columns=['plate']; $values=['?']; $params=[$plate]; $updates=['plate=VALUES(plate)'];
+    foreach ($fields as $k=>$v){
+      $v=self::val($v);
+      if($v!==null){ $columns[]=$k; $values[]='?'; $params[]=$v; $updates[]="$k=VALUES($k)"; }
+    }
+    Db::run("INSERT INTO vehicles(".implode(',',$columns).") VALUES(".implode(',',$values).") ON DUPLICATE KEY UPDATE ".implode(',',$updates), $params);
   }
   private static function linkVehicleDriver($plate, $nid, $shift=null, $lcil=null, $role=null, $preserveRole=false){
     if (!$plate || !$nid) return;
@@ -126,6 +132,7 @@ class Importer {
 
   public static function run($kind, $path, $rowsOverride = null, $rowOffset = 0) {
     @ini_set('memory_limit', '512M'); @set_time_limit(is_array($rowsOverride) ? 150 : 900);
+    self::$lineIdsByCode = [];
     $pdo = Db::pdo();
     $ZW = "\u{200c}";
     $h = null; $imported = 0; $skipped = 0; $newBills = 0; $existingUpdated = 0; $existingUnchanged = 0; $errors = [];
