@@ -40,9 +40,9 @@ $result=Importer::runRows('bills',$rows,0);
 if ($result['imported']!==125 || $result['skipped']!==0 || $result['new_bills']!==123 || $result['existing_updated']!==1 || $result['existing_unchanged']!==1 || Db::$writes!==123 || Db::$statusUpdates!==1 || Db::$existingLookups!==1 || Db::$connection->commits!==3)
   throw new RuntimeException('Bill batching regression: '.json_encode(['result'=>$result,'writes'=>Db::$writes,'status_updates'=>Db::$statusUpdates,'existing_lookups'=>Db::$existingLookups,'commits'=>Db::$connection->commits],JSON_UNESCAPED_UNICODE));
 $source=file_get_contents(__DIR__.'/../lib/routes.php');
-if (!str_contains($source,"(\$p['kind'] === 'bills') ? 76 : 301"))
+if (!str_contains($source,"(\$p['kind'] === 'bills') ? 76 : 401"))
   throw new RuntimeException('Chunk endpoint must bound bill requests');
 $panel=file_get_contents(__DIR__.'/../tools/panel_source.jsx');
-if (!str_contains($panel,'const chunkSize=kind==="bills"?75:300;'))
-  throw new RuntimeException('Bill client chunks must use the server-supported 75-row batch');
-echo "PASS bill-import: one batch lookup, 123 new bills, one changed and one unchanged existing bill, 75-row HTTP chunks\n";
+if (!str_contains($panel,'const chunkSize=kind==="bills"?75:400;'))
+  throw new RuntimeException('Import client must use the server-supported bill/fleet batch sizes');
+echo "PASS bill-import: one batch lookup, 123 new bills, one changed and one unchanged existing bill, bounded bill/fleet HTTP chunks\n";
