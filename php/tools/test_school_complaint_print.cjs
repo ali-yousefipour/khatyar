@@ -24,7 +24,7 @@ assert(html.startsWith('<!doctype html>'));
 assert(html.includes('size:A4'));
 assert(html.includes('brand-khatyar.png'));
 assert(html.includes('کد QR رهگیری'));
-assert(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+assert(html.includes('&lt;script&gt;alert(۱)&lt;/script&gt;'));
 assert(!html.includes('<script>alert(1)</script>'));
 assert(html.includes('مدرسه نمونه'));
 assert(html.includes('شرکت نمونه'));
