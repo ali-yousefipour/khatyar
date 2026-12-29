@@ -97,7 +97,7 @@ function ssvInspectorPhotoUrl(raw){
  try{
    const url=new URL(v,window.location.origin+'/');
    // Before the domain cutover, some legacy profiles pointed at the old host.
-   if(url.hostname==='app.yousefipour.ir'&&url.pathname==='/api/media')url.host=window.location.host;
+   if(url.hostname==='khat-yar.ir'&&url.pathname==='/api/media')url.host=window.location.host;
    return url.origin===window.location.origin&&/^https?:$/.test(url.protocol)?url.href:'';
  }catch(_){return '';}
 }

@@ -47,7 +47,7 @@ if (function_exists('curl_init')) {
         CURLOPT_CONNECTTIMEOUT => 3,
         CURLOPT_TIMEOUT => 6,
         CURLOPT_FOLLOWLOCATION => false,
-        CURLOPT_USERAGENT => 'Khatyar-Weather/1.0 (+https://app.yousefipour.ir)',
+        CURLOPT_USERAGENT => 'Khatyar-Weather/1.0 (+https://khat-yar.ir)',
         CURLOPT_SSL_VERIFYPEER => true,
         CURLOPT_SSL_VERIFYHOST => 2,
     ]);

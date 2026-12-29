@@ -2,7 +2,7 @@ import * as Location from 'expo-location';
 import * as TaskManager from 'expo-task-manager';
 import Constants from 'expo-constants';
 import { AppState } from 'react-native';
-import { postOrQueue } from './api';
+import { postOrQueue, cachedValue } from './api';
 import { isSecurityExempt } from './device';
 import { FEATURES } from './config';
 import { isInShift } from './shiftCheck';
@@ -16,7 +16,17 @@ export async function getFastPosition({maxAgeMs=30000,timeoutMs=5000,maxAccuracy
 export async function getGsmPosition({timeoutMs=5000,maxAccuracy=100}={}){try{const p=await Promise.race([Location.getCurrentPositionAsync({accuracy:Location.Accuracy.Lowest}),new Promise((_,rej)=>setTimeout(()=>rej(new Error('timeout')),timeoutMs))]);const a=p?.coords?.accuracy??9999;if(p?.coords&&a<=maxAccuracy)return{coords:p.coords,timestamp:p.timestamp,viaGsm:true};}catch{}return null;}
 export async function getTrackingPosition(){const providers=await Location.getProviderStatusAsync().catch(()=>null);const gpsOff=providers?.gpsAvailable===false;const fast=gpsOff?null:await getFastPosition();if(fast?.coords)return{lat:fast.coords.latitude,lng:fast.coords.longitude,acc:fast.coords.accuracy,viaGsm:(fast.coords.accuracy??0)>80,ts:fast.timestamp};const gps=gpsOff?null:await getAccuratePosition({samples:1,timeoutMs:7000,desiredAccuracy:25,maxAccuracy:100});if(gps?.coords)return{lat:gps.coords.latitude,lng:gps.coords.longitude,acc:gps.coords.accuracy,viaGsm:false,ts:gps.timestamp};const gsm=await getGsmPosition({timeoutMs:5000,maxAccuracy:1000});if(gsm?.coords)return{lat:gsm.coords.latitude,lng:gsm.coords.longitude,acc:gsm.coords.accuracy,viaGsm:true,ts:gsm.timestamp};return null;}
 const IS_EXPO_GO=Constants.appOwnership==='expo'||Constants.executionEnvironment==='storeClient';
-const LOCATION_INTERVAL_MS=10*60*1000;
+const DEFAULT_LOCATION_INTERVAL_MS=10*60*1000;
+const MIN_LOCATION_INTERVAL_MS=60*1000;
+const MAX_LOCATION_INTERVAL_MS=15*60*1000;
+async function locationIntervalMs(){
+  try{
+    const config=await cachedValue('/my/app-config');
+    const seconds=Number(config?.location_interval_sec);
+    if(Number.isFinite(seconds)&&seconds>0)return Math.max(MIN_LOCATION_INTERVAL_MS,Math.min(MAX_LOCATION_INTERVAL_MS,seconds*1000));
+  }catch{}
+  return DEFAULT_LOCATION_INTERVAL_MS;
+}
 let locationSendPromise=null,trackingStartPromise=null,foregroundTimer=null;
 const LOCATION_SENT_KEY='khatyar:last-location-v3';
 export async function sendLocationSample(sample){
@@ -26,7 +36,8 @@ export async function sendLocationSample(sample){
     const owner=await readVerifiedUser();if(!owner?.id)return;
     const key=LOCATION_SENT_KEY+':'+owner.id;
     const now=Date.now(),last=Number(await AsyncStorage.getItem(key)||0);
-    if(last&&now-last<LOCATION_INTERVAL_MS)return;
+    const intervalMs=await locationIntervalMs();
+    if(last&&now-last<intervalMs)return;
     if(!await isInShift().catch(()=>false))return;
     const p=sample||await getTrackingPosition();if(!p)return;
     if((await readVerifiedUser())?.id!==owner.id)return;
@@ -61,13 +72,15 @@ export async function startTracking(){
         const running=await Location.hasStartedLocationUpdatesAsync(BG_TASK).catch(()=>false);
         if(running)await Location.stopLocationUpdatesAsync(BG_TASK).catch(()=>{});
         try{
-          await Location.startLocationUpdatesAsync(BG_TASK,{accuracy:Location.Accuracy.High,timeInterval:LOCATION_INTERVAL_MS,distanceInterval:0,pausesUpdatesAutomatically:false,activityType:Location.ActivityType.AutomotiveNavigation,showsBackgroundLocationIndicator:true,foregroundService:{notificationTitle:'خطیار',notificationBody:'خطیار در پس زمینه در حال اجرا و متصل است',notificationColor:'#0d7a5f',killServiceOnDestroy:false}});
+          const intervalMs=await locationIntervalMs();
+          await Location.startLocationUpdatesAsync(BG_TASK,{accuracy:Location.Accuracy.High,timeInterval:intervalMs,distanceInterval:0,pausesUpdatesAutomatically:false,activityType:Location.ActivityType.AutomotiveNavigation,showsBackgroundLocationIndicator:true,foregroundService:{notificationTitle:'خطیار',notificationBody:'خطیار در پس زمینه در حال اجرا و متصل است',notificationColor:'#0d7a5f',killServiceOnDestroy:false}});
           return;
         }catch{}
       }
     }
     const tick=()=>{if(AppState.currentState==='active')sendLocationSample().catch(()=>{});};
-    tick();foregroundTimer=setInterval(tick,LOCATION_INTERVAL_MS);
+    const intervalMs=await locationIntervalMs();
+    tick();foregroundTimer=setInterval(tick,intervalMs);
   })();
   try{return await trackingStartPromise;}finally{trackingStartPromise=null;}
 }

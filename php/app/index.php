@@ -24,7 +24,7 @@ header('X-Content-Type-Options: nosniff'); header('X-Frame-Options: SAMEORIGIN')
 header('Permissions-Policy: camera=(self), microphone=(self), geolocation=(self)'); header('Cross-Origin-Resource-Policy: same-origin');
 if (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') header('Strict-Transport-Security: max-age=31536000; includeSubDomains; preload');
 if (strpos($_SERVER['REQUEST_URI'] ?? '', '/api') === 0) header('Cache-Control: no-store, max-age=0');
-$allowed = array_filter([$CONFIG['public_url'] ?: 'https://khat-yar.ir', 'https://admin.yousefipour.ir']); $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
+$allowed = array_filter([$CONFIG['public_url'] ?: 'https://khat-yar.ir']); $origin = $_SERVER['HTTP_ORIGIN'] ?? '';
 if ($origin && in_array($origin, $allowed, true)) header('Access-Control-Allow-Origin: ' . $origin); header('Vary: Origin'); header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Access-Token, X-Requested-With, If-None-Match'); header('Access-Control-Allow-Methods: GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS');
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') { http_response_code(204); exit; }
 $method = $_SERVER['REQUEST_METHOD']; $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH); $path = rtrim($path, '/'); if ($path === '') $path = '/';
@@ -80,9 +80,9 @@ if ($path === '/health' || $path === '/api/health') {
     if (method_exists('Db', 'capacityResponse')) Db::capacityResponse($e);
     error_log('health db unavailable type='.get_class($e).' driver_code='.(int)($e instanceof PDOException ? ($e->errorInfo[1] ?? 0) : 0));
   } finally { Db::releaseIdle(); }
-  $siteV = '2.0.51'; $appV = '2.0.51';
+  $siteV = '2.0.52'; $appV = '2.0.52';
   $releaseNotes = [
-    'version' => '2.0.51',
+    'version' => '2.0.52',
     'title' => 'به‌روزرسانی نسخهٔ '.strtr($siteV,['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹']).' خطیار',
     'items' => [
       'همسان‌سازی نسخهٔ سایت و برنامه با ۲٫۰٫۵۱',
@@ -100,7 +100,7 @@ if ($path === '/health' || $path === '/api/health') {
     'db' => $db_ok,
     'site_version' => $siteV,
     'app_version' => $appV,
-    'api_build' => '2026-12-27-v2.0.51-audit-version-sync',
+    'api_build' => '2026-12-29-v2.0.52-domain-sync',
     'release_notes' => $releaseNotes,
   ], $db_ok ? 200 : 503);
 }

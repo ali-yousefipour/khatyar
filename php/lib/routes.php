@@ -7,10 +7,10 @@ require_once __DIR__.'/SeniorityPeriods.php';
 const ADMIN = 3; // سطح ۳ و بالاتر = مدیریتی
 // از این نسخه به بعد، به‌درخواست کارفرما، شمارهٔ نسخهٔ سایت و اپ اندروید و نام فایل زیپ پروژه
 // همیشه یکسان و هماهنگ نگه داشته می‌شوند (به‌جای دو شمارندهٔ جداگانه مثل قبل).
-const SITE_VERSION = '2.0.51';   // نسخهٔ سایت — همیشه با نسخهٔ اپ و نام فایل پروژه یکی است
-const APP_VERSION = '2.0.51'; // نسخهٔ اپ اندروید — با هر تغییر افزایش می‌یابد
+const SITE_VERSION = '2.0.52';   // نسخهٔ سایت — همیشه با نسخهٔ اپ و نام فایل پروژه یکی است
+const APP_VERSION = '2.0.52'; // نسخهٔ اپ اندروید — با هر تغییر افزایش می‌یابد
 // Keep the public updater aligned with the signed release paired with this backend rollout.
-const PUBLISHED_APP_VERSION = '2.0.51';
+const PUBLISHED_APP_VERSION = '2.0.52';
 
 /* Radio v2 public, client-safe configuration. Sensitive and invariant values are never exposed. */
 route('GET', '/api/mobile/config', static function($p,$b,$u) {
@@ -162,12 +162,12 @@ function _web_refresh_cookie($refresh = '') {
 function _web_cookie_same_origin() {
   $origin = (string)($_SERVER['HTTP_ORIGIN'] ?? '');
   $configured = (string)($GLOBALS['CONFIG']['public_url'] ?? '');
-  $url = $configured !== '' ? $configured : 'https://app.yousefipour.ir';
+  $url = $configured !== '' ? $configured : 'https://khat-yar.ir';
   $parts = parse_url($url);
   $expected = is_array($parts) && isset($parts['scheme'], $parts['host'])
     ? $parts['scheme'].'://'.$parts['host'].(isset($parts['port'])?':'.$parts['port']:'') : '';
   // Cookie-authenticated POSTs must originate from the canonical panel origin.
-  if ($origin === '' || $expected === '' || !in_array($origin, [$expected, 'https://admin.yousefipour.ir'], true)) Http::error('مبدأ درخواست نامعتبر است', 403);
+  if ($origin === '' || $expected === '' || $origin !== $expected) Http::error('مبدأ درخواست نامعتبر است', 403);
 }
 
 // Only one verification image can be opened with this scoped, expiring URL token.
@@ -277,6 +277,17 @@ function _driver_national_args($nid){
   if(_db_col_exists_safe('drivers','national_id')) array_push($args,$nid,$nidFa);
   if(_db_col_exists_safe('drivers','national_code')) array_push($args,$nid,$nidFa);
   return $args;
+}
+function _driver_by_national_id($nid){
+  // Most rows store canonical digits. Use their index before the legacy
+  // normalization expression, which cannot use the national_id index.
+  $nidFa=_fa_digits_str($nid);
+  foreach(['national_id','national_code'] as $column){
+    if(!_db_col_exists_safe('drivers',$column))continue;
+    $driver=Db::one("SELECT * FROM drivers WHERE `$column` IN (?,?) LIMIT 1",[$nid,$nidFa]);
+    if($driver)return $driver;
+  }
+  return Db::one("SELECT * FROM drivers WHERE "._driver_national_where_sql('drivers')." LIMIT 1",_driver_national_args($nid));
 }
 function _user_display_name_sql($alias='u',$as='user_name'){
   if(_db_col_exists_safe('users','full_name')) return "$alias.`full_name` AS `$as`";
@@ -9637,7 +9648,7 @@ route('GET', '/api/search', function($p, $b, $u) {
   } elseif (!empty($_GET['national_id'])) {
     $nid = _digits_only($_GET['national_id']);
     if ($nid === '') Http::error('کد ملی نامعتبر است', 400);
-    $d = Db::one("SELECT * FROM drivers WHERE "._driver_national_where_sql('drivers'), _driver_national_args($nid));
+    $d = _driver_by_national_id($nid);
   } else {
     $d = null;
   }
@@ -9718,7 +9729,7 @@ route('GET', '/api/temp-drivers/search', function($p,$b,$u){
   _ensure_temp_line_drivers();
   $nid = _digits_only($_GET['national_id'] ?? $_GET['q'] ?? '');
   if ($nid === '' || strlen($nid) < 8) Http::error('کد ملی را کامل وارد کنید', 400);
-  $d = Db::one("SELECT * FROM drivers WHERE REPLACE(REPLACE(national_id,'-',''),' ','')=?", [$nid]);
+  $d = _driver_by_national_id($nid);
   if (!$d) Http::error('راننده یافت نشد', 404);
   // خط اصلی راننده (از طریق خودرو) — در پایگاه‌های ناقص، نبود vehicle_drivers نباید باعث خطای 500 شود
   $main = null;
@@ -15553,7 +15564,7 @@ route('POST', '/api/auth/forgot', function($p,$b){
     $newpw = bin2hex(random_bytes(4)); // ۸ کاراکتر
     Db::run("UPDATE users SET password_hash=?, must_change_pw=1 WHERE id=?", [password_hash($newpw, PASSWORD_BCRYPT), $u['id']]);
     $body = "سلام {$u['first_name']} {$u['last_name']}\nرمز عبور جدید شما: {$newpw}\nلطفاً پس از ورود، رمز را تغییر دهید.";
-    $pub = parse_url($GLOBALS['CONFIG']['public_url'] ?: 'https://app.yousefipour.ir', PHP_URL_HOST) ?: 'yousefipour.ir';
+  $pub = parse_url($GLOBALS['CONFIG']['public_url'] ?: 'https://khat-yar.ir', PHP_URL_HOST) ?: 'khat-yar.ir';
     $headers = "From: no-reply@$pub\r\nReply-To: no-reply@$pub\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n";
     @mail($u['email'], '=?UTF-8?B?'.base64_encode('بازیابی رمز عبور — سامانه تاکسیرانی').'?=', $body, $headers);
     Db::run("INSERT INTO activity_logs(user_id,event) VALUES(?, 'password_reset_email')", [$u['id']]);

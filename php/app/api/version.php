@@ -16,9 +16,9 @@ $get = function ($key, $default = null) {
 };
 
 // Match the signed release published alongside this server deployment.
-$latest = trim((string)$get('app_latest_version', '2.0.51'));
-if (!preg_match('/^\d+\.\d+\.\d+$/', $latest)) $latest = '2.0.51';
-$latest = version_compare($latest, '2.0.51', '<') ? '2.0.51' : $latest;
+$latest = trim((string)$get('app_latest_version', '2.0.52'));
+if (!preg_match('/^\d+\.\d+\.\d+$/', $latest)) $latest = '2.0.52';
+$latest = version_compare($latest, '2.0.52', '<') ? '2.0.52' : $latest;
 $min = trim((string)$get('app_min_version', '0.0.0'));
 if (!preg_match('/^\d+\.\d+\.\d+$/', $min)) $min = '0.0.0';
 $defaultApkUrl = 'https://github.com/ali-yousefipour/khatyar-releases/releases/latest/download/khat-yar.apk';

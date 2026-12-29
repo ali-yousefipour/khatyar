@@ -13,7 +13,7 @@ $c=BaleBot::config();
 if(!$c['token'])bh_out(['ok'=>false,'error'=>'bale_token_not_configured','enabled'=>$c['enabled']],422);
 $op=trim((string)($_GET['op']??'diagnose'));
 if($op==='set-webhook'){
-  $base=rtrim((string)($CONFIG['public_url']??''),'/'); if($base==='')$base='https://app.yousefipour.ir';
+  $base=rtrim((string)($CONFIG['public_url']??''),'/'); if($base==='')$base='https://khat-yar.ir';
   $url=$base.'/api/bale-webhook.php';
   if(!empty($c['webhook_secret']))$url.='?key='.rawurlencode($c['webhook_secret']);
   $r=BaleBot::request('setWebhook',['url'=>$url],false);
@@ -24,4 +24,4 @@ if($op==='delete-webhook'){
 }
 $me=BaleBot::request('getMe',[],false);
 $wh=BaleBot::request('getWebhookInfo',[],false);
-bh_out(['ok'=>!empty($me['ok']) && !empty($wh['ok']),'enabled'=>$c['enabled'],'has_token'=>true,'api_base'=>$c['api_base'],'getMe'=>$me,'webhook'=>$wh,'webhook_endpoint'=>'https://app.yousefipour.ir/api/bale-webhook.php']);
+bh_out(['ok'=>!empty($me['ok']) && !empty($wh['ok']),'enabled'=>$c['enabled'],'has_token'=>true,'api_base'=>$c['api_base'],'getMe'=>$me,'webhook'=>$wh,'webhook_endpoint'=>'https://khat-yar.ir/api/bale-webhook.php']);
