@@ -2,7 +2,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const root=path.join(__dirname,'..','src');
 const source=fs.readFileSync(path.join(root,'linecache.js'),'utf8').replace(/^import .*;\s*$/gm,'').replace(/^export /gm,'');
 const storage=new Map(),files=new Map(),calls=[];let owner={id:7},failure=false,revision='r1',hold=null,lookupError=null;
-const plate='71ت413-12',large={drivers:Array.from({length:9000},(_,i)=>({id:i+1,national_id:String(i).padStart(10,'0'),first_name:'راننده '+i,last_name:'آزمایشی',mobile:'00000000000',extra:'x'.repeat(180)})),vehicles:[{id:23,plate}],lines:[{id:2}],bills:[],temp_lines:[]};
+const plate='71ت413-12',large={drivers:Array.from({length:9000},(_,i)=>({id:i+1,national_id:String(i).padStart(10,'0'),first_name:'راننده '+i,last_name:'آزمایشی',mobile:'00000000000',extra:'x'.repeat(180)})),vehicles:Array.from({length:9000},(_,i)=>({id:i+1,plate:i===8999?plate:`${String(i%100).padStart(2,'0')}ت${String(i%1000).padStart(3,'0')}-${String(i%10)}2`})),lines:[{id:2}],bills:[],temp_lines:[]};
 const AsyncStorage={getItem:async k=>storage.get(k)??null,setItem:async(k,v)=>{if(Buffer.byteLength(v)>1024*1024)throw Error('CursorWindow');storage.set(k,v);},removeItem:async k=>storage.delete(k),getAllKeys:async()=>[...storage.keys()],multiRemove:async keys=>keys.forEach(k=>storage.delete(k))};
 const FileSystem={documentDirectory:'file:///private/',writeAsStringAsync:async(k,v)=>{if(failure)throw Error('disk full');files.set(k,v);},readAsStringAsync:async k=>{if(!files.has(k))throw Error('missing');return files.get(k);},moveAsync:async({from,to})=>{files.set(to,files.get(from));files.delete(from);},deleteAsync:async k=>files.delete(k),readDirectoryAsync:async()=>[...files.keys()].map(k=>k.split('/').pop())};
 let pageMode=false,badPage=false;
@@ -17,7 +17,7 @@ vm.createContext(ctx);vm.runInContext(source+'\nthis.cache={refreshSearchCache,r
  assert.equal((await c.readSearchCacheEntry()).data.drivers.length,9000);
  assert.equal((await c.offlineSearch('0000008999','nid'))[0].id,9000);
  assert.equal((await c.offlineSearch('0000008999','nid')).length,1);
- assert.equal((await c.offlineSearch(plate,'plate'))[0].id,23);
+ assert.equal((await c.offlineSearch(plate,'plate'))[0].id,9000,'exact cached plate lookup stays fast with equally large driver and vehicle snapshots');
  assert.equal((await c.offlineSearch('71ت414-12','plate')).length,0);
  const before=calls.length;let hit=await c.lookupTaxiOrDriver('67ت933-12','plate');
  assert.equal(hit.source,'server');assert.match(calls[before][0],/^\/search\?plate=/);assert.equal(calls.length,before+1,'miss does not block on full cache');
@@ -27,7 +27,7 @@ vm.createContext(ctx);vm.runInContext(source+'\nthis.cache={refreshSearchCache,r
  revision='r3';failure=true;await c.refreshSearchCache(true);assert.equal((await c.readSearchCacheEntry()).revision,'r2','failed write preserves last verified snapshot');failure=false;
  owner={id:8};assert.equal((await c.offlineSearch(plate,'plate')).length,0,'foreign account cannot read file');
  owner={id:7};let release;hold=new Promise(r=>release=r);const task=c.refreshSearchCache(true);await new Promise(r=>setImmediate(r));await c.clearSearchCache(7);release(response());await task;assert.equal(await c.readSearchCacheEntry(),null);assert.equal(files.size,0,'logout clears owned files and late refresh cannot restore them');
- console.log('PASS driver cache: 9000 rows, 12 pages, mixed revision rejection, file storage, exact lookups, focused server fallback, failed-write recovery, owner isolation, concurrent logout');
+ console.log('PASS driver cache: 9000 drivers and vehicles, 12 pages, mixed revision rejection, file storage, exact lookups, focused server fallback, failed-write recovery, owner isolation, concurrent logout');
 })().catch(e=>{console.error(e);process.exitCode=1;});
 // Drive the real durable-first API helper with a fake persistent queue.
 const api=fs.readFileSync(path.join(root,'api.js'),'utf8');

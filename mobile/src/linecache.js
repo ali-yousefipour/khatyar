@@ -224,9 +224,12 @@ export async function offlineSearch(q,mode=null) {
   const dig = (s) => digitsOnly(s);
   const drivers = Array.isArray(data.drivers) ? data.drivers : [];
   const vehicles = Array.isArray(data.vehicles) ? data.vehicles : [];
-  const foundDrivers = drivers.filter((d) => {
+  const qPlateNormalized=exactMode==='plate'?plateDigits(q):'';
+  // Avoid checking every vehicle once per driver for an exact plate query.
+  const hasExactVehicle=qPlateNormalized?vehicles.some(v=>[v.plate,v.plate_normalized].some(value=>plateDigits(value)===qPlateNormalized)):false;
+  const foundDrivers = exactMode==='plate'&&hasExactVehicle?[]:drivers.filter((d) => {
     if(exactMode==='nid')return dig(d.national_id||d.national_code)===qDigits;
-    if(exactMode==='plate')return !!plateDigits(q)&&!vehicles.some(v=>[v.plate,v.plate_normalized].some(p=>plateDigits(p)===plateDigits(q)))&&[d.plate,d.plate_normalized,d.vehicle?.plate].some(p=>plateDigits(p)===plateDigits(q));
+    if(exactMode==='plate')return !!qPlateNormalized&&[d.plate,d.plate_normalized,d.vehicle?.plate].some(value=>plateDigits(value)===qPlateNormalized);
     const hay = norm(d.first_name) + ' ' + norm(d.last_name) + ' ' + norm(d.plate) + ' ' + norm(d.plate_normalized);
     return norm(d.national_id).indexOf(q) >= 0
       || (qDigits && dig(d.national_id).indexOf(qDigits) >= 0)
@@ -258,7 +261,7 @@ export async function offlineSearch(q,mode=null) {
   });
   const foundVehicles = vehicles.filter((v) => {
     if(exactMode==='nid')return false;
-    if(exactMode==='plate')return !!plateDigits(q)&&[v.plate,v.plate_normalized].some(value=>plateDigits(value)===plateDigits(q));
+    if(exactMode==='plate')return !!qPlateNormalized&&[v.plate,v.plate_normalized].some(value=>plateDigits(value)===qPlateNormalized);
     const hay = norm(v.plate) + ' ' + norm(v.plate_normalized) + ' ' + norm(v.model_name);
     return hay.indexOf(q) >= 0
       || (qPlate && hay.indexOf(qPlate) >= 0)

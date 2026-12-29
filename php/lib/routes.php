@@ -7,10 +7,10 @@ require_once __DIR__.'/SeniorityPeriods.php';
 const ADMIN = 3; // سطح ۳ و بالاتر = مدیریتی
 // از این نسخه به بعد، به‌درخواست کارفرما، شمارهٔ نسخهٔ سایت و اپ اندروید و نام فایل زیپ پروژه
 // همیشه یکسان و هماهنگ نگه داشته می‌شوند (به‌جای دو شمارندهٔ جداگانه مثل قبل).
-const SITE_VERSION = '2.0.53';   // نسخهٔ سایت — همیشه با نسخهٔ اپ و نام فایل پروژه یکی است
-const APP_VERSION = '2.0.53'; // نسخهٔ اپ اندروید — با هر تغییر افزایش می‌یابد
+const SITE_VERSION = '2.0.54';   // نسخهٔ سایت — همیشه با نسخهٔ اپ و نام فایل پروژه یکی است
+const APP_VERSION = '2.0.54'; // نسخهٔ اپ اندروید — با هر تغییر افزایش می‌یابد
 // Keep the public updater aligned with the signed release paired with this backend rollout.
-const PUBLISHED_APP_VERSION = '2.0.53';
+const PUBLISHED_APP_VERSION = '2.0.54';
 
 /* Radio v2 public, client-safe configuration. Sensitive and invariant values are never exposed. */
 route('GET', '/api/mobile/config', static function($p,$b,$u) {
@@ -2480,14 +2480,12 @@ function _driver_temp_line_ids($driverId){
 // آیا راننده به‌صورت موقت در یکی از خطوط داده‌شده فعال است؟
 function _driver_in_temp_lines($driverId, $allowedLineIds, $allowedCodes){
   if ($allowedLineIds === null) return true; // ادمین بدون محدودیت
-  $tempIds = _driver_temp_line_ids($driverId);
-  if (!$tempIds) return false;
-  if ($allowedLineIds && array_intersect($tempIds, $allowedLineIds)) return true;
-  if ($allowedCodes) {
-    $codes = array_column(Db::all("SELECT code FROM `lines` WHERE id IN (".implode(',',array_fill(0,count($tempIds),'?')).")", $tempIds), 'code');
-    if (array_intersect($codes, $allowedCodes)) return true;
-  }
-  return false;
+  $matches=[];$args=[(int)$driverId];
+  if($allowedLineIds){$matches[]='t.line_id IN ('.implode(',',array_fill(0,count($allowedLineIds),'?')).')';array_push($args,...$allowedLineIds);}
+  if($allowedCodes){$matches[]='l.code IN ('.implode(',',array_fill(0,count($allowedCodes),'?')).')';array_push($args,...$allowedCodes);}
+  if(!$matches)return false;
+  _ensure_temp_line_drivers();
+  return (bool)Db::one('SELECT 1 AS allowed FROM temp_line_drivers t LEFT JOIN `lines` l ON l.id=t.line_id WHERE t.driver_id=? AND t.is_active=1 AND ('.implode(' OR ',$matches).') LIMIT 1',$args);
 }
 
 route('POST', '/api/outages', function($p,$b,$u){
