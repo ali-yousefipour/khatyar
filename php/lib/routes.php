@@ -1789,6 +1789,19 @@ route('GET', '/api/admin/bill-sms/report', function($p,$b,$u){
 
 // Web bulk uses its own contract; installed Android clients keep /api/sms/send unchanged.
 require_once __DIR__.'/SmsWebBulk.php';
+route('GET', '/api/sms/web/inbox', function($p,$b,$u){
+  if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('شما اجازهٔ مشاهدهٔ صندوق پیامک را ندارید.',403);
+  try { header('Cache-Control: private, no-store, max-age=0'); return Sms::receiveInbox((int)($_GET['id']??0),(int)($_GET['count']??100),is_string($_GET['startDate']??null)?$_GET['startDate']:null); }
+  catch (Throwable $e) { Http::error($e->getMessage(),502); }
+});
+route('GET', '/api/sms/web/campaigns', function($p,$b,$u){
+  if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('دسترسی ندارید',403);
+  try { return ['items'=>Sms::inboundCampaigns()]; } catch (Throwable $e) { Http::error($e->getMessage(),500); }
+});
+route('POST', '/api/sms/web/campaigns', function($p,$b,$u){
+  if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('دسترسی ندارید',403);
+  try { return Sms::createInboundCampaign($u,$b); } catch (InvalidArgumentException $e) { Http::error($e->getMessage(),400); } catch (Throwable $e) { Http::error($e->getMessage(),500); }
+});
 // The account credit is visible only in the authorized web SMS workspace.
 route('GET', '/api/sms/web/capacity', function($p,$b,$u){
   if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('شما اجازهٔ ارسال پیامک وب ندارید.',403);

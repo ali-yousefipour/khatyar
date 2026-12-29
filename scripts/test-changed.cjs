@@ -55,6 +55,13 @@ const groups = [
     ['php/tests/radio_v2_pipeline_contract_test.php'],
   ],
   [
+    /sms|Sms\.php/i,
+    [
+      'php/tests/sms_inbound_campaign_test.php',
+      'php/tests/sms_workspace_ui_test.cjs',
+    ],
+  ],
+  [
     /ReportListsScreens|MyAllowedLinesScreen|DashboardScreen|App\.js|CheckInScreen|panel_source|routes\.php|attendance_findings_test/i,
     [
       'mobile/scripts/test-admin-report-screen-contracts.cjs',

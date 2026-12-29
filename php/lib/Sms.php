@@ -83,6 +83,41 @@ class Sms
 
     private static function user() { return (string)self::cfg('sms_username'); }
     private static function pass() { return (string)self::cfg('sms_password'); }
+    private static function ensureInboundCampaigns(): void
+    {
+        Db::run("CREATE TABLE IF NOT EXISTS sms_inbound_campaigns (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, created_by INT NOT NULL, kind ENUM('survey','contest') NOT NULL, keyword VARCHAR(12) NOT NULL, title VARCHAR(180) NOT NULL, question VARCHAR(500) NOT NULL, options_json TEXT NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, active TINYINT(1) NOT NULL DEFAULT 1, UNIQUE KEY uq_sms_campaign_keyword(keyword), KEY idx_sms_campaign_active(active,created_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        Db::run("CREATE TABLE IF NOT EXISTS sms_inbound_responses (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, campaign_id BIGINT UNSIGNED NOT NULL, provider_message_id BIGINT UNSIGNED NOT NULL, mobile VARCHAR(20) NOT NULL, driver_id INT NULL, answer VARCHAR(500) NOT NULL, received_at DATETIME NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE KEY uq_sms_inbound_provider(provider_message_id), UNIQUE KEY uq_sms_response_campaign_mobile(campaign_id,mobile), KEY idx_sms_response_campaign(campaign_id,answer), KEY idx_sms_response_driver(driver_id)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+    }
+    public static function createInboundCampaign(array $user,array $b): array
+    {
+        self::ensureInboundCampaigns(); $kind=($b['kind']??'')==='contest'?'contest':'survey';
+        $key=strtoupper(preg_replace('/[^A-Z0-9]/i','',(string)($b['keyword']??''))); $title=trim((string)($b['title']??''));$question=trim((string)($b['question']??''));$options=array_values(array_filter(array_map('trim',(array)($b['options']??[]))));
+        if(strlen($key)<2||strlen($key)>12||!$title||!$question||count($options)<2||count($options)>8)throw new \InvalidArgumentException('عنوان، سؤال، کلید ۲ تا ۱۲ حرفی و ۲ تا ۸ گزینه لازم است');
+        Db::run('INSERT INTO sms_inbound_campaigns(created_by,kind,keyword,title,question,options_json) VALUES(?,?,?,?,?,?)',[(int)$user['id'],$kind,$key,$title,$question,json_encode($options,JSON_UNESCAPED_UNICODE)]);
+        $id=(int)Db::lastInsertId();
+        return ['id'=>$id,'kind'=>$kind,'keyword'=>$key,'title'=>$title,'question'=>$question,'options'=>$options,'message'=>($kind==='survey'?'نظرسنجی':'مسابقه').': '.$title.' '.$question.' پاسخ را به صورت '.$key.' شماره گزینه ارسال کنید: '.implode(' | ',array_map(fn($i,$v)=>($i+1).') '.$v,array_keys($options),$options))];
+    }
+    public static function inboundCampaigns(): array
+    {
+        self::ensureInboundCampaigns();$rows=Db::all("SELECT c.id,c.kind,c.keyword,c.title,c.question,c.options_json,c.created_at,COUNT(r.id) response_count FROM sms_inbound_campaigns c LEFT JOIN sms_inbound_responses r ON r.campaign_id=c.id GROUP BY c.id ORDER BY c.id DESC LIMIT 100");foreach($rows as &$r){$r['options']=json_decode($r['options_json'],true)?:[];$r['answer_counts']=Db::all('SELECT answer,COUNT(*) votes FROM sms_inbound_responses WHERE campaign_id=? GROUP BY answer ORDER BY answer',[(int)$r['id']]);}return $rows;
+    }
+    public static function receiveInbox(int $afterId=0, int $count=100, ?string $startDate=null): array
+    {
+        if (!self::isEnabled()) throw new \RuntimeException('سرویس پیامک فعال یا تنظیم نشده است');
+        $count=max(1,min(100,$count));
+        $url='https://sms.3300.ir/api/wsNextInboxes.ashx';
+        if(!$startDate||!preg_match('/^\d{4}-\d{2}-\d{2}$/D',$startDate))$startDate=date('Y-m-d',strtotime('-30 days'));
+        $ctx=stream_context_create(['http'=>['method'=>'POST','timeout'=>20,'ignore_errors'=>true,'header'=>"Accept: application/json\r\nContent-Type: application/x-www-form-urlencoded\r\n",'content'=>http_build_query(['id'=>max(0,$afterId),'count'=>$count,'startDate'=>$startDate,'username'=>self::user(),'password'=>self::pass()])]]);
+        $raw=@file_get_contents($url,false,$ctx); if(!is_string($raw)) throw new \RuntimeException('دریافت صندوق پیامک از نگین ناموفق بود');
+        $json=json_decode($raw,true); if(!is_array($json)||!isset($json['data'])) throw new \RuntimeException('پاسخ صندوق پیامک نامعتبر است');
+        if((int)($json['status']??0)>=0) throw new \RuntimeException((string)($json['msg']??'خطای وب‌سرویس نگین'));
+        try { self::ensureInboundCampaigns(); } catch(\Throwable $e) {}
+        $messages=(array)$json['data'];$phoneKeys=[];foreach($messages as $m){$mobile=preg_replace('/\D+/','',(string)($m['mobile']??''));if($mobile!=='')$phoneKeys[substr($mobile,-10)]=true;}
+        $driversByPhone=[];if($phoneKeys){$keys=array_keys($phoneKeys);$marks=implode(',',array_fill(0,count($keys),'?'));$drivers=Db::all("SELECT id,first_name,last_name,mobile FROM drivers WHERE RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(mobile,'+',''),' ',''),'-',''),'.',''),10) IN ($marks)",$keys);foreach($drivers as $d){$key=substr(preg_replace('/\D+/','',(string)($d['mobile']??'')),-10);if($key!=='')$driversByPhone[$key]=$d;}}
+        $out=[]; foreach($messages as $m){$mobile=preg_replace('/\D+/','',(string)($m['mobile']??''));$driver=$mobile?($driversByPhone[substr($mobile,-10)]??null):null;$message=trim((string)($m['message']??''));$campaign=null;$answer=null;$campaignKey=null;
+            try { if(preg_match('/^([A-Z0-9]{2,12})\s+(.+)$/iu',$message,$match)){ $campaignKey=strtoupper($match[1]);$campaign=Db::one('SELECT id,options_json FROM sms_inbound_campaigns WHERE keyword=? AND active=1 LIMIT 1',[$campaignKey]);if($campaign){$answer=trim($match[2]);$opts=json_decode($campaign['options_json'],true)?:[];$valid=preg_match('/^[1-8]$/',$answer)?((int)$answer<=count($opts)):in_array($answer,$opts,true);if(!$valid)$answer=null;if($answer!==null)Db::run('INSERT IGNORE INTO sms_inbound_responses(campaign_id,provider_message_id,mobile,driver_id,answer,received_at) VALUES(?,?,?,?,?,?)',[(int)$campaign['id'],(int)($m['id']??0),$mobile,$driver?(int)$driver['id']:null,$answer,$m['date']??null]);}}}catch(\Throwable $e){}
+            $out[]=$m+['driver_id'=>$driver?(int)$driver['id']:null,'driver_name'=>$driver?trim(($driver['first_name']??'').' '.($driver['last_name']??'')):null,'campaign_keyword'=>$campaignKey,'campaign_answer'=>$answer];} return ['items'=>$out];
+    }
     private static function line() { $l = self::cfg('sms_line', ''); return ($l === '' || $l === null) ? null : $l; }
 
     /**
