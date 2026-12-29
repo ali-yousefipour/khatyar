@@ -117,5 +117,10 @@ const src=(version='1',id=7)=>({uri:'https://khat-yar.ir/api/media?path=uploads%
  assert.match(read('src/cacheRetention.js'),/name===VIEWED_MEDIA_DIR/);
  assert.match(read('src/screens/CheckInScreen.js'),/resolveVisibleOsmTile\(z,x,y,/);
  assert.match(read('src/components/DriverPhotoAvatar.js'),/import Image from '\.\/CachedImage'/);
- console.log('PASS image revalidation, unchanged bytes, changed version, deletion, account isolation, parallel views, offline map, no-store, and presence compression wiring');
+ const driverScreen=read('src/screens/DriverScreen.js');
+ const portraitTags=[...driverScreen.matchAll(/<Image\b[^>]*(?:portraitImage\(\)|portraitDraft)[^>]*>/g)].map(match=>match[0]);
+ assert.equal(portraitTags.length,4,'all driver portrait views are covered');
+ assert.ok(portraitTags.every(tag=>/resizeMethod="resize"/.test(tag)),'avatar, preview, fullscreen and draft portraits downsample before decode');
+ assert.match(read('src/components/CachedImage.js'),/<Image \{\.\.\.props\}/,'CachedImage forwards the resize method to React Native Image');
+ console.log('PASS image revalidation, portrait downsampling, unchanged bytes, changed version, deletion, account isolation, parallel views, offline map, no-store, and presence compression wiring');
 })().catch(error=>{console.error(error);process.exitCode=1;});
