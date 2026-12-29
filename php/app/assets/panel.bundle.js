@@ -522,7 +522,9 @@ const db = {
     smsWebStatus: id => GET('/sms/web/operations/' + encodeURIComponent(id), { ttl: 0 }),
     smsWebQueue: () => GET('/sms/web/operations', { ttl: 0 }),
     smsInbox: (id = 0, startDate) => GET('/sms/web/inbox?id=' + encodeURIComponent(id) + '&count=100&startDate=' + encodeURIComponent(startDate), { ttl: 0 }),
+    smsInboxExportUrl: startDate => API_BASE + '/sms/web/inbox/export?startDate=' + encodeURIComponent(startDate),
     smsCampaigns: () => GET('/sms/web/campaigns', { ttl: 0 }),
+    smsCampaignExportUrl: () => API_BASE + '/sms/web/campaigns/export',
     smsCreateCampaign: body => SEND('POST', '/sms/web/campaigns', body),
     smsWebDetail: id => GET('/sms/web/operations/' + encodeURIComponent(id) + '/detail', { ttl: 0 }),
     smsWebEdit: (id, body) => SEND('PUT', '/sms/web/operations/' + encodeURIComponent(id), body),
@@ -751,6 +753,24 @@ const db = {
         });
     },
 };
+async function downloadSmsWorkbook(url, filename) {
+    const response = await _fetchWithAuth(url, { method: 'GET', cache: 'no-store' });
+    if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.error || body.message || 'ساخت فایل اکسل ناموفق بود');
+    }
+    const blob = await response.blob();
+    if (!blob.size)
+        throw new Error('فایل اکسل خالی است');
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objectUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
+}
 // تبدیل تاریخ میلادی ذخیره‌شده به نمایش شمسی
 // فشرده‌سازی خودکار عکس قبل از آپلود (کاهش ابعاد و کیفیت)
 async function compressImage(file, maxDim = 1280, quality = 0.6) {
@@ -22074,7 +22094,7 @@ function SmsCreditOverview({ revision = 0 }) {
         valid && React.createElement("p", { className: "muted sms-credit-note" }, "\u062A\u0639\u062F\u0627\u062F\u0647\u0627 \u0628\u0631 \u0627\u0633\u0627\u0633 \u067E\u06CC\u0627\u0645\u06A9 \u062A\u06A9\u200C\u067E\u0627\u0631\u062A \u0648 \u062A\u0639\u0631\u0641\u0647\u0654 \u062A\u0646\u0638\u06CC\u0645\u200C\u0634\u062F\u0647 \u0647\u0633\u062A\u0646\u062F. \u0642\u0628\u0644 \u0627\u0632 \u0627\u0631\u0633\u0627\u0644\u060C \u0633\u0627\u0645\u0627\u0646\u0647 \u0627\u0639\u062A\u0628\u0627\u0631 \u0648\u0627\u0642\u0639\u06CC \u0648 \u0647\u0632\u06CC\u0646\u0647 \u067E\u06CC\u0627\u0645\u200C\u0647\u0627\u06CC \u062F\u0631 \u0635\u0641 \u0648 \u062A\u0645\u0627\u0645 \u06AF\u06CC\u0631\u0646\u062F\u06AF\u0627\u0646 \u0627\u06CC\u0646 \u062F\u0631\u062E\u0648\u0627\u0633\u062A \u0631\u0627 \u0628\u0631\u0631\u0633\u06CC \u0645\u06CC\u200C\u06A9\u0646\u062F\u061B \u062F\u0631 \u0635\u0648\u0631\u062A \u0646\u0627\u06A9\u0627\u0641\u06CC \u0628\u0648\u062F\u0646 \u0627\u0639\u062A\u0628\u0627\u0631\u060C \u0627\u0631\u0633\u0627\u0644 \u0645\u062A\u0648\u0642\u0641 \u0645\u06CC\u200C\u0634\u0648\u062F."));
 }
 function SmsInbox() {
-    const [items, setItems] = useState([]), [busy, setBusy] = useState(false), [error, setError] = useState(''), [cursor, setCursor] = useState(0), [search, setSearch] = useState('');
+    const [items, setItems] = useState([]), [busy, setBusy] = useState(false), [exporting, setExporting] = useState(false), [error, setError] = useState(''), [cursor, setCursor] = useState(0), [search, setSearch] = useState('');
     const startDate = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10);
     const load = async (reset = true) => { setBusy(true); setError(''); try {
         const from = reset ? 0 : cursor;
@@ -22098,7 +22118,17 @@ function SmsInbox() {
                 React.createElement("span", { className: "sms-kicker" }, "\u067E\u06CC\u0627\u0645\u200C\u0647\u0627\u06CC \u062F\u0631\u06CC\u0627\u0641\u062A\u06CC"),
                 React.createElement("h3", null, "\u0635\u0646\u062F\u0648\u0642 \u0648\u0631\u0648\u062F\u06CC"),
                 React.createElement("p", null, "\u067E\u06CC\u0627\u0645\u200C\u0647\u0627\u06CC \u06F3\u06F0 \u0631\u0648\u0632 \u0627\u062E\u06CC\u0631\u061B \u0641\u0631\u0633\u062A\u0646\u062F\u0647 \u0628\u0627 \u0634\u0645\u0627\u0631\u0647\u0654 \u062B\u0628\u062A\u200C\u0634\u062F\u0647\u0654 \u0631\u0627\u0646\u0646\u062F\u0647 \u062A\u0637\u0628\u06CC\u0642 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F.")),
-            React.createElement("button", { type: "button", className: "btn g", disabled: busy, onClick: () => load(true) }, busy ? 'در حال دریافت…' : 'به‌روزرسانی صندوق')),
+            React.createElement("div", { className: "sms-campaign-actions" },
+                React.createElement("button", { type: "button", className: "btn g", disabled: busy || exporting, onClick: () => load(true) }, busy ? 'در حال دریافت…' : 'به‌روزرسانی صندوق'),
+                React.createElement("button", { type: "button", className: "btn g", disabled: busy || exporting, onClick: async () => { setExporting(true); setError(''); try {
+                        await downloadSmsWorkbook(db.smsInboxExportUrl(startDate), 'صندوق_ورودی_پیامک.xlsx');
+                    }
+                    catch (e) {
+                        setError(e.message || 'خروجی اکسل صندوق ناموفق بود');
+                    }
+                    finally {
+                        setExporting(false);
+                    } } }, exporting ? 'در حال آماده‌سازی اکسل…' : '⤓ خروجی اکسل'))),
         React.createElement("div", { className: "sms-inbox-toolbar" },
             React.createElement("label", { className: "sms-search-field", htmlFor: "sms-inbox-search" },
                 React.createElement("span", null, "\u062C\u0633\u062A\u062C\u0648"),
@@ -22112,7 +22142,7 @@ function SmsInbox() {
         busy && !items.length && React.createElement("div", { className: "sms-inbox-loading", role: "status" }, "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u067E\u06CC\u0627\u0645\u200C\u0647\u0627\u06CC \u0635\u0646\u062F\u0648\u0642 \u0648\u0631\u0648\u062F\u06CC\u2026"),
         !busy && !visible.length && !error && React.createElement("div", { className: "sms-inbox-empty" },
             React.createElement("strong", null, items.length ? 'نتیجه‌ای پیدا نشد' : 'صندوق ورودی خالی است'),
-            React.createElement("p", null, items.length ? 'عبارت دیگری جستجو کنید.' : 'پیامی در بازهٔ انتخاب‌شده از پنل پیامک دریافت نشد.')),
+            React.createElement("p", null, items.length ? 'عبارت دیگری جستجو کنید.' : 'پیامی در بازهٔ انتخاب‌شده از پنل پیامک دریافت نشد. اگر پیام آزمایشی فرستاده‌اید، شمارهٔ مقصد را با خط دریافت فعال در پنل نگین تطبیق دهید؛ خط فرستندهٔ خروجی لزوماً خط دریافت نیست.')),
         !!visible.length && React.createElement("div", { className: "sms-inbox-list" }, visible.map(m => React.createElement("article", { key: m.id, className: "sms-inbox-message" },
             React.createElement("div", { className: "sms-inbox-message-top" },
                 React.createElement("div", { className: "sms-driver-match" },
@@ -22134,7 +22164,7 @@ function SmsInbox() {
         items.length >= 100 && React.createElement("button", { type: "button", className: "btn g sms-inbox-more", disabled: busy, onClick: () => load(false) }, busy ? 'در حال دریافت…' : 'دریافت پیام‌های قدیمی‌تر'));
 }
 function SmsCampaign() {
-    const [kind, setKind] = useState('survey'), [keyword, setKeyword] = useState('KH'), [title, setTitle] = useState(''), [question, setQuestion] = useState(''), [options, setOptions] = useState('بله\nخیر'), [busy, setBusy] = useState(false), [historyBusy, setHistoryBusy] = useState(true), [result, setResult] = useState(''), [items, setItems] = useState([]), [preview, setPreview] = useState(null);
+    const [kind, setKind] = useState('survey'), [keyword, setKeyword] = useState('KH'), [title, setTitle] = useState(''), [question, setQuestion] = useState(''), [options, setOptions] = useState('بله\nخیر'), [busy, setBusy] = useState(false), [historyBusy, setHistoryBusy] = useState(true), [exporting, setExporting] = useState(false), [result, setResult] = useState(''), [items, setItems] = useState([]), [preview, setPreview] = useState(null);
     const load = async () => { setHistoryBusy(true); try {
         const r = await db.smsCampaigns();
         setItems(r.items || []);
@@ -22232,7 +22262,17 @@ function SmsCampaign() {
                     React.createElement("span", { className: "sms-kicker" }, "\u06AF\u0632\u0627\u0631\u0634 \u067E\u0627\u0633\u062E\u200C\u0647\u0627"),
                     React.createElement("h3", { id: "sms-campaign-history-title" }, "\u06A9\u0645\u067E\u06CC\u0646\u200C\u0647\u0627\u06CC \u0627\u062E\u06CC\u0631"),
                     React.createElement("p", null, "\u0646\u062A\u06CC\u062C\u0647\u200C\u0647\u0627 \u0628\u0631 \u0627\u0633\u0627\u0633 \u067E\u0627\u0633\u062E\u200C\u0647\u0627\u06CC \u0645\u0639\u062A\u0628\u0631\u0650 \u062F\u0631\u06CC\u0627\u0641\u062A\u200C\u0634\u062F\u0647 \u062F\u0633\u062A\u0647\u200C\u0628\u0646\u062F\u06CC \u0634\u062F\u0647\u200C\u0627\u0646\u062F.")),
-                React.createElement("button", { type: "button", className: "btn g", disabled: historyBusy || busy, onClick: load }, historyBusy ? 'در حال دریافت…' : 'به‌روزرسانی نتایج')),
+                React.createElement("div", { className: "sms-campaign-actions" },
+                    React.createElement("button", { type: "button", className: "btn g", disabled: historyBusy || busy || exporting, onClick: load }, historyBusy ? 'در حال دریافت…' : 'به‌روزرسانی نتایج'),
+                    React.createElement("button", { type: "button", className: "btn g", disabled: historyBusy || busy || exporting, onClick: async () => { setExporting(true); setResult(''); try {
+                            await downloadSmsWorkbook(db.smsCampaignExportUrl(), 'نظرسنجی_و_مسابقه.xlsx');
+                        }
+                        catch (e) {
+                            setResult(e.message || 'خروجی اکسل کمپین‌ها ناموفق بود');
+                        }
+                        finally {
+                            setExporting(false);
+                        } } }, exporting ? 'در حال آماده‌سازی اکسل…' : '⤓ خروجی اکسل'))),
             historyBusy && !items.length ? React.createElement("div", { className: "sms-inbox-loading", role: "status" }, "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u06A9\u0645\u067E\u06CC\u0646\u200C\u0647\u0627\u2026") : !items.length ? React.createElement("div", { className: "sms-inbox-empty" },
                 React.createElement("strong", null, "\u0647\u0646\u0648\u0632 \u06A9\u0645\u067E\u06CC\u0646\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647"),
                 React.createElement("p", null, "\u0628\u0627 \u0633\u0627\u062E\u062A \u0646\u062E\u0633\u062A\u06CC\u0646 \u0646\u0638\u0631\u0633\u0646\u062C\u06CC \u06CC\u0627 \u0645\u0633\u0627\u0628\u0642\u0647\u060C \u0646\u062A\u06CC\u062C\u0647\u200C\u0647\u0627 \u062F\u0631 \u0627\u06CC\u0646 \u0628\u062E\u0634 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u0646\u062F.")) : React.createElement("div", { className: "sms-campaign-list" }, items.map(c => React.createElement("article", { key: c.id, className: "sms-campaign-card" },

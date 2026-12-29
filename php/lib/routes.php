@@ -1794,9 +1794,35 @@ route('GET', '/api/sms/web/inbox', function($p,$b,$u){
   try { header('Cache-Control: private, no-store, max-age=0'); return Sms::receiveInbox((int)($_GET['id']??0),(int)($_GET['count']??100),is_string($_GET['startDate']??null)?$_GET['startDate']:null); }
   catch (Throwable $e) { Http::error($e->getMessage(),502); }
 });
+route('GET', '/api/sms/web/inbox/export', function($p,$b,$u){
+  if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('شما اجازهٔ دریافت خروجی صندوق پیامک را ندارید.',403);
+  try {
+    require_once __DIR__.'/XlsxWriter.php';
+    header('Cache-Control: private, no-store, max-age=0');
+    $startDate=is_string($_GET['startDate']??null)?$_GET['startDate']:null;
+    $writer=new XlsxWriter(['شناسه پیامک','تاریخ دریافت','نام راننده','شماره فرستنده','متن پیام','خط دریافت','کلید کمپین','پاسخ کمپین']);
+    $writer->setProfessionalStyle(true);$writer->setFontName('Vazirmatn');$writer->setColWidth(0,16);$writer->setColWidth(1,22);$writer->setColWidth(2,26);$writer->setColWidth(3,18);$writer->setColWidth(4,58);$writer->setColWidth(5,20);$writer->setColWidth(6,16);$writer->setColWidth(7,24);$writer->setTextCol(0);$writer->setTextCol(3);
+    foreach(Sms::receiveInboxForExport($startDate) as $m)$writer->addRow([(string)($m['id']??''),$m['date']??'',trim((string)($m['driver_name']??''))?:'فرستنده ناشناس',(string)($m['mobile']??''),$m['message']??'',$m['line']??'',$m['campaign_keyword']??'',$m['campaign_answer']??'']);
+    $writer->output('صندوق_ورودی_پیامک.xlsx','صندوق ورودی');
+  } catch (Throwable $e) { Http::error($e->getMessage(),502); }
+});
 route('GET', '/api/sms/web/campaigns', function($p,$b,$u){
   if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('دسترسی ندارید',403);
   try { return ['items'=>Sms::inboundCampaigns()]; } catch (Throwable $e) { Http::error($e->getMessage(),500); }
+});
+route('GET', '/api/sms/web/campaigns/export', function($p,$b,$u){
+  if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('دسترسی ندارید',403);
+  try {
+    require_once __DIR__.'/XlsxWriter.php';
+    header('Cache-Control: private, no-store, max-age=0');
+    $summary=new XlsxWriter(['نوع','عنوان','کلید پاسخ','سؤال','تاریخ ثبت','تعداد پاسخ معتبر','توزیع پاسخ‌ها']);
+    $summary->setProfessionalStyle(true);$summary->setFontName('Vazirmatn');$summary->setColWidth(0,16);$summary->setColWidth(1,32);$summary->setColWidth(2,16);$summary->setColWidth(3,54);$summary->setColWidth(4,22);$summary->setColWidth(5,20);$summary->setColWidth(6,50);$summary->setTextCol(2);
+    foreach(Sms::inboundCampaigns() as $c){$counts=[];foreach(($c['answer_counts']??[]) as $a){$answer=(string)$a['answer'];$label=preg_match('/^[1-8]$/',$answer)?(($c['options'][(int)$answer-1]??'گزینه نامشخص').' ('.$answer.')'):$answer;$counts[]=$label.': '.(int)$a['votes'];}$summary->addRow([($c['kind']??'')==='contest'?'مسابقه':'نظرسنجی',$c['title']??'',$c['keyword']??'',$c['question']??'',$c['created_at']??'',(int)($c['response_count']??0),implode(' | ',$counts)]);}
+    $detail=new XlsxWriter(['نوع کمپین','عنوان کمپین','کلید پاسخ','نام راننده','شماره راننده','پاسخ','زمان دریافت']);
+    $detail->setProfessionalStyle(true);$detail->setFontName('Vazirmatn');$detail->setColWidth(0,16);$detail->setColWidth(1,32);$detail->setColWidth(2,16);$detail->setColWidth(3,26);$detail->setColWidth(4,18);$detail->setColWidth(5,30);$detail->setColWidth(6,22);$detail->setTextCol(2);$detail->setTextCol(4);
+    foreach(Sms::inboundCampaignResponses() as $r)$detail->addRow([($r['kind']??'')==='contest'?'مسابقه':'نظرسنجی',$r['title']??'',$r['keyword']??'',trim((string)($r['driver_name']??''))?:'راننده شناسایی‌نشده',(string)($r['mobile']??''),$r['answer']??'',$r['received_at']??'']);
+    XlsxWriter::outputTwoSheets($summary,$detail,'نظرسنجی_و_مسابقه.xlsx','کمپین‌ها','پاسخ‌ها');
+  } catch (Throwable $e) { Http::error($e->getMessage(),500); }
 });
 route('POST', '/api/sms/web/campaigns', function($p,$b,$u){
   if (($u['device_type']??'')!=='web' || !_can_send_sms($u)) Http::error('دسترسی ندارید',403);

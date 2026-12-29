@@ -101,6 +101,11 @@ class Sms
     {
         self::ensureInboundCampaigns();$rows=Db::all("SELECT c.id,c.kind,c.keyword,c.title,c.question,c.options_json,c.created_at,COUNT(r.id) response_count FROM sms_inbound_campaigns c LEFT JOIN sms_inbound_responses r ON r.campaign_id=c.id GROUP BY c.id ORDER BY c.id DESC LIMIT 100");foreach($rows as &$r){$r['options']=json_decode($r['options_json'],true)?:[];$r['answer_counts']=Db::all('SELECT answer,COUNT(*) votes FROM sms_inbound_responses WHERE campaign_id=? GROUP BY answer ORDER BY answer',[(int)$r['id']]);}return $rows;
     }
+    public static function inboundCampaignResponses(): array
+    {
+        self::ensureInboundCampaigns();
+        return Db::all("SELECT c.kind,c.title,c.keyword,r.mobile,r.driver_id,r.answer,r.received_at,TRIM(CONCAT(COALESCE(d.first_name,''),' ',COALESCE(d.last_name,''))) driver_name FROM sms_inbound_responses r JOIN sms_inbound_campaigns c ON c.id=r.campaign_id LEFT JOIN drivers d ON d.id=r.driver_id ORDER BY r.received_at DESC,r.id DESC LIMIT 50000");
+    }
     public static function receiveInbox(int $afterId=0, int $count=100, ?string $startDate=null): array
     {
         if (!self::isEnabled()) throw new \RuntimeException('سرویس پیامک فعال یا تنظیم نشده است');
@@ -117,6 +122,20 @@ class Sms
         $out=[]; foreach($messages as $m){$mobile=preg_replace('/\D+/','',(string)($m['mobile']??''));$driver=$mobile?($driversByPhone[substr($mobile,-10)]??null):null;$message=trim((string)($m['message']??''));$campaign=null;$answer=null;$campaignKey=null;
             try { if(preg_match('/^([A-Z0-9]{2,12})\s+(.+)$/iu',$message,$match)){ $campaignKey=strtoupper($match[1]);$campaign=Db::one('SELECT id,options_json FROM sms_inbound_campaigns WHERE keyword=? AND active=1 LIMIT 1',[$campaignKey]);if($campaign){$answer=trim($match[2]);$opts=json_decode($campaign['options_json'],true)?:[];$valid=preg_match('/^[1-8]$/',$answer)?((int)$answer<=count($opts)):in_array($answer,$opts,true);if(!$valid)$answer=null;if($answer!==null)Db::run('INSERT IGNORE INTO sms_inbound_responses(campaign_id,provider_message_id,mobile,driver_id,answer,received_at) VALUES(?,?,?,?,?,?)',[(int)$campaign['id'],(int)($m['id']??0),$mobile,$driver?(int)$driver['id']:null,$answer,$m['date']??null]);}}}catch(\Throwable $e){}
             $out[]=$m+['driver_id'=>$driver?(int)$driver['id']:null,'driver_name'=>$driver?trim(($driver['first_name']??'').' '.($driver['last_name']??'')):null,'campaign_keyword'=>$campaignKey,'campaign_answer'=>$answer];} return ['items'=>$out];
+    }
+    public static function receiveInboxForExport(?string $startDate=null): array
+    {
+        if(!$startDate||!preg_match('/^\d{4}-\d{2}-\d{2}$/D',$startDate))$startDate=date('Y-m-d',strtotime('-30 days'));
+        $rows=[];$cursor=0;$seen=[];
+        for($page=0;$page<100;$page++){
+            $batch=self::receiveInbox($cursor,100,$startDate)['items']??[];
+            foreach($batch as $row){$id=(string)($row['id']??'');if($id!==''&&!isset($seen[$id])){$seen[$id]=true;$rows[]=$row;}}
+            if(count($batch)<100)break;
+            $next=max(array_map(static fn($row)=>(int)($row['id']??0),$batch));
+            if($next<=$cursor)break;
+            $cursor=$next;
+        }
+        return $rows;
     }
     private static function line() { $l = self::cfg('sms_line', ''); return ($l === '' || $l === null) ? null : $l; }
 

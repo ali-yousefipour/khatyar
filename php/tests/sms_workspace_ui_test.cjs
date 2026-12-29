@@ -276,6 +276,17 @@ function progressValue(initial){
 assert(Math.abs(progressValue({operation_id:1,total:5001,queued:4981,sent:20})-20*100/5001)<0.000001,'large campaign shows fractional progress');
 assert.equal(progressValue({operation_id:1,total:5001,queued:0,sent:5000,failed:1}),100,'terminal failure still resolves progress');
 assert(/panel\.bundle\.js\?v=[^"]+sms-retry-20261221/.test(html));
+assert(src.includes("smsInboxExportUrl: startDate=>API_BASE+'/sms/web/inbox/export?startDate='+encodeURIComponent(startDate)"));
+assert(src.includes("smsCampaignExportUrl: ()=>API_BASE+'/sms/web/campaigns/export'"));
+assert(section.includes('خروجی اکسل صندوق ناموفق بود')&&section.includes('شمارهٔ مقصد را با خط دریافت فعال'));
+assert(section.includes('خروجی اکسل کمپین‌ها ناموفق بود'));
+for(const suffix of ['/inbox/export','/campaigns/export']){
+  const route=routes.indexOf("route('GET', '/api/sms/web"+suffix+"'");
+  assert(route>=0,'SMS export route '+suffix);
+  assert(routes.slice(route,route+450).includes('_can_send_sms($u)'),'SMS export permission '+suffix);
+  assert(routes.slice(route,route+1800).includes('XlsxWriter'),'real XLSX writer '+suffix);
+}
+assert(routes.includes('XlsxWriter::outputTwoSheets($summary,$detail'),'campaign workbook has summary and response sheets');
 const queueStart=bundle.indexOf('function SmsWebQueue('),queueEnd=bundle.indexOf('function SmsCustomList(',queueStart);
 const queueCode=bundle.slice(queueStart,queueEnd);
 const failedRow={operation_id:23,body:'test',total:5,sent:1,failed:2,retryable:2,unknown:1,cancelled:1,pending:0,processing:0,queued:0,attempted:2};
