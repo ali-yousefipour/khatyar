@@ -20788,7 +20788,7 @@ route('POST','/api/school-service/schools/{id}/photo',function($p,$b,$u){
   try{
     $saved=Media::saveBase64($image,'school-service-schools',1280,68);
     if(!$saved)Http::error('ذخیره یا فشرده‌سازی تصویر مدرسه ناموفق بود.',422);
-    $source=Media::fullPath($saved);$root=realpath(__DIR__.'/../app/assets');
+    $source=Media::fullPath($saved);$root=_ssv_school_photo_assets_root();
     if(!$source||!is_file($source)||!$root)Http::error('فایل تصویر آماده‌شده در دسترس نیست.',503);
     $dir=$root.DIRECTORY_SEPARATOR.'school-photos';
     if(is_link($dir)||(!is_dir($dir)&&!@mkdir($dir,0755,true)&&!is_dir($dir)))Http::error('مسیر ذخیره تصویر مدرسه آماده نیست.',503);
@@ -20821,7 +20821,7 @@ route('GET','/api/school-service/access',function($p,$b,$u){
 function _ssv_school_photo_url($school){
   $id=(int)($school['id']??0);$code=trim((string)($school['code']??''));
   if($id<=0)return null;
-  $root=realpath(__DIR__.'/../app/assets');if(!$root)return null;
+  $root=_ssv_school_photo_assets_root();if(!$root)return null;
   $dir=$root.DIRECTORY_SEPARATOR.'school-photos';
   $names=['school-'.$id.'.jpg'];
   if($code!=='')$names[]=hash('sha256',$code).'.jpg';
@@ -20833,6 +20833,20 @@ function _ssv_school_photo_url($school){
     $image=@getimagesize($real);$mime=(string)($image['mime']??'');
     if(!in_array($mime,['image/jpeg','image/webp'],true))continue;
     return '/assets/school-photos/'.$name.'?v='.(string)filemtime($real);
+  }
+  return null;
+}
+function _ssv_school_photo_assets_root(){
+  $candidates=[];
+  $docRoot=isset($_SERVER['DOCUMENT_ROOT'])?rtrim((string)$_SERVER['DOCUMENT_ROOT'],"/\\"):'';
+  if($docRoot!=='')$candidates[]=$docRoot.DIRECTORY_SEPARATOR.'assets';
+  // Production deploys php/app to /khat-yar.ir and php/lib to /lib.
+  $candidates[]=__DIR__.DIRECTORY_SEPARATOR.'..'.DIRECTORY_SEPARATOR.'khat-yar.ir'.DIRECTORY_SEPARATOR.'assets';
+  // Keep the repository layout usable for local development and tests.
+  $candidates[]=__DIR__.DIRECTORY_SEPARATOR.'..'.DIRECTORY_SEPARATOR.'app'.DIRECTORY_SEPARATOR.'assets';
+  foreach($candidates as $candidate){
+    if(is_link($candidate)||!is_dir($candidate))continue;
+    $root=realpath($candidate);if($root&&is_dir($root))return $root;
   }
   return null;
 }
