@@ -23,5 +23,5 @@ assert.equal(formatter('not-a-date'), '—', 'invalid dates show an empty state'
 assert.equal(formatter('2026-11-26'), '۱۴۰۵/۰۹/۰۵', 'day labels show a Persian date without time');
 assert.doesNotMatch(source, /شمسی|تهران/, 'date and time labels avoid redundant qualifiers');
 assert.equal(formatter(''), '—', 'missing dates should have an empty-state label');
-assert.match(source, /if\(q\.length<min\)\{setRows\(\[\]\);setLoading\(false\);return;\}/, 'short searches must reset loading');
+assert.match(source, /if\(q\.trim\(\)\.length<min\)\{setRows\(\[\]\);setLoading\(false\);return;\}/, 'short or whitespace-padded searches must reset loading');
 console.log('school complaints date and lookup regression checks passed');
