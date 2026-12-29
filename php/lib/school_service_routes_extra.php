@@ -224,6 +224,7 @@ route('GET','/api/school-service/inspection-map',function($p,$b,$u){
    FROM school_service_schools s JOIN school_service_inspections i ON i.school_id=s.id
    WHERE s.is_active=1 AND s.latitude IS NOT NULL AND s.longitude IS NOT NULL
    GROUP BY s.id ORDER BY last_inspection_at DESC");
+ $rows=_ssv_attach_school_photo_urls($rows);
  foreach($rows as &$r){$r['inspection_count']=(int)$r['inspection_count'];}
  unset($r);
  $boundaries=[];

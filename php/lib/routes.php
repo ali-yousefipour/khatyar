@@ -20781,6 +20781,27 @@ route('POST','/api/school-service/schools',function($p,$b,$u){
   }
   _ssv_need($u,'create');_ssv_tables();$name=_ssv_norm($b['name']??'');if($name==='')Http::error('نام مدرسه الزامی است',422);$district=_ssv_district_key($b['educational_district']??'');if($district===''||!_ssv_valid_district($district))Http::error('ناحیه آموزشی انتخاب‌شده معتبر یا فعال نیست.',422);$g=in_array($b['gender']??'',['دخترانه','پسرانه'],true)?$b['gender']:'نامشخص';$cid=!empty($b['company_id'])?(int)$b['company_id']:0;if($cid&&!Db::one("SELECT id FROM school_service_companies WHERE id=? AND is_active=1",[$cid]))Http::error('شرکت مجری نامعتبر است',422);[$lat,$lng]=validGeo($b['latitude']??null,$b['longitude']??null);Db::run("INSERT INTO school_service_schools(code,name,educational_district,gender,address,latitude,longitude,location_registered_at) VALUES(?,?,?,?,?,?,?,?)",[_ssv_norm($b['code']??'')?:null,$name,$district?:null,$g,_ssv_norm($b['address']??'')?:null,$lat,$lng,($lat!==null&&$lng!==null)?date('Y-m-d H:i:s'):null]);$sid=(int)Db::pdo()->lastInsertId();if($cid)Db::run("INSERT INTO school_service_school_companies(school_id,company_id,is_primary) VALUES(?,?,1)",[$sid,$cid]);return ['ok'=>true,'id'=>$sid];
 });
+route('POST','/api/school-service/schools/{id}/photo',function($p,$b,$u){
+  if(!_ssv_perm($u,'create')&&!_ssv_perm($u,'edit'))Http::error('اجازه دسترسی ندارید.',403);_ssv_tables();$id=(int)($p['id']??0);
+  $school=$id>0?Db::one("SELECT id,code FROM school_service_schools WHERE id=? AND is_active=1",[$id]):null;
+  if(!$school)Http::error('مدرسه فعال یافت نشد.',404);
+  $image=$b['photo_data']??null;if(!$image instanceof KhatyarUploadedJpeg)Http::error('تصویر مدرسه باید به‌صورت JPG فشرده ارسال شود.',422);
+  $saved=null;$temp=null;
+  try{
+    $saved=Media::saveBase64($image,'school-service-schools',1280,68);
+    if(!$saved)Http::error('ذخیره یا فشرده‌سازی تصویر مدرسه ناموفق بود.',422);
+    $source=Media::fullPath($saved);$root=realpath(__DIR__.'/../app/assets');
+    if(!$source||!is_file($source)||!$root)Http::error('فایل تصویر آماده‌شده در دسترس نیست.',503);
+    $dir=$root.DIRECTORY_SEPARATOR.'school-photos';
+    if(is_link($dir)||(!is_dir($dir)&&!@mkdir($dir,0755,true)&&!is_dir($dir)))Http::error('مسیر ذخیره تصویر مدرسه آماده نیست.',503);
+    $realDir=realpath($dir);if(!$realDir||!str_starts_with($realDir,$root.DIRECTORY_SEPARATOR))Http::error('مسیر ذخیره تصویر مدرسه معتبر نیست.',503);
+    $target=$realDir.DIRECTORY_SEPARATOR.'school-'.$id.'.jpg';$temp=$target.'.'.bin2hex(random_bytes(6)).'.tmp';
+    if(!@copy($source,$temp))Http::error('کپی امن تصویر مدرسه ناموفق بود.',503);
+    $check=@getimagesize($temp);if(!$check||($check['mime']??'')!=='image/jpeg'||filesize($temp)<1||filesize($temp)>3*1024*1024){@unlink($temp);$temp=null;Http::error('تصویر فشرده‌شده مدرسه معتبر نیست.',422);}
+    @chmod($temp,0644);if(!@rename($temp,$target)){@unlink($temp);$temp=null;Http::error('جایگزینی تصویر مدرسه ناموفق بود.',503);}$temp=null;
+    return ['ok'=>true,'id'=>$id,'school_photo_url'=>'/assets/school-photos/school-'.$id.'.jpg?v='.(string)filemtime($target),'file_size'=>(int)filesize($target)];
+  }finally{if($temp)@unlink($temp);if($saved)Media::delete($saved);}
+});
 route('PUT','/api/school-service/schools/{id}',function($p,$b,$u){
   _ssv_need($u,'edit');_ssv_tables();$id=(int)$p['id'];$existing=Db::one("SELECT * FROM school_service_schools WHERE id=?",[$id]);if(!$existing)Http::error('مدرسه یافت نشد',404);
   $name=_ssv_norm($b['name']??$existing['name']);if($name==='')Http::error('نام مدرسه الزامی است',422);$g=in_array($b['gender']??$existing['gender'],['دخترانه','پسرانه'],true)?$b['gender']:($existing['gender']?:'نامشخص');
@@ -20799,6 +20820,28 @@ route('GET','/api/school-service/access',function($p,$b,$u){
   foreach(['create','edit','delete','import','report'] as $action)$out['can_'.$action]=$admin||!empty($r['can_'.$action]);
   return $out;
 });
+function _ssv_school_photo_url($school){
+  $id=(int)($school['id']??0);$code=trim((string)($school['code']??''));
+  if($id<=0)return null;
+  $root=realpath(__DIR__.'/../app/assets');if(!$root)return null;
+  $dir=$root.DIRECTORY_SEPARATOR.'school-photos';
+  $names=['school-'.$id.'.jpg'];
+  if($code!=='')$names[]=hash('sha256',$code).'.jpg';
+  if($code!=='')$names[]=hash('sha256',$code).'.webp';
+  foreach($names as $name){
+    $file=$dir.DIRECTORY_SEPARATOR.$name;
+    if(is_link($file)||!is_file($file)||!is_readable($file))continue;
+    $real=realpath($file);if(!$real||!str_starts_with($real,$dir.DIRECTORY_SEPARATOR))continue;
+    $image=@getimagesize($real);$mime=(string)($image['mime']??'');
+    if(!in_array($mime,['image/jpeg','image/webp'],true))continue;
+    return '/assets/school-photos/'.$name.'?v='.(string)filemtime($real);
+  }
+  return null;
+}
+function _ssv_attach_school_photo_urls($rows){
+  foreach($rows as &$row)$row['school_photo_url']=_ssv_school_photo_url($row);unset($row);
+  return $rows;
+}
 route('GET','/api/school-service/bootstrap',function($p,$b,$u){
   _ssv_need($u,'view'); _ssv_tables(); _ssv_autoseed_schools();
   $districtRows=Db::all("SELECT DISTINCT TRIM(educational_district) AS title FROM school_service_schools WHERE is_active=1 AND educational_district IS NOT NULL AND TRIM(educational_district)<>'' ORDER BY title");
@@ -20812,7 +20855,7 @@ route('GET','/api/school-service/bootstrap',function($p,$b,$u){
     'violations'=>Db::all("SELECT id,title FROM school_service_violation_types WHERE is_active=1 ORDER BY sort_order,id")
   ];
   $companies=Db::all("SELECT c.id,c.name,c.manager_name,c.manager_mobile,c.landline_phone,c.phone,c.address,c.latitude,c.longitude,c.registered_school_count,c.representative_count,c.status,c.profile_complete,c.is_active,COUNT(DISTINCT sc.school_id) school_count FROM school_service_companies c LEFT JOIN school_service_school_companies sc ON sc.company_id=c.id WHERE c.is_active=1 GROUP BY c.id ORDER BY c.name");
-  $schools=Db::all("SELECT s.id,s.code,s.name,s.educational_district,s.gender,s.address,s.latitude,s.longitude,s.location_registered_at,(SELECT scx.company_id FROM school_service_school_companies scx WHERE scx.school_id=s.id ORDER BY scx.is_primary DESC,scx.company_id ASC LIMIT 1) company_id,GROUP_CONCAT(DISTINCT c.name ORDER BY c.name SEPARATOR ', ') company_names FROM school_service_schools s LEFT JOIN school_service_school_companies sc ON sc.school_id=s.id LEFT JOIN school_service_companies c ON c.id=sc.company_id WHERE s.is_active=1 GROUP BY s.id ORDER BY s.name");
+  $schools=_ssv_attach_school_photo_urls(Db::all("SELECT s.id,s.code,s.name,s.educational_district,s.gender,s.address,s.latitude,s.longitude,s.location_registered_at,(SELECT scx.company_id FROM school_service_school_companies scx WHERE scx.school_id=s.id ORDER BY scx.is_primary DESC,scx.company_id ASC LIMIT 1) company_id,GROUP_CONCAT(DISTINCT c.name ORDER BY c.name SEPARATOR ', ') company_names FROM school_service_schools s LEFT JOIN school_service_school_companies sc ON sc.school_id=s.id LEFT JOIN school_service_companies c ON c.id=sc.company_id WHERE s.is_active=1 GROUP BY s.id ORDER BY s.name"));
   return ['version'=>1,'generated_at'=>date('c'),'meta'=>$meta,'companies'=>$companies,'schools'=>$schools,'counts'=>['districts'=>count($districts),'companies'=>count($companies),'schools'=>count($schools)]];
 });
 // Canonical school-service dashboard route; this definition runs before routes_extra.php.
@@ -20928,7 +20971,7 @@ route('GET','/api/school-service/meta',function($p,$b,$u){
   ];
 });
 route('GET','/api/school-service/companies',function($p,$b,$u){_ssv_need($u,'view');_ssv_tables();$q=_ssv_norm($_GET['search']??'');$page=max(1,(int)($_GET['page']??1));$limit=max(1,min(500,(int)($_GET['limit']??500)));$where=$q!==''?'WHERE c.is_active=1 AND c.name LIKE ?':'WHERE c.is_active=1';$args=$q!==''?['%'.$q.'%']:[];$total=(int)(Db::one("SELECT COUNT(*) n FROM school_service_companies c $where",$args)['n']??0);$offset=($page-1)*$limit;$items=Db::all("SELECT c.id,c.name,c.manager_name,c.manager_mobile,c.landline_phone,c.phone,c.address,c.latitude,c.longitude,c.registered_school_count,c.representative_count,c.status,c.profile_complete,c.is_active,COUNT(DISTINCT sc.school_id) school_count FROM school_service_companies c LEFT JOIN school_service_school_companies sc ON sc.company_id=c.id $where GROUP BY c.id ORDER BY c.name LIMIT $limit OFFSET $offset",$args);return ['items'=>$items,'page'=>$page,'limit'=>$limit,'total'=>$total,'pages'=>max(1,(int)ceil($total/$limit))];});
-route('GET','/api/school-service/schools',function($p,$b,$u){_ssv_need($u,'view');_ssv_tables();_ssv_autoseed_schools();$q=_ssv_norm($_GET['search']??'');$company=(int)($_GET['company_id']??0);$district=_ssv_district_key($_GET['district']??'');$page=max(1,(int)($_GET['page']??1));$limit=max(1,min(500,(int)($_GET['limit']??500)));$c=['s.is_active=1'];$args=[];if($q!==''){$c[]='(s.name LIKE ? OR s.code LIKE ?)';$args[]='%'.$q.'%';$args[]='%'.$q.'%';}if($company){$c[]='EXISTS(SELECT 1 FROM school_service_school_companies x WHERE x.school_id=s.id AND x.company_id=?)';$args[]=$company;}if($district!==''){$c[]=_ssv_district_sql('s.educational_district').'=?';$args[]=_ssv_district_normalized($district);}$where=implode(' AND ',$c);$total=(int)(Db::one("SELECT COUNT(*) n FROM school_service_schools s WHERE $where",$args)['n']??0);$offset=($page-1)*$limit;$items=Db::all("SELECT s.id,s.code,s.name,s.educational_district,s.gender,s.address,s.latitude,s.longitude,s.location_registered_at,(SELECT scx.company_id FROM school_service_school_companies scx WHERE scx.school_id=s.id ORDER BY scx.is_primary DESC,scx.company_id ASC LIMIT 1) company_id,GROUP_CONCAT(DISTINCT c.name ORDER BY c.name SEPARATOR ', ') company_names FROM school_service_schools s LEFT JOIN school_service_school_companies sc ON sc.school_id=s.id LEFT JOIN school_service_companies c ON c.id=sc.company_id WHERE $where GROUP BY s.id ORDER BY s.name LIMIT $limit OFFSET $offset",$args);return ['items'=>$items,'page'=>$page,'limit'=>$limit,'total'=>$total,'pages'=>max(1,(int)ceil($total/$limit))];});
+route('GET','/api/school-service/schools',function($p,$b,$u){_ssv_need($u,'view');_ssv_tables();_ssv_autoseed_schools();$q=_ssv_norm($_GET['search']??'');$company=(int)($_GET['company_id']??0);$district=_ssv_district_key($_GET['district']??'');$page=max(1,(int)($_GET['page']??1));$limit=max(1,min(500,(int)($_GET['limit']??500)));$c=['s.is_active=1'];$args=[];if($q!==''){$c[]='(s.name LIKE ? OR s.code LIKE ?)';$args[]='%'.$q.'%';$args[]='%'.$q.'%';}if($company){$c[]='EXISTS(SELECT 1 FROM school_service_school_companies x WHERE x.school_id=s.id AND x.company_id=?)';$args[]=$company;}if($district!==''){$c[]=_ssv_district_sql('s.educational_district').'=?';$args[]=_ssv_district_normalized($district);}$where=implode(' AND ',$c);$total=(int)(Db::one("SELECT COUNT(*) n FROM school_service_schools s WHERE $where",$args)['n']??0);$offset=($page-1)*$limit;$items=Db::all("SELECT s.id,s.code,s.name,s.educational_district,s.gender,s.address,s.latitude,s.longitude,s.location_registered_at,(SELECT scx.company_id FROM school_service_school_companies scx WHERE scx.school_id=s.id ORDER BY scx.is_primary DESC,scx.company_id ASC LIMIT 1) company_id,GROUP_CONCAT(DISTINCT c.name ORDER BY c.name SEPARATOR ', ') company_names FROM school_service_schools s LEFT JOIN school_service_school_companies sc ON sc.school_id=s.id LEFT JOIN school_service_companies c ON c.id=sc.company_id WHERE $where GROUP BY s.id ORDER BY s.name LIMIT $limit OFFSET $offset",$args);$items=_ssv_attach_school_photo_urls($items);return ['items'=>$items,'page'=>$page,'limit'=>$limit,'total'=>$total,'pages'=>max(1,(int)ceil($total/$limit))];});
 function _ssv_sync_vehicle_from_inspection($id){
   _ssv_tables(); $id=(int)$id; if($id<=0)return;
   $r=Db::one("SELECT plate_two,plate_letter,plate_three,plate_region_code,vehicle_type,vehicle_color,passenger_front_count,passenger_rear_count,driver_gender,certificate_status,created_at FROM school_service_inspections WHERE id=?",[$id]);
@@ -21118,7 +21161,7 @@ route('GET','/api/school-service/schools-page',function($p,$b,$u){
   $sortExpr=$sortColumns[(string)($_GET['sort_by']??'name')]??'s.name';$dir=strtolower((string)($_GET['sort_dir']??'asc'))==='desc'?'DESC':'ASC';
   $total=(int)(Db::one("SELECT COUNT(*) n FROM school_service_schools s WHERE $w",$args)['n']??0);
   $rows=Db::all("SELECT s.id,s.code,s.name,s.educational_district,s.gender,s.address,s.latitude,s.longitude,s.location_registered_at,s.is_active,GROUP_CONCAT(DISTINCT c.name ORDER BY c.name SEPARATOR ', ') company_names FROM school_service_schools s LEFT JOIN school_service_school_companies sc ON sc.school_id=s.id LEFT JOIN school_service_companies c ON c.id=sc.company_id WHERE $w GROUP BY s.id ORDER BY $sortExpr $dir,s.id DESC LIMIT $size OFFSET ".(($page-1)*$size),$args);
-  return ['items'=>$rows,'page'=>$page,'page_size'=>$size,'total'=>$total,'pages'=>max(1,(int)ceil($total/$size))];
+  $rows=_ssv_attach_school_photo_urls($rows);return ['items'=>$rows,'page'=>$page,'page_size'=>$size,'total'=>$total,'pages'=>max(1,(int)ceil($total/$size))];
 });
 $ssvInspectionPage=function($p,$b,$u){
   _ssv_need($u,'view');_ssv_tables();
