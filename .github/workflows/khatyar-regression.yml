@@ -115,3 +115,4 @@ jobs:
           node --check php/app/radio-admin.js
           node --check php/app/assets/zone-chart-sync.js
           node php/tests/panel_map_requests_test.cjs
+          node php/tests/school_service_school_photo_test.cjs
