@@ -26373,25 +26373,20 @@ console.log('SCHOOL SERVICE ADMIN BUILD: 2026-10-05-v245');
             const layer = L.tileLayer(config.url, { ...config.opts, crossOrigin: true });
             current = layer;
             let errors = 0;
-            layer.on('tileerror', () => {
-                if (current !== layer)
-                    return;
-                errors++;
-                if (errors < 3)
-                    return;
-                if (index + 1 < providers.length) {
-                    map.removeLayer(layer);
-                    index++;
-                    attach();
-                }
-                else
-                    showUnavailable();
-            });
+            layer.on('tileerror', () => { if (current !== layer)
+                return; errors++; if (errors < 3)
+                return; if (index + 1 < providers.length) {
+                map.removeLayer(layer);
+                index++;
+                attach();
+            }
+            else
+                showUnavailable(); });
             layer.addTo(map);
         };
         attach();
     }
-function mountSchoolMap(container, rows) {
+    function mountSchoolMap(container, rows) {
         if (S.schoolMap && S.schoolMap.remove) {
             try {
                 S.schoolMap.remove();
