@@ -45,7 +45,7 @@ assert.match(panel,/async function ssvAddSchoolMapTiles\(map\)/,'School maps mus
 assert.match(panel,/layer\.on\('tileerror'/,'School map provider failures must trigger fallback');
 assert.match(panel,/سرویس نقشه در دسترس نیست/,'Map outage needs a visible fallback status');
 assert.match(panel,/rows=await ssvEnsureSchoolPhotoUrls\(rows\);mapRows=await ssvEnsureSchoolPhotoUrls\(mapRows\)/);
-assert.match(panel,/<button data-t="students">دانش‌آموزان<\\/button>/,'School service must expose the student tab');
+assert.ok(panel.includes('<button data-t="students">دانش‌آموزان</button>'),'School service must expose the student tab');
 assert.match(panel,/if\(t==='students'\)/,'Student tab must have an active renderer');
 assert.match(panel,/api\('\/api\/school-service\/sepand-students\?/,'Student tab must load the Sepand student endpoint');
 console.log('school_service_school_photo_test: PASS');
