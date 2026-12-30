@@ -27120,7 +27120,7 @@ function SchoolComplaintsLauncher() {
         if (!document.querySelector('link[data-school-complaints]')) {
             const css = document.createElement("link");
             css.rel = "stylesheet";
-            css.href = "/assets/school-complaints-admin.css?v=20261229.school-photos-v1";
+            css.href = "/assets/school-complaints-admin.css?v=20261229.school-selector-ux2";
             css.dataset.schoolComplaints = "1";
             document.head.appendChild(css);
         }
@@ -27133,7 +27133,7 @@ function SchoolComplaintsLauncher() {
             return () => { alive = false; };
         }
         const script = document.createElement("script");
-        script.src = "/assets/school-complaints-admin.js?v=20261229.school-photos-v1";
+        script.src = "/assets/school-complaints-admin.js?v=20261229.school-selector-ux2";
         script.onload = ready;
         script.onerror = () => { if (alive)
             setError("خطا در دریافت ماژول شکایات"); };
