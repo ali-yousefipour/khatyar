@@ -26333,23 +26333,65 @@ console.log('SCHOOL SERVICE ADMIN BUILD: 2026-10-05-v245');
         return { host, owned: true };
     }
     async function ssvEnsureSchoolPhotoUrls(rows) {
-        const digits = '۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩', latin = '01234567890123456789';
-        return Promise.all((rows || []).map(async (row) => {
-            var _a;
-            if (row.school_photo_url || !String(row.code || '').trim() || !((_a = window.crypto) === null || _a === void 0 ? void 0 : _a.subtle) || !window.TextEncoder)
-                return row;
-            try {
-                const code = String(row.code).trim().replace(/[۰-۹٠-٩]/g, d => latin[digits.indexOf(d)] || d);
-                const digest = await window.crypto.subtle.digest('SHA-256', new window.TextEncoder().encode(code));
-                const hash = Array.from(new Uint8Array(digest), x => x.toString(16).padStart(2, '0')).join('');
-                return { ...row, school_photo_url: '/assets/school-photos/' + hash + '.jpg' };
-            }
-            catch (_) {
-                return row;
-            }
-        }));
+        return (rows || []).map(row => ({ ...row, school_photo_url: row.school_photo_url || null }));
     }
-    function mountSchoolMap(container, rows) {
+    async function ssvAddSchoolMapTiles(map) {
+        if (!map || !window.L)
+            return;
+        let settings = {};
+        try {
+            settings = await db.settings();
+        }
+        catch (_) { }
+        if (!map.getContainer().isConnected)
+            return;
+        const tiles = {
+            osm: { url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', opts: { maxZoom: 19, attribution: '© OpenStreetMap' } },
+            balad: { url: 'https://tile-{s}.balad.ir/v1/main/{z}/{x}/{y}.png', opts: { subdomains: ['a', 'b', 'c'], maxZoom: 18, attribution: '© بلد' } },
+            google: { url: 'https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', opts: { maxZoom: 20, attribution: '© Google' } },
+            google_sat: { url: 'https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}', opts: { maxZoom: 20, attribution: '© Google' } }
+        };
+        if (settings.neshan_api_key)
+            tiles.neshan = { url: 'https://static.neshan.org/sdk/leaflet/1.4.0/standard-day/{z}/{x}/{y}.png', opts: { maxZoom: 19, attribution: '© نشان' } };
+        let preferred = String(localStorage.mapProvider || 'osm');
+        if (!tiles[preferred])
+            preferred = 'osm';
+        const providers = [...new Set([preferred, 'balad', ...(tiles.neshan ? ['neshan'] : []), 'osm'])].filter(name => !!tiles[name]);
+        let current = null, index = 0;
+        const showUnavailable = () => {
+            const host = map.getContainer();
+            if (host.querySelector('[data-ssv-map-unavailable]'))
+                return;
+            const note = document.createElement('div');
+            note.dataset.ssvMapUnavailable = '1';
+            note.textContent = 'سرویس نقشه در دسترس نیست؛ فهرست مدارس و تصاویر همچنان قابل مشاهده‌اند.';
+            note.style.cssText = 'position:absolute;z-index:1000;top:8px;left:8px;max-width:260px;padding:8px 11px;border:1px solid #e6b7b7;border-radius:9px;background:#fff;color:#8b2f2f;font:12px Vazirmatn,Tahoma,sans-serif;direction:rtl;box-shadow:0 2px 8px #0002';
+            host.appendChild(note);
+        };
+        const attach = () => {
+            const config = tiles[providers[index]];
+            const layer = L.tileLayer(config.url, { ...config.opts, crossOrigin: true });
+            current = layer;
+            let errors = 0;
+            layer.on('tileerror', () => {
+                if (current !== layer)
+                    return;
+                errors++;
+                if (errors < 3)
+                    return;
+                if (index + 1 < providers.length) {
+                    map.removeLayer(layer);
+                    index++;
+                    attach();
+                }
+                else
+                    showUnavailable();
+            });
+            layer.addTo(map);
+        };
+        attach();
+    }
+function mountSchoolMap(container, rows) {
         if (S.schoolMap && S.schoolMap.remove) {
             try {
                 S.schoolMap.remove();
@@ -26363,7 +26405,7 @@ console.log('SCHOOL SERVICE ADMIN BUILD: 2026-10-05-v245');
             return;
         }
         const map = L.map(mapEl, { zoomControl: true, attributionControl: true }).setView([36.2972, 59.6067], 11);
-        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
+        ssvAddSchoolMapTiles(map);
         S.schoolMap = map;
         const list = container.querySelector('#ssv-school-points'), bounds = [];
         let count = 0;
@@ -26412,7 +26454,7 @@ console.log('SCHOOL SERVICE ADMIN BUILD: 2026-10-05-v245');
             return;
         }
         const map = L.map(mapEl, { zoomControl: true, attributionControl: true }).setView([36.2972, 59.6067], 11);
-        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
+        ssvAddSchoolMapTiles(map);
         S.schoolInspectionMap = map;
         const list = container.querySelector('#ssv-inspection-points');
         if (!list) {
@@ -26635,7 +26677,7 @@ console.log('SCHOOL SERVICE ADMIN BUILD: 2026-10-05-v245');
                 } box.style.display = 'block'; if (!window.L) {
                     box.innerHTML = '<div class="ssv-map-empty">کتابخانه نقشه در دسترس نیست.</div>';
                     return;
-                } destroySchoolMap(); schoolMap = L.map(box).setView([Number(schoolMapLat) || 36.2972, Number(schoolMapLng) || 59.6067], Number.isFinite(Number(schoolMapLat)) ? 16 : 11); L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(schoolMap); if (Number.isFinite(Number(schoolMapLat)) && Number.isFinite(Number(schoolMapLng))) {
+                } destroySchoolMap(); schoolMap = L.map(box).setView([Number(schoolMapLat) || 36.2972, Number(schoolMapLng) || 59.6067], Number.isFinite(Number(schoolMapLat)) ? 16 : 11); ssvAddSchoolMapTiles(schoolMap); if (Number.isFinite(Number(schoolMapLat)) && Number.isFinite(Number(schoolMapLng))) {
                     schoolMarker = L.marker([Number(schoolMapLat), Number(schoolMapLng)], { draggable: true }).addTo(schoolMap);
                     schoolMarker.on('dragend', () => { const p = schoolMarker.getLatLng(); schoolMapLat = p.lat; schoolMapLng = p.lng; b.querySelector('#f-lat').value = p.lat; b.querySelector('#f-lng').value = p.lng; });
                 } schoolMap.on('click', e => { schoolMapLat = e.latlng.lat; schoolMapLng = e.latlng.lng; if (schoolMarker)
