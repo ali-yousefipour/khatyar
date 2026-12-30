@@ -69,7 +69,7 @@ route('GET','/api/school-service/dashboard',function($p,$b,$u){
  $bySchool=Db::all("SELECT COALESCE(NULLIF(TRIM(s.name),''),'نامشخص') label,COUNT(i.id) n FROM school_service_inspections i LEFT JOIN school_service_schools s ON s.id=i.school_id WHERE $where GROUP BY s.id,s.name ORDER BY n DESC LIMIT 12",$a);
  $vehicleTypes=Db::all("SELECT COALESCE(NULLIF(TRIM(vehicle_type),''),'نامشخص') label,COUNT(*) n FROM school_service_vehicles WHERE is_active=1 GROUP BY vehicle_type ORDER BY n DESC LIMIT 10");
  $certificates=Db::all("SELECT i.certificate_status label,COUNT(*) n FROM school_service_inspections i WHERE $where GROUP BY i.certificate_status ORDER BY n DESC",$a);
- // بازهٔ نمودار بر اساس ماه شمسی جاری تعیین می‌شود، نه ماه میلادی.
+ // بازدیدها با تاریخ ثبت بازدید (created_at) و در ۱۲ ماه شمسی اخیر تجمیع می‌شوند.
  $today=new DateTimeImmutable('today');
  $jalaliParts=function(DateTimeImmutable $date){
    $gy=(int)$date->format('Y');$gm=(int)$date->format('n');$gd=(int)$date->format('j');
@@ -85,22 +85,31 @@ route('GET','/api/school-service/dashboard',function($p,$b,$u){
    return [$jy,$jm,$jd];
  };
  [$currentJYear,$currentJMonth]=$jalaliParts($today);
+ $firstMonthSerial=$currentJYear*12+($currentJMonth-1)-11;
+ $firstJYear=intdiv($firstMonthSerial,12);$firstJMonth=($firstMonthSerial%12)+1;
  $monthStart=$today;
- for($step=0;$step<31;$step++){
-   $prev=$monthStart->modify('-1 day');[$py,$pm]=$jalaliParts($prev);
-   if($py!==$currentJYear||$pm!==$currentJMonth)break;
-   $monthStart=$prev;
+ while(true){
+   [$startYear,$startMonth,$startDay]=$jalaliParts($monthStart);
+   if($startYear===$firstJYear&&$startMonth===$firstJMonth&&$startDay===1)break;
+   $monthStart=$monthStart->modify('-1 day');
  }
- // نمودار فقط از ابتدای ماه شمسی تا امروز را نمایش می‌دهد؛ روزهای آینده عمداً حذف می‌شوند.
- $monthEnd=$today;
- $trendRows=Db::all("SELECT DATE(i.created_at) day_key,COUNT(*) n FROM school_service_inspections i WHERE i.created_at>=? AND i.created_at<? AND $where GROUP BY DATE(i.created_at) ORDER BY day_key ASC",array_merge([$monthStart->format('Y-m-d 00:00:00'),$monthEnd->modify('+1 day')->format('Y-m-d 00:00:00')],$a));
  $trendCounts=[];
- foreach($trendRows as $tr){$trendCounts[(string)$tr['day_key']]=(int)$tr['n'];}
- $trend=[];
- for($day=$monthStart;$day<=$monthEnd;$day=$day->modify('+1 day')){
-   $key=$day->format('Y-m-d');
-   $trend[]=['ym'=>$key,'n'=>$trendCounts[$key]??0];
+ for($offset=11;$offset>=0;$offset--){
+   $monthSerial=$currentJYear*12+($currentJMonth-1)-$offset;
+   $monthYear=intdiv($monthSerial,12);$monthNumber=($monthSerial%12)+1;
+   $trendCounts[sprintf('%04d-%02d',$monthYear,$monthNumber)]=0;
  }
+ $trendEndExclusive=$today->modify('+1 day');
+ $trendRows=Db::all("SELECT DATE(i.created_at) day_key,COUNT(*) n FROM school_service_inspections i WHERE i.created_at>=? AND i.created_at<? AND $where GROUP BY DATE(i.created_at) ORDER BY day_key ASC",array_merge([$monthStart->format('Y-m-d 00:00:00'),$trendEndExclusive->format('Y-m-d 00:00:00')],$a));
+ foreach($trendRows as $tr){
+   $day=DateTimeImmutable::createFromFormat('!Y-m-d',(string)($tr['day_key']??''));
+   if(!$day)continue;
+   [$visitYear,$visitMonth]=$jalaliParts($day);
+   $key=sprintf('%04d-%02d',$visitYear,$visitMonth);
+   if(array_key_exists($key,$trendCounts))$trendCounts[$key]+=(int)($tr['n']??0);
+ }
+ $trend=[];
+ foreach($trendCounts as $key=>$count)$trend[]=['ym'=>$key,'n'=>$count];
  $districtSchools=Db::all("SELECT COALESCE(NULLIF(TRIM(educational_district),''),'نامشخص') label,COUNT(*) n,COALESCE(SUM(student_count),0) students FROM school_service_schools WHERE is_active=1 GROUP BY educational_district ORDER BY n DESC");
  $activeInspectors=[];$activeInspectorCount=0;
  // در دیتابیس‌های قدیمی شناسهٔ ثبت‌کننده ممکن است با نام دیگری ذخیره شده باشد؛ ستون موجود را از خود schema تشخیص بده.
