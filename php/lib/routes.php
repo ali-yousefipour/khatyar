@@ -21178,9 +21178,11 @@ route('GET','/api/school-service/companies-page',function($p,$b,$u){
 });
 route('GET','/api/school-service/schools-page',function($p,$b,$u){
   _ssv_need($u,'view');_ssv_tables();_ssv_autoseed_schools();$page=max(1,(int)($_GET['page']??1));$size=max(10,min(100,(int)($_GET['page_size']??25)));
-  $q=_ssv_norm($_GET['search']??'');$district=_ssv_district_key($_GET['district']??'');$where=['1=1'];$args=[];
+  $q=_ssv_norm($_GET['search']??'');$district=_ssv_district_key($_GET['district']??'');$gender=_ssv_norm($_GET['gender']??'');$hasLocation=(string)($_GET['has_location']??'');$where=['1=1'];$args=[];
   if($q!==''){$where[]='(s.name LIKE ? OR s.code LIKE ?)';$args[]='%'.$q.'%';$args[]='%'.$q.'%';}
   if($district!==''){$where[]=_ssv_district_sql('s.educational_district').'=?';$args[]=_ssv_district_normalized($district);}
+  if($gender!==''){$where[]='s.gender=?';$args[]=$gender;}
+  if($hasLocation==='yes')$where[]='s.latitude IS NOT NULL AND s.longitude IS NOT NULL';elseif($hasLocation==='no')$where[]='(s.latitude IS NULL OR s.longitude IS NULL)';
   $w=implode(' AND ',$where);
   $sortColumns=['name'=>'s.name','code'=>'s.code','district'=>'s.educational_district','gender'=>'s.gender','company'=>'company_names','location'=>'s.location_registered_at'];
   $sortExpr=$sortColumns[(string)($_GET['sort_by']??'name')]??'s.name';$dir=strtolower((string)($_GET['sort_dir']??'asc'))==='desc'?'DESC':'ASC';
