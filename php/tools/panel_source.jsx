@@ -1386,9 +1386,12 @@ function LiveMap(){
     liveMountedRef.current=true;
     const map=L.map(ref.current).setView([36.297,59.606],12); mapRef.current=map;
     applyBase(mapProvider);
-    db.geofences().then(gs=>{setFences(gs||[]);return (gs||[]).forEach(g=>{
-      if(g.type==="circle"&&g.center_lat)L.circle([g.center_lat,g.center_lng],{radius:g.radius_m||200,color:g.color,fillColor:g.color,fillOpacity:.18}).addTo(map).bindPopup(`ایستگاه: ${g.name}${g.line_code?" — خط "+g.line_code:""}`);
-      else if(g.type==="polygon"&&g.polygon)L.polygon(g.polygon,{color:g.color,fillColor:g.color,fillOpacity:.18}).addTo(map).bindPopup(`محدوده: ${g.name}${g.line_code?" — خط "+g.line_code:""}`);
+    Promise.all([db.geofences(),sa4('live-map').catch(()=>({lines:[]}))]).then(([gs,media])=>{const lineMap=Object.fromEntries((media.lines||[]).map(line=>[String(line.id),line]));setFences(gs||[]);return (gs||[]).forEach(g=>{
+      const line=lineMap[String(g.line_id)]||{};
+      const linePhoto=line.line_photo_url?`<img alt="تصویر خط ${mapEscapeHtml(g.line_code||'')}" src="${mapEscapeHtml(authImg(line.line_photo_url))}" style="display:block;width:190px;height:110px;object-fit:cover;border-radius:8px;margin:8px 0"/>`:'';
+      const details=`<b>خط ${mapEscapeHtml(g.line_code||'—')}</b><br>ایستگاه: ${mapEscapeHtml(g.name||'—')}<br>ناوگان خط: ${fa(Number(line.fleet_count)||0)} دستگاه${linePhoto}`;
+      if(g.type==="circle"&&g.center_lat)L.circle([g.center_lat,g.center_lng],{radius:g.radius_m||200,color:g.color,fillColor:g.color,fillOpacity:.18}).addTo(map).bindPopup(details);
+      else if(g.type==="polygon"&&g.polygon)L.polygon(g.polygon,{color:g.color,fillColor:g.color,fillOpacity:.18}).addTo(map).bindPopup(details);
     });}).catch(()=>{});
     setTimeout(()=>map.invalidateSize(),200);
     return()=>{liveMountedRef.current=false;if(trkIv.current){trkIv.current();trkIv.current=null;}if(pbIvRef.current){clearInterval(pbIvRef.current);pbIvRef.current=null;}map.remove();mapRef.current=null;};
@@ -6864,18 +6867,24 @@ function LineMapPanel(){
 }
 
 function LineLocationsPanel(){
-  const [rows,setRows]=useState(null); const [err,setErr]=useState('');
+  const [rows,setRows]=useState(null); const [err,setErr]=useState(''); const [query,setQuery]=useState('');
   useEffect(()=>{ let active=true; sa4('map').then(d=>{if(active)setRows(d.lines||[])}).catch(e=>active&&setErr(e.message||'خطا در دریافت اطلاعات')); return ()=>{active=false}; },[]);
   if(err) return <p className="muted" style={{color:'#b42318'}}>{err}</p>;
   if(!rows) return <p className="muted">در حال بارگذاری…</p>;
-  return(<div style={{overflow:'auto'}}><table><thead><tr><th>خط</th><th>مبدأ و مقصد</th><th>مختصات</th><th>وضعیت ایستگاه</th><th>آدرس</th><th>تابلوها / نوع</th><th>تصویر ایستگاه</th></tr></thead>
-  <tbody>{rows.map(x=>{ const signs=x.signs||[]; const types=signs.map(z=>z.title||z.code).filter(Boolean).join('، ');
-    return(<tr key={x.id}><td>{x.code}</td><td>{[x.origin,x.destination].filter(Boolean).join(' تا ')}</td>
-      <td>{validCoord(x.latitude,x.longitude)?x.latitude+'، '+x.longitude:'بدون مختصات'}</td>
-      <td>{x.registered?'ثبت شده':'ثبت نشده'}</td><td>{x.physical_address||'—'}</td>
-      <td>{fa(signs.length)}{types?<><br/><small>{types}</small></>:null}</td>
-      <td>{x.location_photo_url?<img loading="lazy" decoding="async" src={authImg(x.location_photo_url)} style={{width:72,height:54,objectFit:'cover',borderRadius:7}}/>:'—'}</td>
-    </tr>); })}</tbody></table></div>);
+  const filtered=rows.filter(x=>!query.trim()||[x.code,x.origin,x.destination,x.physical_address].some(v=>String(v||'').includes(query.trim())));
+  const thumb=(src,label)=>src?<a href={authImg(src)} target="_blank" rel="noopener noreferrer" title={'نمایش تصویر '+label}><img loading="lazy" decoding="async" src={authImg(src)} alt={label} style={{width:76,height:56,objectFit:'cover',borderRadius:7,border:'1px solid var(--line)',marginInlineEnd:5}}/></a>:null;
+  return(<div><div className="row" style={{gap:8,flexWrap:'wrap',marginBottom:10}}><input className="input" style={{maxWidth:300}} aria-label="جستجوی خط و ایستگاه" placeholder="جستجو بر اساس خط، مبدأ، مقصد یا نشانی…" value={query} onChange={e=>setQuery(e.target.value)}/><span className="muted">{fa(filtered.length)} خط</span></div><div style={{overflow:'auto'}}><table><thead><tr><th>خط</th><th>مبدأ و مقصد</th><th>ناوگان</th><th>مختصات</th><th>وضعیت ایستگاه</th><th>آدرس</th><th>تصویر خط</th><th>تصاویر ایستگاه و تابلوها</th></tr></thead>
+  <tbody>{filtered.map(x=>{ const signs=x.signs||[]; const types=signs.map(z=>z.title||z.code).filter(Boolean).join('، ');
+    return(<tr key={x.id}><td>{x.code}</td><td>{[x.origin,x.destination].filter(Boolean).join(' تا ')}</td><td>{fa(Number(x.fleet_count)||0)}</td>
+      <td>{validCoord(x.station_latitude,x.station_longitude)?x.station_latitude+'، '+x.station_longitude:(validCoord(x.latitude,x.longitude)?x.latitude+'، '+x.longitude:'بدون مختصات')}</td><td>{x.registered?'ثبت شده':'ثبت نشده'}</td><td>{x.physical_address||'—'}</td>
+      <td>{thumb(x.line_photo_url,'خط '+x.code)||'—'}</td>
+      <td><div style={{display:'flex',alignItems:'center',flexWrap:'wrap',gap:4}}>{thumb(x.location_photo_url,'ایستگاه خط '+x.code)}{signs.map(z=><span key={z.id} style={{display:'inline-grid',justifyItems:'center',fontSize:10}}>{thumb(z.photo_url,z.title||'تابلو')}{z.title||'تابلو'}</span>)}</div><small className="muted">{fa(signs.length)} تصویر تابلو{types?' · '+types:''}</small></td>
+    </tr>); })}</tbody></table></div></div>);
+}
+
+function StationLineMediaView(){
+  const [tab,setTab]=useState('gallery');
+  return <section className="panel admin-workspace-page"><div className="row" style={{justifyContent:'space-between',gap:8,flexWrap:'wrap'}}><div><h3>تصاویر خطوط و ایستگاه‌ها</h3><p className="muted">مشاهدهٔ تصویر خط، محل ایستگاه و تابلوهای ثبت‌شده؛ خروجی Excel تصاویر را نیز در فایل قرار می‌دهد.</p></div><div className="row" style={{gap:6}}><button type="button" className={'btn '+(tab==='gallery'?'p':'g')} aria-pressed={tab==='gallery'} onClick={()=>setTab('gallery')}>گالری تصاویر</button><button type="button" className={'btn '+(tab==='excel'?'p':'g')} aria-pressed={tab==='excel'} onClick={()=>setTab('excel')}>خروجی Excel</button></div></div>{tab==='gallery'?<LineLocationsPanel/>:<LineExcelPanel/>}</section>;
 }
 
 function LineSignTypesPanel(){
@@ -14450,6 +14459,7 @@ const VIEWS={
   drivers:{t:"رانندگان و خودروها",ic:"<img>",c:Drivers},
   driverservicereport:{t:"عملکرد و تذکرات تاکسیران",ic:"📈",c:DriverServiceReport},
   lines:{t:"خطوط تاکسیرانی",ic:"⇄",c:Lines},
+  stationmedia:{t:"تصاویر خطوط و ایستگاه‌ها",ic:"▧",c:StationLineMediaView},
   bills:{t:"آبونمان و فیش‌ها",ic:"₪",c:Bills},
   config:{t:"تذکرات و چک‌لیست",ic:"✎",c:Config},
   forms:{t:"فرم‌ساز",ic:"▤",c:FormBuilder},
@@ -14496,7 +14506,7 @@ const VIEWS={
 const PANEL_MENU_SECTIONS=[
   ["داشبورد و نقشه",["dashboard","missiondashboard","citydashboard","map","present","presentchart"]],
   ["بازرسی و خدمات",["officials","presence","covertselfies","outages","schoolservice","schoolcomplaints","complaints","companyrequests"]],
-  ["تاکسی و خطوط",["drivers","tempdrivers","lines","bills"]],
+  ["تاکسی و خطوط",["drivers","tempdrivers","lines","stationmedia","bills"]],
   ["امور مالی و اشتراک",["subscriptioninvoices"]],
   ["گزارش‌ها و آمار",["reportscenter","monthlyworkreport","attreport","leavereport","perfreport","driverservicereport","reports","report","useract"]],
   ["پرسنل و منابع انسانی",["users","org","zones","attendance","shifts","workpolicy","seniority","requests","commitments","salaryslips","workcontracts"]],
@@ -14513,7 +14523,7 @@ const PANEL_MENU_KEYWORDS={
   logs:"رویداد رخداد امنیت خطا فعالیت",activesessions:"نشست دستگاه ورود امنیت",
   schoolservice:"مدرسه مدارس سرویس دانش آموز",schoolcomplaints:"شکایت والدین رانندگان مدارس",complaints:"شکایت شکایات اعتراض",
   zones:"منطقه زیرمنطقه منطقه بندی",appitems:"منو آیتم دسترسی سمت",
-  covertselfies:"نظارت تصویر عکس سلفی نامحسوس",workpolicy:"قوانین قانون کار سیاست",
+  covertselfies:"نظارت تصویر عکس سلفی نامحسوس",stationmedia:"تصاویر عکس خط ایستگاه تابلو گالری خروجی اکسل",workpolicy:"قوانین قانون کار سیاست",
   config:"تذکر چک لیست چکلیست",vehiclechecklist:"چک لیست چکلیست خودرو موتور",
   missiontemplates:"ماموریت الگو بازدید برنامه",scoreengine:"امتیاز رتبه ارزیابی",
 };
