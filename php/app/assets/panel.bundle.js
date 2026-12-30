@@ -2251,13 +2251,17 @@ function LiveMap() {
         const map = L.map(ref.current).setView([36.297, 59.606], 12);
         mapRef.current = map;
         applyBase(mapProvider);
-        db.geofences().then(gs => {
+        Promise.all([db.geofences(), sa4('live-map').catch(() => ({ lines: [] }))]).then(([gs, media]) => {
+            const lineMap = Object.fromEntries((media.lines || []).map(line => [String(line.id), line]));
             setFences(gs || []);
             return (gs || []).forEach(g => {
+                const line = lineMap[String(g.line_id)] || {};
+                const linePhoto = line.line_photo_url ? `<img alt="تصویر خط ${mapEscapeHtml(g.line_code || '')}" src="${mapEscapeHtml(authImg(line.line_photo_url))}" style="display:block;width:190px;height:110px;object-fit:cover;border-radius:8px;margin:8px 0"/>` : '';
+                const details = `<b>خط ${mapEscapeHtml(g.line_code || '—')}</b><br>ایستگاه: ${mapEscapeHtml(g.name || '—')}<br>ناوگان خط: ${fa(Number(line.fleet_count) || 0)} دستگاه${linePhoto}`;
                 if (g.type === "circle" && g.center_lat)
-                    L.circle([g.center_lat, g.center_lng], { radius: g.radius_m || 200, color: g.color, fillColor: g.color, fillOpacity: .18 }).addTo(map).bindPopup(`ایستگاه: ${g.name}${g.line_code ? " — خط " + g.line_code : ""}`);
+                    L.circle([g.center_lat, g.center_lng], { radius: g.radius_m || 200, color: g.color, fillColor: g.color, fillOpacity: .18 }).addTo(map).bindPopup(details);
                 else if (g.type === "polygon" && g.polygon)
-                    L.polygon(g.polygon, { color: g.color, fillColor: g.color, fillOpacity: .18 }).addTo(map).bindPopup(`محدوده: ${g.name}${g.line_code ? " — خط " + g.line_code : ""}`);
+                    L.polygon(g.polygon, { color: g.color, fillColor: g.color, fillOpacity: .18 }).addTo(map).bindPopup(details);
             });
         }).catch(() => { });
         setTimeout(() => map.invalidateSize(), 200);
@@ -12400,39 +12404,68 @@ function LineMapPanel() {
 function LineLocationsPanel() {
     const [rows, setRows] = useState(null);
     const [err, setErr] = useState('');
+    const [query, setQuery] = useState('');
     useEffect(() => { let active = true; sa4('map').then(d => { if (active)
         setRows(d.lines || []); }).catch(e => active && setErr(e.message || 'خطا در دریافت اطلاعات')); return () => { active = false; }; }, []);
     if (err)
         return React.createElement("p", { className: "muted", style: { color: '#b42318' } }, err);
     if (!rows)
         return React.createElement("p", { className: "muted" }, "\u062F\u0631 \u062D\u0627\u0644 \u0628\u0627\u0631\u06AF\u0630\u0627\u0631\u06CC\u2026");
-    return (React.createElement("div", { style: { overflow: 'auto' } },
-        React.createElement("table", null,
-            React.createElement("thead", null,
-                React.createElement("tr", null,
-                    React.createElement("th", null, "\u062E\u0637"),
-                    React.createElement("th", null, "\u0645\u0628\u062F\u0623 \u0648 \u0645\u0642\u0635\u062F"),
-                    React.createElement("th", null, "\u0645\u062E\u062A\u0635\u0627\u062A"),
-                    React.createElement("th", null, "\u0648\u0636\u0639\u06CC\u062A \u0627\u06CC\u0633\u062A\u06AF\u0627\u0647"),
-                    React.createElement("th", null, "\u0622\u062F\u0631\u0633"),
-                    React.createElement("th", null, "\u062A\u0627\u0628\u0644\u0648\u0647\u0627 / \u0646\u0648\u0639"),
-                    React.createElement("th", null, "\u062A\u0635\u0648\u06CC\u0631 \u0627\u06CC\u0633\u062A\u06AF\u0627\u0647"))),
-            React.createElement("tbody", null, rows.map(x => {
-                const signs = x.signs || [];
-                const types = signs.map(z => z.title || z.code).filter(Boolean).join('، ');
-                return (React.createElement("tr", { key: x.id },
-                    React.createElement("td", null, x.code),
-                    React.createElement("td", null, [x.origin, x.destination].filter(Boolean).join(' تا ')),
-                    React.createElement("td", null, validCoord(x.latitude, x.longitude) ? x.latitude + '، ' + x.longitude : 'بدون مختصات'),
-                    React.createElement("td", null, x.registered ? 'ثبت شده' : 'ثبت نشده'),
-                    React.createElement("td", null, x.physical_address || '—'),
-                    React.createElement("td", null,
-                        fa(signs.length),
-                        types ? React.createElement(React.Fragment, null,
-                            React.createElement("br", null),
-                            React.createElement("small", null, types)) : null),
-                    React.createElement("td", null, x.location_photo_url ? React.createElement("img", { loading: "lazy", decoding: "async", src: authImg(x.location_photo_url), style: { width: 72, height: 54, objectFit: 'cover', borderRadius: 7 } }) : '—')));
-            })))));
+    const filtered = rows.filter(x => !query.trim() || [x.code, x.origin, x.destination, x.physical_address].some(v => String(v || '').includes(query.trim())));
+    const thumb = (src, label) => src ? React.createElement("a", { href: authImg(src), target: "_blank", rel: "noopener noreferrer", title: 'نمایش تصویر ' + label },
+        React.createElement("img", { loading: "lazy", decoding: "async", src: authImg(src), alt: label, style: { width: 76, height: 56, objectFit: 'cover', borderRadius: 7, border: '1px solid var(--line)', marginInlineEnd: 5 } })) : null;
+    return (React.createElement("div", null,
+        React.createElement("div", { className: "row", style: { gap: 8, flexWrap: 'wrap', marginBottom: 10 } },
+            React.createElement("input", { className: "input", style: { maxWidth: 300 }, "aria-label": "\u062C\u0633\u062A\u062C\u0648\u06CC \u062E\u0637 \u0648 \u0627\u06CC\u0633\u062A\u06AF\u0627\u0647", placeholder: "\u062C\u0633\u062A\u062C\u0648 \u0628\u0631 \u0627\u0633\u0627\u0633 \u062E\u0637\u060C \u0645\u0628\u062F\u0623\u060C \u0645\u0642\u0635\u062F \u06CC\u0627 \u0646\u0634\u0627\u0646\u06CC\u2026", value: query, onChange: e => setQuery(e.target.value) }),
+            React.createElement("span", { className: "muted" },
+                fa(filtered.length),
+                " \u062E\u0637")),
+        React.createElement("div", { style: { overflow: 'auto' } },
+            React.createElement("table", null,
+                React.createElement("thead", null,
+                    React.createElement("tr", null,
+                        React.createElement("th", null, "\u062E\u0637"),
+                        React.createElement("th", null, "\u0645\u0628\u062F\u0623 \u0648 \u0645\u0642\u0635\u062F"),
+                        React.createElement("th", null, "\u0646\u0627\u0648\u06AF\u0627\u0646"),
+                        React.createElement("th", null, "\u0645\u062E\u062A\u0635\u0627\u062A"),
+                        React.createElement("th", null, "\u0648\u0636\u0639\u06CC\u062A \u0627\u06CC\u0633\u062A\u06AF\u0627\u0647"),
+                        React.createElement("th", null, "\u0622\u062F\u0631\u0633"),
+                        React.createElement("th", null, "\u062A\u0635\u0648\u06CC\u0631 \u062E\u0637"),
+                        React.createElement("th", null, "\u062A\u0635\u0627\u0648\u06CC\u0631 \u0627\u06CC\u0633\u062A\u06AF\u0627\u0647 \u0648 \u062A\u0627\u0628\u0644\u0648\u0647\u0627"))),
+                React.createElement("tbody", null, filtered.map(x => {
+                    const signs = x.signs || [];
+                    const types = signs.map(z => z.title || z.code).filter(Boolean).join('، ');
+                    return (React.createElement("tr", { key: x.id },
+                        React.createElement("td", null, x.code),
+                        React.createElement("td", null, [x.origin, x.destination].filter(Boolean).join(' تا ')),
+                        React.createElement("td", null, fa(Number(x.fleet_count) || 0)),
+                        React.createElement("td", null, validCoord(x.station_latitude, x.station_longitude) ? x.station_latitude + '، ' + x.station_longitude : (validCoord(x.latitude, x.longitude) ? x.latitude + '، ' + x.longitude : 'بدون مختصات')),
+                        React.createElement("td", null, x.registered ? 'ثبت شده' : 'ثبت نشده'),
+                        React.createElement("td", null, x.physical_address || '—'),
+                        React.createElement("td", null, thumb(x.line_photo_url, 'خط ' + x.code) || '—'),
+                        React.createElement("td", null,
+                            React.createElement("div", { style: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4 } },
+                                thumb(x.location_photo_url, 'ایستگاه خط ' + x.code),
+                                signs.map(z => React.createElement("span", { key: z.id, style: { display: 'inline-grid', justifyItems: 'center', fontSize: 10 } },
+                                    thumb(z.photo_url, z.title || 'تابلو'),
+                                    z.title || 'تابلو'))),
+                            React.createElement("small", { className: "muted" },
+                                fa(signs.length),
+                                " \u062A\u0635\u0648\u06CC\u0631 \u062A\u0627\u0628\u0644\u0648",
+                                types ? ' · ' + types : ''))));
+                }))))));
+}
+function StationLineMediaView() {
+    const [tab, setTab] = useState('gallery');
+    return React.createElement("section", { className: "panel admin-workspace-page" },
+        React.createElement("div", { className: "row", style: { justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' } },
+            React.createElement("div", null,
+                React.createElement("h3", null, "\u062A\u0635\u0627\u0648\u06CC\u0631 \u062E\u0637\u0648\u0637 \u0648 \u0627\u06CC\u0633\u062A\u06AF\u0627\u0647\u200C\u0647\u0627"),
+                React.createElement("p", { className: "muted" }, "\u0645\u0634\u0627\u0647\u062F\u0647\u0654 \u062A\u0635\u0648\u06CC\u0631 \u062E\u0637\u060C \u0645\u062D\u0644 \u0627\u06CC\u0633\u062A\u06AF\u0627\u0647 \u0648 \u062A\u0627\u0628\u0644\u0648\u0647\u0627\u06CC \u062B\u0628\u062A\u200C\u0634\u062F\u0647\u061B \u062E\u0631\u0648\u062C\u06CC Excel \u062A\u0635\u0627\u0648\u06CC\u0631 \u0631\u0627 \u0646\u06CC\u0632 \u062F\u0631 \u0641\u0627\u06CC\u0644 \u0642\u0631\u0627\u0631 \u0645\u06CC\u200C\u062F\u0647\u062F.")),
+            React.createElement("div", { className: "row", style: { gap: 6 } },
+                React.createElement("button", { type: "button", className: 'btn ' + (tab === 'gallery' ? 'p' : 'g'), "aria-pressed": tab === 'gallery', onClick: () => setTab('gallery') }, "\u06AF\u0627\u0644\u0631\u06CC \u062A\u0635\u0627\u0648\u06CC\u0631"),
+                React.createElement("button", { type: "button", className: 'btn ' + (tab === 'excel' ? 'p' : 'g'), "aria-pressed": tab === 'excel', onClick: () => setTab('excel') }, "\u062E\u0631\u0648\u062C\u06CC Excel"))),
+        tab === 'gallery' ? React.createElement(LineLocationsPanel, null) : React.createElement(LineExcelPanel, null));
 }
 function LineSignTypesPanel() {
     var _a;
@@ -27087,7 +27120,7 @@ function SchoolComplaintsLauncher() {
         if (!document.querySelector('link[data-school-complaints]')) {
             const css = document.createElement("link");
             css.rel = "stylesheet";
-            css.href = "/assets/school-complaints-admin.css?v=20261229.school-photos-v1";
+            css.href = "/assets/school-complaints-admin.css?v=20261229.school-selector-ux2";
             css.dataset.schoolComplaints = "1";
             document.head.appendChild(css);
         }
@@ -27100,7 +27133,7 @@ function SchoolComplaintsLauncher() {
             return () => { alive = false; };
         }
         const script = document.createElement("script");
-        script.src = "/assets/school-complaints-admin.js?v=20261229.school-photos-v1";
+        script.src = "/assets/school-complaints-admin.js?v=20261229.school-selector-ux2";
         script.onload = ready;
         script.onerror = () => { if (alive)
             setError("خطا در دریافت ماژول شکایات"); };
@@ -27764,6 +27797,7 @@ const VIEWS = {
     drivers: { t: "رانندگان و خودروها", ic: "<img>", c: Drivers },
     driverservicereport: { t: "عملکرد و تذکرات تاکسیران", ic: "📈", c: DriverServiceReport },
     lines: { t: "خطوط تاکسیرانی", ic: "⇄", c: Lines },
+    stationmedia: { t: "تصاویر خطوط و ایستگاه‌ها", ic: "▧", c: StationLineMediaView },
     bills: { t: "آبونمان و فیش‌ها", ic: "₪", c: Bills },
     config: { t: "تذکرات و چک‌لیست", ic: "✎", c: Config },
     forms: { t: "فرم‌ساز", ic: "▤", c: FormBuilder },
@@ -27809,7 +27843,7 @@ const VIEWS = {
 const PANEL_MENU_SECTIONS = [
     ["داشبورد و نقشه", ["dashboard", "missiondashboard", "citydashboard", "map", "present", "presentchart"]],
     ["بازرسی و خدمات", ["officials", "presence", "covertselfies", "outages", "schoolservice", "schoolcomplaints", "complaints", "companyrequests"]],
-    ["تاکسی و خطوط", ["drivers", "tempdrivers", "lines", "bills"]],
+    ["تاکسی و خطوط", ["drivers", "tempdrivers", "lines", "stationmedia", "bills"]],
     ["امور مالی و اشتراک", ["subscriptioninvoices"]],
     ["گزارش‌ها و آمار", ["reportscenter", "monthlyworkreport", "attreport", "leavereport", "perfreport", "driverservicereport", "reports", "report", "useract"]],
     ["پرسنل و منابع انسانی", ["users", "org", "zones", "attendance", "shifts", "workpolicy", "seniority", "requests", "commitments", "salaryslips", "workcontracts"]],
@@ -27826,7 +27860,7 @@ const PANEL_MENU_KEYWORDS = {
     logs: "رویداد رخداد امنیت خطا فعالیت", activesessions: "نشست دستگاه ورود امنیت",
     schoolservice: "مدرسه مدارس سرویس دانش آموز", schoolcomplaints: "شکایت والدین رانندگان مدارس", complaints: "شکایت شکایات اعتراض",
     zones: "منطقه زیرمنطقه منطقه بندی", appitems: "منو آیتم دسترسی سمت",
-    covertselfies: "نظارت تصویر عکس سلفی نامحسوس", workpolicy: "قوانین قانون کار سیاست",
+    covertselfies: "نظارت تصویر عکس سلفی نامحسوس", stationmedia: "تصاویر عکس خط ایستگاه تابلو گالری خروجی اکسل", workpolicy: "قوانین قانون کار سیاست",
     config: "تذکر چک لیست چکلیست", vehiclechecklist: "چک لیست چکلیست خودرو موتور",
     missiontemplates: "ماموریت الگو بازدید برنامه", scoreengine: "امتیاز رتبه ارزیابی",
 };
