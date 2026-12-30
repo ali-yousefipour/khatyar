@@ -13802,17 +13802,40 @@ const root=document.querySelector('#root')||document.body;root.appendChild(host)
 return {host,owned:true}
 }
 async function ssvEnsureSchoolPhotoUrls(rows){
-const digits='۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩',latin='01234567890123456789';
-return Promise.all((rows||[]).map(async row=>{
-if(row.school_photo_url||!String(row.code||'').trim()||!window.crypto?.subtle||!window.TextEncoder)return row;
-try{const code=String(row.code).trim().replace(/[۰-۹٠-٩]/g,d=>latin[digits.indexOf(d)]||d);const digest=await window.crypto.subtle.digest('SHA-256',new window.TextEncoder().encode(code));const hash=Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('');return {...row,school_photo_url:'/assets/school-photos/'+hash+'.jpg'};}catch(_){return row;}
-}));
+return (rows||[]).map(row=>({...row,school_photo_url:row.school_photo_url||null}));
+}
+async function ssvAddSchoolMapTiles(map){
+if(!map||!window.L)return;
+let settings={};try{settings=await db.settings()}catch(_){}
+if(!map.getContainer().isConnected)return;
+const tiles={
+osm:{url:'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',opts:{maxZoom:19,attribution:'© OpenStreetMap'}},
+balad:{url:'https://tile-{s}.balad.ir/v1/main/{z}/{x}/{y}.png',opts:{subdomains:['a','b','c'],maxZoom:18,attribution:'© بلد'}},
+google:{url:'https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}',opts:{maxZoom:20,attribution:'© Google'}},
+google_sat:{url:'https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}',opts:{maxZoom:20,attribution:'© Google'}}
+};
+if(settings.neshan_api_key)tiles.neshan={url:'https://static.neshan.org/sdk/leaflet/1.4.0/standard-day/{z}/{x}/{y}.png',opts:{maxZoom:19,attribution:'© نشان'}};
+let preferred=String(localStorage.mapProvider||'osm');if(!tiles[preferred])preferred='osm';
+const providers=[...new Set([preferred,'balad',...(tiles.neshan?['neshan']:[]),'osm'])].filter(name=>!!tiles[name]);
+let current=null,index=0;
+const showUnavailable=()=>{
+const host=map.getContainer();if(host.querySelector('[data-ssv-map-unavailable]'))return;
+const note=document.createElement('div');note.dataset.ssvMapUnavailable='1';note.textContent='سرویس نقشه در دسترس نیست؛ فهرست مدارس و تصاویر همچنان قابل مشاهده‌اند.';
+note.style.cssText='position:absolute;z-index:1000;top:8px;left:8px;max-width:260px;padding:8px 11px;border:1px solid #e6b7b7;border-radius:9px;background:#fff;color:#8b2f2f;font:12px Vazirmatn,Tahoma,sans-serif;direction:rtl;box-shadow:0 2px 8px #0002';
+host.appendChild(note);
+};
+const attach=()=>{
+const config=tiles[providers[index]];const layer=L.tileLayer(config.url,{...config.opts,crossOrigin:true});current=layer;let errors=0;
+layer.on('tileerror',()=>{if(current!==layer)return;errors++;if(errors<3)return;if(index+1<providers.length){map.removeLayer(layer);index++;attach();}else showUnavailable();});
+layer.addTo(map);
+};
+attach();
 }
 function mountSchoolMap(container,rows){
 if(S.schoolMap&&S.schoolMap.remove){try{S.schoolMap.remove()}catch(_){}}
 container.innerHTML='<div class="ssv-map-wrap"><div id="ssv-school-map" class="ssv-map"></div><div class="ssv-map-info"><b>موقعیت مدارس</b><div id="ssv-school-points" style="margin-top:10px"></div></div></div>';
 const mapEl=container.querySelector('#ssv-school-map');if(!window.L){mapEl.innerHTML='<div class="ssv-map-empty">کتابخانه نقشه در دسترس نیست.</div>';return}
-const map=L.map(mapEl,{zoomControl:true,attributionControl:true}).setView([36.2972,59.6067],11);L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);S.schoolMap=map;
+const map=L.map(mapEl,{zoomControl:true,attributionControl:true}).setView([36.2972,59.6067],11);ssvAddSchoolMapTiles(map);S.schoolMap=map;
 const list=container.querySelector('#ssv-school-points'),bounds=[];let count=0;
 (rows||[]).forEach(r=>{const lat=Number(r.latitude),lng=Number(r.longitude);if(!Number.isFinite(lat)||!Number.isFinite(lng))return;count++;bounds.push([lat,lng]);const marker=L.marker([lat,lng]).addTo(map);const company=esc(r.company_names||'نامشخص');const photo=r.school_photo_url?'<img src="'+esc(r.school_photo_url)+'" alt="تصویر '+esc(r.name||'مدرسه')+'" loading="lazy" style="display:block;width:100%;height:118px;object-fit:cover;border-radius:9px;margin-bottom:8px" onerror="this.style.display=\'none\'">':'';marker.bindPopup('<div dir="rtl" style="font-family:Vazirmatn,Tahoma;min-width:220px">'+photo+'<b>'+esc(r.name||'مدرسه')+'</b><div>ناحیه: '+esc(r.educational_district||'نامشخص')+'</div><div>نوع: '+esc(r.gender||'نامشخص')+'</div><div>شرکت مجری: '+company+'</div><div>آدرس: '+esc(r.address||'ثبت نشده')+'</div></div>');const btn=document.createElement('button');btn.type='button';btn.className='ssv-school-pick';btn.innerHTML=(r.school_photo_url?'<img src="'+esc(r.school_photo_url)+'" alt="" loading="lazy" style="width:42px;height:38px;object-fit:cover;border-radius:7px;float:right;margin-left:8px" onerror="this.style.display=\'none\'">':'')+'<b>'+esc(r.name||'مدرسه')+'</b><div style="font-size:11px;color:#667085;margin-top:3px">'+esc(r.educational_district||'')+' • '+company+'</div>';btn.onclick=()=>{map.setView([lat,lng],17);marker.openPopup()};list.appendChild(btn)});
 if(!count)list.innerHTML='<div class="ssv-msg">برای مدارس فعلی مختصات جغرافیایی ثبت نشده است.</div>';else if(bounds.length===1)map.setView(bounds[0],16);else map.fitBounds(bounds,{padding:[25,25],maxZoom:16});
@@ -13835,7 +13858,7 @@ function mountInspectionMap(container,rows,districtBoundaries){
  if(S.schoolInspectionMap&&S.schoolInspectionMap.remove){try{S.schoolInspectionMap.remove()}catch(_){}}
  container.innerHTML='<div class="ssv-map-wrap"><div><div class="ssv-map-legend"><span class="ssv-map-stat">مدارس دارای بازدید: '+ssvFa((rows||[]).length)+'</span><span class="ssv-map-stat">مرز ۸ ناحیه آموزش‌وپرورش</span></div><div id="ssv-inspection-map" class="ssv-map"></div></div><div class="ssv-map-info"><b>مدارس بازدیدشده</b><div id="ssv-inspection-points" style="margin-top:10px"></div></div></div>';
  const mapEl=container.querySelector('#ssv-inspection-map');if(!mapEl)return;if(!window.L){mapEl.innerHTML='<div class="ssv-map-empty">کتابخانه نقشه در دسترس نیست.</div>';return}
- const map=L.map(mapEl,{zoomControl:true,attributionControl:true}).setView([36.2972,59.6067],11);L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);S.schoolInspectionMap=map;
+ const map=L.map(mapEl,{zoomControl:true,attributionControl:true}).setView([36.2972,59.6067],11);ssvAddSchoolMapTiles(map);S.schoolInspectionMap=map;
  const list=container.querySelector('#ssv-inspection-points');if(!list){try{map.remove()}catch(_){}if(S.schoolInspectionMap===map)S.schoolInspectionMap=null;return}const bounds=[];
  (districtBoundaries||[]).forEach(d=>{
    const pts=(d.points||[]).map(p=>[Number(p?.[0]),Number(p?.[1])]).filter(p=>Number.isFinite(p[0])&&Number.isFinite(p[1]));
@@ -13930,7 +13953,7 @@ b.innerHTML='<div class="ssv-card"><div style="display:flex;justify-content:spac
 const cancel=()=>{S.editing=null;render('inspections')};b.querySelector('#f-cancel').onclick=cancel;b.querySelector('#f-cancel-2').onclick=cancel;
 let schoolMap=null,schoolMarker=null,selectedSchool=null,schoolMapLat=schoolLocLat,schoolMapLng=schoolLocLng;
 const destroySchoolMap=()=>{try{if(schoolMap)schoolMap.remove()}catch(_){ }schoolMap=null;schoolMarker=null};
-const renderSchoolMap=()=>{const box=b.querySelector('#f-school-map');if(!box)return;if(!selectedSchool&&!(Number.isFinite(Number(schoolMapLat))&&Number.isFinite(Number(schoolMapLng)))){box.style.display='none';return}box.style.display='block';if(!window.L){box.innerHTML='<div class="ssv-map-empty">کتابخانه نقشه در دسترس نیست.</div>';return}destroySchoolMap();schoolMap=L.map(box).setView([Number(schoolMapLat)||36.2972,Number(schoolMapLng)||59.6067],Number.isFinite(Number(schoolMapLat))?16:11);L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(schoolMap);if(Number.isFinite(Number(schoolMapLat))&&Number.isFinite(Number(schoolMapLng))){schoolMarker=L.marker([Number(schoolMapLat),Number(schoolMapLng)],{draggable:true}).addTo(schoolMap);schoolMarker.on('dragend',()=>{const p=schoolMarker.getLatLng();schoolMapLat=p.lat;schoolMapLng=p.lng;b.querySelector('#f-lat').value=p.lat;b.querySelector('#f-lng').value=p.lng})}schoolMap.on('click',e=>{schoolMapLat=e.latlng.lat;schoolMapLng=e.latlng.lng;if(schoolMarker)schoolMarker.setLatLng(e.latlng);else schoolMarker=L.marker(e.latlng,{draggable:true}).addTo(schoolMap);b.querySelector('#f-lat').value=e.latlng.lat;b.querySelector('#f-lng').value=e.latlng.lng;});setTimeout(()=>schoolMap.invalidateSize(),120)};
+const renderSchoolMap=()=>{const box=b.querySelector('#f-school-map');if(!box)return;if(!selectedSchool&&!(Number.isFinite(Number(schoolMapLat))&&Number.isFinite(Number(schoolMapLng)))){box.style.display='none';return}box.style.display='block';if(!window.L){box.innerHTML='<div class="ssv-map-empty">کتابخانه نقشه در دسترس نیست.</div>';return}destroySchoolMap();schoolMap=L.map(box).setView([Number(schoolMapLat)||36.2972,Number(schoolMapLng)||59.6067],Number.isFinite(Number(schoolMapLat))?16:11);ssvAddSchoolMapTiles(schoolMap);if(Number.isFinite(Number(schoolMapLat))&&Number.isFinite(Number(schoolMapLng))){schoolMarker=L.marker([Number(schoolMapLat),Number(schoolMapLng)],{draggable:true}).addTo(schoolMap);schoolMarker.on('dragend',()=>{const p=schoolMarker.getLatLng();schoolMapLat=p.lat;schoolMapLng=p.lng;b.querySelector('#f-lat').value=p.lat;b.querySelector('#f-lng').value=p.lng})}schoolMap.on('click',e=>{schoolMapLat=e.latlng.lat;schoolMapLng=e.latlng.lng;if(schoolMarker)schoolMarker.setLatLng(e.latlng);else schoolMarker=L.marker(e.latlng,{draggable:true}).addTo(schoolMap);b.querySelector('#f-lat').value=e.latlng.lat;b.querySelector('#f-lng').value=e.latlng.lng;});setTimeout(()=>schoolMap.invalidateSize(),120)};
 const selectSchool=z=>{selectedSchool=z;b.querySelector('#f-school').value=z.id;b.querySelector('#f-school-name').value=z.name;b.querySelector('#f-lat').value=z.latitude??'';b.querySelector('#f-lng').value=z.longitude??'';schoolMapLat=z.latitude;schoolMapLng=z.longitude;const has=Number.isFinite(Number(z.latitude))&&Number.isFinite(Number(z.longitude));b.querySelector('#f-school-map').style.display=has?'block':'block';b.querySelector('#f-map-note').style.display='block';renderSchoolMap()};
 const loadSchoolResults=async()=>{const q=String(b.querySelector('#f-school-search').value||'').trim(),d=b.querySelector('#f-district').value;const rr=(await api('/api/school-service/schools?district='+encodeURIComponent(d)+(q?'&search='+encodeURIComponent(q):'')+'&limit=500')).items||[];const box=b.querySelector('#f-school-results');box.innerHTML=rr.slice(0,40).map(z=>'<button type="button" data-school-id="'+z.id+'" class="ssv-school-pick"><b>'+esc(z.name)+'</b><div>'+esc(z.code||'')+' • ناحیه '+esc(z.educational_district||'')+' • '+esc(z.company_names||'نامشخص')+'</div></button>').join('')||'<div class="ssv-msg">مدرسه‌ای پیدا نشد.</div>';box.querySelectorAll('[data-school-id]').forEach(btn=>btn.onclick=()=>{const z=rr.find(x=>Number(x.id)===Number(btn.dataset.schoolId));if(z)selectSchool(z)});};
 b.querySelector('#f-district').onchange=loadSchoolResults;b.querySelector('#f-school-search').oninput=()=>{clearTimeout(b.querySelector('#f-school-search')._t);b.querySelector('#f-school-search')._t=setTimeout(loadSchoolResults,220)};
