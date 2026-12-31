@@ -32,6 +32,7 @@ if [[ "$(printf '%s\n' 5.4.0 "$certbot_version" | sort -V | head -n1)" != 5.4.0 
 fi
 certbot_version="$("$CERTBOT_BIN" --version 2>&1 | sed -E 's/.* ([0-9]+\.[0-9]+(\.[0-9]+)?).*/\1/')"
 if [[ "$(printf '%s\n' 5.4.0 "$certbot_version" | sort -V | head -n1)" != 5.4.0 ]]; then echo "Certbot >= 5.4.0 is required for trusted IP SAN certificates (found: $certbot_version)." >&2; exit 44; fi
+ln -sfn "$CERTBOT_BIN" /usr/local/bin/khatyar-certbot
 CERT_DIR=/etc/letsencrypt/live/khatyar-radio-ip
 if [[ ! -s "$CERT_DIR/fullchain.pem" ]] ||
    ! openssl x509 -in "$CERT_DIR/fullchain.pem" -noout -checkip 94.184.25.243 >/dev/null 2>&1 ||
@@ -148,7 +149,7 @@ Description=Renew Khatyar TLS certificates
 
 [Service]
 Type=oneshot
-ExecStart=/snap/bin/certbot renew --quiet --pre-hook 'systemctl stop apache2' --post-hook 'systemctl start apache2' --deploy-hook /usr/local/sbin/khatyar-radio-cert-renewed
+ExecStart=/usr/local/bin/khatyar-certbot renew --quiet --pre-hook 'systemctl stop apache2' --post-hook 'systemctl start apache2' --deploy-hook /usr/local/sbin/khatyar-radio-cert-renewed
 UNIT
 cat > /etc/systemd/system/khatyar-certbot-renew.timer <<'UNIT'
 [Unit]
