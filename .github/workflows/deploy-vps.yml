@@ -86,8 +86,13 @@ jobs:
           test -n "$VPS_KNOWN_HOSTS" || { echo 'Missing VPS_KNOWN_HOSTS secret.'; exit 1; }
           test -n "$VPS_DEPLOY_USER" || { echo 'Missing VPS_DEPLOY_USER secret.'; exit 1; }
           install -m 700 -d ~/.ssh
-          printf '%s\n' "$VPS_DEPLOY_KEY" > ~/.ssh/khatyar_vps
+          if [[ "$VPS_DEPLOY_KEY" == '-----BEGIN '* ]]; then
+            printf '%s\n' "$VPS_DEPLOY_KEY" > ~/.ssh/khatyar_vps
+          else
+            printf '%s' "$VPS_DEPLOY_KEY" | base64 --decode > ~/.ssh/khatyar_vps
+          fi
           chmod 600 ~/.ssh/khatyar_vps
+          ssh-keygen -y -f ~/.ssh/khatyar_vps >/dev/null
           printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
 
