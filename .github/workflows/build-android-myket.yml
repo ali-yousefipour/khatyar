@@ -1,6 +1,6 @@
 name: build-android-myket
 # Signed Android APK build using the configured Myket signing credentials.
-# Public release trigger is intentionally kept in this workflow so release commits are never skipped by path filtering.
+# Public release trigger includes the canonical cutover branch for the approved Khatyar 3.0.5 rollout.
 
 on:
   workflow_dispatch:
