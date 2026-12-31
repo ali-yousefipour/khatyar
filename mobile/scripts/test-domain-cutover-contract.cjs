@@ -16,11 +16,6 @@ const vpsDeploy=fs.readFileSync(path.join(root,'.github/workflows/deploy-vps.yml
 const phpEntry=fs.readFileSync(path.join(root,'php/app/index.php'),'utf8');
 const phpConfig=fs.readFileSync(path.join(root,'php/config.php'),'utf8');
 const legacyPhpConfig=fs.readFileSync(path.join(root,'web/php/config.php'),'utf8');
-const legacyConfig=fs.readFileSync(path.join(root,'web/mobile/src/config.js'),'utf8');
-const legacyBuild=fs.readFileSync(path.join(root,'web/mobile/app.config.js'),'utf8');
-const radioDeploy=fs.readFileSync(path.join(root,'services/radio-ws/deploy.sh'),'utf8');
-const vpsDeploy=fs.readFileSync(path.join(root,'.github/workflows/deploy-vps.yml'),'utf8');
-const phpEntry=fs.readFileSync(path.join(root,'php/app/index.php'),'utf8');
 assert.match(config,/BUILD_DEFAULT\s*=\s*extra\.defaultApiBase\s*\|\|\s*['"]https:\/\/khat-yar\.ir\/api['"]/);
 assert.match(version,/defaultApiBase:'https:\/\/khat-yar\.ir\/api'/);
 assert.match(updater,/new Set\(\['khat-yar\.ir'\]\)/,'JS updater must trust only the canonical HTTPS domain');
