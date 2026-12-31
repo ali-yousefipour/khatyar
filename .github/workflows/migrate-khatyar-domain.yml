@@ -96,7 +96,7 @@ jobs:
           code="$(curl -sSL --retry 3 --retry-delay 3 --max-time 30 -w '%{http_code}' "$base/api/health?migration_verify=$GITHUB_SHA" -o "$body" || true)"
           echo "New domain health HTTP: $code"
           test "$code" = 200 || { echo "New domain not yet mapped to /khat-yar.ir or PHP startup failed"; exit 1; }
-          php -r '$v=json_decode(file_get_contents($argv[1]),true);if(!is_array($v)||($v["ok"]??false)!==true||($v["db"]??false)!==true||($v["site_version"]??"")!=="2.0.2")exit(1);' "$body"
+          php -r '$v=json_decode(file_get_contents($argv[1]),true);if(!is_array($v)||($v["ok"]??false)!==true||($v["db"]??false)!==true||($v["site_version"]??"")!=="3.0.4")exit(1);' "$body"
           for path in / /login /api/app/version; do
             code="$(curl -sSL --retry 2 --max-time 30 -o /dev/null -w '%{http_code}' "$base$path?migration_verify=$GITHUB_SHA")"
             echo "$path HTTP $code"
@@ -112,11 +112,11 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/khatyar-release"
-          gh release download v2.0.2 -R ali-yousefipour/khatyar-releases -p khat-yar.apk -p khat-yar.apk.sha256 -D "$RUNNER_TEMP/khatyar-release" --clobber
+          gh release download v3.0.4 -R ali-yousefipour/khatyar-releases -p khat-yar.apk -p khat-yar.apk.sha256 -D "$RUNNER_TEMP/khatyar-release" --clobber
           (cd "$RUNNER_TEMP/khatyar-release" && sha256sum -c khat-yar.apk.sha256)
           test -s "$RUNNER_TEMP/khatyar-release/khat-yar.apk"
           echo "Public GitHub APK and checksum verified; no APK hosted on khat-yar.ir."
-      - name: Activate mandatory 2.0.2 update after release and domain verification
+      - name: Activate mandatory 3.0.4 update after release and domain verification
         shell: bash
         env:
           FTP_HOST: 2870352177.cloudylink.com
@@ -143,11 +143,11 @@ jobs:
             set ftp:passive-mode true;
             put $RUNNER_TEMP/$installer -o /khat-yar.ir/assets/$installer; bye"
           response="$(curl --fail --silent --show-error --max-time 40 -X POST --data-urlencode "token=$token" "https://khat-yar.ir/assets/$installer")"
-          echo "$response" | grep -q '"min_version":"2.0.2"'
+          echo "$response" | grep -q '"min_version":"3.0.4"'
           curl --fail --silent --show-error --max-time 30 "https://khat-yar.ir/api/app/version" > "$RUNNER_TEMP/cutover-version.json"
-          php -r '$v=json_decode(file_get_contents($argv[1]),true);if(($v["min_version"]??null)!=="2.0.2"||($v["latest_version"]??null)!=="2.0.2"||($v["apk_url"]??null)!=="https://github.com/ali-yousefipour/khatyar-releases/releases/latest/download/khat-yar.apk"||!preg_match("/^[a-f0-9]{64}$/",$v["apk_sha256"]??""))exit(1);' "$RUNNER_TEMP/cutover-version.json"
-          echo 'Verified mandatory version 2.0.2 and SHA-pinned APK download in live API.'
-      - name: Disable legacy API after successful 2.0.2 activation
+          php -r '$v=json_decode(file_get_contents($argv[1]),true);if(($v["min_version"]??null)!=="3.0.4"||($v["latest_version"]??null)!=="3.0.4"||($v["apk_url"]??null)!=="https://github.com/ali-yousefipour/khatyar-releases/releases/latest/download/khat-yar.apk"||!preg_match("/^[a-f0-9]{64}$/",$v["apk_sha256"]??""))exit(1);' "$RUNNER_TEMP/cutover-version.json"
+          echo 'Verified mandatory version 3.0.4 and SHA-pinned APK download in live API.'
+      - name: Disable legacy API after successful 3.0.4 activation
         shell: bash
         env:
           FTP_HOST: 2870352177.cloudylink.com
@@ -177,4 +177,4 @@ jobs:
           echo 'Old app API returns 410. Old public links redirect to the new domain.'
       - name: Document cutover readiness
         run: |
-          echo 'Cutover completed: new domain verified, signed public 2.0.2 APK validated, minimum version activated and old API disabled.'
+          echo 'Cutover completed: new domain verified, signed public 3.0.4 APK validated, minimum version activated and old API disabled.'
