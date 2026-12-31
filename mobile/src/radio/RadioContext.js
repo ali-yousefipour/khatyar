@@ -313,6 +313,13 @@ const retryPendingShift=async()=>{
 const resyncToLive=async()=>{
   if(!enabledRef.current||startupPendingRef.current||startupRef.current||takingRef.current||recordingRef.current||uploadingRef.current)return;
   if(initializingRef.current)return;
+  // Returning from background is not a new radio session. Keep the established
+  // cursor and native service; reconnect the realtime transport in place.
+  if(readyRef.current&&!resyncingRef.current){
+    closeRealtime();
+    connectRealtime(sessionRef.current);
+    return;
+  }
   const generation=beginSession();
   try{if(enabledRef.current&&channelRef.current)await initializeLive(generation,Number(channelRef.current));}
   catch(error){if(generation===sessionRef.current)setLoadError(error.message||'همگام‌سازی بی‌سیم ناموفق بود؛ بروزرسانی کنید.');}
