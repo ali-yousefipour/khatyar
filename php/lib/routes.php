@@ -14526,7 +14526,7 @@ route('POST', '/api/admin/cleanup-attachments', function($p,$b,$u){
   return ['ok'=>!empty($rep['ok']), 'applied'=>$rep];
 }, false, ADMIN);
 
-// اجرای خودکار از طریق Cron:  wget -qO- "https://app.khat-yar.ir/api/cron/cleanup?key=КЛЮЧ"
+// اجرای خودکار از طریق Cron:  wget -qO- "https://khat-yar.ir/api/cron/cleanup?key=КЛЮЧ"
 route('GET', '/api/cron/cleanup', function($p,$b,$u){
   $cfg = Db::one("SELECT value FROM app_settings WHERE `key`='cron_key'");
   $key = $cfg ? json_decode($cfg['value'], true) : null;
@@ -16396,7 +16396,7 @@ function enforce_attachment($section, $name, $dataUrl) {
 }
 
 // ارسال Push هشدارهای انقضا (برای اجرای روزانه با Cron). با کلید مخفی محافظت می‌شود.
-// نمونهٔ Cron روزانه:  wget -qO- "https://app.khat-yar.ir/api/cron/push-expiry?key=КЛЮЧ"
+// نمونهٔ Cron روزانه:  wget -qO- "https://khat-yar.ir/api/cron/push-expiry?key=КЛЮЧ"
 route('GET', '/api/cron/push-expiry', function($p,$b,$u){
   $cfg = Db::one("SELECT value FROM app_settings WHERE `key`='cron_key'");
   $key = $cfg ? trim((string)json_decode($cfg['value'], true)) : '';
