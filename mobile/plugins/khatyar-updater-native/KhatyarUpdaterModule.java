@@ -74,6 +74,11 @@ public class KhatyarUpdaterModule extends ReactContextBaseJavaModule {
         }
         String host = url.getHost();
         if(url.getUserInfo()!=null) throw new Exception("آدرس به‌روزرسانی نباید شامل نام کاربری یا رمز باشد.");
+        String normalizedHost = host == null ? "" : host.toLowerCase(Locale.US);
+        boolean retiredHost = "yousefipour.ir".equals(normalizedHost) || normalizedHost.endsWith(".yousefipour.ir");
+        boolean ipLiteral = normalizedHost.matches("(?:[0-9]{1,3}\\.){3}[0-9]{1,3}") ||
+            (normalizedHost.startsWith("[") && normalizedHost.endsWith("]"));
+        if(retiredHost || ipLiteral) throw new Exception("دامنه قدیمی یا IP مستقیم برای دریافت به‌روزرسانی مجاز نیست.");
         for(String trustedHost : TRUSTED_UPDATE_HOSTS) if(trustedHost.equalsIgnoreCase(host)) return;
         if(TRUSTED_GITHUB_ASSET_HOST.equalsIgnoreCase(host)) return;
         if(TRUSTED_GITHUB_RELEASE_HOST.equalsIgnoreCase(host) &&
