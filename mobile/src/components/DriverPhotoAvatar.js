@@ -23,7 +23,7 @@ export default function DriverPhotoAvatar({ driver, size = 48, beneficiary = fal
   useEffect(() => { setFailed(false); }, [photo]);
   const source = photo ? imageSource(photo) : null;
   return <View style={[styles.frame, { width:size, height:size, borderRadius:Math.round(size*.28) }, beneficiary && styles.beneficiary, style]}>
-    {source && !failed ? <Image source={source} resizeMode="cover" style={styles.image} accessibilityLabel={`تصویر ${[driver?.first_name, driver?.last_name].filter(Boolean).join(' ') || 'تاکسیران'}`} onError={() => setFailed(true)}/>
+    {source && !failed ? <Image source={source} resizeMethod="resize" resizeMode="cover" style={styles.image} accessibilityLabel={`تصویر ${[driver?.first_name, driver?.last_name].filter(Boolean).join(' ') || 'تاکسیران'}`} onError={() => setFailed(true)}/>
       : <MaterialCommunityIcons name={beneficiary ? 'account-tie-outline' : 'account-outline'} size={Math.round(size*.52)} color={beneficiary?'#fff':C.brand} accessibilityLabel="تصویر ثبت نشده"/>}
   </View>;
 }
