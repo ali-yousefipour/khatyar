@@ -32,7 +32,7 @@ class Db {
   public static function auditOperation(string $uri, $op=null): string {
     $path=strtolower((string)(parse_url($uri,PHP_URL_PATH)?:''));
     if(self::auditFamily($uri)==='radio'){
-      $allowed=['poll','poll-all','channels','policy','presence','bootstrap','state','monitor','archive','audio','monitor-audio','responsible-recent','latest-three','channel-list','access','take','release','send','settings','shift-limit-get','shift-limit-set'];
+      $allowed=['poll','poll-all','channels','policy','presence','bootstrap','state','monitor','archive','audio','monitor-audio','responsible-recent','latest-three','channel-list','access','take','release','send','settings','shift-limit-get','shift-limit-set','realtime-ticket'];
       return is_string($op)&&in_array($op,$allowed,true)?'radio_'.$op:'radio_other';
     }
     $map=['/api/live'=>'liveness','/public-stats.php'=>'public_stats','/api/health'=>'readiness','/health'=>'readiness',

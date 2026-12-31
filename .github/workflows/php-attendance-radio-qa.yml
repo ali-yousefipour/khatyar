@@ -24,8 +24,11 @@ on:
       - 'php/tests/shift_handover_test.php'
       - 'php/tests/work_shift_regression_test.php'
       - 'php/lib/RadioShiftGate.php'
+      - 'php/lib/RadioRealtime.php'
       - 'php/app/radio-api.php'
       - 'php/app/radio-api-v2.php'
+      - 'php/tests/radio_realtime_ticket_test.php'
+      - 'php/tests/radio_realtime_contract_test.php'
       - 'php/tests/attendance_replay_receipts_test.php'
       - 'php/tests/radio_shift_gate_test.php'
       - 'php/app/radio-admin-api.php'
@@ -49,6 +52,7 @@ on:
       - 'mobile/src/vpnMonitor.js'
       - 'mobile/scripts/test-radio-v2-config.cjs'
       - 'mobile/scripts/test-radio-connection-recovery.cjs'
+      - 'mobile/scripts/test-radio-websocket-contract.cjs'
       - 'mobile/scripts/test-radio-shift-native.cjs'
       - 'mobile/scripts/test-radio-v2-config.cjs'
       - 'php/tests/radio_admin_load_budget_test.php'
@@ -177,8 +181,11 @@ jobs:
           php -l php/tests/shift_handover_test.php
           php -l php/tests/work_shift_regression_test.php
           php -l php/lib/RadioShiftGate.php
+          php -l php/lib/RadioRealtime.php
           php -l php/app/radio-api.php
           php -l php/app/radio-api-v2.php
+          php -l php/tests/radio_realtime_ticket_test.php
+          php -l php/tests/radio_realtime_contract_test.php
           php -l php/tests/attendance_replay_receipts_test.php
           php -l php/tests/radio_shift_gate_test.php
           php -l php/app/radio-admin-api.php
@@ -219,6 +226,8 @@ jobs:
           php php/tests/radio_rule_query_test.php
           php php/tests/radio_auth_query_budget_test.php
           php php/tests/radio_live_test.php
+          php php/tests/radio_realtime_ticket_test.php
+          php php/tests/radio_realtime_contract_test.php
           php php/tests/radio_startup_test.php
           php php/tests/mysql_hotpath_schema_guard_test.php
           php php/tests/location_hotpath_regression_test.php
@@ -251,5 +260,6 @@ jobs:
           php -l php/tests/direct_api_entrypoint_test.php
           python3 php/tests/attendance_load_probe_guard_test.py
           node mobile/scripts/test-radio-connection-recovery.cjs
+          node mobile/scripts/test-radio-websocket-contract.cjs
           node mobile/scripts/test-radio-v2-config.cjs
           node mobile/scripts/test-radio-shift-native.cjs

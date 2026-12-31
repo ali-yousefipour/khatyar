@@ -6,6 +6,7 @@ on:
     paths:
       - 'php/**'
       - '.github/workflows/deploy-vps.yml'
+      - 'services/radio-ws/**'
   workflow_dispatch:
 
 permissions:
@@ -17,7 +18,7 @@ concurrency:
 
 jobs:
   deploy:
-    name: Validate and deploy changed PHP files
+    name: Validate and deploy PHP and radio services
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -47,25 +48,33 @@ jobs:
             base="$(git rev-parse HEAD^)"
           fi
           git diff --name-only "$base" "$GITHUB_SHA" -- php > /tmp/khatyar-vps-files.txt
+          git diff --name-only "$base" "$GITHUB_SHA" -- services/radio-ws > /tmp/khatyar-vps-radio-ws-files.txt
           if git diff --name-only "$base" "$GITHUB_SHA" -- php/tools/panel_source.jsx | grep -q .; then
             printf '%s\n' php/app/assets/panel.bundle.js >> /tmp/khatyar-vps-files.txt
           fi
           sort -u -o /tmp/khatyar-vps-files.txt /tmp/khatyar-vps-files.txt
-          if [[ ! -s /tmp/khatyar-vps-files.txt ]]; then
-            echo 'No PHP files changed in this range; deployment is a no-op.'
-            echo 'deploy=false' >> "$GITHUB_OUTPUT"
-            exit 0
+          if [[ ! -s /tmp/khatyar-vps-files.txt && ! -s /tmp/khatyar-vps-radio-ws-files.txt ]]; then echo 'No deployable files changed; deployment is a no-op.'; exit 0; fi
+          if [[ -s /tmp/khatyar-vps-files.txt ]]; then
+            sort -u -o /tmp/khatyar-vps-files.txt /tmp/khatyar-vps-files.txt
+            while IFS= read -r path; do
+              case "$path" in php/*) ;; *) echo "Rejected path: $path"; exit 1 ;; esac
+              test -f "$path" || { echo "Changed file is missing: $path"; exit 1; }
+            done < /tmp/khatyar-vps-files.txt
+            tar --transform='s,^php/,,' -czf /tmp/khatyar-vps-payload.tar.gz -T /tmp/khatyar-vps-files.txt
+            echo "files=$(wc -l < /tmp/khatyar-vps-files.txt | tr -d ' ')" >> "$GITHUB_OUTPUT"
+            echo 'deploy=true' >> "$GITHUB_OUTPUT"
           fi
-          while IFS= read -r path; do
-            case "$path" in php/*) ;; *) echo "Rejected path: $path"; exit 1 ;; esac
-            test -f "$path" || { echo "Changed file is missing: $path"; exit 1; }
-          done < /tmp/khatyar-vps-files.txt
-          tar --transform='s,^php/,,' -czf /tmp/khatyar-vps-payload.tar.gz -T /tmp/khatyar-vps-files.txt
-          echo "files=$(wc -l < /tmp/khatyar-vps-files.txt | tr -d ' ')" >> "$GITHUB_OUTPUT"
-          echo 'deploy=true' >> "$GITHUB_OUTPUT"
+          if [[ -s /tmp/khatyar-vps-radio-ws-files.txt ]]; then
+            while IFS= read -r path; do
+              case "$path" in services/radio-ws/*) ;; *) echo "Rejected path: $path"; exit 1 ;; esac
+              test -f "$path" || { echo "Changed service file is missing: $path"; exit 1; }
+            done < /tmp/khatyar-vps-radio-ws-files.txt
+            tar -czf /tmp/khatyar-vps-radio-ws.tar.gz -C services/radio-ws package.json package-lock.json server.js deploy.sh rollback.sh test scripts
+            echo 'ws_deploy=true' >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Configure pinned SSH connection
-        if: steps.payload.outputs.deploy == 'true'
+        if: steps.payload.outputs.deploy == 'true' || steps.payload.outputs.ws_deploy == 'true'
         shell: bash
         env:
           VPS_DEPLOY_KEY: ${{ secrets.VPS_DEPLOY_KEY }}
@@ -82,6 +91,16 @@ jobs:
           printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
 
+      - name: Check VPS service-install privileges
+        if: steps.payload.outputs.ws_deploy == 'true'
+        shell: bash
+        env:
+          VPS_DEPLOY_USER: ${{ secrets.VPS_DEPLOY_USER }}
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/khatyar_vps -o IdentitiesOnly=yes "$VPS_DEPLOY_USER@94.184.25.243" \
+            'if [ "$(id -u)" -eq 0 ]; then exit 0; else sudo -n true; fi'
+
       - name: Transfer and install changed files on VPS
         if: steps.payload.outputs.deploy == 'true'
         shell: bash
@@ -97,3 +116,19 @@ jobs:
           ssh -i ~/.ssh/khatyar_vps -o IdentitiesOnly=yes "$VPS_DEPLOY_USER@94.184.25.243" \
             "set -eu; d='$destination'; test -d \"\$d\"; test -w \"\$d\"; tar -tzf /tmp/khatyar-vps-payload-${GITHUB_RUN_ID}.tar.gz | while IFS= read -r f; do case \"\$f\" in /*|../*|*/../*) exit 31 ;; esac; done; tar -xzf /tmp/khatyar-vps-payload-${GITHUB_RUN_ID}.tar.gz --no-same-owner -C \"\$d\"; rm -f /tmp/khatyar-vps-payload-${GITHUB_RUN_ID}.tar.gz"
           echo "Deployed ${{ steps.payload.outputs.files }} changed PHP files to $destination."
+      - name: Deploy Redis and WebSocket relay
+        if: steps.payload.outputs.ws_deploy == 'true'
+        shell: bash
+        env:
+          VPS_DEPLOY_USER: ${{ secrets.VPS_DEPLOY_USER }}
+        run: |
+          set -euo pipefail
+          archive="/tmp/khatyar-vps-radio-ws-${GITHUB_RUN_ID}.tar.gz"
+          stage="/tmp/khatyar-vps-radio-ws-${GITHUB_RUN_ID}"
+          scp -i ~/.ssh/khatyar_vps -o IdentitiesOnly=yes /tmp/khatyar-vps-radio-ws.tar.gz "$VPS_DEPLOY_USER@94.184.25.243:$archive"
+          ssh -i ~/.ssh/khatyar_vps -o IdentitiesOnly=yes "$VPS_DEPLOY_USER@94.184.25.243" \
+            "set -eu; install -d -m 0700 '$stage'; tar -tzf '$archive' | while IFS= read -r f; do case \"\$f\" in /*|../*|*/../*) exit 31 ;; esac; done; tar -xzf '$archive' --no-same-owner -C '$stage'; if [ \"\$(id -u)\" -eq 0 ]; then bash '$stage/deploy.sh' '$stage'; else sudo -n bash '$stage/deploy.sh' '$stage'; fi; rm -f '$archive'"
+      - name: Verify public WSS health endpoint
+        if: steps.payload.outputs.ws_deploy == 'true'
+        shell: bash
+        run: curl --fail --silent --show-error --max-time 10 https://94.184.25.243:9443/healthz
