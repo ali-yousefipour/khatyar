@@ -308,13 +308,18 @@ export async function getAppLoginConfig(){
 }
 export async function requestAppLoginOtp(username,device_id){return _sessionFormPost('/session/app-login-request',{username,device_id})}
 export async function verifyAppLoginOtp(body){return _sessionFormPost('/session/app-login-verify',body)}
+const TRUSTED_API_ORIGINS=['https://app.yousefipour.ir','https://khat-yar.ir','https://www.khat-yar.ir'];
+function isTrustedApiUrl(uri){
+  if(typeof uri!=='string')return false;
+  const base=apiBase().replace(/\/api$/,'');
+  return [base,...TRUSTED_API_ORIGINS].some(origin=>uri.startsWith(origin+'/api/'));
+}
 export function imageSource(val){
   if(!val)return null;if(typeof val!=='string')return val;
   if(val.indexOf('data:')===0)return{uri:val};
   const base=apiBase().replace(/\/api$/,'');
   let uri=val.indexOf('/api/')===0?base+val:val;
-  const trustedApiOrigins=[base,'https://khat-yar.ir','https://www.khat-yar.ir'];
-  const firstParty=trustedApiOrigins.some(origin=>uri.startsWith(origin+'/api/'));
+  const firstParty=isTrustedApiUrl(uri);
   // Android already authenticates via headers. Strip the rotating, short-lived
   // signed media query token so the cache identity is stable across responses.
   if(firstParty&&accessToken&&uri.startsWith(base+'/api/media?')){
@@ -326,7 +331,7 @@ export function imageSource(val){
 // A 401 from a protected image uses the existing single-flight session renewal.
 export async function renewImageSource(source){
   const epoch=userCacheEpoch;
-  if(!source?.uri?.startsWith(apiBase()+'/'))return null;
+  if(!isTrustedApiUrl(source?.uri))return null;
   const previous=String(source.headers?.Authorization||source.headers?.authorization||source.headers?.['X-Access-Token']||'').replace(/^Bearer\s+/i,'');
   const owner=await readVerifiedUser();
   if(epoch!==userCacheEpoch||!owner?.id||queueTokenOwner(previous)!==Number(owner.id))return null;
