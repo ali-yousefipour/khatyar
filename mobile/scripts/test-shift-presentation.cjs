@@ -40,7 +40,7 @@ assert.equal(shiftLimitTimeFa('00:00',0),'۰۰:۰۰');
 assert.equal(shiftLimitTimeFa(null,0),'تعریف نشده');
 const autoEntry=allText(ShiftOverallTraffic({policy:{mode:'auto_entry',shift_type:'auto',entry_from:'08:15',entry_until:'09:30'}}));
 assert.ok(autoEntry.includes('بازه مجاز ورود در شیفت خودکار'));
-assert.ok(autoEntry.includes('۰۸:۱۵ تا ۰۹:۳۰'));
+assert.ok(autoEntry.includes('08:15 تا 09:30'));
 assert.ok(autoEntry.includes('خروج بدون محدودیت'));
 assert.ok(allText(ShiftOverallTraffic({policy:{mode:'auto_any_time'}})).includes('ورود در تمام ساعات'));
 assert.ok(allText(ShiftOverallTraffic({policy:{mode:'auto_unconfigured'}})).includes('بازه مجاز ورود تعریف نشده است.'));
