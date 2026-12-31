@@ -25,13 +25,17 @@ function walkRuntime(dir){
     return entry.isDirectory()?walkRuntime(rel):/\.(?:js|jsx|ts|tsx|java|xml|json|php|sh)$/i.test(entry.name)?[rel]:[];
   });
 }
+const retiredRuntimeHits=[];
+const retiredRuntimePattern=/(?:[a-z0-9-]+\.)?yousefipour\.ir|94\.184\.25\.243/gi;
 for(const dir of runtimeRoots){
   for(const file of walkRuntime(dir)){
     if(legacyHostAllowlist.has(file))continue;
     const source=fs.readFileSync(path.join(root,file),'utf8');
-    assert.doesNotMatch(source,/(?:[a-z0-9-]+\.)?yousefipour\.ir|94\.184\.25\.243/i,'Retired host must not appear in runtime source: '+file);
+    const matches=[...source.matchAll(retiredRuntimePattern)].map(m=>m[0]);
+    if(matches.length)retiredRuntimeHits.push(file+': '+[...new Set(matches)].join(', '));
   }
 }
+assert.deepEqual(retiredRuntimeHits,[],'Retired host references remain in runtime source: '+retiredRuntimeHits.join('; '));
 
 const legacyConfig=fs.readFileSync(path.join(root,'web/mobile/src/config.js'),'utf8');
 const legacyBuild=fs.readFileSync(path.join(root,'web/mobile/app.config.js'),'utf8');
