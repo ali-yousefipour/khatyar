@@ -71,7 +71,7 @@ export default function PresentListScreen({navigation}) {
     try {
       if(!Number.isSafeInteger(Number(item.id))||Number(item.id)<=0)throw new Error('شناسه جلسه حضور مشخص نیست؛ فهرست را تازه‌سازی کنید.');
       const owner=await readVerifiedUser();if(!owner?.id)throw new Error('نشست تأیید نشده است.');
-      const existing=(await pending()).find(r=>r.path==='/attendance/exit'&&String(r.owner_user_id)===String(owner.id)&&String(r.body?.driver_id)===String(item.driver_id)&&(!Number(r.body?.attendance_id)||Number(r.body.attendance_id)===Number(item.id)));
+      const existing=(await pending()).find(r=>r.path==='/attendance/exit'&&String(r.owner_user_id)===String(owner.id)&&String(r.body?.driver_id)===String(item.driver_id)&&Number(r.body?.attendance_id)===Number(item.id));
       if(existing){Alert.alert('در صف ارسال','خروج این راننده در صف ارسال قرار دارد.');return;}
       const result=await postOrQueue('/attendance/exit',{driver_id:item.driver_id,attendance_id:Number(item.id)},'driver_exit');
       if(result.queued){Alert.alert(result.needsReview?'نیازمند بررسی':'در صف ارسال',result.needsReview?(result.error||'خروج در صف محفوظ است؛ وضعیت آن را در صف ارسال بررسی کنید.'):'خروج ذخیره شد و پس از اتصال ارسال می‌شود.');}
@@ -104,7 +104,7 @@ export default function PresentListScreen({navigation}) {
             <View style={s.cardTop}>
               <DriverPhotoAvatar driver={item} size={48}/>
               <View style={s.driverInfo}><Text style={s.name}>{item.first_name} {item.last_name}</Text><Text style={s.lineText}>{item.line_code ? `خط ${faNum(item.line_code)}` : 'بدون خط'}{item.line_origin ? ` · ${item.line_origin}` : ''}</Text></View>
-              <View style={s.presentPill}><Text style={s.presentText}>{pendingExits.some(row=>String(row.body?.driver_id)===String(item.driver_id)&&(!Number(row.body?.attendance_id)||Number(row.body.attendance_id)===Number(item.id)))?'خروج در صف':'حاضر'}</Text></View>
+              <View style={s.presentPill}><Text style={s.presentText}>{pendingExits.some(row=>String(row.body?.driver_id)===String(item.driver_id)&&Number(row.body?.attendance_id)===Number(item.id))?'خروج در صف':'حاضر'}</Text></View>
             </View>
             {platesForPresence(item).length > 0 && <View style={s.plateSection}>
               <View style={s.plateHeader}><MaterialCommunityIcons name="car-outline" size={17} color={C.slate}/><Text style={s.plateLabel}>پلاک خودرو در این خط</Text></View>
