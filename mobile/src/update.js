@@ -18,7 +18,7 @@ export function validateUpdateUrl(value, sha256 = '') {
     if (u.protocol !== 'https:' || !portOk) return false;
     if (u.username || u.password) return false;
     const retiredHost = host === 'yousefipour.ir' || host.endsWith('.yousefipour.ir');
-    const ipLiteral = /^(?:\\d{1,3}\\.){3}\\d{1,3}$/.test(host) || (host.startsWith('[') && host.endsWith(']'));
+    const ipLiteral = /^(?:\d{1,3}\.){3}\d{1,3}$/.test(host) || (host.startsWith('[') && host.endsWith(']'));
     if (retiredHost || ipLiteral) return false;
     if (TRUSTED_UPDATE_HOSTS.has(host)) return true;
     // GitHub serves release downloads via its HTTPS asset CDN.
