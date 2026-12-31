@@ -7,7 +7,7 @@ const screen=fs.readFileSync(path.join(__dirname,'../src/screens/CheckInScreen.j
 const performance=screen.slice(screen.indexOf('function CheckInPerformanceTab(){'),screen.indexOf('function jalali_to_gregorian_client('));
 const details=screen.slice(screen.indexOf('function shiftTimeFa('),screen.indexOf('function shiftJalaliFa('));
 const trafficComponents=screen.slice(screen.indexOf('function ShiftTrafficLimits('),screen.indexOf('function SlideButton('));
-const input=performance+'\n'+details+'\n'+trafficComponents+'\nthis.componentTests={CheckInPerformanceTab,shiftIntervals,shiftLimitTimeFa,ShiftTrafficLimits,ShiftOverallTraffic};';
+const input=performance+'\n'+details+'\n'+trafficComponents+'\nthis.componentTests={CheckInPerformanceTab,shiftIntervals,shiftLimitTimeFa,shiftTimeFa,ShiftTrafficLimits,ShiftOverallTraffic};';
 const compiled=require('@babel/core').transformSync(input,{
   configFile:false,babelrc:false,plugins:[require.resolve('@babel/plugin-transform-react-jsx')]
 }).code;
@@ -22,7 +22,7 @@ const sandbox={React:{createElement:(type,props,...children)=>({type,props:props
   useRef:()=>({current:0}),useEffect:()=>{},request:async url=>{requests.push(url);return {}},
   s:{},C:{},FONT:{},faNum,fmtMinFa:v=>String(v),shiftDisplayTitle,dailyAttendanceSessions:()=>[]};
 vm.createContext(sandbox);vm.runInContext(compiled,sandbox);
-const {CheckInPerformanceTab,shiftIntervals,shiftLimitTimeFa,ShiftTrafficLimits,ShiftOverallTraffic}=sandbox.componentTests;
+const {CheckInPerformanceTab,shiftIntervals,shiftLimitTimeFa,shiftTimeFa,ShiftTrafficLimits,ShiftOverallTraffic}=sandbox.componentTests;
 function nodes(tree){return tree&&typeof tree==='object'?[tree,...(tree.children||[]).flatMap(nodes)]:[];}
 function allText(tree){return nodes(tree).filter(x=>x.type==='Text').flatMap(x=>x.children).join(' ');}
 const root=CheckInPerformanceTab();
@@ -40,7 +40,7 @@ assert.equal(shiftLimitTimeFa('00:00',0),'۰۰:۰۰');
 assert.equal(shiftLimitTimeFa(null,0),'تعریف نشده');
 const autoEntry=allText(ShiftOverallTraffic({policy:{mode:'auto_entry',shift_type:'auto',entry_from:'08:15',entry_until:'09:30'}}));
 assert.ok(autoEntry.includes('بازه مجاز ورود در شیفت خودکار'));
-assert.ok(autoEntry.includes('08:15 تا 09:30'));
+assert.ok(autoEntry.includes(shiftTimeFa('08:15')+' تا '+shiftTimeFa('09:30')));
 assert.ok(autoEntry.includes('خروج بدون محدودیت'));
 assert.ok(allText(ShiftOverallTraffic({policy:{mode:'auto_any_time'}})).includes('ورود در تمام ساعات'));
 assert.ok(allText(ShiftOverallTraffic({policy:{mode:'auto_unconfigured'}})).includes('بازه مجاز ورود تعریف نشده است.'));
