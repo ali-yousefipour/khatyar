@@ -1,7 +1,7 @@
 import * as Application from 'expo-application';
 import { request } from './api';
 
-const TRUSTED_UPDATE_HOSTS = new Set(['khat-yar.ir', '94.184.25.243']);
+const TRUSTED_UPDATE_HOSTS = new Set(['khat-yar.ir']);
 const TRUSTED_GITHUB_RELEASE_HOST = 'github.com';
 const TRUSTED_GITHUB_RAW_HOST = 'raw.githubusercontent.com';
 const TRUSTED_GITHUB_ASSET_HOST = 'release-assets.githubusercontent.com';
