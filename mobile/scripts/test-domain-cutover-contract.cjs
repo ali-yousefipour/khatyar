@@ -17,6 +17,22 @@ const legacyEnv=fs.readFileSync(path.join(root,'web/mobile/.env.example'),'utf8'
 const legacyRuntimeEnv=fs.readFileSync(path.join(root,'web/mobile/.env'),'utf8');
 const legacyReleaseEnv=fs.readFileSync(path.join(root,'web/mobile/.env.release.example'),'utf8');
 const legacyPackage=JSON.parse(fs.readFileSync(path.join(root,'web/mobile/package.json'),'utf8'));
+const runtimeRoots=['mobile/src','mobile/plugins','web/mobile/src'];
+const legacyHostAllowlist=new Set(['mobile/src/api.js','mobile/src/update.js','web/mobile/src/api.js','web/mobile/src/update.js']);
+function walkRuntime(dir){
+  return fs.readdirSync(path.join(root,dir),{withFileTypes:true}).flatMap(entry=>{
+    const rel=path.posix.join(dir,entry.name);
+    return entry.isDirectory()?walkRuntime(rel):/\\.(?:js|jsx|ts|tsx|java|xml|json)$/i.test(entry.name)?[rel]:[];
+  });
+}
+for(const dir of runtimeRoots){
+  for(const file of walkRuntime(dir)){
+    if(legacyHostAllowlist.has(file))continue;
+    const source=fs.readFileSync(path.join(root,file),'utf8');
+    assert.doesNotMatch(source,/(?:[a-z0-9-]+\\.)?yousefipour\\.ir|94\\.184\\.25\\.243/i,'Retired host must not appear in runtime source: '+file);
+  }
+}
+
 const legacyConfig=fs.readFileSync(path.join(root,'web/mobile/src/config.js'),'utf8');
 const legacyBuild=fs.readFileSync(path.join(root,'web/mobile/app.config.js'),'utf8');
 const radioDeploy=fs.readFileSync(path.join(root,'services/radio-ws/deploy.sh'),'utf8');
