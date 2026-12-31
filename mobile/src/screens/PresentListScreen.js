@@ -104,7 +104,7 @@ export default function PresentListScreen({navigation}) {
             <View style={s.cardTop}>
               <DriverPhotoAvatar driver={item} size={48}/>
               <View style={s.driverInfo}><Text style={s.name}>{item.first_name} {item.last_name}</Text><Text style={s.lineText}>{item.line_code ? `خط ${faNum(item.line_code)}` : 'بدون خط'}{item.line_origin ? ` · ${item.line_origin}` : ''}</Text></View>
-              <View style={s.presentPill}><Text style={s.presentText}>{pendingExits.some(row=>String(row.body?.driver_id)===String(item.driver_id))?'خروج در صف':'حاضر'}</Text></View>
+              <View style={s.presentPill}><Text style={s.presentText}>{pendingExits.some(row=>String(row.body?.driver_id)===String(item.driver_id)&&(!Number(row.body?.attendance_id)||Number(row.body.attendance_id)===Number(item.id)))?'خروج در صف':'حاضر'}</Text></View>
             </View>
             {platesForPresence(item).length > 0 && <View style={s.plateSection}>
               <View style={s.plateHeader}><MaterialCommunityIcons name="car-outline" size={17} color={C.slate}/><Text style={s.plateLabel}>پلاک خودرو در این خط</Text></View>
