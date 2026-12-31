@@ -16,6 +16,8 @@ assert.match(screen, /\.\.\.platesForPresence\(item\)/,'Search must include vehi
 assert.match(screen, /پلاک:.*plates\.map\(faNum\)/,'Exit confirmation should identify the vehicle');
 assert.match(screen, /Number\(r\.body\.attendance_id\)===Number\(item\.id\)/,
   'A queued exit for an older attendance session must not block the current session');
+assert.match(screen, /pendingExits\.some\(row=>String\(row\.body\?\.driver_id\)===String\(item\.driver_id\)&&\(!Number\(row\.body\?\.attendance_id\)\|\|Number\(row\.body\.attendance_id\)===Number\(item\.id\)\)\)/,
+  'Queue status is scoped to the same attendance session');
 assert.match(screen, /!Number\(r\.body\?\.attendance_id\)/,
   'Legacy queued exits without a session id remain conservatively blocked');
 
