@@ -71,7 +71,7 @@ export default function PresentListScreen({navigation}) {
     try {
       if(!Number.isSafeInteger(Number(item.id))||Number(item.id)<=0)throw new Error('شناسه جلسه حضور مشخص نیست؛ فهرست را تازه‌سازی کنید.');
       const owner=await readVerifiedUser();if(!owner?.id)throw new Error('نشست تأیید نشده است.');
-      const existing=(await pending()).find(r=>r.path==='/attendance/exit'&&String(r.owner_user_id)===String(owner.id)&&String(r.body?.driver_id)===String(item.driver_id));
+      const existing=(await pending()).find(r=>r.path==='/attendance/exit'&&String(r.owner_user_id)===String(owner.id)&&String(r.body?.driver_id)===String(item.driver_id)&&(!Number(r.body?.attendance_id)||Number(r.body.attendance_id)===Number(item.id)));
       if(existing){Alert.alert('در صف ارسال','خروج این راننده در صف ارسال قرار دارد.');return;}
       const result=await postOrQueue('/attendance/exit',{driver_id:item.driver_id,attendance_id:Number(item.id)},'driver_exit');
       if(result.queued){Alert.alert(result.needsReview?'نیازمند بررسی':'در صف ارسال',result.needsReview?(result.error||'خروج در صف محفوظ است؛ وضعیت آن را در صف ارسال بررسی کنید.'):'خروج ذخیره شد و پس از اتصال ارسال می‌شود.');}
