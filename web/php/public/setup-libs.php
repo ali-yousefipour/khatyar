@@ -5,7 +5,7 @@ if (is_file($__root . '/.installed') && getenv('ALLOW_MAINTENANCE') !== '1') { h
 
 /**
  * دانلودگر کتابخانه‌ها برای حالت آفلاین.
- * یک‌بار این آدرس را در مرورگر باز کنید:  https://app.yousefipour.ir/setup-libs.php
+ * یک‌بار این آدرس را در مرورگر باز کنید:  https://app.khat-yar.ir/setup-libs.php
  * همهٔ کتابخانه‌ها (React, Leaflet, Chart.js, SheetJS, Babel) و فونت وزیرمتن
  * داخل همین پوشه دانلود می‌شوند تا پنل بدون نیاز به اینترنت جهانی کار کند.
  */
