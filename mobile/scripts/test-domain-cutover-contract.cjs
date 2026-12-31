@@ -12,6 +12,7 @@ const station=fs.readFileSync(path.join(root,'mobile/src/screens/StationCaptureS
 const legacyUpdater=fs.readFileSync(path.join(root,'web/mobile/src/update.js'),'utf8');
 const legacyUpdaterFlow=fs.readFileSync(path.join(root,'web/mobile/src/updater.js'),'utf8');
 const legacyEnv=fs.readFileSync(path.join(root,'web/mobile/.env.example'),'utf8');
+const legacyRuntimeEnv=fs.readFileSync(path.join(root,'web/mobile/.env'),'utf8');
 const legacyReleaseEnv=fs.readFileSync(path.join(root,'web/mobile/.env.release.example'),'utf8');
 const legacyPackage=JSON.parse(fs.readFileSync(path.join(root,'web/mobile/package.json'),'utf8'));
 const legacyConfig=fs.readFileSync(path.join(root,'web/mobile/src/config.js'),'utf8');
@@ -35,6 +36,9 @@ assert.match(legacyUpdater,/const ipLiteral =/);
 assert.match(legacyUpdaterFlow,/validateUpdateUrl\(rawApkUrl, info\?\.apk_sha256/);
 assert.match(legacyEnv,/API_BASE=https:\/\/khat-yar\.ir\/api/);
 assert.match(legacyReleaseEnv,/API_BASE=https:\/\/khat-yar\.ir\/api/);
+assert.match(legacyRuntimeEnv,/API_BASE=https:\/\/khat-yar\.ir\/api/);
+assert.match(legacyRuntimeEnv,/MYKET_STORE_PASSWORD=\n/,'tracked runtime env must not contain a signing password');
+assert.match(legacyRuntimeEnv,/MYKET_KEY_PASSWORD=\n/,'tracked runtime env must not contain a signing key password');
 assert.equal(legacyPackage.version,'3.0.4');
 assert.match(radioDeploy,/CERT_DIR=\/etc\/letsencrypt\/live\/khat-yar\.ir/);
 assert.match(radioDeploy,/openssl x509 .* -checkhost khat-yar\.ir/);
