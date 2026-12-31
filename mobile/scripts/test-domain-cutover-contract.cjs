@@ -17,12 +17,12 @@ const legacyEnv=fs.readFileSync(path.join(root,'web/mobile/.env.example'),'utf8'
 const legacyRuntimeEnv=fs.readFileSync(path.join(root,'web/mobile/.env'),'utf8');
 const legacyReleaseEnv=fs.readFileSync(path.join(root,'web/mobile/.env.release.example'),'utf8');
 const legacyPackage=JSON.parse(fs.readFileSync(path.join(root,'web/mobile/package.json'),'utf8'));
-const runtimeRoots=['mobile/src','mobile/plugins','web/mobile/src'];
+const runtimeRoots=['mobile/src','mobile/plugins','web/mobile/src','php/app','php/lib','web/php','backend/src','services/radio-ws'];
 const legacyHostAllowlist=new Set(['mobile/src/api.js','mobile/src/update.js','web/mobile/src/api.js','web/mobile/src/update.js']);
 function walkRuntime(dir){
   return fs.readdirSync(path.join(root,dir),{withFileTypes:true}).flatMap(entry=>{
     const rel=path.posix.join(dir,entry.name);
-    return entry.isDirectory()?walkRuntime(rel):/\.(?:js|jsx|ts|tsx|java|xml|json)$/i.test(entry.name)?[rel]:[];
+    return entry.isDirectory()?walkRuntime(rel):/\.(?:js|jsx|ts|tsx|java|xml|json|php|sh)$/i.test(entry.name)?[rel]:[];
   });
 }
 for(const dir of runtimeRoots){
