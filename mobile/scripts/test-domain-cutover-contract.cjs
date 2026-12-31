@@ -22,14 +22,14 @@ const legacyHostAllowlist=new Set(['mobile/src/api.js','mobile/src/update.js','w
 function walkRuntime(dir){
   return fs.readdirSync(path.join(root,dir),{withFileTypes:true}).flatMap(entry=>{
     const rel=path.posix.join(dir,entry.name);
-    return entry.isDirectory()?walkRuntime(rel):/\\.(?:js|jsx|ts|tsx|java|xml|json)$/i.test(entry.name)?[rel]:[];
+    return entry.isDirectory()?walkRuntime(rel):/\.(?:js|jsx|ts|tsx|java|xml|json)$/i.test(entry.name)?[rel]:[];
   });
 }
 for(const dir of runtimeRoots){
   for(const file of walkRuntime(dir)){
     if(legacyHostAllowlist.has(file))continue;
     const source=fs.readFileSync(path.join(root,file),'utf8');
-    assert.doesNotMatch(source,/(?:[a-z0-9-]+\\.)?yousefipour\\.ir|94\\.184\\.25\\.243/i,'Retired host must not appear in runtime source: '+file);
+    assert.doesNotMatch(source,/(?:[a-z0-9-]+\.)?yousefipour\.ir|94\.184\.25\.243/i,'Retired host must not appear in runtime source: '+file);
   }
 }
 
