@@ -11,12 +11,12 @@ export function validateUpdateUrl(value, sha256 = '') {
     const host = u.hostname.toLowerCase();
     if (u.protocol !== 'https:' || (u.port && u.port !== '443') || u.username || u.password) return false;
     const retiredHost = host === 'yousefipour.ir' || host.endsWith('.yousefipour.ir');
-    const ipLiteral = /^(?:\\d{1,3}\\.){3}\\d{1,3}$/.test(host) || (host.startsWith('[') && host.endsWith(']'));
+    const ipLiteral = /^(?:\d{1,3}\.){3}\d{1,3}$/.test(host) || (host.startsWith('[') && host.endsWith(']'));
     if (retiredHost || ipLiteral) return false;
     if (TRUSTED_UPDATE_HOSTS.has(host) || host === TRUSTED_GITHUB_ASSET_HOST) return true;
     const pinned = /^[a-f0-9]{64}$/i.test(String(sha256 || '').trim());
     if (host === TRUSTED_GITHUB_RELEASE_HOST) {
-      return /^\\/ali-yousefipour\\/(?:khatyar|khatyar-releases)\\/releases\\/(?:latest\\/download|download\\/v\\d+\\.\\d+\\.\\d+)\\/[^/]+\\.apk$/i.test(u.pathname) || pinned;
+      return /^\/ali-yousefipour\/(?:khatyar|khatyar-releases)\/releases\/(?:latest\/download|download\/v\d+\.\d+\.\d+)\/[^/]+\.apk$/i.test(u.pathname) || pinned;
     }
     return pinned;
   } catch (_) {
