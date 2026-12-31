@@ -216,7 +216,7 @@ const setChannel=async id=>{
     await AsyncStorage.setItem(KEY_CHANNEL,String(cid));if(generation!==sessionRef.current)return;
     await request('/radio-api-v2.php?op=settings',{method:'POST',body:{enabled:enabledRef.current,channel_id:cid},queueIfOffline:false});
     if(generation===sessionRef.current&&Date.now()-lastRecentRefreshAtRef.current>=15000){lastRecentRefreshAtRef.current=Date.now();loadRecentMessages();}
-  }catch(error){if(generation===sessionRef.current)setLoadError(error.message||'تغییر کانال ناموفق بود؛ دوباره تلاش کنید.');}
+  }catch(error){if(generation===sessionRef.current){if(Number(error?.status)===404&&String(error?.message||'').includes('کانال بی‌سیم یافت نشد')){setLoadError('فهرست کانال‌ها تغییر کرده است؛ در حال دریافت کانال‌های معتبر…');await load();return;}setLoadError(error.message||'تغییر کانال ناموفق بود؛ دوباره تلاش کنید.');}}
   finally{if(generation===sessionRef.current)setLoading(false);}
 };
 const playFile=async(message,{generation=sessionRef.current,manual=false,all=false}={})=>{
