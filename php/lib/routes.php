@@ -7918,8 +7918,24 @@ route('GET', '/api/my/shift-schedule', function($p,$b,$u){
     $permanentRow=$permanent&&($permanent['type']??'')==='advanced'&&$permanentId>0
       ?_shift_day_row($permanentId,$j):null;
     $permanentTraffic=$permanent?ShiftCalc::scheduleTrafficDetails($permanent,$j,$permanentRow):['segments'=>[],'traffic_policy'=>null];
+    if($permanent&&($permanent['type']??'')==='auto'){
+      $autoEnabled=!empty($permanent['auto_shift_enabled']);
+      $anyTime=!empty($permanent['checkin_any_time']);
+      $from=trim((string)($permanent['allowed_checkin_from']??''));
+      $until=trim((string)($permanent['allowed_checkin_to']??''));
+      $mode=($isCalHoliday||ShiftCalc::isFriday($j))?'unrestricted':(!$autoEnabled?'auto_disabled':($anyTime?'auto_any_time':(($from!==''&&$until!=='')?'auto_entry':'auto_unconfigured')));
+      $permanentTraffic=['segments'=>[],'traffic_policy'=>[
+        'mode'=>$mode,'shift_type'=>'auto',
+        'entry_from'=>$from!==''?$from:null,
+        'entry_until'=>$until!==''?$until:null,
+      ]];
+    }
     $permanentSegments=$permanentTraffic['segments'];
-    $permanentMinutes=$permanent?max(0,(int)ShiftCalc::expectedMinutes($permanent,$j,$permanentRow)):null;
+    $permanentMinutes=$permanent
+      ? (($permanent['type']??'')==='auto'
+        ? (($isCalHoliday||ShiftCalc::isFriday($j))?0:max(0,(int)($permanent['auto_expected_min']??0)))
+        : max(0,(int)ShiftCalc::expectedMinutes($permanent,$j,$permanentRow)))
+      : null;
     $mins=$dayShift
       ? (($dayShift['type']??'')==='auto'
         ? (($isCalHoliday||ShiftCalc::isFriday($j))?0:max(0,(int)($dayShift['auto_expected_min']??0)))
