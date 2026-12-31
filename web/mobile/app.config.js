@@ -11,7 +11,7 @@ module.exports = ({ config }) => ({
   ...config,
   name: process.env.APP_NAME || 'خطیار',
   slug: 'khatyar-mobile',
-  version: process.env.ANDROID_VERSION_NAME || '3.0.4',
+  version: process.env.ANDROID_VERSION_NAME || '3.0.5',
   orientation: 'portrait',
   newArchEnabled: true,
   icon: './assets/icon.png',
@@ -24,7 +24,7 @@ module.exports = ({ config }) => ({
   // پلاگین، همان تصویر/رنگ قبلی به‌روش صحیح و مستند اعمال می‌شود.
   android: {
     package: process.env.ANDROID_PACKAGE || 'ir.mashhad.taxicontrol',
-    versionCode: Number(process.env.ANDROID_VERSION_CODE || 30400),
+    versionCode: Number(process.env.ANDROID_VERSION_CODE || 30500),
     // با «resize»، سیستم‌عامل اندروید صفحه را هنگام باز شدن کیبورد جمع می‌کند (adjustResize)
     // تا تکست‌باکس‌ها زیر کیبورد پنهان نشوند؛ این تنظیم مکمل KeyboardAvoidingView در App.js است.
     softwareKeyboardLayoutMode: 'resize',
@@ -115,7 +115,7 @@ module.exports = ({ config }) => ({
   extra: {
     defaultApiBase: 'https://khat-yar.ir/api',
     enableBgTracking: (process.env.ENABLE_BG_TRACKING || 'true') === 'true',
-    app_version: process.env.ANDROID_VERSION_NAME || '1.3.65',
+    app_version: process.env.ANDROID_VERSION_NAME || '3.0.5',
     eas: { projectId: process.env.EAS_PROJECT_ID || '' },
   },
 });
