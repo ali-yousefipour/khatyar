@@ -32,7 +32,7 @@ function decideGate(?array $shift, ?array $auto, int $timestamp, string $kind='i
 $base=strtotime(implode('-',IranCalendar::toGregorian(1405,7,25)).' 00:00:00');
 $at=$base+10*3600;
 $auto=['type'=>'auto','shift_id'=>0,'_settings_configured'=>true,'auto_shift_enabled'=>1,'checkin_any_time'=>0,'allowed_checkin_from'=>'08:00','allowed_checkin_to'=>'09:00'];
-$explicitAuto=['id'=>0,'shift_id'=>0,'type'=>'auto'];
+$explicitAuto=$auto+['id'=>0];
 
 $order=[];
 $r=decideGate(null,$auto,$at,'in',true,$order);
