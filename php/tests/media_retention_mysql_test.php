@@ -22,6 +22,8 @@ $db->prepare("INSERT INTO api_client_requests_v2 VALUES(1,?,?)")->execute([$old,
 $db->prepare("INSERT INTO official_visits VALUES(1,DATE_SUB(NOW(),INTERVAL 100 DAY),?,NULL)")->execute([$visit]);
 $dry=MediaRetention::run($db,$root,true,20);
 ok($dry['ok']&&$dry['sections']['reports']['rows']===2,'dry run identifies only eligible records');
+ok($dry['sections']['reports']['deferred']===1,'dry run identifies the shared report attachment');
+ok($dry['reference_scan']['complete'],'dry run completes ownership scan before declaring files eligible');
 ok(is_file($root.'/'.substr($old,8)),'dry run preserves file');
 ok((int)$db->query("SELECT COUNT(*) FROM information_schema.tables WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='media_retention_delete_queue'")->fetchColumn()===0,'dry run no DDL');
 $rep=MediaRetention::run($db,$root,false,20);
