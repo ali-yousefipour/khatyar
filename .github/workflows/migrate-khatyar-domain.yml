@@ -34,6 +34,8 @@ jobs:
         run: |
           set -euo pipefail
           body="$RUNNER_TEMP/khatyar-health.json"
+          resolved_ip="$(getent ahostsv4 khat-yar.ir | awk 'NR==1 {print $1}')"
+          test "$resolved_ip" = '94.184.25.243'
           code="$(curl --fail --silent --show-error --max-time 30 \
             --resolve "khat-yar.ir:443:94.184.25.243" \
             -w '%{http_code}' "https://khat-yar.ir/api/health?verify=$GITHUB_SHA" -o "$body")"
