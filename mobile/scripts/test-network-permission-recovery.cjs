@@ -11,8 +11,8 @@ assert.equal(mayAttemptNetwork({isConnected:true,isInternetReachable:false}),tru
 assert.equal(mayAttemptNetwork({isConnected:false}),false);
 assert.equal(connectivityState({isConnected:true,isInternetReachable:false},good,now),'online');
 assert.equal(connectivityState({isConnected:true,isInternetReachable:undefined},null,now),'uncertain');
-assert.equal(connectivityState({isConnected:true,isInternetReachable:true},bad,now),'server');
-for(const status of [408,429,500,501,502,503,504])assert.equal(connectivityState({isConnected:true,isInternetReachable:true},{ok:false,status,observed_at:now},now),'server');
+assert.equal(connectivityState({isConnected:true,isInternetReachable:true},bad,now),'online','a single server failure is not a confirmed outage');
+for(const status of [408,429,500,501,502,503,504])assert.equal(connectivityState({isConnected:true,isInternetReachable:true},{ok:false,status,observed_at:now},now),'online','a single failed endpoint must not show a server outage');
 for(const status of [401,403,422])assert.equal(connectivityState({isConnected:true,isInternetReachable:false},{ok:false,status,observed_at:now},now),'online');
 assert.equal(connectivityState({isConnected:false},good,now),'offline');
 assert.equal(connectivityState({isConnected:true,isInternetReachable:false},good,now+60001),'uncertain');
@@ -21,7 +21,9 @@ const mixed={ok:false,status:503,observed_at:now,last_reachable_at:now-1000,fail
 assert.equal(connectivityState(wifi,mixed,now),'online','one failed endpoint after success must not imply outage');
 assert.equal(connectivityState(wifi,{...mixed,failure_count:3,observed_at:now+1000},now+20000),'online','parallel burst never ages into sustained failure');
 assert.equal(connectivityState(wifi,{...mixed,failure_count:2,observed_at:now+6000},now+6000),'server','sustained failures still visible');
-assert.equal(connectivityState(wifi,{...mixed,last_reachable_at:now-40000},now),'server');
+assert.equal(connectivityState(wifi,{...mixed,last_reachable_at:now-40000},now),'online','a single failure after idle time is not a sustained outage');
+assert.equal(connectivityState({...wifi,isInternetReachable:false},{...mixed,last_reachable_at:now-70000},now),'uncertain','one failure with unknown reachability stays unconfirmed');
+assert.equal(connectivityState({...wifi,isInternetReachable:false},{...mixed,failure_count:2,observed_at:now+6000},now+6000),'server','sustained failures override a stale native reachability hint');
 assert.equal(connectivityState({...wifi,isConnected:false},mixed,now),'offline');
 assert.equal(connectivityState(wifi,good,now),'online');
 const search=read('src/screens/SearchScreen.js');
