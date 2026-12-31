@@ -1837,8 +1837,8 @@ function CheckInShiftTab(){
             {shiftIntervals(reservation.shift).map((interval,i)=><Text key={i} style={s.shiftLeaveNoticeText}>{shiftTimeFa(interval.start)} تا {shiftTimeFa(interval.end)}</Text>)}
           </View>)}
           <Text style={s.shiftDetailHeading}>نوع شیفت: {kind}</Text>
-          {!d.is_off?<ShiftOverallTraffic policy={hasConfirmedCoverage?d.primary_traffic_policy:d.traffic_policy}/>:null}
-          {!coverCaption&&d.is_off?<Text style={s.shiftDetailEmpty}>برای این روز ساعت ورود و خروج موظفی تعریف نشده است.</Text>:intervals.length?intervals.map((interval,i)=><View key={interval.key+'-'+i} style={s.shiftIntervalRow}><Text style={s.shiftIntervalLabel}>{coverCaption?interval.label:(intervals.length>1?('نوبت '+faNum(i+1)):'ساعت تردد')}</Text><Text style={s.shiftIntervalTimes}>شروع {shiftTimeFa(interval.start)}  ←  پایان {shiftTimeFa(interval.end)}</Text><ShiftTrafficLimits interval={interval}/></View>):d.traffic_policy?.shift_type==='floating'?null:<Text style={s.shiftDetailEmpty}>ساعت ورود و خروج شیفت تأییدشده در پاسخ سرور مشخص نشده است.</Text>}
+          {(!d.is_off||d.traffic_policy?.shift_type==='auto')?<ShiftOverallTraffic policy={hasConfirmedCoverage?d.primary_traffic_policy:d.traffic_policy}/>:null}
+          {!coverCaption&&d.is_off&&d.traffic_policy?.shift_type!=='auto'?<Text style={s.shiftDetailEmpty}>برای این روز ساعت ورود و خروج موظفی تعریف نشده است.</Text>:intervals.length?intervals.map((interval,i)=><View key={interval.key+'-'+i} style={s.shiftIntervalRow}><Text style={s.shiftIntervalLabel}>{coverCaption?interval.label:(intervals.length>1?('نوبت '+faNum(i+1)):'ساعت تردد')}</Text><Text style={s.shiftIntervalTimes}>شروع {shiftTimeFa(interval.start)}  ←  پایان {shiftTimeFa(interval.end)}</Text><ShiftTrafficLimits interval={interval}/></View>):['floating','auto'].includes(d.traffic_policy?.shift_type)?null:<Text style={s.shiftDetailEmpty}>ساعت ورود و خروج شیفت تأییدشده در پاسخ سرور مشخص نشده است.</Text>}
           <View style={s.shiftDetailFooter}><Text style={s.shiftDetailFooterText}>موظفی: {summary.unknown?(summary.minutes?fmtMinFa(summary.minutes)+' + نامشخص':'نامشخص'):(summary.working?fmtMinFa(summary.minutes):'—')}</Text><Text style={s.shiftDetailFooterText}>سقف اضافه‌کار: {overtimeCap==null?'تعریف نشده':fmtMinFa(overtimeCap)}</Text></View>
         </View>:null}
       </View>;
@@ -1857,6 +1857,10 @@ function ShiftTrafficLimits({interval}){
   </View>;
 }
 function ShiftOverallTraffic({policy}){
+  if(policy?.mode==='auto_entry'&&policy.entry_from&&policy.entry_until)return <View style={s.shiftTrafficOverall}><Text style={s.shiftTrafficLabel}>بازه مجاز ورود در شیفت خودکار</Text><Text style={s.shiftTrafficValue}>{shiftTimeFa(policy.entry_from)} تا {shiftTimeFa(policy.entry_until)} · خروج بدون محدودیت</Text></View>;
+  if(policy?.mode==='auto_any_time')return <View style={s.shiftTrafficOverall}><Text style={s.shiftTrafficLabel}>محدودیت شیفت خودکار</Text><Text style={s.shiftTrafficValue}>ورود در تمام ساعات · خروج بدون محدودیت</Text></View>;
+  if(policy?.mode==='auto_disabled')return <View style={s.shiftTrafficOverall}><Text style={s.shiftTrafficLabel}>محدودیت شیفت خودکار</Text><Text style={s.shiftTrafficValue}>ثبت ورود غیرفعال · خروج بدون محدودیت</Text></View>;
+  if(policy?.mode==='auto_unconfigured')return <View style={s.shiftTrafficOverall}><Text style={s.shiftTrafficLabel}>محدودیت شیفت خودکار</Text><Text style={s.shiftTrafficValue}>بازه مجاز ورود تعریف نشده است.</Text></View>;
   if(policy?.from&&policy?.until)return <View style={s.shiftTrafficOverall}><Text style={s.shiftTrafficLabel}>بازه کلی مجاز ثبت تردد</Text><Text style={s.shiftTrafficValue}>{shiftTimeFa(policy.from)} تا {shiftTimeFa(policy.until)}</Text></View>;
   if(policy?.mode==='unrestricted')return <Text style={s.shiftDetailEmpty}>بازه ثابت مجاز ثبت ورود و خروج برای این روز تعریف نشده است.</Text>;
   return null;
