@@ -1,0 +1,13 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const root=path.resolve(__dirname,'..');
+const api=fs.readFileSync(path.join(root,'src/api.js'),'utf8');
+const screen=fs.readFileSync(path.join(root,'src/screens/CheckInScreen.js'),'utf8');
+assert.match(api,/if\(net\?\.isConnected===false\|\|net\?\.isInternetReachable===false\)\{await enqueue/,'known offline state must be persisted without waiting for HTTP timeout');
+assert.match(api,/request\(path,\{method:'POST',body:sendBody,timeoutMs:opts\.timeoutMs,queueIfOffline:true,forceNetwork:path==='\/my\/checkin'\|\|path==='\/my\/checkout'\}\)/,'personal check-in/out must bypass the general queue and send directly');
+assert.match(screen,/postOrQueue\('\/my\/checkin',body,'checkin'\)/);
+assert.match(screen,/postOrQueue\('\/my\/checkout',checkoutBody,'checkout'\)/);
+assert.ok((screen.match(/if\(r\.queued\)\{navigation\.navigate\('SendQueue'\);return;\}/g)||[]).length>=2,'offline or server-fallback personal punches must open SendQueue');
+assert.match(api,/responseStatus>=500&&responseStatus<=599/,'transient server failures are retained for retry');
+console.log('PASS personal attendance: direct online POST, immediate offline fallback, transient server fallback and SendQueue navigation for both check-in and checkout.');

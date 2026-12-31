@@ -958,25 +958,38 @@ export async function submitDurableDriverAttendance(path,body){
   const payload=eventBody(body);
   if(!Number.isSafeInteger(Number(payload?.driver_id))||Number(payload.driver_id)<=0)throw new Error('شناسه راننده نامعتبر است.');
   if(path==='/attendance/exit'&&!(Number.isSafeInteger(Number(payload.attendance_id))&&Number(payload.attendance_id)>0))throw new Error('شناسه جلسه حضور مشخص نیست.');
-  await enqueue({path,body:payload,method:'POST',type:path==='/attendance'?'driver_entry':'driver_exit',client_uuid:payload.client_uuid,client_time:payload.client_time,expected_owner_user_id:owner.id});
-  same();
   const queued={ok:true,queued:true,client_uuid:payload.client_uuid,client_time:payload.client_time};
+  const persistFallback=async error=>{
+    await enqueue({path,body:payload,method:'POST',type:path==='/attendance'?'driver_entry':'driver_exit',client_uuid:payload.client_uuid,client_time:payload.client_time,expected_owner_user_id:owner.id,...(error?{last_error:String(error.message||error)}:{})});
+    same();
+    return {...queued,...(error?{error:error.message}: {})};
+  };
+  const net=await Network.getNetworkStateAsync().catch(()=>null);
+  same();
+  if(net?.isConnected===false||net?.isInternetReachable===false)return persistFallback();
   try{
-    const net=await Network.getNetworkStateAsync().catch(()=>null);
-    same();if(net?.isConnected===false)return queued;
-    const result=await retryQueuedRequest(payload.client_uuid,{urgent:true});
-    same();return validateDriverAttendanceReceipt(path,payload,result);
+    // Online attendance is sent to the API immediately; durable queueing is
+    // only the fallback for a confirmed offline state or transient transport failure.
+    const result=await request(path,{method:'POST',body:payload,noStore:true,queueIfOffline:true,forceNetwork:true,timeoutMs:12000});
+    same();
+    if(result?.queued===true)return {...queued,...result};
+    return validateDriverAttendanceReceipt(path,payload,result);
   }catch(error){
-    same();const item=(await pendingOfflineItems()).find(x=>x.client_uuid===payload.client_uuid&&String(x.owner_user_id)===String(owner.id));same();
-    if(!item){
-      const receipt=await fetchDeliveryReceipt({path,body:payload,client_uuid:payload.client_uuid,owner_user_id:owner.id});
-      same();if(receipt)return validateDriverAttendanceReceipt(path,payload,receipt);
-      throw new Error('رسید حضور قابل تأیید نیست.');
-    }
-    return {...queued,needsReview:['rejected','needs_reconciliation','manual_retry'].includes(item.delivery_status),error:item.last_error||error?.message};
+    same();
+    const status=Number(error?.status)||0;
+    const transient=!status||status===408||status===429||
+      (status===409&&Number(error?.retryAfterMs||0)>0)||(status>=500&&status<=599);
+    if(!transient)throw error;
+    const receipt=await fetchDeliveryReceipt({path,body:payload,client_uuid:payload.client_uuid,owner_user_id:owner.id}).catch(()=>null);
+    same();
+    if(receipt)return validateDriverAttendanceReceipt(path,payload,receipt);
+    const existing=(await pendingOfflineItems()).find(item=>String(item.client_uuid)===String(payload.client_uuid)&&String(item.owner_user_id)===String(owner.id));
+    same();
+    if(existing)return {...queued,needsReview:['rejected','needs_reconciliation','manual_retry'].includes(existing.delivery_status),error:existing.last_error||error?.message};
+    return persistFallback(error);
   }
 }
-export async function postOrQueue(path,body,type=null,opts={}){if(isDriverAttendanceWrite(path))return submitDurableDriverAttendance(path,body);const epoch=userCacheEpoch,eventMs=Date.now(),sendBody=body&&typeof body==='object'&&!Array.isArray(body)?{...body,client_uuid:body.client_uuid||`q_${eventMs.toString(36)}_${Math.random().toString(36).slice(2,10)}`,client_time:body.client_time||eventMs,client_timestamp_ms:body.client_timestamp_ms||eventMs}:body;let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isInternetReachable:true}}if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(net?.isConnected===false){await enqueue({path,body:sendBody,type:type||path,client_uuid:sendBody?.client_uuid,client_time:eventMs});return{queued:true,ok:true,id:sendBody?.client_uuid,client_time:eventMs,client_uuid:sendBody?.client_uuid}}return request(path,{method:'POST',body:sendBody,timeoutMs:opts.timeoutMs,queueIfOffline:true,forceNetwork:path==='/my/checkin'||path==='/my/checkout'})}
+export async function postOrQueue(path,body,type=null,opts={}){if(isDriverAttendanceWrite(path))return submitDurableDriverAttendance(path,body);const epoch=userCacheEpoch,eventMs=Date.now(),sendBody=body&&typeof body==='object'&&!Array.isArray(body)?{...body,client_uuid:body.client_uuid||`q_${eventMs.toString(36)}_${Math.random().toString(36).slice(2,10)}`,client_time:body.client_time||eventMs,client_timestamp_ms:body.client_timestamp_ms||eventMs}:body;let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isInternetReachable:true}}if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(net?.isConnected===false||net?.isInternetReachable===false){await enqueue({path,body:sendBody,type:type||path,client_uuid:sendBody?.client_uuid,client_time:eventMs});return{queued:true,ok:true,id:sendBody?.client_uuid,client_time:eventMs,client_uuid:sendBody?.client_uuid}}return request(path,{method:'POST',body:sendBody,timeoutMs:opts.timeoutMs,queueIfOffline:true,forceNetwork:path==='/my/checkin'||path==='/my/checkout'})}
 export async function hasPendingAttendanceCheckin(userId){return (await pendingOfflineItems()).some(item=>item.path==='/my/checkin'&&Number(item.owner_user_id)===Number(userId));}
 export async function hasPendingAttendanceCheckout(userId){if(!Number(userId))return false;return (await pendingOfflineItems()).some(item=>item.path==='/my/checkout'&&Number(item.owner_user_id)===Number(userId));}
 export async function hasPendingCheckoutForSession(userId,open){

@@ -1,0 +1,17 @@
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const gate=require('../src/subscriptionGate');
+const root=path.resolve(__dirname,'..');
+const app=fs.readFileSync(path.join(root,'App.js'),'utf8');
+const server=fs.readFileSync(path.join(root,'../php/lib/routes.php'),'utf8');
+const now=Date.now();
+const snapshot={subscription:{enabled:true,active:true,mode:'individual'},savedAt:now-2*60*60*1000};
+assert.equal(gate.isSubscriptionSnapshotUsable(snapshot,now,gate.SUBSCRIPTION_OFFLINE_TTL_MS),true);
+assert.equal(gate.isSubscriptionSnapshotUsable(snapshot,now,gate.SUBSCRIPTION_STATUS_CACHE_MS),false);
+assert.match(app,/const transient=!status\|\|status===408\|\|status===429\|\|\(status>=500&&status<=599\)/);
+assert.match(app,/offlineSession\|\|transient\?SUBSCRIPTION_OFFLINE_TTL_MS:SUBSCRIPTION_STATUS_CACHE_MS/);
+assert.match(server,/route\('GET','\/api\/subscription\/status'/);
+assert.match(server,/'enabled'=>false,'mode'=>'normal','active'=>true/);
+assert.match(server,/'enabled'=>true,'mode'=>'individual'.*'active'=>\(bool\)\$active/s);
+console.log('PASS subscription gate: transient server outages use only a recent verified snapshot; explicit client/auth errors keep the shorter online TTL.');
