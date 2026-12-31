@@ -3,8 +3,8 @@ const { execFileSync } = require('node:child_process');
 const { setTimeout: sleep } = require('node:timers/promises');
 const shaPattern = /^[a-f0-9]{40}$/;
 const requiredSteps = [
-  'Apply and verify employment date schema on host',
-  'Smoke-test production API and login routes',
+  'Transfer and install changed files on VPS',
+  'Verify production API health and version',
 ];
 
 async function checkDeployment({ latest, compare, jobs, health }, requiredSha, version) {
@@ -32,8 +32,8 @@ async function checkDeployment({ latest, compare, jobs, health }, requiredSha, v
   return null;
 }
 
-// The serialized host FTP workflow has a 35-minute job budget. A signed
-// APK must wait for it, but must never bypass schema/version verification.
+// Public APK publication waits for the serialized VPS deployment and its
+// production database/version health check; artifact upload alone is not release.
 async function waitForDeployment(sources,requiredSha,version,{attempts=90,delayMs=30000,pause=sleep,log=console.log}={}){
   for(let attempt=1;attempt<=attempts;attempt++){
     let reason;
@@ -69,11 +69,11 @@ async function main() {
     return response.json();
   };
   const sources = {
-    latest: async () => (await api('/actions/workflows/deploy-php.yml/runs?branch=main&per_page=1')).workflow_runs?.[0],
+    latest: async () => (await api('/actions/workflows/deploy-vps.yml/runs?branch=main&per_page=1')).workflow_runs?.[0],
     compare: async (from, to) => from === to ? 'identical' : (await api('/compare/' + from + '...' + to)).status,
     jobs: async run => (await api('/actions/runs/' + run.id + '/attempts/' + run.run_attempt + '/jobs?per_page=100')).jobs || [],
     health: async () => {
-      const response = await fetch('https://khat-yar.ir/api/health?release_verify=' + encodeURIComponent(version), {
+      const response = await fetch('https://94.184.25.243/api/health?release_verify=' + encodeURIComponent(version), {
         headers: { 'Cache-Control': 'no-cache, no-store' }, cache: 'no-store',
         redirect: 'error', signal: AbortSignal.timeout(15000),
       });
