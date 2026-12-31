@@ -24,10 +24,10 @@ const ctx={FileSystem,AsyncStorage,Date:DateMock,Math,Promise,readVerifiedUser:a
 vm.createContext(ctx);
 vm.runInContext(strip(read('src/mediaCache.js'))+'\nthis.media={resolvePersistentImage,clearPrivateImageCache,isPersistentImageSource};',ctx);
 const token=id=>'x.'+Buffer.from(JSON.stringify({sub:id})).toString('base64url')+'.x';
+const src=(version='1',id=7)=>({uri:'https://khat-yar.ir/api/media?path=uploads%2Fdriver-profiles%2F0012345678.jpg&v='+version,headers:{Authorization:'Bearer '+token(id)}});
  const vpsPortrait={uri:'https://94.184.25.243/api/media?path=uploads%2Fdriver-profiles%2F0011223344.jpg&v=1',headers:src().headers};
  assert.ok(ctx.media.isPersistentImageSource(vpsPortrait),'VPS media host must use the same authenticated private cache');
  assert.equal(ctx.media.isPersistentImageSource({...vpsPortrait,uri:'https://94.184.25.243.attacker.invalid/api/media?path=uploads%2Fa.jpg'}),false,'lookalike hosts must never enter the private cache');
-const src=(version='1',id=7)=>({uri:'https://khat-yar.ir/api/media?path=uploads%2Fdriver-profiles%2F0012345678.jpg&v='+version,headers:{Authorization:'Bearer '+token(id)}});
 (async()=>{
  const first=await ctx.media.resolvePersistentImage(src());
  assert.ok(first?.uri.startsWith('file:///cache/kh-viewed-media-v1/7/'));assert.equal(downloads.length,1);
