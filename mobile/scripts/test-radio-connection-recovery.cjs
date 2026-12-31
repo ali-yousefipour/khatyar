@@ -10,6 +10,12 @@ const nativeRadio = read('mobile/plugins/khatyar-radio-native/KhatyarRadioServic
 
 assert.match(api, /export function onAccessTokenChanged\(listener\)/);
 assert.match(api, /for\(const listener of tokenListeners\)/);
+assert.match(api, /if\(r\.status===401&&\(\(accessToken&&sentAccessToken&&accessToken!==sentAccessToken\)\|\|await refreshAccess\(\)\)\)/, 'multipart transport must refresh an expired access token before retrying');
+assert.match(radio, /uploadFile\('\/radio-api-v2\.php\?op=send'/, 'radio audio must use the centralized multipart transport');
+assert.doesNotMatch(radio, /FileSystem\.uploadAsync\(\x60\$\{apiBase\(\)\}\/radio-api-v2\.php\?op=send/, 'radio audio must not bypass token renewal');
+assert.match(radio, /timeoutMs:30000,queueIfOffline:true/, 'radio audio must have a bounded upload timeout and durable offline fallback');
+assert.match(server, /INTERVAL 120 SECOND/, 'server must allow AAC finalization and slow mobile upload after the speaking lease');
+assert.match(server, /radio_realtime_publish_failed/, 'Redis notification failures must be visible in server logs');
 assert.match(radio, /onAccessTokenChanged\(token=>/);
 assert.match(radio, /syncNative\(\{initialized:true\}\)/);
 assert.match(radio, /lastRecentRefreshAtRef\.current>=15000/);
