@@ -964,7 +964,7 @@ export async function submitDurableDriverAttendance(path,body){
   try{
     const net=await Network.getNetworkStateAsync().catch(()=>null);
     same();if(net?.isConnected===false)return queued;
-    const result=await retryQueuedRequest(payload.client_uuid);
+    const result=await retryQueuedRequest(payload.client_uuid,{urgent:true});
     same();return validateDriverAttendanceReceipt(path,payload,result);
   }catch(error){
     same();const item=(await pendingOfflineItems()).find(x=>x.client_uuid===payload.client_uuid&&String(x.owner_user_id)===String(owner.id));same();
@@ -1164,6 +1164,6 @@ export async function flushQueuedRequests(options={}){
   if(results.every(x=>x.status==='rejected'))throw results[0].reason;
   return results.reduce((sum,x)=>sum+(x.status==='fulfilled'?Number(x.value||0):0),0);
 }
-export async function retryQueuedRequest(clientUuid){
-  return retryOfflineItem(clientUuid,item=>sendOwnedQueueItem(item),transportPolicy||memCache['cache:/my/app-config']||{});
+export async function retryQueuedRequest(clientUuid,{urgent=false}={}){
+  return retryOfflineItem(clientUuid,item=>sendOwnedQueueItem(item),transportPolicy||memCache['cache:/my/app-config']||{},false,urgent);
 }

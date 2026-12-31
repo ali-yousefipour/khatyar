@@ -448,13 +448,13 @@ export async function flush(send,{force=false,paths=null,reconcileConflicts=fals
         continue;
       }}return synced})();try{return await flushPromise}finally{flushPromise=null}}
 
-export async function retryOne(clientUuid,send,config={},portraitWorker=false){
+export async function retryOne(clientUuid,send,config={},portraitWorker=false,urgent=false){
   const policy=deliveryPolicy(config);
   const key=String(clientUuid||'');
   if(retryLocks.has(key))return retryLocks.get(key);
   // Wait for an active automatic flush before examining the queue. The
   // same operation must not be sent through both paths concurrently.
-  if(!portraitWorker){const candidate=(await pending()).find(x=>String(x.client_uuid)===key);if(!isPortrait(candidate)&&flushPromise)await flushPromise;}
+  if(!portraitWorker&&!urgent){const candidate=(await pending()).find(x=>String(x.client_uuid)===key);if(!isPortrait(candidate)&&flushPromise)await flushPromise;}
   if(retryLocks.has(key))return retryLocks.get(key);
   const task=(async()=>{
     const queue=await pending();const item=queue.find(x=>String(x?.client_uuid||'')===key);
