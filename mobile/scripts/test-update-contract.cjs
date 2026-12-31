@@ -63,8 +63,8 @@ assert.equal(validateUpdateUrl('https://evil.org@bad.example.org/update.apk'), f
   x = await checkVersion();
   assert.equal(x.failed, true);
 
-  assert.match(nativeSource, /TRUSTED_UPDATE_HOSTS = \{\s*"khat-yar\.ir",\s*"94\.184\.25\.243"\s*\}/,
-    'the native updater must trust both the domain and the current VPS IP');
+  assert.match(nativeSource, /TRUSTED_UPDATE_HOSTS = \{\s*"khat-yar\.ir"\s*\}/,
+    'the native updater must trust only the canonical HTTPS domain');
 assert.match(nativeSource, /TRUSTED_GITHUB_RELEASE_HOST/);
   assert.match(nativeSource, /TRUSTED_GITHUB_ASSET_HOST/);
   assert.match(nativeSource, /validateUpdateUrl\(finalUrl, !expected\.isEmpty\(\)\)/);
