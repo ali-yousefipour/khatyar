@@ -17,8 +17,14 @@ printf '%s\n' "$backup" > /var/lib/khatyar-radio-ws-last-backup
 chmod 0600 /var/lib/khatyar-radio-ws-last-backup
 trap 'bash "$src/rollback.sh" "$backup" || true' ERR
 apt-get update
-DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nodejs npm redis-server
+DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nodejs npm redis-server certbot python3-certbot-apache
 if [[ ! -e "$backup/files/etc/redis/redis.conf" ]]; then mkdir -p "$backup/files/etc/redis"; cp -a /etc/redis/redis.conf "$backup/files/etc/redis/redis.conf"; fi
+if ! command -v certbot >/dev/null 2>&1 || ! command -v apache2ctl >/dev/null 2>&1; then echo 'Certbot with Apache integration is required for the canonical WSS certificate.' >&2; exit 43; fi
+CERT_DIR=/etc/letsencrypt/live/khat-yar.ir
+if [[ ! -s "$CERT_DIR/fullchain.pem" ]] || ! openssl x509 -in "$CERT_DIR/fullchain.pem" -noout -checkhost khat-yar.ir >/dev/null 2>&1; then
+  certbot certonly --apache --non-interactive --agree-tos --register-unsafely-without-email --cert-name khat-yar.ir -d khat-yar.ir
+fi
+openssl x509 -in "$CERT_DIR/fullchain.pem" -noout -checkhost khat-yar.ir >/dev/null
 if ! getent group ssl-cert >/dev/null; then echo 'TLS certificate group ssl-cert is unavailable.' >&2; exit 42; fi
 if ! id -u khatyar-radio >/dev/null 2>&1; then useradd --system --home-dir /nonexistent --shell /usr/sbin/nologin --groups ssl-cert khatyar-radio; else usermod -a -G ssl-cert khatyar-radio; fi
 install -d -o root -g khatyar-radio -m 0750 /opt/khatyar-radio-ws
@@ -45,8 +51,8 @@ CPUQuota=10%
 TasksMax=128
 UNIT
 cat > /etc/khatyar-radio-ws.env <<'ENV'
-KHATYAR_RADIO_TLS_CERT=/etc/letsencrypt/live/khatyar-ip/fullchain.pem
-KHATYAR_RADIO_TLS_KEY=/etc/letsencrypt/live/khatyar-ip/privkey.pem
+KHATYAR_RADIO_TLS_CERT=/etc/letsencrypt/live/khat-yar.ir/fullchain.pem
+KHATYAR_RADIO_TLS_KEY=/etc/letsencrypt/live/khat-yar.ir/privkey.pem
 KHATYAR_RADIO_WS_HOST=0.0.0.0
 KHATYAR_RADIO_WS_PORT=9443
 KHATYAR_RADIO_WS_MAX_CLIENTS=24
@@ -58,14 +64,14 @@ cat > /usr/local/sbin/khatyar-radio-cert-permissions <<'PERMISSIONS'
 #!/bin/sh
 set -eu
 group=ssl-cert
-for path in /etc/letsencrypt/live /etc/letsencrypt/live/khatyar-ip /etc/letsencrypt/archive /etc/letsencrypt/archive/khatyar-ip; do
+for path in /etc/letsencrypt/live /etc/letsencrypt/live/khat-yar.ir /etc/letsencrypt/archive /etc/letsencrypt/archive/khat-yar.ir; do
   test -d "$path" || { echo "Missing TLS directory: $path" >&2; exit 1; }
   chgrp "$group" "$path"
   chmod 0750 "$path"
 done
-for link in /etc/letsencrypt/live/khatyar-ip/fullchain.pem /etc/letsencrypt/live/khatyar-ip/privkey.pem; do
+for link in /etc/letsencrypt/live/khat-yar.ir/fullchain.pem /etc/letsencrypt/live/khat-yar.ir/privkey.pem; do
   target="$(readlink -f "$link")"
-  case "$target" in /etc/letsencrypt/archive/khatyar-ip/*) ;; *) echo 'TLS target is outside the Khatyar certificate archive.' >&2; exit 1 ;; esac
+  case "$target" in /etc/letsencrypt/archive/khat-yar.ir/*) ;; *) echo 'TLS target is outside the Khatyar certificate archive.' >&2; exit 1 ;; esac
   test -f "$target" || { echo 'TLS target is not a regular file.' >&2; exit 1; }
   chgrp "$group" "$target"
   chmod 0640 "$target"
