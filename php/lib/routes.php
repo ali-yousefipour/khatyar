@@ -7900,11 +7900,12 @@ route('GET', '/api/my/shift-schedule', function($p,$b,$u){
     $cal=ShiftCalc::calendarDay($j);
     $isCalHoliday=!empty($cal['is_official_holiday'])||!empty($cal['is_manual_holiday']);
     if($dayShift&&($dayShift['type']??'')==='auto'){
+      $settingsConfigured=!empty($dayShift['_settings_configured']);
       $autoEnabled=!empty($dayShift['auto_shift_enabled']);
       $anyTime=!empty($dayShift['checkin_any_time']);
       $from=trim((string)($dayShift['allowed_checkin_from']??''));
       $until=trim((string)($dayShift['allowed_checkin_to']??''));
-      $mode=($isCalHoliday||ShiftCalc::isFriday($j))?'unrestricted':(!$autoEnabled?'auto_disabled':($anyTime?'auto_any_time':(($from!==''&&$until!=='')?'auto_entry':'auto_unconfigured')));
+      $mode=($isCalHoliday||ShiftCalc::isFriday($j))?'unrestricted':(!$settingsConfigured?'auto_unconfigured':(!$autoEnabled?'auto_disabled':($anyTime?'auto_any_time':(($from!==''&&$until!=='')?'auto_entry':'auto_unconfigured'))));
       $effectiveTraffic=['segments'=>[],'traffic_policy'=>[
         'mode'=>$mode,'shift_type'=>'auto',
         'entry_from'=>$from!==''?$from:null,
@@ -7919,11 +7920,12 @@ route('GET', '/api/my/shift-schedule', function($p,$b,$u){
       ?_shift_day_row($permanentId,$j):null;
     $permanentTraffic=$permanent?ShiftCalc::scheduleTrafficDetails($permanent,$j,$permanentRow):['segments'=>[],'traffic_policy'=>null];
     if($permanent&&($permanent['type']??'')==='auto'){
+      $settingsConfigured=!empty($permanent['_settings_configured']);
       $autoEnabled=!empty($permanent['auto_shift_enabled']);
       $anyTime=!empty($permanent['checkin_any_time']);
       $from=trim((string)($permanent['allowed_checkin_from']??''));
       $until=trim((string)($permanent['allowed_checkin_to']??''));
-      $mode=($isCalHoliday||ShiftCalc::isFriday($j))?'unrestricted':(!$autoEnabled?'auto_disabled':($anyTime?'auto_any_time':(($from!==''&&$until!=='')?'auto_entry':'auto_unconfigured')));
+      $mode=($isCalHoliday||ShiftCalc::isFriday($j))?'unrestricted':(!$settingsConfigured?'auto_unconfigured':(!$autoEnabled?'auto_disabled':($anyTime?'auto_any_time':(($from!==''&&$until!=='')?'auto_entry':'auto_unconfigured'))));
       $permanentTraffic=['segments'=>[],'traffic_policy'=>[
         'mode'=>$mode,'shift_type'=>'auto',
         'entry_from'=>$from!==''?$from:null,
