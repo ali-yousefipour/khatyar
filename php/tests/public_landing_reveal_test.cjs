@@ -13,6 +13,11 @@ assert.doesNotMatch(revealRule, /opacity:\s*0/, 'the reveal animation must not h
 for (const route of ['/', '/features', '/about', '/faq', '/contact'])
   assert.ok(html.includes(`data-page="${route}"`), `missing public route ${route}`);
 
+const build = JSON.parse(fs.readFileSync(path.join(__dirname, '../app/build-version.json'), 'utf8'));
+const serviceWorker = fs.readFileSync(path.join(__dirname, '../app/sw.js'), 'utf8');
+assert.ok(serviceWorker.includes(`const CACHE = '${build.cache}'`), 'service worker cache must match web build metadata');
+assert.ok(serviceWorker.includes(`?sw=${build.build}`), 'offline shell must request the current web build');
+
 const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gi)];
 assert.ok(scripts.length, 'public route script is missing');
 for (const [, script] of scripts) new vm.Script(script);
