@@ -13213,6 +13213,7 @@ route('POST', '/api/my/inbox-reports/{id}/archive', function($p,$b,$u){
   return ['ok'=>true, 'archived'=>$archive];
 });
 route('GET', '/api/my/reports/{id}/flow', function($p,$b,$u){
+  _ensure_reports_index();
   $rep = Db::one("SELECT sender_id,created_at,COALESCE(confidential_history,0) confidential_history FROM reports WHERE id=?", [(int)$p['id']]);
   if (!$rep) Http::error('یافت نشد',404);
   if ((int)$rep['sender_id'] === (int)$u['id'] && !empty($rep['confidential_history'])) return [];
