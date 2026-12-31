@@ -216,11 +216,16 @@ function useSubscriptionStatusGate(user,offlineSession){
           lastVerifiedAt=Date.now();cached={subscription:status,savedAt:lastVerifiedAt};hasKnownStatus=true;
           setSubState(status);setOwner(uid);setKnown(true);
           await AsyncStorage.setItem(cacheKey,JSON.stringify(cached)).catch(()=>{});
-        }catch(_){
+        }catch(error){
           if(!alive)return;
           if(!cached)try{cached=JSON.parse(await AsyncStorage.getItem(cacheKey)||'null');}catch{}
           if(!alive)return;
-          const fallbackTtl=offlineSession?SUBSCRIPTION_OFFLINE_TTL_MS:SUBSCRIPTION_STATUS_CACHE_MS;
+          const status=Number(error?.status)||0;
+          const transient=!status||status===408||status===429||(status>=500&&status<=599);
+          // A transient API outage must not lock out a user with a recently
+          // verified subscription. Explicit authorization/client errors still
+          // use the shorter online cache window.
+          const fallbackTtl=offlineSession||transient?SUBSCRIPTION_OFFLINE_TTL_MS:SUBSCRIPTION_STATUS_CACHE_MS;
           if(isSubscriptionSnapshotUsable(cached,Date.now(),fallbackTtl))useSnapshot(cached);else setUnknown();
         }finally{if(alive)setLoading(false);}
       })();
