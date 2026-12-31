@@ -52,10 +52,12 @@ jobs:
             --resolve "khat-yar.ir:443:94.184.25.243" https://khat-yar.ir/ >/dev/null
           echo 'Target IP serves canonical HTTPS API and website release 3.0.4.'
 
-      - name: Verify WSS health directly on target IP with domain SNI
+      - name: Diagnose and verify WSS certificate and health directly on target IP
         shell: bash
         run: |
           set -euo pipefail
+          echo 'Presented certificate on 94.184.25.243:9443 (SNI khat-yar.ir):'
+          openssl s_client -connect 94.184.25.243:9443 -servername khat-yar.ir </dev/null 2>/dev/null | openssl x509 -noout -subject -issuer -dates -ext subjectAltName
           curl --fail --silent --show-error --max-time 15 \
             --resolve "khat-yar.ir:9443:94.184.25.243" \
             https://khat-yar.ir:9443/healthz
