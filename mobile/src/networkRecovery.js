@@ -6,16 +6,16 @@ export function connectivityState(net, observation, now = Date.now()) {
   const recent = Number.isFinite(age) && age >= 0 && age <= 60000;
   if (recent && observation.ok === true) return 'online';
   if (recent && ([0, 408, 429].includes(Number(observation.status)) || Number(observation.status)>=500 && Number(observation.status)<=599)) {
-    const last=observation.last_reachable_at, since=observation.failure_since;
-    // Recent successful traffic proves that this is not a global outage.
-    // Require sustained failures rather than a single failed endpoint or
-    // a burst of concurrent requests after a confirmed delivery.
-    if(last!=null&&since!=null&&since>=last&&since-last<=30000 &&
-       !(Number(observation.failure_count)>=2&&observation.observed_at-since>=5000)) {
-      // A rapid burst must not become a sustained outage simply by aging.
-      return now-last<=60000||net?.isInternetReachable===true?'online':'uncertain';
-    }
-    return 'server';
+    const last=Number(observation.last_reachable_at), since=Number(observation.failure_since);
+    const sustained=Number(observation.failure_count)>=2&&Number.isFinite(since)&&
+      Number(observation.observed_at)-since>=5000;
+    // One timeout, 429, or 5xx from a single endpoint is not enough to show
+    // a server outage. Require separate failed observations across five
+    // seconds; otherwise prefer the native reachability hint and stay quiet
+    // when the device recently reached any API route successfully.
+    if(sustained)return 'server';
+    if(Number.isFinite(last)&&now>=last&&now-last<=60000)return 'online';
+    return net?.isInternetReachable===true?'online':'uncertain';
   }
   if (recent && Number(observation.status)>=400 && Number(observation.status)<500) return 'online';
   if (net?.isInternetReachable === true) return 'online';
