@@ -1098,6 +1098,7 @@ function CheckInCore({ viewportHeight }) {
         Alert.alert(r.queued ? 'آفلاین' : 'ثبت شد', r.queued ? 'ورود ذخیره شد و بعد از اتصال ارسال می‌شود.' : 'ورود شما ثبت شد.');
       }
       setProofVal('');
+      if(r.queued){navigation.navigate('SendQueue');return;}
       if (!r.queued) {
         // پس از ورود مجدد، تایمر نباید از صفر یا از موظفی کامل روز شروع شود.
         // work-timer مجموع تمام جلسات بسته‌شده امروز + جلسه باز فعلی را برمی‌گرداند.
@@ -1270,6 +1271,7 @@ function CheckInCore({ viewportHeight }) {
         // پاسخ آنلاین و سپس load() مرجع نهایی سرور برای مجموع کارکرد روز است.
       }
       setTimerInfo(null);
+      if(r.queued){navigation.navigate('SendQueue');return;}
       load().catch(() => {});
     } catch (e) {
       const message=String(e?.message||'');
