@@ -13,6 +13,13 @@ assert.match(api, /for\(const listener of tokenListeners\)/);
 assert.match(radio, /onAccessTokenChanged\(token=>/);
 assert.match(radio, /syncNative\(\{initialized:true\}\)/);
 assert.match(radio, /lastRecentRefreshAtRef\.current>=15000/);
+const resumeStart=radio.indexOf('const resyncToLive=async()=>{');
+const resumeEnd=radio.indexOf('\nuseEffect(',resumeStart);
+const resume=radio.slice(resumeStart,resumeEnd);
+assert.ok(resume.includes('if(readyRef.current&&!resyncingRef.current)'), 'foreground return must preserve an established radio session');
+assert.ok(resume.indexOf('connectRealtime(sessionRef.current)')<resume.indexOf('const generation=beginSession()'), 'active sessions reconnect transport before creating a new session');
+assert.ok(resume.includes('closeRealtime()'), 'foreground return closes stale realtime transport before reconnecting');
+
 assert.match(radio, /lastPresenceAtRef\.current>=20000/);
 assert.doesNotMatch(server, /radio_schema\(|CREATE TABLE|ALTER TABLE/i, 'Radio startup and settings must not run DDL');
 assert.doesNotMatch(server, /if\(in_array\(\$op,\['channels','settings'\],true\)\)/, 'Read-only channel listing must not run schema migrations');

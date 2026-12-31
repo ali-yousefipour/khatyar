@@ -92,34 +92,51 @@ final class AttendanceGate
         $holiday = $holidayResolver($date);
         $isHoliday = !empty($holiday['is_official_holiday']) || !empty($holiday['is_manual_holiday']);
         if ($isHoliday || ShiftCalc::isFriday($date)) {
-            $decision = self::autoDecision($autoResolver($userId, $date, null), $timestamp, $kind);
-            $decision['calendar_condition'] = $isHoliday ? 'holiday' : 'friday';
-            return $decision;
+            return self::result(true, 'non_working_day_unrestricted', null, [
+                'source' => 'calendar',
+                'reason_code' => $isHoliday ? 'holiday_unrestricted' : 'friday_unrestricted',
+                'calendar_condition' => $isHoliday ? 'holiday' : 'friday',
+            ]);
         }
 
         $shift = $shiftResolver($userId, $date);
         $shiftId = $shift ? (int)($shift['shift_id'] ?? $shift['id'] ?? 0) : null;
         $type = (string)($shift['type'] ?? '');
 
-        if (!$shift || $type === 'auto') {
+        if (!$shift) {
+            return self::result(true, 'no_assigned_shift_unrestricted', null, [
+                'source' => 'no_assigned_shift',
+                'reason_code' => 'no_assigned_shift',
+            ]);
+        }
+        if ($type === 'auto') {
             return self::autoDecision($autoResolver($userId, $date, $shift), $timestamp, $kind);
         }
 
         $dayRow = $type === 'advanced' ? $dayResolver($shiftId, $date) : null;
         if ($type === 'advanced') {
             if (!$dayRow || !empty($dayRow['is_off'])) {
-                return self::autoDecision($autoResolver($userId, $date, $shift), $timestamp, $kind);
+                return self::result(true, 'assigned_shift_day_unrestricted', $shiftId, [
+                    'source' => 'assigned_shift',
+                    'reason_code' => 'no_shift_day',
+                ]);
             }
             $segments = ShiftCalc::daySegments($shift, $date, $dayRow);
             $cfg = ShiftCalc::parseJson($dayRow['day_config'] ?? null);
             $hasOverall = ShiftCalc::hm($cfg['traffic_start'] ?? null) !== null
                 && ShiftCalc::hm($cfg['traffic_end'] ?? null) !== null;
             if (!$segments && !$hasOverall) {
-                return self::autoDecision($autoResolver($userId, $date, $shift), $timestamp, $kind);
+                return self::result(true, 'assigned_shift_day_unrestricted', $shiftId, [
+                    'source' => 'assigned_shift',
+                    'reason_code' => 'no_shift_day',
+                ]);
             }
         } elseif ($type === 'simple' || $type === 'rotating') {
             if (!ShiftCalc::daySegments($shift, $date, null)) {
-                return self::autoDecision($autoResolver($userId, $date, $shift), $timestamp, $kind);
+                return self::result(true, 'assigned_shift_day_unrestricted', $shiftId, [
+                    'source' => 'assigned_shift',
+                    'reason_code' => 'no_shift_day',
+                ]);
             }
         } elseif ($type !== 'floating') {
             return self::result(true, 'assigned_shift_unrestricted', $shiftId, ['source' => 'assigned_shift']);

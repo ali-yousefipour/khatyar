@@ -12,7 +12,7 @@ mkdir($root.'/reports/2026/01',0700,true);mkdir($root.'/visits/2026/01',0700,tru
 function mk($root,$type,$char,$days){$p='uploads/'.$type.'/2026/01/'.str_repeat($char,24).'.jpg';$f=$root.'/'.substr($p,8);file_put_contents($f,'sample');touch($f,time()-$days*86400);return $p;}
 $old=mk($root,'reports','a',100);$shared=mk($root,'reports','b',100);$fresh=mk($root,'reports','c',1);$live=mk($root,'reports','d',100);$visit=mk($root,'visits','e',100);
 $st=$db->prepare("INSERT INTO reports VALUES(?,DATE_SUB(NOW(),INTERVAL ? DAY),?,?)");
-foreach([[1,100,$old,'base64'],[2,100,$shared,null],[3,100,$fresh,null],[4,1,$live,null]] as $r)$st->execute($r);
+foreach([[1,100,$old,'base64'],[2,100,$shared,null],[3,1,$fresh,null],[4,1,$live,null]] as $r)$st->execute($r);
 $db->prepare("INSERT INTO protected_refs VALUES(1,?)")->execute([$shared]);
 $db->exec("CREATE TABLE api_client_requests_v2 (id INT PRIMARY KEY,path VARCHAR(255),file_path VARCHAR(255) NULL) ENGINE=InnoDB");
 // A request URI is not a media owner even if it resembles a file path.
@@ -21,7 +21,9 @@ $db->prepare("INSERT INTO api_client_requests_v2 VALUES(1,?,?)")->execute([$old,
 
 $db->prepare("INSERT INTO official_visits VALUES(1,DATE_SUB(NOW(),INTERVAL 100 DAY),?,NULL)")->execute([$visit]);
 $dry=MediaRetention::run($db,$root,true,20);
-ok($dry['ok']&&$dry['sections']['reports']['rows']===2,'dry run identifies only eligible records');
+ok($dry['ok']&&$dry['sections']['reports']['rows']===1,'dry run identifies only eligible records');
+ok($dry['sections']['reports']['deferred']===1,'dry run identifies the shared report attachment');
+ok($dry['reference_scan']['complete'],'dry run completes ownership scan before declaring files eligible');
 ok(is_file($root.'/'.substr($old,8)),'dry run preserves file');
 ok((int)$db->query("SELECT COUNT(*) FROM information_schema.tables WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='media_retention_delete_queue'")->fetchColumn()===0,'dry run no DDL');
 $rep=MediaRetention::run($db,$root,false,20);

@@ -445,6 +445,7 @@ export function ReportDetailScreen({ route, navigation }) {
     } catch (e) { Alert.alert('خطا', e.message); } finally { setBusy(false); setShowPersonPicker(false); setCcRole(null); setQCc(''); }
   };
   const actMeta = {
+    create: { label: 'ثبت گزارش', color: C.brand, bg: C.soft, icon: '✚' },
     forward: { label: 'ارجاع', color: '#6a4fd6', bg: '#f0ecff', icon: '➡' },
     reply: { label: 'پاسخ', color: '#0d7a5f', bg: '#e7f3ee', icon: '↩' },
     note: { label: 'یادداشت', color: '#cc7a14', bg: '#fff3e6', icon: '✎' },
@@ -563,6 +564,7 @@ export function ReportDetailScreen({ route, navigation }) {
             </View>
             <Text style={s.flowWho}>
               <Text style={{ fontFamily: FONT.bold }}>{actor}</Text>
+              {x.action === 'create' ? <Text> گزارش را ثبت کرد</Text> : null}
               {x.action === 'forward' && target ? <Text> گزارش را به <Text style={{ fontFamily: FONT.bold, color: m.color }}>{target}</Text> ارجاع داد</Text> : null}
               {x.action === 'reply' && target ? <Text> به <Text style={{ fontFamily: FONT.bold, color: m.color }}>{target}</Text> پاسخ داد</Text> : null}
               {x.action === 'note' ? <Text> یادداشتی ثبت کرد</Text> : null}
