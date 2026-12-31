@@ -7,10 +7,10 @@ require_once __DIR__.'/SeniorityPeriods.php';
 const ADMIN = 3; // سطح ۳ و بالاتر = مدیریتی
 // از این نسخه به بعد، به‌درخواست کارفرما، شمارهٔ نسخهٔ سایت و اپ اندروید و نام فایل زیپ پروژه
 // همیشه یکسان و هماهنگ نگه داشته می‌شوند (به‌جای دو شمارندهٔ جداگانه مثل قبل).
-const SITE_VERSION = '3.0.1';   // نسخهٔ سایت — همیشه با نسخهٔ اپ و نام فایل پروژه یکی است
-const APP_VERSION = '3.0.1'; // نسخهٔ اپ اندروید — با هر تغییر افزایش می‌یابد
+const SITE_VERSION = '3.0.2';   // نسخهٔ سایت — همیشه با نسخهٔ اپ و نام فایل پروژه یکی است
+const APP_VERSION = '3.0.2'; // نسخهٔ اپ اندروید — با هر تغییر افزایش می‌یابد
 // Keep the public updater aligned with the signed release paired with this backend rollout.
-const PUBLISHED_APP_VERSION = '3.0.1';
+const PUBLISHED_APP_VERSION = '3.0.2';
 
 /* Radio v2 public, client-safe configuration. Sensitive and invariant values are never exposed. */
 route('GET', '/api/mobile/config', static function($p,$b,$u) {
