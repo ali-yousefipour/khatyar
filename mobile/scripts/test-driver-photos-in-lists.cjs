@@ -18,6 +18,7 @@ assert.match(routes, /\$row\['photo_url'\]=_driver_photo_url_from_row/);
 assert.match(routes, /\$dd\['photo_url'\]=_driver_photo_url_from_row/);
 assert.match(routes, /\$d\['photo_url'\]=_driver_photo_url_from_row/);
 assert.match(avatar, /imageSource\(photo\)/);
+assert.match(avatar, /<Image source=\{source\} resizeMethod="resize" resizeMode="cover"/, 'driver list portraits must downsample before Android decodes large originals');
 assert.match(avatar, /onError=\{\(\) => setFailed\(true\)\}/);
 assert.match(avatar, /hasListPhoto/, 'An explicit null from batch APIs avoids redundant per-driver requests');
 assert.match(present, /<DriverPhotoAvatar driver=\{item\}/);

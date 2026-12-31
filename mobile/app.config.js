@@ -4,7 +4,9 @@ let hasLocalAuth = false;
 try { require.resolve('expo-local-authentication'); hasLocalAuth = true; } catch (e) { hasLocalAuth = false; }
 // Android 3.0.0: VPS API cutover and migration compatibility fixes.
 const APP_VERSION = '3.0.0';
-const APP_VERSION_CODE = 30000;
+// Keep the public 3.0.0 label while making this repaired APK installable over
+// the already-published 3.0.0 build (versionCode 30000).
+const APP_VERSION_CODE = 30001;
 // R8 previously caused startup crashes in release builds. Only enable in a
 // separately tested candidate; standard Myket releases retain safe defaults.
 const EXPERIMENTAL_NATIVE_SHRINK = process.env.KHATYAR_EXPERIMENTAL_R8 === '1';
