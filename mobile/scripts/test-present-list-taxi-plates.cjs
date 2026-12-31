@@ -14,7 +14,7 @@ assert.match(screen, /import TaxiPlate, \{ parseTaxiPlate \} from/);
 assert.match(screen, /<TaxiPlate plate=\{plate\} compact/);
 assert.match(screen, /\.\.\.platesForPresence\(item\)/,'Search must include vehicle plates');
 assert.match(screen, /پلاک:.*plates\.map\(faNum\)/,'Exit confirmation should identify the vehicle');
-assert.match(screen, /Number\(r\.body\?\.attendance_id\)===Number\(item\.id\)/,
+assert.match(screen, /Number\(r\.body\.attendance_id\)===Number\(item\.id\)/,
   'A queued exit for an older attendance session must not block the current session');
 assert.match(screen, /!Number\(r\.body\?\.attendance_id\)/,
   'Legacy queued exits without a session id remain conservatively blocked');
