@@ -2,9 +2,9 @@
 try { require('dotenv').config(); } catch (e) {}
 let hasLocalAuth = false;
 try { require.resolve('expo-local-authentication'); hasLocalAuth = true; } catch (e) { hasLocalAuth = false; }
-// Android 3.0.2: driver photo decoding and VPS API compatibility fixes.
-const APP_VERSION = '3.0.2';
-const APP_VERSION_CODE = 30200;
+// Android 3.0.3 release.
+const APP_VERSION = '3.0.3';
+const APP_VERSION_CODE = 30300;
 // R8 previously caused startup crashes in release builds. Only enable in a
 // separately tested candidate; standard Myket releases retain safe defaults.
 const EXPERIMENTAL_NATIVE_SHRINK = process.env.KHATYAR_EXPERIMENTAL_R8 === '1';
