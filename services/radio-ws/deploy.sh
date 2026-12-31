@@ -21,7 +21,8 @@ DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nodejs
 if [[ ! -e "$backup/files/etc/redis/redis.conf" ]]; then mkdir -p "$backup/files/etc/redis"; cp -a /etc/redis/redis.conf "$backup/files/etc/redis/redis.conf"; fi
 if ! command -v certbot >/dev/null 2>&1 || ! command -v apache2ctl >/dev/null 2>&1; then echo 'Certbot with Apache integration is required for the canonical WSS certificate.' >&2; exit 43; fi
 CERT_DIR=/etc/letsencrypt/live/khat-yar.ir
-if [[ ! -s "$CERT_DIR/fullchain.pem" ]] || ! openssl x509 -in "$CERT_DIR/fullchain.pem" -noout -checkhost khat-yar.ir >/dev/null 2>&1; then
+if [[ ! -s "$CERT_DIR/fullchain.pem" ]] || ! openssl x509 -in "$CERT_DIR/fullchain.pem" -noout -checkhost khat-yar.ir >/dev/null
+openssl x509 -in "$CERT_DIR/fullchain.pem" -noout -checkend 86400 >/dev/null 2>&1 || ! openssl x509 -in "$CERT_DIR/fullchain.pem" -noout -checkend 86400 >/dev/null 2>&1; then
   certbot certonly --apache --non-interactive --agree-tos --register-unsafely-without-email --cert-name khat-yar.ir -d khat-yar.ir
 fi
 openssl x509 -in "$CERT_DIR/fullchain.pem" -noout -checkhost khat-yar.ir >/dev/null
