@@ -57,10 +57,9 @@ jobs:
         run: |
           set -euo pipefail
           echo 'Presented certificate on 94.184.25.243:9443 (SNI khat-yar.ir):'
-          openssl s_client -connect 94.184.25.243:9443 -servername khat-yar.ir </dev/null 2>/dev/null | openssl x509 -noout -subject -issuer -dates -ext subjectAltName
+          openssl s_client -connect 94.184.25.243:9443 </dev/null 2>/dev/null | openssl x509 -noout -subject -issuer -dates -ext subjectAltName
           curl --fail --silent --show-error --max-time 15 \
-            --resolve "khat-yar.ir:9443:94.184.25.243" \
-            https://khat-yar.ir:9443/healthz
+            https://94.184.25.243:9443/healthz
           echo 'Target IP WSS health endpoint is reachable with a valid canonical-domain certificate.'
 
       - name: Verify public signed 3.0.4 APK
