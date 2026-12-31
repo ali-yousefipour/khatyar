@@ -962,6 +962,8 @@ export async function submitDurableDriverAttendance(path,body){
   same();
   const queued={ok:true,queued:true,client_uuid:payload.client_uuid,client_time:payload.client_time};
   try{
+    const net=await Network.getNetworkStateAsync().catch(()=>null);
+    same();if(net?.isConnected===false)return queued;
     const result=await retryQueuedRequest(payload.client_uuid,{urgent:true});
     same();return validateDriverAttendanceReceipt(path,payload,result);
   }catch(error){
