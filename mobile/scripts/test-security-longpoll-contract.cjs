@@ -32,7 +32,7 @@ assert.match(server,/\$i<6;\$i\+\+/);
 assert.match(server,/LOCK_EX\|LOCK_NB/);
 assert.match(server,/usleep\(700000\)/);
 assert.match(server,/'long_poll'=>\$held/);
-assert.match(radio,/wait_ms=3500/);
+assert.match(radio,/wait_ms=\$\{wait\?3500:0\}/);
 for(const filename of [
   'mobile/plugins/khatyar-radio-native/KhatyarRadioService.java',
   'mobile/android/app/src/main/java/ir/mashhad/taxicontrol/radio/KhatyarRadioService.java'
