@@ -421,7 +421,7 @@ final class MediaRetention {
   // covered by the explicit retention policy. Binary output avoids mixing
   // collations across tables. The predicates remain indexable; no function
   // is applied to a WHERE column. Never authorize unlink from a partial scan.
-  private static function referenced(PDO $db,array $schema,array $paths,float $deadline,string &$stage,array &$metrics): array {
+  private static function referenced(PDO $db,array $schema,array $paths,float $deadline,string &$stage,array &$metrics,array $excludeRows=[]): array {
     $refs=[];$lookup=[];$fields=[];
     foreach($paths as $p){$lookup[$p]=true;$lookup['/'.$p]=true;}
     if(!$lookup)return [];
@@ -436,15 +436,21 @@ final class MediaRetention {
     }
     $metrics['fields_total']=count($fields);
     $keys=array_keys($lookup);
-    $scan=function(array $group,array $chunk)use(&$scan,$db,$deadline,&$stage,&$metrics,&$refs,$lookup):void{
+    $scan=function(array $group,array $chunk)use(&$scan,$db,$deadline,&$stage,&$metrics,&$refs,$lookup,$schema,$excludeRows):void{
       $stage='reference_batch:'.implode(',',array_map(fn($f)=>implode('.',$f),$group));
       if(microtime(true)>$deadline)throw new RuntimeException('reference_scan_budget');
       $in=implode(',',array_fill(0,count($chunk),'?'));
       $queries=[];$args=[];
       foreach($group as [$table,$field]){
         $col=self::qi($field);
-        $queries[]='SELECT DISTINCT CAST('.$col.' AS BINARY) AS media_ref FROM '.self::qi($table).' WHERE '.$col." IN ($in)";
-        array_push($args,...$chunk);
+        $exclude=array_values(array_unique(array_filter(array_map('intval',$excludeRows[$table]??[]),static fn($id)=>$id>0)));
+        $where=$col." IN ($in)";
+        if($exclude&&isset($schema[$table]['id'])){
+          $excludeIn=implode(',',array_fill(0,count($exclude),'?'));
+          $where.=' AND '.self::qi('id')." NOT IN ($excludeIn)";
+        }
+        $queries[]='SELECT DISTINCT CAST('.$col.' AS BINARY) AS media_ref FROM '.self::qi($table).' WHERE '.$where;
+        array_push($args,...$chunk,...($exclude&&isset($schema[$table]['id'])?$exclude:[]));
       }
       try{
         $metrics['queries']++;
@@ -549,12 +555,19 @@ final class MediaRetention {
           $section['candidates']=count($rows);$cut=time()-$days*86400;$last=$cursor;
           $dryRefs=[];
           if($dryRun&&$rows){
-            $dryPaths=[];
-            foreach($rows as $candidate)foreach($paths as $col){
-              $candidatePath=ltrim((string)($candidate[$col]??''),'/');
-              if($candidatePath!==''&&$candidatePath!=='expired:retention')$dryPaths[$candidatePath]=true;
+            $dryPaths=[];$dryExcludeIds=[];
+            foreach($rows as $candidate){
+              $candidateValid=true;
+              foreach($paths as $col){
+                $candidatePath=ltrim((string)($candidate[$col]??''),'/');
+                if($candidatePath===''||$candidatePath==='expired:retention')continue;
+                $candidateInfo=self::inspect($root,$candidatePath,$databaseAgeAuthoritative?null:$cut);
+                if(!in_array($candidateInfo['state'],['file','missing'],true)){$candidateValid=false;continue;}
+                $dryPaths[$candidatePath]=true;
+              }
+              if($candidateValid)$dryExcludeIds[]=(int)$candidate['id'];
             }
-            if($dryPaths)$dryRefs=self::referenced($db,$schema,array_keys($dryPaths),$deadline-1,$stage,$out['reference_scan']);
+            if($dryPaths)$dryRefs=self::referenced($db,$schema,array_keys($dryPaths),$deadline-1,$stage,$out['reference_scan'],[$table=>$dryExcludeIds]);
           }
           foreach($rows as $r){
             if(microtime(true)>$deadline-3){$section['time_budget']=true;break;}
