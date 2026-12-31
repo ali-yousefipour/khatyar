@@ -8,6 +8,12 @@ on:
       - '.github/workflows/deploy-vps.yml'
       - 'services/radio-ws/**'
   workflow_dispatch:
+    inputs:
+      deployment_base:
+        description: Commit SHA from which changed PHP and radio service files should be deployed
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -39,11 +45,18 @@ jobs:
       - name: Prepare changed-file payload
         id: payload
         shell: bash
+        env:
+          DEPLOYMENT_BASE: ${{ inputs.deployment_base }}
         run: |
           set -euo pipefail
           if [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
             base="${{ github.event.before }}"
             if [[ "$base" =~ ^0+$ ]]; then base="$(git rev-parse HEAD^)"; fi
+          elif [[ -n "${DEPLOYMENT_BASE:-}" ]]; then
+            [[ "$DEPLOYMENT_BASE" =~ ^[0-9a-f]{40}$ ]] || { echo 'deployment_base must be a full commit SHA.'; exit 1; }
+            git cat-file -e "$DEPLOYMENT_BASE^{commit}"
+            git merge-base --is-ancestor "$DEPLOYMENT_BASE" "$GITHUB_SHA" || { echo 'deployment_base must be an ancestor of the deployed commit.'; exit 1; }
+            base="$DEPLOYMENT_BASE"
           else
             base="$(git rev-parse HEAD^)"
           fi
