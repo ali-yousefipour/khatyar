@@ -1,5 +1,12 @@
 name: Verify canonical Khatyar server
 on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/migrate-khatyar-domain.yml'
+      - 'services/radio-ws/**'
+      - 'mobile/**'
+      - 'php/**'
   workflow_dispatch:
 
 permissions:
@@ -7,6 +14,7 @@ permissions:
 
 jobs:
   verify:
+    if: github.event_name == 'workflow_dispatch' || github.head_ref == 'fix/canonical-khatyar-domain-3.0.4'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
