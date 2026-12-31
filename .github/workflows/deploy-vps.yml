@@ -31,6 +31,7 @@ jobs:
         run: |
           set -euo pipefail
           cd php
+          npm install --no-save --no-package-lock typescript@5.9.3
           bash ./tools/build_panel_bundle.sh
           node --check app/assets/panel.bundle.js
 
@@ -50,15 +51,21 @@ jobs:
             printf '%s\n' php/app/assets/panel.bundle.js >> /tmp/khatyar-vps-files.txt
           fi
           sort -u -o /tmp/khatyar-vps-files.txt /tmp/khatyar-vps-files.txt
-          test -s /tmp/khatyar-vps-files.txt || { echo 'No PHP files changed in this range.'; exit 1; }
+          if [[ ! -s /tmp/khatyar-vps-files.txt ]]; then
+            echo 'No PHP files changed in this range; deployment is a no-op.'
+            echo 'deploy=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           while IFS= read -r path; do
             case "$path" in php/*) ;; *) echo "Rejected path: $path"; exit 1 ;; esac
             test -f "$path" || { echo "Changed file is missing: $path"; exit 1; }
           done < /tmp/khatyar-vps-files.txt
           tar --transform='s,^php/,,' -czf /tmp/khatyar-vps-payload.tar.gz -T /tmp/khatyar-vps-files.txt
           echo "files=$(wc -l < /tmp/khatyar-vps-files.txt | tr -d ' ')" >> "$GITHUB_OUTPUT"
+          echo 'deploy=true' >> "$GITHUB_OUTPUT"
 
       - name: Configure pinned SSH connection
+        if: steps.payload.outputs.deploy == 'true'
         shell: bash
         env:
           VPS_DEPLOY_KEY: ${{ secrets.VPS_DEPLOY_KEY }}
@@ -76,6 +83,7 @@ jobs:
           chmod 600 ~/.ssh/known_hosts
 
       - name: Transfer and install changed files on VPS
+        if: steps.payload.outputs.deploy == 'true'
         shell: bash
         env:
           VPS_DEPLOY_USER: ${{ secrets.VPS_DEPLOY_USER }}
