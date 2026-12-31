@@ -547,6 +547,15 @@ final class MediaRetention {
           $rows=$ids?self::rows($db,$sql.($dryRun?'':' FOR UPDATE'),[$cursor,$upper]):[];
           $stage='stage:'.$table;
           $section['candidates']=count($rows);$cut=time()-$days*86400;$last=$cursor;
+          $dryRefs=[];
+          if($dryRun&&$rows){
+            $dryPaths=[];
+            foreach($rows as $candidate)foreach($paths as $col){
+              $candidatePath=ltrim((string)($candidate[$col]??''),'/');
+              if($candidatePath!==''&&$candidatePath!=='expired:retention')$dryPaths[$candidatePath]=true;
+            }
+            if($dryPaths)$dryRefs=self::referenced($db,$schema,array_keys($dryPaths),$deadline-1,$stage,$out['reference_scan']);
+          }
           foreach($rows as $r){
             if(microtime(true)>$deadline-3){$section['time_budget']=true;break;}
             $last=(int)$r['id'];$found=[];$valid=true;
@@ -557,6 +566,7 @@ final class MediaRetention {
               $found[$path]=$info;
             }
             if(!$valid){$section['deferred']++;continue;}
+            if($dryRun&&array_intersect_key($found,$dryRefs)){$section['deferred']++;continue;}
             $legacyBytes=(int)($r['legacy_payload_bytes']??0);
             $section['candidate_legacy_payload_bytes']+=$legacyBytes;
             foreach($found as $path=>$info){
