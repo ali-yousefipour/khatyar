@@ -70,9 +70,11 @@ assert.match(legacyRuntimeEnv,/MYKET_KEY_PASSWORD=\n/,'tracked runtime env must 
 assert.equal(legacyPackage.version,'3.0.4');
 const radioContext=fs.readFileSync(path.join(root,'mobile/src/radio/RadioContext.js'),'utf8');
 assert.match(radioContext,/new WebSocket\(['"]wss:\/\/94\.184\.25\.243:9443\//,'radio client must connect directly to the server IP');
-assert.match(radioDeploy,/CERT_DIR=\/etc\/letsencrypt\/live\/khat-yar\.ir/);
-assert.match(radioDeploy,/openssl x509 .* -checkhost khat-yar\.ir/);
-assert.match(radioDeploy,/KHATYAR_RADIO_TLS_CERT=\/etc\/letsencrypt\/live\/khat-yar\.ir\/fullchain\.pem/);
+assert.match(radioDeploy,/CERT_DIR=\/etc\/letsencrypt\/live\/khatyar-radio-ip/);
+assert.match(radioDeploy,/--preferred-profile shortlived --ip-address 94\.184\.25\.243/);
+assert.match(radioDeploy,/-checkip 94\.184\.25\.243/);
+assert.match(radioDeploy,/openssl x509 .* -checkip 94\.184\.25\.243/);
+assert.match(radioDeploy,/KHATYAR_RADIO_TLS_CERT=\/etc\/letsencrypt\/live\/khatyar-radio-ip\/fullchain\.pem/);
 assert.match(vpsDeploy,/https:\/\/khat-yar\.ir:9443\/healthz/);
 assert.doesNotMatch(vpsDeploy,/https:\/\/94\.184\.25\.243:9443/);
 assert.match(phpEntry,/\$CONFIG\['public_url'\] = 'https:\/\/khat-yar\.ir'/);
