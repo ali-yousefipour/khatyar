@@ -7,7 +7,7 @@ const screen=fs.readFileSync(path.join(__dirname,'../src/screens/CheckInScreen.j
 const performance=screen.slice(screen.indexOf('function CheckInPerformanceTab(){'),screen.indexOf('function jalali_to_gregorian_client('));
 const details=screen.slice(screen.indexOf('function shiftTimeFa('),screen.indexOf('function shiftJalaliFa('));
 const trafficComponents=screen.slice(screen.indexOf('function ShiftTrafficLimits('),screen.indexOf('function SlideButton('));
-const input=performance+'\n'+details+'\n'+trafficComponents+'\nthis.componentTests={CheckInPerformanceTab,shiftIntervals,shiftLimitTimeFa,ShiftTrafficLimits};';
+const input=performance+'\n'+details+'\n'+trafficComponents+'\nthis.componentTests={CheckInPerformanceTab,shiftIntervals,shiftLimitTimeFa,ShiftTrafficLimits,ShiftOverallTraffic};';
 const compiled=require('@babel/core').transformSync(input,{
   configFile:false,babelrc:false,plugins:[require.resolve('@babel/plugin-transform-react-jsx')]
 }).code;
@@ -22,7 +22,7 @@ const sandbox={React:{createElement:(type,props,...children)=>({type,props:props
   useRef:()=>({current:0}),useEffect:()=>{},request:async url=>{requests.push(url);return {}},
   s:{},C:{},FONT:{},faNum,fmtMinFa:v=>String(v),shiftDisplayTitle,dailyAttendanceSessions:()=>[]};
 vm.createContext(sandbox);vm.runInContext(compiled,sandbox);
-const {CheckInPerformanceTab,shiftIntervals,shiftLimitTimeFa,ShiftTrafficLimits}=sandbox.componentTests;
+const {CheckInPerformanceTab,shiftIntervals,shiftLimitTimeFa,ShiftTrafficLimits,ShiftOverallTraffic}=sandbox.componentTests;
 function nodes(tree){return tree&&typeof tree==='object'?[tree,...(tree.children||[]).flatMap(nodes)]:[];}
 function allText(tree){return nodes(tree).filter(x=>x.type==='Text').flatMap(x=>x.children).join(' ');}
 const root=CheckInPerformanceTab();
@@ -38,6 +38,16 @@ for(const expected of ['ورود از','ورود تا','خروج از','خروج
 assert.equal(limits[1].limits[0][1],'07:40','legacy raw values remain readable');
 assert.equal(shiftLimitTimeFa('00:00',0),'۰۰:۰۰');
 assert.equal(shiftLimitTimeFa(null,0),'تعریف نشده');
+const autoEntry=allText(ShiftOverallTraffic({policy:{mode:'auto_entry',shift_type:'auto',entry_from:'08:15',entry_until:'09:30'}}));
+assert.ok(autoEntry.includes('بازه مجاز ورود در شیفت خودکار'));
+assert.ok(autoEntry.includes('۰۸:۱۵ تا ۰۹:۳۰'));
+assert.ok(autoEntry.includes('خروج بدون محدودیت'));
+assert.ok(allText(ShiftOverallTraffic({policy:{mode:'auto_any_time'}})).includes('ورود در تمام ساعات'));
+assert.ok(allText(ShiftOverallTraffic({policy:{mode:'auto_unconfigured'}})).includes('بازه مجاز ورود تعریف نشده است.'));
+const scheduleApi=fs.readFileSync(path.join(__dirname,'../../php/lib/routes.php'),'utf8');
+assert.match(scheduleApi,/'mode'=>\$mode,'shift_type'=>'auto'/);
+assert.match(scheduleApi,/\$dayShift\['auto_expected_min'\]/);
+
 const overall=shiftIntervals({traffic_policy:{mode:'overall'},segments:[{s:'08:00',e:'12:00',es:'07:00'}]});
 assert.equal(ShiftTrafficLimits({interval:overall[0]}),null,'legacy overall bounds are not mislabeled as directional');
 Promise.resolve(retry.props.onPress()).then(()=>{
