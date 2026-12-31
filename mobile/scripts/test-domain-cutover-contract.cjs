@@ -18,7 +18,7 @@ const legacyRuntimeEnv=fs.readFileSync(path.join(root,'web/mobile/.env'),'utf8')
 const legacyReleaseEnv=fs.readFileSync(path.join(root,'web/mobile/.env.release.example'),'utf8');
 const legacyPackage=JSON.parse(fs.readFileSync(path.join(root,'web/mobile/package.json'),'utf8'));
 const runtimeRoots=['mobile/src','mobile/plugins','web/mobile/src','php/app','php/lib','web/php','backend/src','services/radio-ws'];
-const legacyHostAllowlist=new Set(['mobile/src/api.js','mobile/src/update.js','web/mobile/src/api.js','web/mobile/src/update.js','mobile/plugins/khatyar-updater-native/KhatyarUpdaterModule.java']);
+const legacyHostAllowlist=new Set(['mobile/src/radio/RadioContext.js','mobile/src/api.js','mobile/src/update.js','web/mobile/src/api.js','web/mobile/src/update.js','mobile/plugins/khatyar-updater-native/KhatyarUpdaterModule.java']);
 function walkRuntime(dir){
   return fs.readdirSync(path.join(root,dir),{withFileTypes:true}).flatMap(entry=>{
     const rel=path.posix.join(dir,entry.name);
@@ -68,6 +68,8 @@ assert.match(legacyRuntimeEnv,/API_BASE=https:\/\/khat-yar\.ir\/api/);
 assert.match(legacyRuntimeEnv,/MYKET_STORE_PASSWORD=\n/,'tracked runtime env must not contain a signing password');
 assert.match(legacyRuntimeEnv,/MYKET_KEY_PASSWORD=\n/,'tracked runtime env must not contain a signing key password');
 assert.equal(legacyPackage.version,'3.0.4');
+const radioContext=fs.readFileSync(path.join(root,'mobile/src/radio/RadioContext.js'),'utf8');
+assert.match(radioContext,/new WebSocket\(['"]wss:\/\/94\.184\.25\.243:9443\//,'radio client must connect directly to the server IP');
 assert.match(radioDeploy,/CERT_DIR=\/etc\/letsencrypt\/live\/khat-yar\.ir/);
 assert.match(radioDeploy,/openssl x509 .* -checkhost khat-yar\.ir/);
 assert.match(radioDeploy,/KHATYAR_RADIO_TLS_CERT=\/etc\/letsencrypt\/live\/khat-yar\.ir\/fullchain\.pem/);
