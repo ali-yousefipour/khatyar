@@ -554,7 +554,7 @@ final class MediaRetention {
           $stage='stage:'.$table;
           $section['candidates']=count($rows);$cut=time()-$days*86400;$last=$cursor;
           $dryRefs=[];
-          if($rows){
+          if($dryRun&&$rows){
             $dryPaths=[];$dryExcludeIds=[];
             foreach($rows as $candidate){
               $candidateValid=true;
@@ -579,7 +579,7 @@ final class MediaRetention {
               $found[$path]=$info;
             }
             if(!$valid){$section['deferred']++;continue;}
-            if(array_intersect_key($found,$dryRefs)){$section['deferred']++;continue;}
+            if($dryRun&&array_intersect_key($found,$dryRefs)){$section['deferred']++;continue;}
             $legacyBytes=(int)($r['legacy_payload_bytes']??0);
             $section['candidate_legacy_payload_bytes']+=$legacyBytes;
             foreach($found as $path=>$info){
