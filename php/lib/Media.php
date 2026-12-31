@@ -346,7 +346,9 @@ final class MediaRetention {
     clearstatcache(true,$f);
     if(!file_exists($f))return ['state'=>'missing','full'=>$f];
     $real=realpath($f);
-    if($real===false||!str_starts_with($real,$base.'/')||!is_file($real))return ['state'=>'unsafe'];
+    $baseNorm=rtrim(str_replace('\\','/',$base),'/');
+    $realNorm=is_string($real)?str_replace('\\','/',$real):'';
+    if($real===false||!str_starts_with($realNorm,$baseNorm.'/')||!is_file($real))return ['state'=>'unsafe'];
     $mtime=@filemtime($real);$bytes=@filesize($real);
     if($mtime===false||$bytes===false)return ['state'=>'unsafe'];
     if($cut!==null&&$mtime>=$cut)return ['state'=>'recent'];
@@ -471,9 +473,9 @@ final class MediaRetention {
     return $refs;
   }
 
-  public static function run(PDO $db,string $root,bool $dryRun=false,int $limit=100,?string $only=null,bool $stageOnly=false): array {
+  public static function run(PDO $db,string $root,bool $dryRun=false,int $limit=100,?string $only=null,bool $stageOnly=false,bool $databaseAgeAuthoritative=true): array {
     $limit=max(1,min(250,$limit));$deadline=microtime(true)+16;
-    $out=['ok'=>false,'dry_run'=>$dryRun,'deleted_files'=>0,'deleted_bytes'=>0,'cleared_rows'=>0,'cleared_legacy_payload_bytes'=>0,'errors'=>[],'error_details'=>[],'sections'=>[],'pending_queue'=>null,'due_queue'=>null,'deferred_shared'=>0,'deferred_files'=>0,'reference_scan'=>['fields_total'=>0,'field_probes_completed'=>0,'queries'=>0,'complete'=>false],'bounded'=>true];
+    $out=['ok'=>false,'dry_run'=>$dryRun,'age_basis'=>$databaseAgeAuthoritative?'database':'database_and_file','deleted_files'=>0,'deleted_bytes'=>0,'cleared_rows'=>0,'cleared_legacy_payload_bytes'=>0,'errors'=>[],'error_details'=>[],'sections'=>[],'pending_queue'=>null,'due_queue'=>null,'deferred_shared'=>0,'deferred_files'=>0,'reference_scan'=>['fields_total'=>0,'field_probes_completed'=>0,'queries'=>0,'complete'=>false],'bounded'=>true];
     $lock=false;$stage='root';
     try{
       if(realpath($root)===false||!is_dir($root))throw new RuntimeException('media_root_missing');
@@ -550,7 +552,7 @@ final class MediaRetention {
             $last=(int)$r['id'];$found=[];$valid=true;
             foreach($paths as $col){
               $v=(string)($r[$col]??'');if($v===''||$v==='expired:retention')continue;
-              $path=ltrim($v,'/');$info=self::inspect($root,$path,$cut);
+              $path=ltrim($v,'/');$info=self::inspect($root,$path,$databaseAgeAuthoritative?null:$cut);
               if(!in_array($info['state'],['file','missing'],true)){$valid=false;break;}
               $found[$path]=$info;
             }
