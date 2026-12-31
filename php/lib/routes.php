@@ -13213,16 +13213,28 @@ route('POST', '/api/my/inbox-reports/{id}/archive', function($p,$b,$u){
   return ['ok'=>true, 'archived'=>$archive];
 });
 route('GET', '/api/my/reports/{id}/flow', function($p,$b,$u){
-  $rep = Db::one("SELECT sender_id,COALESCE(confidential_history,0) confidential_history FROM reports WHERE id=?", [(int)$p['id']]);
+  $rep = Db::one("SELECT sender_id,created_at,COALESCE(confidential_history,0) confidential_history FROM reports WHERE id=?", [(int)$p['id']]);
   if (!$rep) Http::error('یافت نشد',404);
   if ((int)$rep['sender_id'] === (int)$u['id'] && !empty($rep['confidential_history'])) return [];
-  return Db::all(
+  $created=Db::one(
+    "SELECT ra.id,ra.action,ra.note,ra.created_at,
+            af.first_name af_fn,af.last_name af_ln,NULL AS tu_fn,NULL AS tu_ln
+     FROM report_audit ra
+     LEFT JOIN users af ON af.id=ra.actor_id
+     WHERE ra.report_id=? AND ra.action='create' ORDER BY ra.id LIMIT 1",[(int)$p['id']]);
+  if(!$created)$created=Db::one(
+    "SELECT -r.id AS id,'create' AS action,NULL AS note,r.created_at,
+            af.first_name af_fn,af.last_name af_ln,NULL AS tu_fn,NULL AS tu_ln
+     FROM reports r LEFT JOIN users af ON af.id=r.sender_id WHERE r.id=?",[(int)$p['id']]);
+  $flow=Db::all(
     "SELECT rr.id, rr.action, rr.note, rr.created_at,
             af.first_name af_fn, af.last_name af_ln, tu.first_name tu_fn, tu.last_name tu_ln
      FROM report_routes rr
      LEFT JOIN users af ON af.id=rr.actor_id
      LEFT JOIN users tu ON tu.id=rr.to_user_id
-     WHERE rr.report_id=? ORDER BY rr.id", [$p['id']]);
+     WHERE rr.report_id=? ORDER BY rr.id", [(int)$p['id']]);
+  if($created)array_unshift($flow,$created);
+  return $flow;
 });
 
 /* ---------------- مدیریت ---------------- */
