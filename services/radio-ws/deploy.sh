@@ -9,7 +9,7 @@ stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 backup="/var/backups/khatyar-radio-ws/$stamp"
 install -d -o root -g root -m 0700 "$backup"
 printf 'redis_active=%s\nradio_active=%s\ntimer_active=%s\n' "$(systemctl is-active redis-server 2>/dev/null || true)" "$(systemctl is-active khatyar-radio-ws 2>/dev/null || true)" "$(systemctl is-active khatyar-certbot-renew.timer 2>/dev/null || true)" > "$backup/state.txt"
-for path in /etc/redis/redis.conf /etc/systemd/system/redis-server.service.d/20-khatyar-radio.conf /etc/systemd/system/khatyar-radio-ws.service /etc/khatyar-radio-ws.env /etc/systemd/system/khatyar-certbot-renew.service /etc/systemd/system/khatyar-certbot-renew.timer /usr/local/sbin/khatyar-radio-cert-renewed; do
+for path in /etc/redis/redis.conf /etc/systemd/system/redis-server.service.d/20-khatyar-radio.conf /etc/systemd/system/khatyar-radio-ws.service /etc/khatyar-radio-ws.env /etc/systemd/system/khatyar-certbot-renew.service /etc/systemd/system/khatyar-certbot-renew.timer /usr/local/sbin/khatyar-radio-cert-permissions /usr/local/sbin/khatyar-radio-cert-renewed; do
   if [[ -e "$path" ]]; then mkdir -p "$backup/files$(dirname "$path")"; cp -a "$path" "$backup/files$path"; fi
 done
 if [[ -d /opt/khatyar-radio-ws ]]; then tar -czf "$backup/old-app.tar.gz" -C /opt/khatyar-radio-ws .; touch "$backup/old-app-existed"; fi
@@ -54,11 +54,32 @@ KHATYAR_RADIO_REDIS_URL=redis://127.0.0.1:6379
 ENV
 chown root:khatyar-radio /etc/khatyar-radio-ws.env
 chmod 0640 /etc/khatyar-radio-ws.env
+cat > /usr/local/sbin/khatyar-radio-cert-permissions <<'PERMISSIONS'
+#!/bin/sh
+set -eu
+group=ssl-cert
+for path in /etc/letsencrypt/live /etc/letsencrypt/live/khatyar-ip /etc/letsencrypt/archive /etc/letsencrypt/archive/khatyar-ip; do
+  test -d "$path" || { echo "Missing TLS directory: $path" >&2; exit 1; }
+  chgrp "$group" "$path"
+  chmod 0750 "$path"
+done
+for link in /etc/letsencrypt/live/khatyar-ip/fullchain.pem /etc/letsencrypt/live/khatyar-ip/privkey.pem; do
+  target="$(readlink -f "$link")"
+  case "$target" in /etc/letsencrypt/archive/khatyar-ip/*) ;; *) echo 'TLS target is outside the Khatyar certificate archive.' >&2; exit 1 ;; esac
+  test -f "$target" || { echo 'TLS target is not a regular file.' >&2; exit 1; }
+  chgrp "$group" "$target"
+  chmod 0640 "$target"
+done
+PERMISSIONS
+chmod 0750 /usr/local/sbin/khatyar-radio-cert-permissions
+/usr/local/sbin/khatyar-radio-cert-permissions
 cat > /etc/systemd/system/khatyar-radio-ws.service <<'UNIT'
 [Unit]
 Description=Khatyar radio WebSocket notification relay
 After=network.target redis-server.service
 Requires=redis-server.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 Type=simple
@@ -71,8 +92,6 @@ Environment=NODE_OPTIONS=--max-old-space-size=48
 ExecStart=/usr/bin/node /opt/khatyar-radio-ws/server.js
 Restart=on-failure
 RestartSec=2
-StartLimitIntervalSec=60
-StartLimitBurst=5
 TimeoutStopSec=10
 MemoryMax=96M
 MemorySwapMax=0
@@ -96,6 +115,7 @@ UNIT
 cat > /usr/local/sbin/khatyar-radio-cert-renewed <<'HOOK'
 #!/bin/sh
 set -eu
+/usr/local/sbin/khatyar-radio-cert-permissions
 systemctl reload apache2
 systemctl try-restart khatyar-radio-ws.service || true
 HOOK
