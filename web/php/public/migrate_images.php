@@ -12,7 +12,7 @@ if (is_file($__root . '/.installed') && getenv('ALLOW_MAINTENANCE') !== '1') { h
  *   php /home/h301194/.../public/migrate_images.php
  *
  * یا از مرورگر با کلید (اگر CLI ندارید):
- *   https://app.khat-yar.ir/migrate_images.php?key=КЛЮЧ&limit=200
+ *   https://khat-yar.ir/migrate_images.php?key=КЛЮЧ&limit=200
  *   (КЛЮЧ همان cron_key است؛ هر بار اجرا limit رکورد را مهاجرت می‌کند تا timeout نشود)
  *
  * ⚠ قبل از اجرا حتماً از دیتابیس بکاپ بگیرید.
