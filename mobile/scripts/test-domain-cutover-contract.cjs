@@ -75,8 +75,8 @@ assert.match(radioDeploy,/--preferred-profile shortlived --ip-address 94\.184\.2
 assert.match(radioDeploy,/-checkip 94\.184\.25\.243/);
 assert.match(radioDeploy,/openssl x509 .* -checkip 94\.184\.25\.243/);
 assert.match(radioDeploy,/KHATYAR_RADIO_TLS_CERT=\/etc\/letsencrypt\/live\/khatyar-radio-ip\/fullchain\.pem/);
-assert.match(vpsDeploy,/https:\/\/khat-yar\.ir:9443\/healthz/);
-assert.doesNotMatch(vpsDeploy,/https:\/\/94\.184\.25\.243:9443/);
+assert.match(vpsDeploy,/https:\/\/94\.184\.25\.243:9443\/healthz/);
+assert.doesNotMatch(vpsDeploy,/https:\/\/khat-yar\.ir:9443/);
 assert.match(phpEntry,/\$CONFIG\['public_url'\] = 'https:\/\/khat-yar\.ir'/);
 assert.match(phpConfig,/'public_url' => 'https:\/\/khat-yar\.ir'/);
 assert.match(legacyPhpConfig,/'public_url' => 'https:\/\/khat-yar\.ir'/);
@@ -87,7 +87,7 @@ assert.ok(version.includes("const APP_VERSION = '"+packageVersion+"'"), 'Android
 assert.match(migration,/Validate canonical source configuration/);
 assert.match(migration,/getent ahostsv4 khat-yar\.ir/);
 assert.match(migration,/--resolve "khat-yar.ir:443:94\.184\.25\.243"/);
-assert.match(migration,/--resolve "khat-yar.ir:9443:94\.184\.25\.243"/);
+assert.match(migration,/https:\/\/94\.184\.25\.243:9443\/healthz/);
 assert.match(migration,/site_version.*3\.0\.4/);
 assert.match(migration,/gh release download v3\.0\.4/);
 assert.doesNotMatch(migration,/FTP_HOST|app\.yousefipour\.ir|yousefipour\.ir/,'verification workflow must not deploy to or contact the retired host');
