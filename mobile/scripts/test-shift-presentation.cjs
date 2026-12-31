@@ -44,7 +44,7 @@ const normalizedAutoEntry=autoEntry.replace(/\s+/g,' ');
 assert.ok(normalizedAutoEntry.includes(shiftTimeFa('08:15')+' تا '+shiftTimeFa('09:30')));
 assert.ok(autoEntry.includes('خروج بدون محدودیت'));
 assert.ok(allText(ShiftOverallTraffic({policy:{mode:'auto_any_time'}})).includes('ورود در تمام ساعات'));
-assert.ok(allText(ShiftOverallTraffic({policy:{mode:'auto_unconfigured'}})).includes('بازه مجاز ورود تعریف نشده است.'));
+assert.ok(allText(ShiftOverallTraffic({policy:{mode:'auto_unconfigured'}})).includes('قانون شیفت خودکار یا بازه مجاز ورود تنظیم نشده است.'));
 const scheduleApi=fs.readFileSync(path.join(__dirname,'../../php/lib/routes.php'),'utf8');
 assert.match(scheduleApi,/'mode'=>\$mode,'shift_type'=>'auto'/);
 assert.match(scheduleApi,/\$dayShift\['auto_expected_min'\]/);
