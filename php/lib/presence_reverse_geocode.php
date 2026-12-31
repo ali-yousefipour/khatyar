@@ -50,7 +50,7 @@ function presence_reverse_geocode($lat, $lon): array {
             CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 2,
             CURLOPT_TIMEOUT => 5, CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_HTTPHEADER => [
-                'User-Agent: KhatyarTaxiManagement/1.0 (https://app.yousefipour.ir)',
+                'User-Agent: KhatyarTaxiManagement/1.0 (https://app.khat-yar.ir)',
                 'Accept: application/json', 'Accept-Language: fa,en'
             ]
         ]);
