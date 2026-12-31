@@ -24,6 +24,9 @@ concurrency:
 
 jobs:
   deploy-php:
+    # Disabled after the migration from the shared host to the VPS. Kept for
+    # history because other repository checks still inspect this workflow.
+    if: ${{ false }}
     name: Upload changed PHP files to Khatyar Host
     runs-on: ubuntu-latest
     timeout-minutes: 35
