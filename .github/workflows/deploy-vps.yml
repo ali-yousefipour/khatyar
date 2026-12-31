@@ -84,6 +84,7 @@ jobs:
           set -euo pipefail
           destination="${VPS_DEPLOY_PATH:-/var/www/html/khatyar-app}"
           [[ "$destination" =~ ^/[A-Za-z0-9._/-]+$ ]] || { echo 'VPS_DEPLOY_PATH is invalid.'; exit 1; }
+          [[ "$destination" != *"/../"* && "$destination" != */.. ]] || { echo 'VPS_DEPLOY_PATH cannot traverse parent directories.'; exit 1; }
           scp -i ~/.ssh/khatyar_vps -o IdentitiesOnly=yes /tmp/khatyar-vps-payload.tar.gz "$VPS_DEPLOY_USER@94.184.25.243:/tmp/khatyar-vps-payload-${GITHUB_RUN_ID}.tar.gz"
           ssh -i ~/.ssh/khatyar_vps -o IdentitiesOnly=yes "$VPS_DEPLOY_USER@94.184.25.243" \
             "set -eu; d='$destination'; test -d \"\$d\"; test -w \"\$d\"; tar -tzf /tmp/khatyar-vps-payload-${GITHUB_RUN_ID}.tar.gz | while IFS= read -r f; do case \"\$f\" in /*|../*|*/../*) exit 31 ;; esac; done; tar -xzf /tmp/khatyar-vps-payload-${GITHUB_RUN_ID}.tar.gz --no-same-owner -C \"\$d\"; rm -f /tmp/khatyar-vps-payload-${GITHUB_RUN_ID}.tar.gz"
