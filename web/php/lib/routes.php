@@ -7908,7 +7908,7 @@ route('POST', '/api/admin/cleanup-attachments', function($p,$b,$u){
   return ['ok'=>true, 'applied'=>$rep];
 }, false, ADMIN);
 
-// اجرای خودکار از طریق Cron:  wget -qO- "https://app.yousefipour.ir/api/cron/cleanup?key=КЛЮЧ"
+// اجرای خودکار از طریق Cron:  wget -qO- "https://app.khat-yar.ir/api/cron/cleanup?key=КЛЮЧ"
 route('GET', '/api/cron/cleanup', function($p,$b,$u){
   $cfg = Db::one("SELECT value FROM app_settings WHERE `key`='cron_key'");
   $key = $cfg ? json_decode($cfg['value'], true) : null;
@@ -8845,7 +8845,7 @@ route('POST', '/api/auth/forgot', function($p,$b){
     $newpw = bin2hex(random_bytes(4)); // ۸ کاراکتر
     Db::run("UPDATE users SET password_hash=?, must_change_pw=1 WHERE id=?", [password_hash($newpw, PASSWORD_BCRYPT), $u['id']]);
     $body = "سلام {$u['first_name']} {$u['last_name']}\nرمز عبور جدید شما: {$newpw}\nلطفاً پس از ورود، رمز را تغییر دهید.";
-    $pub = parse_url($GLOBALS['CONFIG']['public_url'] ?: 'https://app.yousefipour.ir', PHP_URL_HOST) ?: 'yousefipour.ir';
+    $pub = parse_url($GLOBALS['CONFIG']['public_url'] ?: 'https://app.khat-yar.ir', PHP_URL_HOST) ?: 'khat-yar.ir';
     $headers = "From: no-reply@$pub\r\nReply-To: no-reply@$pub\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n";
     @mail($u['email'], '=?UTF-8?B?'.base64_encode('بازیابی رمز عبور — سامانه تاکسیرانی').'?=', $body, $headers);
     Db::run("INSERT INTO activity_logs(user_id,event) VALUES(?, 'password_reset_email')", [$u['id']]);
@@ -9491,7 +9491,7 @@ function enforce_attachment($section, $name, $dataUrl) {
 }
 
 // ارسال Push هشدارهای انقضا (برای اجرای روزانه با Cron). با کلید مخفی محافظت می‌شود.
-// نمونهٔ Cron روزانه:  wget -qO- "https://app.yousefipour.ir/api/cron/push-expiry?key=КЛЮЧ"
+// نمونهٔ Cron روزانه:  wget -qO- "https://app.khat-yar.ir/api/cron/push-expiry?key=КЛЮЧ"
 route('GET', '/api/cron/push-expiry', function($p,$b,$u){
   $cfg = Db::one("SELECT value FROM app_settings WHERE `key`='cron_key'");
   $key = $cfg ? trim((string)json_decode($cfg['value'], true)) : '';
