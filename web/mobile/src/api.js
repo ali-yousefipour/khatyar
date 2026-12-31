@@ -134,8 +134,7 @@ function imageSource(val) {
   const base = apiBase().replace(/\/api$/, '');
   const uri = canonicalizeServerUrl(val.indexOf('/api/') === 0 ? base + val : val);
   const firstParty = uri.startsWith(base + '/api/') ||
-    uri.startsWith('https://khat-yar.ir/api/') ||
-    uri.startsWith('https://www.khat-yar.ir/api/');
+    uri.startsWith('https://khat-yar.ir/api/');
   return { uri, ...(firstParty && accessToken ? { headers: { Authorization: 'Bearer ' + accessToken } } : {}) };
 }
 
