@@ -17,7 +17,7 @@ async function drop(uri){if(uri)await FileSystem.deleteAsync(uri,{idempotent:tru
 function cacheIdentity(source){
   // Persist only authenticated first-party media, never signed URLs or
   // arbitrary external images. External images keep their normal HTTP cache.
-  if(!ROOT||typeof source?.uri!=='string'||!/^https:\/\/khat-yar\.ir\/api\/(?:media|station-image\.php|personnel-vehicle-asset-photo\.php)\?/.test(source.uri))return null;
+  if(!ROOT||typeof source?.uri!=='string'||!/^https:\/\/(?:khat-yar\.ir|www\.khat-yar\.ir|94\.184\.25\.243)\/api\/(?:media|station-image\.php|personnel-vehicle-asset-photo\.php)\?/.test(source.uri))return null;
   try{
     const query=source.uri.slice(source.uri.indexOf('?')+1).split('&');
     const parts=query.map(x=>{const i=x.indexOf('=');return [decodeURIComponent(i<0?x:x.slice(0,i)),i<0?'':decodeURIComponent(x.slice(i+1))];});
