@@ -1860,7 +1860,7 @@ function ShiftOverallTraffic({policy}){
   if(policy?.mode==='auto_entry'&&policy.entry_from&&policy.entry_until)return <View style={s.shiftTrafficOverall}><Text style={s.shiftTrafficLabel}>بازه مجاز ورود در شیفت خودکار</Text><Text style={s.shiftTrafficValue}>{shiftTimeFa(policy.entry_from)} تا {shiftTimeFa(policy.entry_until)} · خروج بدون محدودیت</Text></View>;
   if(policy?.mode==='auto_any_time')return <View style={s.shiftTrafficOverall}><Text style={s.shiftTrafficLabel}>محدودیت شیفت خودکار</Text><Text style={s.shiftTrafficValue}>ورود در تمام ساعات · خروج بدون محدودیت</Text></View>;
   if(policy?.mode==='auto_disabled')return <View style={s.shiftTrafficOverall}><Text style={s.shiftTrafficLabel}>محدودیت شیفت خودکار</Text><Text style={s.shiftTrafficValue}>ثبت ورود غیرفعال · خروج بدون محدودیت</Text></View>;
-  if(policy?.mode==='auto_unconfigured')return <View style={s.shiftTrafficOverall}><Text style={s.shiftTrafficLabel}>محدودیت شیفت خودکار</Text><Text style={s.shiftTrafficValue}>بازه مجاز ورود تعریف نشده است.</Text></View>;
+  if(policy?.mode==='auto_unconfigured')return <View style={s.shiftTrafficOverall}><Text style={s.shiftTrafficLabel}>محدودیت شیفت خودکار</Text><Text style={s.shiftTrafficValue}>قانون شیفت خودکار یا بازه مجاز ورود تنظیم نشده است.</Text></View>;
   if(policy?.from&&policy?.until)return <View style={s.shiftTrafficOverall}><Text style={s.shiftTrafficLabel}>بازه کلی مجاز ثبت تردد</Text><Text style={s.shiftTrafficValue}>{shiftTimeFa(policy.from)} تا {shiftTimeFa(policy.until)}</Text></View>;
   if(policy?.mode==='unrestricted')return <Text style={s.shiftDetailEmpty}>بازه ثابت مجاز ثبت ورود و خروج برای این روز تعریف نشده است.</Text>;
   return null;
