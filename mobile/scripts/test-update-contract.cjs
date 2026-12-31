@@ -27,7 +27,9 @@ const sha = 'a'.repeat(64);
 
 assert.equal(validateUpdateUrl('https://khat-yar.ir/release/line-app.apk'), true);
 assert.equal(validateUpdateUrl('https://94.184.25.243/release/line-app.apk'), false, 'IP literals are not a trusted TLS update origin');
+assert.equal(validateUpdateUrl('https://94.184.25.243/release/line-app.apk', sha), false, 'A pinned hash must not re-enable direct IP origins');
 assert.equal(validateUpdateUrl('https://app.yousefipour.ir/release/old.apk'), false, 'Old host is no longer a trusted APK origin');
+assert.equal(validateUpdateUrl('https://app.yousefipour.ir/release/old.apk', sha), false, 'A pinned hash must not re-enable retired domains');
 assert.equal(validateUpdateUrl('https://github.com/ali-yousefipour/khatyar/releases/latest/download/khatyar.apk'), true);
 assert.equal(validateUpdateUrl('https://github.com/ali-yousefipour/khatyar-releases/releases/latest/download/khat-yar.apk'), true, 'Separate official release repository is trusted');
 assert.equal(validateUpdateUrl('https://github.com/ali-yousefipour/khatyar-releases/releases/download/v2.0.3/khat-yar.apk'), true);
