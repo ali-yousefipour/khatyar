@@ -26,6 +26,7 @@ const { validateUpdateUrl, checkVersion } = context.api;
 const sha = 'a'.repeat(64);
 
 assert.equal(validateUpdateUrl('https://khat-yar.ir/release/line-app.apk'), true);
+assert.equal(validateUpdateUrl('https://94.184.25.243/release/line-app.apk'), false, 'IP literals are not a trusted TLS update origin');
 assert.equal(validateUpdateUrl('https://app.yousefipour.ir/release/old.apk'), false, 'Old host is no longer a trusted APK origin');
 assert.equal(validateUpdateUrl('https://github.com/ali-yousefipour/khatyar/releases/latest/download/khatyar.apk'), true);
 assert.equal(validateUpdateUrl('https://github.com/ali-yousefipour/khatyar-releases/releases/latest/download/khat-yar.apk'), true, 'Separate official release repository is trusted');
