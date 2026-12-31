@@ -113,5 +113,29 @@ vm.runInContext(source+'\nthis.queue={enqueue,pending,flush,retryOne};',ctx);
   await queue.retryOne('pending-exit',async()=>({ok:true}));
   await queue.retryOne('following-entry',async()=>({ok:true}));
   assert.equal((await queue.pending()).length,0);
-  console.log('PASS offline check-in/checkout: dependent ACK, chronological sessions, blocked 409 cascade and manual retry');
+  let unblock;
+  let entered;
+  const blocked=new Promise(resolve=>{unblock=resolve;});
+  const started=new Promise(resolve=>{entered=resolve;});
+  await queue.enqueue({path:'/checklist/durable',client_uuid:'queue-blocker',body:{}});
+  const backgroundFlush=queue.flush(async item=>{
+    if(item.client_uuid==='queue-blocker'){entered();await blocked;}
+    return {ok:true,id:700};
+  },{force:true});
+  await started;
+  await queue.enqueue({path:'/attendance/exit',client_uuid:'urgent-exit',body:{driver_id:7,attendance_id:701}});
+  let urgentSent=false;
+  const urgentReceipt=await queue.retryOne('urgent-exit',async item=>{
+    urgentSent=true;
+    return {ok:true,id:701,driver_id:7,client_uuid:item.client_uuid};
+  },{},false,true);
+  assert.equal(urgentSent,true,'urgent driver exit must bypass an unrelated active queue drain');
+  assert.equal(urgentReceipt.id,701);
+  unblock();
+  await backgroundFlush;
+  assert.equal((await queue.pending()).length,0);
+  const api=fs.readFileSync(path.join(__dirname,'../src/api.js'),'utf8');
+  assert.ok(api.includes('retryQueuedRequest(payload.client_uuid,{urgent:true})'));
+  assert.ok(api.includes('false,urgent'));
+  console.log('PASS offline check-in/checkout: dependent ACK, chronological sessions, blocked 409 cascade, manual retry and urgent driver-exit bypass');
 })().catch(err=>{console.error(err);process.exitCode=1;});
