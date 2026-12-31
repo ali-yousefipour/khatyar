@@ -3,7 +3,7 @@ $__root = realpath(__DIR__ . '/../');
 if (!$__root) $__root = dirname(__DIR__);
 if (is_file($__root . '/.installed') && getenv('ALLOW_MAINTENANCE') !== '1') { http_response_code(403); exit('Maintenance scripts are disabled.'); }
 
-// نصاب وب: http://app.yousefipour.ir/install.php
+// نصاب وب: http://app.khat-yar.ir/install.php
 $ROOT = __DIR__ . '/..';
 $LOCK = "$ROOT/.installed";
 require "$ROOT/lib/Db.php";
@@ -66,7 +66,7 @@ if (!$done && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $done = true; $msg = ['s', 'نصب با موفقیت انجام شد. اکنون می‌توانید وارد پنل شوید.'];
   } catch (Throwable $e) { if (isset($pdo) && $pdo->inTransaction()) $pdo->rollBack(); $msg = ['e', 'خطا: ' . $e->getMessage()]; }
 }
-$d = ['db_host'=>'localhost','db_name'=>'h301194_app','db_user'=>'h301194_app','public_url'=>'https://app.yousefipour.ir'];
+$d = ['db_host'=>'localhost','db_name'=>'h301194_app','db_user'=>'h301194_app','public_url'=>'https://app.khat-yar.ir'];
 ?>
 <!DOCTYPE html><html lang="fa" dir="rtl"><head><meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
