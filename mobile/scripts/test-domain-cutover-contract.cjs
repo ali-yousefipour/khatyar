@@ -81,7 +81,7 @@ assert.doesNotMatch(station,/app\.yousefipour\.ir/,'active station media must no
 const packageVersion=JSON.parse(fs.readFileSync(path.join(root,'mobile/package.json'),'utf8')).version;
 assert.ok(version.includes("const APP_VERSION = '"+packageVersion+"'"), 'Android release version must match package.json');
 assert.match(migration,/Validate canonical source configuration/);
-assert.match(migration,/getent ahostsv4 khat-yar\\.ir/);
+assert.match(migration,/getent ahostsv4 khat-yar\.ir/);
 assert.match(migration,/--resolve "khat-yar.ir:443:94\.184\.25\.243"/);
 assert.match(migration,/--resolve "khat-yar.ir:9443:94\.184\.25\.243"/);
 assert.match(migration,/site_version.*3\.0\.4/);
