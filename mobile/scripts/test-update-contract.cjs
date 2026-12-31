@@ -67,6 +67,8 @@ assert.equal(validateUpdateUrl('https://evil.org@bad.example.org/update.apk'), f
 
   assert.match(nativeSource, /TRUSTED_UPDATE_HOSTS = \{\s*"khat-yar\.ir"\s*\}/,
     'the native updater must trust only the canonical HTTPS domain');
+  assert.match(nativeSource, /boolean retiredHost = "yousefipour\\.ir"\\.equals\\(normalizedHost\\) \\|\\| normalizedHost\\.endsWith\\("\\.yousefipour\\.ir"\\)/, 'native updater must reject retired domains even with a pinned digest');
+  assert.match(nativeSource, /boolean ipLiteral = normalizedHost\\.matches/, 'native updater must reject IP literal origins');
 assert.match(nativeSource, /TRUSTED_GITHUB_RELEASE_HOST/);
   assert.match(nativeSource, /TRUSTED_GITHUB_ASSET_HOST/);
   assert.match(nativeSource, /validateUpdateUrl\(finalUrl, !expected\.isEmpty\(\)\)/);
