@@ -9,7 +9,7 @@ const app = require(path.join(root, 'app.config.js'))({ config: {} });
 const phpRoutes = fs.readFileSync(path.join(root, '../php/lib/routes.php'), 'utf8');
 const phpHealth = fs.readFileSync(path.join(root, '../php/app/index.php'), 'utf8');
 const version = pkg.version.split('.').map(Number);
-const expectedAndroidCode = version[0] * 10000 + version[1] * 100 + version[2];
+const expectedAndroidCode = version[0] * 10000 + version[1] * 1000 + version[2] * 100;
 
 assert.equal(lock.version, pkg.version, 'package-lock version must match package.json');
 assert.equal(lock.packages?.['']?.version, pkg.version, 'root lock entry must match package.json');
