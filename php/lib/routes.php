@@ -7897,6 +7897,20 @@ route('GET', '/api/my/shift-schedule', function($p,$b,$u){
       ? _shift_day_row((int)($dayShift['shift_id']??$dayShift['id']??0),$j)
       : null;
     $effectiveTraffic=$dayShift?ShiftCalc::scheduleTrafficDetails($dayShift,$j,$dr):['segments'=>[],'traffic_policy'=>null];
+    $cal=ShiftCalc::calendarDay($j);
+    $isCalHoliday=!empty($cal['is_official_holiday'])||!empty($cal['is_manual_holiday']);
+    if($dayShift&&($dayShift['type']??'')==='auto'){
+      $autoEnabled=!empty($dayShift['auto_shift_enabled']);
+      $anyTime=!empty($dayShift['checkin_any_time']);
+      $from=trim((string)($dayShift['allowed_checkin_from']??''));
+      $until=trim((string)($dayShift['allowed_checkin_to']??''));
+      $mode=($isCalHoliday||ShiftCalc::isFriday($j))?'unrestricted':(!$autoEnabled?'auto_disabled':($anyTime?'auto_any_time':(($from!==''&&$until!=='')?'auto_entry':'auto_unconfigured')));
+      $effectiveTraffic=['segments'=>[],'traffic_policy'=>[
+        'mode'=>$mode,'shift_type'=>'auto',
+        'entry_from'=>$from!==''?$from:null,
+        'entry_until'=>$until!==''?$until:null,
+      ]];
+    }
     $effectiveSegments=$effectiveTraffic['segments'];
     // The original permanent assignment is distinct from temporary replacement duty.
     $permanent=class_exists('LeaveSubstituteCoverage')?LeaveSubstituteCoverage::ownShift($userId,$j):null;
@@ -7906,9 +7920,11 @@ route('GET', '/api/my/shift-schedule', function($p,$b,$u){
     $permanentTraffic=$permanent?ShiftCalc::scheduleTrafficDetails($permanent,$j,$permanentRow):['segments'=>[],'traffic_policy'=>null];
     $permanentSegments=$permanentTraffic['segments'];
     $permanentMinutes=$permanent?max(0,(int)ShiftCalc::expectedMinutes($permanent,$j,$permanentRow)):null;
-    $mins=$dayShift ? max(0,(int)ShiftCalc::expectedMinutes($dayShift,$j,$dr)) : 0;
-    $cal=ShiftCalc::calendarDay($j);
-    $isCalHoliday=!empty($cal['is_official_holiday'])||!empty($cal['is_manual_holiday']);
+    $mins=$dayShift
+      ? (($dayShift['type']??'')==='auto'
+        ? (($isCalHoliday||ShiftCalc::isFriday($j))?0:max(0,(int)($dayShift['auto_expected_min']??0)))
+        : max(0,(int)ShiftCalc::expectedMinutes($dayShift,$j,$dr)))
+      : 0;
     $noShift=!$dayShift;
     $days[]=[
       'date'=>$j,
