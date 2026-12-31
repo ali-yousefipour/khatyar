@@ -53,10 +53,9 @@ assert.doesNotMatch(station,/app\.yousefipour\.ir/,'active station media must no
 const packageVersion=JSON.parse(fs.readFileSync(path.join(root,'mobile/package.json'),'utf8')).version;
 assert.ok(version.includes("const APP_VERSION = '"+packageVersion+"'"), 'Android release version must match package.json');
 assert.match(migration,/Verify canonical source configuration/);
-assert.match(migration,/--resolve "khat-yar.ir:443:94\\.184\\.25\\.243"/);
-assert.match(migration,/--resolve "khat-yar.ir:9443:94\\.184\\.25\\.243"/);
-assert.match(migration,/site_version.*3\\.0\\.4/);
-assert.match(migration,/gh release download v3\\.0\\.4/);
-assert.doesNotMatch(migration,/FTP_HOST|app\\.yousefipour\\.ir|yousefipour\\.ir/,'verification workflow must not deploy to or contact the retired host');
+assert.match(migration,/--resolve "khat-yar.ir:443:94\.184\.25\.243"/);
+assert.match(migration,/--resolve "khat-yar.ir:9443:94\.184\.25\.243"/);
+assert.match(migration,/site_version.*3\.0\.4/);
+assert.match(migration,/gh release download v3\.0\.4/);
+assert.doesNotMatch(migration,/FTP_HOST|app\.yousefipour\.ir|yousefipour\.ir/,'verification workflow must not deploy to or contact the retired host');
 console.log('PASS canonical host, TLS, WSS, PHP, updater, and 3.0.4 release contracts');
-console.log('PASS migration policy: new domain, 3.0.4, validated release, and no legacy API compatibility');
