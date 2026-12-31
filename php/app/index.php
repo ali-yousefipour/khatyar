@@ -17,10 +17,8 @@ $ROOT = __DIR__ . '/..';
 require "$ROOT/lib/Db.php"; require "$ROOT/lib/Jwt.php"; require "$ROOT/lib/Http.php";
 $CONFIG = require "$ROOT/config.php";
 if (method_exists('Db', 'installApiExceptionHandler') && strpos($_SERVER['REQUEST_URI'] ?? '', '/api') === 0) Db::installApiExceptionHandler();
-// A reused hosting .env may still point at the previous virtual host.
-// Set the canonical origin only for the production hosts that we serve.
-$requestHost = strtolower((string)($_SERVER['HTTP_HOST'] ?? ''));
-if (in_array($requestHost, ['94.184.25.243', 'khat-yar.ir', 'www.khat-yar.ir'], true)) $CONFIG['public_url'] = 'https://khat-yar.ir';
+// All generated public URLs and CORS policy use one canonical HTTPS origin.
+$CONFIG['public_url'] = 'https://khat-yar.ir';
 header('X-Content-Type-Options: nosniff'); header('X-Frame-Options: SAMEORIGIN'); header("Content-Security-Policy: frame-ancestors 'self'"); header('Referrer-Policy: strict-origin-when-cross-origin');
 header('Permissions-Policy: camera=(self), microphone=(self), geolocation=(self)'); header('Cross-Origin-Resource-Policy: same-origin');
 if (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') header('Strict-Transport-Security: max-age=31536000; includeSubDomains; preload');
