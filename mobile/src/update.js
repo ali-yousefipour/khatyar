@@ -1,7 +1,7 @@
 import * as Application from 'expo-application';
 import { request } from './api';
 
-const TRUSTED_UPDATE_HOST = 'khat-yar.ir';
+const TRUSTED_UPDATE_HOSTS = new Set(['khat-yar.ir', '94.184.25.243']);
 const TRUSTED_GITHUB_RELEASE_HOST = 'github.com';
 const TRUSTED_GITHUB_RAW_HOST = 'raw.githubusercontent.com';
 const TRUSTED_GITHUB_ASSET_HOST = 'release-assets.githubusercontent.com';
@@ -17,7 +17,7 @@ export function validateUpdateUrl(value, sha256 = '') {
     const portOk = !u.port || u.port === '443';
     if (u.protocol !== 'https:' || !portOk) return false;
     if (u.username || u.password) return false;
-    if (host === TRUSTED_UPDATE_HOST) return true;
+    if (TRUSTED_UPDATE_HOSTS.has(host)) return true;
     // GitHub serves release downloads via its HTTPS asset CDN.
     if (host === TRUSTED_GITHUB_ASSET_HOST) return true;
     // Other administrator-configured HTTPS hosts require a pinned APK digest.
