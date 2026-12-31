@@ -17,6 +17,7 @@ on:
   push:
     branches:
       - "main"
+      - "release/**"
     paths:
       - 'mobile/**'
       - '.github/workflows/build-android-myket.yml'
