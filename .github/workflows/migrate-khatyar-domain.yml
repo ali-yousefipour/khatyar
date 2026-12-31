@@ -35,12 +35,25 @@ jobs:
           set -euo pipefail
           body="$RUNNER_TEMP/khatyar-health.json"
           resolved_ip="$(getent ahostsv4 khat-yar.ir | awk 'NR==1 {print $1}')"
-          test "$resolved_ip" = '94.184.25.243'
-          code="$(curl --fail --silent --show-error --max-time 30 \
+          echo "DNS khat-yar.ir -> ${resolved_ip:-<unresolved>}; expected 94.184.25.243"
+          if [[ "$resolved_ip" != '94.184.25.243' ]]; then
+            echo 'DNS cutover is incomplete: khat-yar.ir must resolve to 94.184.25.243.' >&2
+            exit 20
+          fi
+          set +e
+          code="$(curl --silent --show-error --max-time 30 \
             --resolve "khat-yar.ir:443:94.184.25.243" \
             -w '%{http_code}' "https://khat-yar.ir/api/health?verify=$GITHUB_SHA" -o "$body")"
-          test "$code" = 200
-          php -r '$v=json_decode(file_get_contents($argv[1]),true);if(!is_array($v)||($v["ok"]??false)!==true||($v["db"]??false)!==true||($v["site_version"]??"")!=="3.0.4")exit(1);' "$body"
+          curl_status=$?
+          set -e
+          if [[ $curl_status -ne 0 ]]; then
+            echo "HTTPS API request failed (curl exit $curl_status); verify server firewall, TLS/SNI and Apache virtual host." >&2
+            exit 21
+          fi
+          echo "API health HTTP status: $code"
+          cat "$body"
+          if [[ "$code" != 200 ]]; then echo 'API health endpoint did not return HTTP 200.' >&2; exit 22; fi
+          php -r '$v=json_decode(file_get_contents($argv[1]),true);if(!is_array($v)||($v["ok"]??false)!==true||($v["db"]??false)!==true||($v["site_version"]??"")!=="3.0.4"){fwrite(STDERR,"Health JSON must report ok=true, db=true, site_version=3.0.4\\n");exit(23);}' "$body"
           curl --fail --silent --show-error --max-time 30 https://khat-yar.ir/ >/dev/null
           echo 'Canonical HTTPS API and website are serving release 3.0.4.'
 
