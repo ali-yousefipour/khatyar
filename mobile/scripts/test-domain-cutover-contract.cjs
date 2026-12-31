@@ -26,7 +26,7 @@ function walkRuntime(dir){
   });
 }
 const retiredRuntimeHits=[];
-const retiredRuntimePattern=/(?:[a-z0-9-]+\.)?yousefipour\.ir|94\.184\.25\.243/gi;
+const retiredRuntimePattern=/(?:[a-z0-9-]+\.)?yousefipour\.ir|94\.184\.25\.243|(?:app|admin|www)\.khat-yar\.ir/gi;
 for(const dir of runtimeRoots){
   for(const file of walkRuntime(dir)){
     if(legacyHostAllowlist.has(file))continue;
