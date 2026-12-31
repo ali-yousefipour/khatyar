@@ -308,12 +308,32 @@ export async function getAppLoginConfig(){
 }
 export async function requestAppLoginOtp(username,device_id){return _sessionFormPost('/session/app-login-request',{username,device_id})}
 export async function verifyAppLoginOtp(body){return _sessionFormPost('/session/app-login-verify',body)}
+export function canonicalizeServerUrl(value) {
+  try {
+    const url = new URL(String(value));
+    const host = url.hostname.toLowerCase();
+    const retiredHost = host === 'yousefipour.ir' || host.endsWith('.yousefipour.ir');
+    if (retiredHost || host === '94.184.25.243' || host === 'www.khat-yar.ir') {
+      url.protocol = 'https:';
+      url.hostname = 'khat-yar.ir';
+      url.port = '';
+      return url.toString();
+    }
+    if (host === 'khat-yar.ir' && url.protocol !== 'https:') {
+      url.protocol = 'https:';
+      url.port = '';
+      return url.toString();
+    }
+  } catch (_) {}
+  return value;
+}
+
 export function imageSource(val){
   if(!val)return null;if(typeof val!=='string')return val;
   if(val.indexOf('data:')===0)return{uri:val};
   const base=apiBase().replace(/\/api$/,'');
-  let uri=val.indexOf('/api/')===0?base+val:val;
-  const trustedApiOrigins=[base,'https://khat-yar.ir','https://www.khat-yar.ir'];
+  let uri=canonicalizeServerUrl(val.indexOf('/api/')===0?base+val:val);
+  const trustedApiOrigins=[base,'https://khat-yar.ir'];
   const firstParty=trustedApiOrigins.some(origin=>uri.startsWith(origin+'/api/'));
   // Android already authenticates via headers. Strip the rotating, short-lived
   // signed media query token so the cache identity is stable across responses.

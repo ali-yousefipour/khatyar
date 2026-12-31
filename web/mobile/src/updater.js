@@ -11,6 +11,7 @@
 import { Alert, Linking } from 'react-native';
 import Constants from 'expo-constants';
 import { request } from './api';
+import { validateUpdateUrl } from './update';
 
 export function currentVersion() {
   return Constants.expoConfig?.version || '—';
@@ -24,7 +25,8 @@ export async function checkForUpdate(userInitiated = false) {
   try {
     const info = await request('/app/version', { auth: false, noStore: true });
     const latest = info?.latest_version || info?.app_version;
-    const apkUrl = info?.apk_url;
+    const rawApkUrl = info?.apk_url;
+    const apkUrl = validateUpdateUrl(rawApkUrl, info?.apk_sha256 || info?.sha256) ? rawApkUrl : '';
     const cur = currentVersion();
     if (!latest) {
       if (userInitiated) Alert.alert('بروزرسانی', 'اطلاعات نسخه از سرور دریافت نشد.');

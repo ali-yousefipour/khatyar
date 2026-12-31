@@ -32,6 +32,6 @@ return [
   })(),
   'access_ttl' => 30 * 24 * 3600, // نشست تا زمان خروج
   'refresh_ttl' => 30 * 24 * 3600,
-  'public_url' => getenv('PUBLIC_URL') ?: '',
+  'public_url' => 'https://khat-yar.ir',
   'upgrade_key' => getenv('UPGRADE_KEY') ?: 'change-this-upgrade-key',
 ];

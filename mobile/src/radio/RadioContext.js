@@ -293,8 +293,7 @@ const connectRealtime=async(generation)=>{
     if(attempt!==wsAttemptRef.current||generation!==sessionRef.current||AppState.currentState!=='active')return;
     const ticket=await request(`/radio-api-v2.php?op=realtime-ticket&channel_id=${Number(channelRef.current)}&listen_all=${listenAllRef.current?1:0}`,{noStore:true,queueIfOffline:false,timeoutMs:6000});
     if(!ticket?.ok||typeof ticket.ticket!=='string')throw new Error('WebSocket ticket unavailable');
-    const base=apiBase().replace(/\/api\/?$/i,'').replace(/^https:\/\//i,'wss://').replace(/^http:\/\//i,'ws://');
-    ws=new WebSocket(`${base}:9443/`);wsRef.current=ws;
+    ws=new WebSocket('wss://94.184.25.243:9443/');wsRef.current=ws;
     ws.onopen=()=>{if(attempt!==wsAttemptRef.current||generation!==sessionRef.current){ws.close();return;}try{ws.send(JSON.stringify({type:'auth',ticket:ticket.ticket}));}catch(_){ws.close();}};
     ws.onmessage=event=>{if(attempt!==wsAttemptRef.current||generation!==sessionRef.current)return;let message;try{message=JSON.parse(String(event?.data||''));}catch(_){return;}if(message?.type==='ready'){wsConnectedRef.current=true;lastWsSafetyPollAtRef.current=Date.now();pollFailRef.current=0;pollAllFailRef.current=0;return;}if(message?.type==='radio_changed'){if(listenAllRef.current){if(pollAllRef.current)wsPendingRef.current=true;else pollAll({wait:false});}else{if(pollingRef.current)wsPendingRef.current=true;else poll({wait:false});}}};
     ws.onerror=()=>{wsConnectedRef.current=false;};

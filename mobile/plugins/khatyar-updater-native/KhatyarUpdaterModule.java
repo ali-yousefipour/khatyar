@@ -42,7 +42,7 @@ public class KhatyarUpdaterModule extends ReactContextBaseJavaModule {
     private static final String NAME = "KhatyarUpdater";
     private static final String PREFS = "khatyar_updater";
     private static final String KEY_PENDING_URI = "pending_install_uri";
-    private static final String[] TRUSTED_UPDATE_HOSTS = { "khat-yar.ir", "94.184.25.243" };
+    private static final String[] TRUSTED_UPDATE_HOSTS = { "khat-yar.ir" };
     private static final String TRUSTED_GITHUB_RAW_HOST = "raw.githubusercontent.com";
     private static final String TRUSTED_GITHUB_RELEASE_HOST = "github.com";
     private static final String TRUSTED_GITHUB_ASSET_HOST = "release-assets.githubusercontent.com";
@@ -74,6 +74,11 @@ public class KhatyarUpdaterModule extends ReactContextBaseJavaModule {
         }
         String host = url.getHost();
         if(url.getUserInfo()!=null) throw new Exception("آدرس به‌روزرسانی نباید شامل نام کاربری یا رمز باشد.");
+        String normalizedHost = host == null ? "" : host.toLowerCase(Locale.US);
+        boolean retiredHost = "yousefipour.ir".equals(normalizedHost) || normalizedHost.endsWith(".yousefipour.ir");
+        boolean ipLiteral = normalizedHost.matches("(?:[0-9]{1,3}\\.){3}[0-9]{1,3}") ||
+            (normalizedHost.startsWith("[") && normalizedHost.endsWith("]"));
+        if(retiredHost || ipLiteral) throw new Exception("دامنه قدیمی یا IP مستقیم برای دریافت به‌روزرسانی مجاز نیست.");
         for(String trustedHost : TRUSTED_UPDATE_HOSTS) if(trustedHost.equalsIgnoreCase(host)) return;
         if(TRUSTED_GITHUB_ASSET_HOST.equalsIgnoreCase(host)) return;
         if(TRUSTED_GITHUB_RELEASE_HOST.equalsIgnoreCase(host) &&

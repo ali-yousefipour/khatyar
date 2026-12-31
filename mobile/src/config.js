@@ -4,7 +4,7 @@ import { startAppCacheRetention } from './cacheRetention';
 import { startOfflineQueueSync } from './offlineBootstrap';
 
 const extra = Constants.expoConfig?.extra || {};
-const BUILD_DEFAULT = extra.defaultApiBase || 'https://94.184.25.243/api';
+const BUILD_DEFAULT = extra.defaultApiBase || 'https://khat-yar.ir/api';
 export const FEATURES = {
   bgTracking: extra.enableBgTracking !== false,
 };

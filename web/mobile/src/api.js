@@ -107,16 +107,35 @@ export async function verifyLoginOtp(body) { return _sessionFormPost('/session/o
 
 // ساخت source برای <Image>: اگر مسیر فایل فیزیکی (/api/media یا /api/...) باشد،
 // URL کامل با هدر توکن می‌سازد؛ اگر data URI (base64 قدیمی) باشد همان را برمی‌گرداند.
-export function imageSource(val) {
+export function canonicalizeServerUrl(value) {
+  try {
+    const url = new URL(String(value));
+    const host = url.hostname.toLowerCase();
+    const retiredHost = host === 'yousefipour.ir' || host.endsWith('.yousefipour.ir');
+    if (retiredHost || host === '94.184.25.243' || host === 'www.khat-yar.ir') {
+      url.protocol = 'https:';
+      url.hostname = 'khat-yar.ir';
+      url.port = '';
+      return url.toString();
+    }
+    if (host === 'khat-yar.ir' && url.protocol !== 'https:') {
+      url.protocol = 'https:';
+      url.port = '';
+      return url.toString();
+    }
+  } catch (_) {}
+  return value;
+}
+
+function imageSource(val) {
   if (!val) return null;
   if (typeof val !== 'string') return val;
   if (val.indexOf('data:') === 0) return { uri: val };
-  if (val.indexOf('/api/') === 0) {
-    const base = apiBase().replace(/\/api$/, '');
-    return { uri: base + val, headers: accessToken ? { Authorization: 'Bearer ' + accessToken } : {} };
-  }
-  if (val.indexOf('http') === 0) return { uri: val };
-  return { uri: val };
+  const base = apiBase().replace(/\/api$/, '');
+  const uri = canonicalizeServerUrl(val.indexOf('/api/') === 0 ? base + val : val);
+  const firstParty = uri.startsWith(base + '/api/') ||
+    uri.startsWith('https://khat-yar.ir/api/');
+  return { uri, ...(firstParty && accessToken ? { headers: { Authorization: 'Bearer ' + accessToken } } : {}) };
 }
 
 // ارسال multipart/form-data (آپلود فایل واقعی)

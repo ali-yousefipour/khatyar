@@ -168,7 +168,7 @@ jobs:
         shell: bash
         run: |
           for attempt in {1..10}; do
-            if curl --fail --silent --max-time 3 https://94.184.25.243:9443/healthz; then
+            if curl --fail --silent --show-error --max-time 3 https://94.184.25.243:9443/healthz; then
               exit 0
             fi
             echo "WSS health endpoint is not ready (attempt $attempt/10)."

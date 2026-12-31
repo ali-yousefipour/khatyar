@@ -17,11 +17,8 @@ $ROOT = __DIR__ . '/..';
 require "$ROOT/lib/Db.php"; require "$ROOT/lib/Jwt.php"; require "$ROOT/lib/Http.php";
 $CONFIG = require "$ROOT/config.php";
 if (method_exists('Db', 'installApiExceptionHandler') && strpos($_SERVER['REQUEST_URI'] ?? '', '/api') === 0) Db::installApiExceptionHandler();
-// A reused hosting .env may still point at the previous virtual host.
-// Set the canonical origin only for the production hosts that we serve.
-$requestHost = strtolower((string)($_SERVER['HTTP_HOST'] ?? ''));
-if ($requestHost === '94.184.25.243') $CONFIG['public_url'] = 'https://94.184.25.243';
-elseif (in_array($requestHost, ['khat-yar.ir', 'www.khat-yar.ir'], true)) $CONFIG['public_url'] = 'https://khat-yar.ir';
+// All generated public URLs and CORS policy use one canonical HTTPS origin.
+$CONFIG['public_url'] = 'https://khat-yar.ir';
 header('X-Content-Type-Options: nosniff'); header('X-Frame-Options: SAMEORIGIN'); header("Content-Security-Policy: frame-ancestors 'self'"); header('Referrer-Policy: strict-origin-when-cross-origin');
 header('Permissions-Policy: camera=(self), microphone=(self), geolocation=(self)'); header('Cross-Origin-Resource-Policy: same-origin');
 if (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') header('Strict-Transport-Security: max-age=31536000; includeSubDomains; preload');
@@ -82,9 +79,9 @@ if ($path === '/health' || $path === '/api/health') {
     if (method_exists('Db', 'capacityResponse')) Db::capacityResponse($e);
     error_log('health db unavailable type='.get_class($e).' driver_code='.(int)($e instanceof PDOException ? ($e->errorInfo[1] ?? 0) : 0));
   } finally { Db::releaseIdle(); }
-  $siteV = '3.0.4'; $appV = '3.0.4';
+  $siteV = '3.0.5'; $appV = '3.0.5';
   $releaseNotes = [
-    'version' => '3.0.4',
+    'version' => '3.0.5',
     'title' => 'به‌روزرسانی نسخهٔ '.strtr($siteV,['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹']).' خطیار',
     'items' => [
       'سازگاری API و دریافت رسانه با سرور جدید',
@@ -102,7 +99,7 @@ if ($path === '/health' || $path === '/api/health') {
     'db' => $db_ok,
     'site_version' => $siteV,
     'app_version' => $appV,
-    'api_build' => '2026-12-31-v3.0.4-release',
+    'api_build' => '2026-12-31-v3.0.5-release',
     'release_notes' => $releaseNotes,
   ], $db_ok ? 200 : 503);
 }

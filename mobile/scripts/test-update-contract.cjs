@@ -26,7 +26,10 @@ const { validateUpdateUrl, checkVersion } = context.api;
 const sha = 'a'.repeat(64);
 
 assert.equal(validateUpdateUrl('https://khat-yar.ir/release/line-app.apk'), true);
+assert.equal(validateUpdateUrl('https://94.184.25.243/release/line-app.apk'), false, 'IP literals are not a trusted TLS update origin');
+assert.equal(validateUpdateUrl('https://94.184.25.243/release/line-app.apk', sha), false, 'A pinned hash must not re-enable direct IP origins');
 assert.equal(validateUpdateUrl('https://app.yousefipour.ir/release/old.apk'), false, 'Old host is no longer a trusted APK origin');
+assert.equal(validateUpdateUrl('https://app.yousefipour.ir/release/old.apk', sha), false, 'A pinned hash must not re-enable retired domains');
 assert.equal(validateUpdateUrl('https://github.com/ali-yousefipour/khatyar/releases/latest/download/khatyar.apk'), true);
 assert.equal(validateUpdateUrl('https://github.com/ali-yousefipour/khatyar-releases/releases/latest/download/khat-yar.apk'), true, 'Separate official release repository is trusted');
 assert.equal(validateUpdateUrl('https://github.com/ali-yousefipour/khatyar-releases/releases/download/v2.0.3/khat-yar.apk'), true);
@@ -62,8 +65,10 @@ assert.equal(validateUpdateUrl('https://evil.org@bad.example.org/update.apk'), f
   x = await checkVersion();
   assert.equal(x.failed, true);
 
-  assert.match(nativeSource, /TRUSTED_UPDATE_HOSTS = \{\s*"khat-yar\.ir",\s*"94\.184\.25\.243"\s*\}/,
-    'the native updater must trust both the domain and the current VPS IP');
+  assert.match(nativeSource, /TRUSTED_UPDATE_HOSTS = \{\s*"khat-yar\.ir"\s*\}/,
+    'the native updater must trust only the canonical HTTPS domain');
+  assert.match(nativeSource, /boolean retiredHost = "yousefipour\.ir"\.equals\(normalizedHost\) \|\| normalizedHost\.endsWith\("\.yousefipour\.ir"\)/, 'native updater must reject retired domains even with a pinned digest');
+  assert.match(nativeSource, /boolean ipLiteral = normalizedHost\.matches/, 'native updater must reject IP literal origins');
 assert.match(nativeSource, /TRUSTED_GITHUB_RELEASE_HOST/);
   assert.match(nativeSource, /TRUSTED_GITHUB_ASSET_HOST/);
   assert.match(nativeSource, /validateUpdateUrl\(finalUrl, !expected\.isEmpty\(\)\)/);

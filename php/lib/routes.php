@@ -7,10 +7,10 @@ require_once __DIR__.'/SeniorityPeriods.php';
 const ADMIN = 3; // سطح ۳ و بالاتر = مدیریتی
 // از این نسخه به بعد، به‌درخواست کارفرما، شمارهٔ نسخهٔ سایت و اپ اندروید و نام فایل زیپ پروژه
 // همیشه یکسان و هماهنگ نگه داشته می‌شوند (به‌جای دو شمارندهٔ جداگانه مثل قبل).
-const SITE_VERSION = '3.0.4';   // نسخهٔ سایت — همیشه با نسخهٔ اپ و نام فایل پروژه یکی است
-const APP_VERSION = '3.0.4'; // نسخهٔ اپ اندروید — با هر تغییر افزایش می‌یابد
+const SITE_VERSION = '3.0.5';   // نسخهٔ سایت — همیشه با نسخهٔ اپ و نام فایل پروژه یکی است
+const APP_VERSION = '3.0.5'; // نسخهٔ اپ اندروید — با هر تغییر افزایش می‌یابد
 // Keep the public updater aligned with the signed release paired with this backend rollout.
-const PUBLISHED_APP_VERSION = '3.0.4';
+const PUBLISHED_APP_VERSION = '3.0.5';
 
 /* Radio v2 public, client-safe configuration. Sensitive and invariant values are never exposed. */
 route('GET', '/api/mobile/config', static function($p,$b,$u) {
@@ -14526,7 +14526,7 @@ route('POST', '/api/admin/cleanup-attachments', function($p,$b,$u){
   return ['ok'=>!empty($rep['ok']), 'applied'=>$rep];
 }, false, ADMIN);
 
-// اجرای خودکار از طریق Cron:  wget -qO- "https://app.yousefipour.ir/api/cron/cleanup?key=КЛЮЧ"
+// اجرای خودکار از طریق Cron:  wget -qO- "https://khat-yar.ir/api/cron/cleanup?key=КЛЮЧ"
 route('GET', '/api/cron/cleanup', function($p,$b,$u){
   $cfg = Db::one("SELECT value FROM app_settings WHERE `key`='cron_key'");
   $key = $cfg ? json_decode($cfg['value'], true) : null;
@@ -16396,7 +16396,7 @@ function enforce_attachment($section, $name, $dataUrl) {
 }
 
 // ارسال Push هشدارهای انقضا (برای اجرای روزانه با Cron). با کلید مخفی محافظت می‌شود.
-// نمونهٔ Cron روزانه:  wget -qO- "https://app.yousefipour.ir/api/cron/push-expiry?key=КЛЮЧ"
+// نمونهٔ Cron روزانه:  wget -qO- "https://khat-yar.ir/api/cron/push-expiry?key=КЛЮЧ"
 route('GET', '/api/cron/push-expiry', function($p,$b,$u){
   $cfg = Db::one("SELECT value FROM app_settings WHERE `key`='cron_key'");
   $key = $cfg ? trim((string)json_decode($cfg['value'], true)) : '';
