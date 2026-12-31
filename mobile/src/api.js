@@ -966,7 +966,7 @@ export async function submitDurableDriverAttendance(path,body){
   };
   const net=await Network.getNetworkStateAsync().catch(()=>null);
   same();
-  if(net?.isConnected===false)return persistFallback();
+  if(net?.isConnected===false||net?.isInternetReachable===false)return persistFallback();
   try{
     // Online attendance is sent to the API immediately; durable queueing is
     // only the fallback for a confirmed offline state or transient transport failure.
@@ -989,7 +989,7 @@ export async function submitDurableDriverAttendance(path,body){
     return persistFallback(error);
   }
 }
-export async function postOrQueue(path,body,type=null,opts={}){if(isDriverAttendanceWrite(path))return submitDurableDriverAttendance(path,body);const epoch=userCacheEpoch,eventMs=Date.now(),sendBody=body&&typeof body==='object'&&!Array.isArray(body)?{...body,client_uuid:body.client_uuid||`q_${eventMs.toString(36)}_${Math.random().toString(36).slice(2,10)}`,client_time:body.client_time||eventMs,client_timestamp_ms:body.client_timestamp_ms||eventMs}:body;let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isInternetReachable:true}}if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(net?.isConnected===false){await enqueue({path,body:sendBody,type:type||path,client_uuid:sendBody?.client_uuid,client_time:eventMs});return{queued:true,ok:true,id:sendBody?.client_uuid,client_time:eventMs,client_uuid:sendBody?.client_uuid}}return request(path,{method:'POST',body:sendBody,timeoutMs:opts.timeoutMs,queueIfOffline:true,forceNetwork:path==='/my/checkin'||path==='/my/checkout'})}
+export async function postOrQueue(path,body,type=null,opts={}){if(isDriverAttendanceWrite(path))return submitDurableDriverAttendance(path,body);const epoch=userCacheEpoch,eventMs=Date.now(),sendBody=body&&typeof body==='object'&&!Array.isArray(body)?{...body,client_uuid:body.client_uuid||`q_${eventMs.toString(36)}_${Math.random().toString(36).slice(2,10)}`,client_time:body.client_time||eventMs,client_timestamp_ms:body.client_timestamp_ms||eventMs}:body;let net;try{net=await Network.getNetworkStateAsync()}catch(_){net={isInternetReachable:true}}if(epoch!==userCacheEpoch)throw new Error('نشست تغییر کرده است');if(net?.isConnected===false||net?.isInternetReachable===false){await enqueue({path,body:sendBody,type:type||path,client_uuid:sendBody?.client_uuid,client_time:eventMs});return{queued:true,ok:true,id:sendBody?.client_uuid,client_time:eventMs,client_uuid:sendBody?.client_uuid}}return request(path,{method:'POST',body:sendBody,timeoutMs:opts.timeoutMs,queueIfOffline:true,forceNetwork:path==='/my/checkin'||path==='/my/checkout'})}
 export async function hasPendingAttendanceCheckin(userId){return (await pendingOfflineItems()).some(item=>item.path==='/my/checkin'&&Number(item.owner_user_id)===Number(userId));}
 export async function hasPendingAttendanceCheckout(userId){if(!Number(userId))return false;return (await pendingOfflineItems()).some(item=>item.path==='/my/checkout'&&Number(item.owner_user_id)===Number(userId));}
 export async function hasPendingCheckoutForSession(userId,open){
