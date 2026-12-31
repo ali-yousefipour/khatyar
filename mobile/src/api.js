@@ -333,7 +333,7 @@ export function imageSource(val){
   if(val.indexOf('data:')===0)return{uri:val};
   const base=apiBase().replace(/\/api$/,'');
   let uri=canonicalizeServerUrl(val.indexOf('/api/')===0?base+val:val);
-  const trustedApiOrigins=[base,'https://khat-yar.ir','https://www.khat-yar.ir'];
+  const trustedApiOrigins=[base,'https://khat-yar.ir'];
   const firstParty=trustedApiOrigins.some(origin=>uri.startsWith(origin+'/api/'));
   // Android already authenticates via headers. Strip the rotating, short-lived
   // signed media query token so the cache identity is stable across responses.
