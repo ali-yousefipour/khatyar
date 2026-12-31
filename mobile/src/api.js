@@ -328,7 +328,7 @@ export function canonicalizeServerUrl(value) {
   return value;
 }
 
-function imageSource(val){
+export function imageSource(val){
   if(!val)return null;if(typeof val!=='string')return val;
   if(val.indexOf('data:')===0)return{uri:val};
   const base=apiBase().replace(/\/api$/,'');
