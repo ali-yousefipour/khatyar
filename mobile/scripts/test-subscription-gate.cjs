@@ -21,5 +21,5 @@ assert.equal(gate.isSubscriptionSnapshotUsable(legacy,now+1000,gate.SUBSCRIPTION
 const app=fs.readFileSync(path.join(__dirname,'..','App.js'),'utf8');
 assert.match(app,/if\(user&&!subKnown\)return <SubscriptionStatusGateScreen/,'unknown status keeps protected screens blocked');
 assert.match(app,/!subKnown\|\|!subscriptionAllowsAccess\(sub\)/,'check-in configuration is not requested before the access gate is known');
-assert.match(app,/fallbackTtl=offlineSession\?SUBSCRIPTION_OFFLINE_TTL_MS:SUBSCRIPTION_STATUS_CACHE_MS/,'online outages use the short status TTL while verified offline sessions use the bounded offline TTL');
+assert.match(app,/fallbackTtl=offlineSession\|\|transient\?SUBSCRIPTION_OFFLINE_TTL_MS:SUBSCRIPTION_STATUS_CACHE_MS/,'transient online outages may use a recently verified snapshot while explicit client/auth errors keep the short TTL');
 console.log('PASS: subscription gate fails closed for unknown status and bounds online/offline cache ages');
