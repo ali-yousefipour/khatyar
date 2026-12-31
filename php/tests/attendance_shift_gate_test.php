@@ -79,7 +79,8 @@ $freeAuto=$auto;
 $freeAuto['checkin_any_time']=1;
 $freeAuto['allowed_checkin_from']=null;
 $freeAuto['allowed_checkin_to']=null;
-$r=decideGate($explicitAuto,$freeAuto,$at,'in');
+$freeAutoAssignment=$freeAuto+['id'=>0];
+$r=decideGate($freeAutoAssignment,$freeAuto,$at,'in');
 expectDecision('explicit Auto Shift free mode allows entry without a window',$r,true,'auto_shift_any_time',0);
 
 $weekday=(string)ShiftCalc::jweekday('1405-07-25');
@@ -136,7 +137,8 @@ expectSame('simple no-schedule reason','assigned_shift_day_unrestricted',$r['rea
 
 $disabledAuto=$auto;
 $disabledAuto['auto_shift_enabled']=0;
-$r=decideGate($explicitAuto,$disabledAuto,$base+23*3600,'in');
+$disabledAutoAssignment=$disabledAuto+['id'=>0];
+$r=decideGate($disabledAutoAssignment,$disabledAuto,$base+23*3600,'in');
 expectSame('disabled Auto Shift denies entry',false,$r['allowed']);
 expectSame('disabled Auto Shift reason','auto_shift_disabled',$r['reason']);
 
@@ -153,14 +155,16 @@ foreach ([$r] as $decision) {
 
 $disabledAuto=$auto;
 $disabledAuto['auto_shift_enabled']=0;
-$r=decideGate($explicitAuto,$disabledAuto,$at,'in');
+$disabledAutoAssignment=$disabledAuto+['id'=>0];
+$r=decideGate($disabledAutoAssignment,$disabledAuto,$at,'in');
 expectDecision('disabled auto shift denies entry',$r,false,'auto_shift_disabled',0);
 
 $unboundedAuto=$auto;
 $unboundedAuto['checkin_any_time']=0;
 $unboundedAuto['allowed_checkin_from']=null;
 $unboundedAuto['allowed_checkin_to']=null;
-$r=decideGate($explicitAuto,$unboundedAuto,$at,'in');
+$unboundedAutoAssignment=$unboundedAuto+['id'=>0];
+$r=decideGate($unboundedAutoAssignment,$unboundedAuto,$at,'in');
 expectDecision('enabled auto shift without configured window denies entry',$r,false,'auto_shift_window_not_configured',0);
 
 $emptySimple=['id'=>13,'shift_id'=>13,'type'=>'simple','weekly'=>json_encode([$weekday=>[]])];
