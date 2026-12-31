@@ -17,6 +17,7 @@ jobs:
           set -euo pipefail
           node mobile/scripts/test-domain-cutover-contract.cjs
           node mobile/scripts/test-update-contract.cjs
+          bash -n services/radio-ws/deploy.sh
           php -l php/config.php
           php -l php/app/index.php
 
