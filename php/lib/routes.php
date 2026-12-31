@@ -13657,7 +13657,7 @@ route('GET', '/api/admin/stats', function($p,$b,$u){
     'today_attendance'=>$c("SELECT COUNT(*) n FROM attendances WHERE DATE(created_at)=CURDATE()"),
     'unpaid_bills'=>$c("SELECT COUNT(*) n FROM bills WHERE status<>'پرداخت شده'"),
     'notices_month'=>$c("SELECT COUNT(*) n FROM notices WHERE DATE_FORMAT(created_at,'%Y-%m')=DATE_FORMAT(NOW(),'%Y-%m')"),
-    'week_attendance'=>array_map(fn($r)=>['d'=>$r['d'],'n'=>(int)$r['n']], Db::all("SELECT DATE_FORMAT(created_at,'%m-%d') d, COUNT(*) n FROM attendances WHERE created_at>DATE_SUB(NOW(),INTERVAL 7 DAY) GROUP BY DATE(created_at) ORDER BY DATE(created_at)")),
+    'week_attendance'=>array_map(fn($r)=>['d'=>$r['d'],'n'=>(int)$r['n']], Db::all("SELECT DATE_FORMAT(MIN(created_at),'%m-%d') d, COUNT(*) n FROM attendances WHERE created_at>DATE_SUB(NOW(),INTERVAL 7 DAY) GROUP BY DATE(created_at) ORDER BY MIN(created_at)")),
     'by_line'=>array_map(fn($r)=>['code'=>$r['code'],'n'=>(int)$r['n']], Db::all("SELECT l.code, COUNT(*) n FROM attendances a JOIN `lines` l ON l.id=a.line_id WHERE a.created_at>DATE_SUB(NOW(),INTERVAL 30 DAY) GROUP BY l.code ORDER BY n DESC LIMIT 8")),
   ];
 });
