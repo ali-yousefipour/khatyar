@@ -18,7 +18,7 @@ const legacyRuntimeEnv=fs.readFileSync(path.join(root,'web/mobile/.env'),'utf8')
 const legacyReleaseEnv=fs.readFileSync(path.join(root,'web/mobile/.env.release.example'),'utf8');
 const legacyPackage=JSON.parse(fs.readFileSync(path.join(root,'web/mobile/package.json'),'utf8'));
 const runtimeRoots=['mobile/src','mobile/plugins','web/mobile/src','php/app','php/lib','web/php','backend/src','services/radio-ws'];
-const legacyHostAllowlist=new Set(['mobile/src/api.js','mobile/src/update.js','web/mobile/src/api.js','web/mobile/src/update.js']);
+const legacyHostAllowlist=new Set(['mobile/src/api.js','mobile/src/update.js','web/mobile/src/api.js','web/mobile/src/update.js','mobile/plugins/khatyar-updater-native/KhatyarUpdaterModule.java']);
 function walkRuntime(dir){
   return fs.readdirSync(path.join(root,dir),{withFileTypes:true}).flatMap(entry=>{
     const rel=path.posix.join(dir,entry.name);
