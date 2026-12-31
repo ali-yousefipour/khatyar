@@ -247,7 +247,7 @@ $GLOBALS['autoGate']=['_settings_configured'=>true,'auto_shift_enabled'=>1,'chec
 Db::$explicit=array_merge(['id'=>0,'shift_id'=>0,'type'=>'auto'],$GLOBALS['autoGate']);
 rejectsTraffic('explicit Auto Shift without free mode or a window blocks entry',fn()=>_attendance_checkin_traffic(1,$base.'20:00'));
 $GLOBALS['autoGate']=['_settings_configured'=>true,'auto_shift_enabled'=>1,'checkin_any_time'=>1,'allowed_checkin_from'=>null,'allowed_checkin_to'=>null];
-Db::$explicit=['id'=>0,'shift_id'=>0,'type'=>'auto'];
+Db::$explicit=array_merge(['id'=>0,'shift_id'=>0,'type'=>'auto'],$GLOBALS['autoGate']);
 same('explicit free Auto Shift allows entry',null,_attendance_checkin_traffic(1,$base.'20:00'));
 Db::$explicit=['id'=>4,'shift_id'=>4,'type'=>'advanced','from_jdate'=>null,'to_jdate'=>null];
 function rejectsTraffic($label,callable $call){
