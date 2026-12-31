@@ -56,11 +56,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo 'Presented certificate on 94.184.25.243:9443 (SNI khat-yar.ir):'
+          echo 'Presented IP-SAN certificate on 94.184.25.243:9443:'
           openssl s_client -connect 94.184.25.243:9443 </dev/null 2>/dev/null | openssl x509 -noout -subject -issuer -dates -ext subjectAltName
           curl --fail --silent --show-error --max-time 15 \
             https://94.184.25.243:9443/healthz
-          echo 'Target IP WSS health endpoint is reachable with a valid canonical-domain certificate.'
+          echo 'Target IP WSS health endpoint is reachable with a valid IP-SAN certificate.'
 
       - name: Verify public signed 3.0.4 APK
         shell: bash
