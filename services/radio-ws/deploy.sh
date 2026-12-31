@@ -20,13 +20,23 @@ apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nodejs npm redis-server certbot python3-certbot-apache
 if [[ ! -e "$backup/files/etc/redis/redis.conf" ]]; then mkdir -p "$backup/files/etc/redis"; cp -a /etc/redis/redis.conf "$backup/files/etc/redis/redis.conf"; fi
 if ! command -v certbot >/dev/null 2>&1 || ! command -v apache2ctl >/dev/null 2>&1; then echo 'Certbot and Apache are required for automated IP-certificate issuance.' >&2; exit 43; fi
-certbot_version="$(certbot --version 2>&1 | sed -E 's/.* ([0-9]+\.[0-9]+(\.[0-9]+)?).*/\1/')"
+CERTBOT_BIN="$(command -v certbot)"
+certbot_version="$("$CERTBOT_BIN" --version 2>&1 | sed -E 's/.* ([0-9]+\.[0-9]+(\.[0-9]+)?).*/\1/')"
+if [[ "$(printf '%s\n' 5.4.0 "$certbot_version" | sort -V | head -n1)" != 5.4.0 ]]; then
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends snapd
+  systemctl enable --now snapd.socket
+  snap install core
+  snap refresh core
+  snap install --classic certbot
+  CERTBOT_BIN=/snap/bin/certbot
+fi
+certbot_version="$("$CERTBOT_BIN" --version 2>&1 | sed -E 's/.* ([0-9]+\.[0-9]+(\.[0-9]+)?).*/\1/')"
 if [[ "$(printf '%s\n' 5.4.0 "$certbot_version" | sort -V | head -n1)" != 5.4.0 ]]; then echo "Certbot >= 5.4.0 is required for trusted IP SAN certificates (found: $certbot_version)." >&2; exit 44; fi
 CERT_DIR=/etc/letsencrypt/live/khatyar-radio-ip
 if [[ ! -s "$CERT_DIR/fullchain.pem" ]] ||
    ! openssl x509 -in "$CERT_DIR/fullchain.pem" -noout -checkip 94.184.25.243 >/dev/null 2>&1 ||
    ! openssl x509 -in "$CERT_DIR/fullchain.pem" -noout -checkend 86400 >/dev/null 2>&1; then
-  certbot certonly --standalone --preferred-profile shortlived --ip-address 94.184.25.243 \
+  "$CERTBOT_BIN" certonly --standalone --preferred-profile shortlived --ip-address 94.184.25.243 \
     --non-interactive --agree-tos --register-unsafely-without-email --cert-name khatyar-radio-ip \
     --pre-hook 'systemctl stop apache2' --post-hook 'systemctl start apache2'
 fi
@@ -138,7 +148,7 @@ Description=Renew Khatyar TLS certificates
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/certbot renew --quiet --pre-hook 'systemctl stop apache2' --post-hook 'systemctl start apache2' --deploy-hook /usr/local/sbin/khatyar-radio-cert-renewed
+ExecStart=/snap/bin/certbot renew --quiet --pre-hook 'systemctl stop apache2' --post-hook 'systemctl start apache2' --deploy-hook /usr/local/sbin/khatyar-radio-cert-renewed
 UNIT
 cat > /etc/systemd/system/khatyar-certbot-renew.timer <<'UNIT'
 [Unit]
