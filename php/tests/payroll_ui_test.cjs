@@ -36,7 +36,7 @@ function harness() {
     _fetchWithAuth: async (endpoint, options) => { calls.push({ endpoint, options }); if (deferUpload) await deferUpload; return { ok: true, json: async () => options.body.get('mode') === 'preview' ? preview : { count: 1, ok: true } }; },
     FormData: class { constructor() { this.entries = new Map(); } append(key, value) { this.entries.set(key, value); } get(key) { return this.entries.get(key); } },
     URLSearchParams, setTimeout, clearTimeout, Modal: 'Modal', SalarySlipAttachmentsAdmin: 'SalarySlipAttachmentsAdmin', confirm: () => true, alert: value => alerts.push(value),
-    window: { open: () => null }, db: { salarySlipUsers: async () => ({ rows: [] }) },
+    window: { open: () => null }, db: { salarySlipUsers: async () => ({ rows: [] }), payrollPeriods: async () => ({ months: [{ period_jy: 1405, period_jm: 6, active_revision: 2, imports: [{ revision: 2, created_at: '2026-09-23 10:20:00', row_count: 18, pending_count: 1, active: true }] }] }), payrollPeriodDelete: async (year, month) => { calls.push({ deletePeriod: [year, month] }); return { ok: true }; } },
   });
   vm.runInContext(source, context);
   return { context, calls, alerts, render(name) { index = 0; const tree = context[name](); while (pending.length) pending.shift()(); return tree; }, blockUpload(value) { deferUpload = value; } };
@@ -68,7 +68,14 @@ function harness() {
   nodes(tree, node => node.type === 'input' && node.props['aria-label'] === 'سال حقوق')[0].props.onChange({ target: { value: '1406' } });
   assert.equal(findButton(test.render('CompanyPayrollUpload'), 'ثبت نهایی اطلاعات حقوق'), undefined, 'period changes invalidate preview');
   const tabs = harness();
-  assert.equal(nodes(tabs.render('SalarySlipsAdmin'), node => node.props.role === 'tab').length, 3);
+  assert.equal(nodes(tabs.render('SalarySlipsAdmin'), node => node.props.role === 'tab').length, 4);
+  assert.match(text(tabs.render('SalarySlipsAdmin')), /تاریخچه ایمپورت ماهانه/);
+  const history = harness(); history.render('CompanyPayrollImportHistory'); await settle();
+  const historyTree = history.render('CompanyPayrollImportHistory');
+  assert.match(text(historyTree), /2026-09-23 10:20:00/);
+  assert.match(text(historyTree), /18/);
+  await findButton(historyTree, 'حذف کامل این ماه').props.onClick();
+  assert.deepEqual(history.calls.find(call => call.deletePeriod)?.deletePeriod, [1405, 6], 'monthly deletion uses the selected Persian month');
   await tabs.context.payrollPrint(1);
   assert.equal(tabs.alerts.length, 1, 'blocked popup produces actionable error');
   const list = harness(); list.render('CompanyPayrollList'); await new Promise(resolve => setTimeout(resolve, 300)); await settle();
@@ -95,5 +102,5 @@ function harness() {
     Object.assign(synthetic, { first_name: 'علی', last_name: 'آزمایشی', national_code: '0123456789', role: 'کاربر خطوط', married: '1', children: '2', days: '31', leave_days: '0', absence_days: '0', sick_days: '0', effective_days: '31', friday_hours: '16', holiday_hours: '16', night_hours: null, shift_percent: '0', overtime_hours: '88' });
     fs.writeFileSync(process.env.PAYROLL_PRINT_OUTPUT, tabs.context.payrollSlipHtml({ period_jy: 1405, period_jm: 6, data: synthetic }, layout));
   }
-  console.log('Payroll UI: upload preview/commit, duplicate guard, replacement, period invalidation, three tabs, listing and Access A5 template passed');
+  console.log('Payroll UI: upload preview/commit, duplicate guard, replacement, period invalidation, four tabs, monthly import history/deletion, listing and Access A5 template passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -82,10 +82,17 @@ try{
   check(str_contains($list[0],'r.user_id IS NULL OR EXISTS (SELECT 1 FROM users report_user WHERE report_user.id=r.user_id AND report_user.is_active=1)'),'listing excludes linked inactive accounts without discarding unmatched imported rows');
   fails(fn()=>Payroll::detail(5,9),404);$query=end(Db::$queries);check($query[1]===[5,9] && str_contains($query[0],'r.user_id=?'),'detail ownership');
   Payroll::map(8,9,1);check(Db::$transaction->committed,'mapping commits');
+  Db::$transaction=new PayrollTestTransaction();
+  check(Payroll::deletePeriod(1405,6)['ok']===true,'monthly deletion succeeds');
+  check(Db::$transaction->committed,'monthly deletion commits atomically');
+  $deleteSql=array_values(array_filter(Db::$queries,fn($query)=>str_starts_with($query[0],'DELETE FROM payroll_')));
+  check(count($deleteSql)>=4,'monthly deletion clears rows, import batches, issue counters and period');
+  check(str_contains($deleteSql[0][0],'payroll_rows') && str_contains($deleteSql[1][0],'payroll_batches') && str_contains($deleteSql[2][0],'payroll_issued_slips') && str_contains($deleteSql[3][0],'payroll_periods'),'monthly deletion clears every dependent payroll record');
+  Db::$transaction=new PayrollTestTransaction();
   Db::$transaction=new PayrollTestTransaction();Db::$duplicate=true;fails(fn()=>Payroll::map(8,9,1),409);check(Db::$transaction->rolledBack,'mapping conflict rolls back');Db::$duplicate=false;
   Db::$period['batch_id']=6;fails(fn()=>Payroll::map(8,9,1),409);Db::$period['batch_id']=5;
   fails(fn()=>Payroll::map(8,-1,1),422);
-  foreach(['/api/admin/payroll','/api/admin/payroll/import','/api/admin/payroll/{id}','/api/admin/payroll/{id}/match'] as $endpoint)foreach($routes[$endpoint] as $definition)check($definition[1]===false && $definition[2]===ADMIN,'admin-only API');
+  foreach(['/api/admin/payroll','/api/admin/payroll/import','/api/admin/payroll/periods','/api/admin/payroll/periods/{year}/{month}','/api/admin/payroll/{id}','/api/admin/payroll/{id}/match'] as $endpoint)foreach($routes[$endpoint] as $definition)check($definition[1]===false && $definition[2]===ADMIN,'admin-only API');
   foreach(['/api/my/payroll','/api/my/payroll/{id}'] as $endpoint){$definition=$routes[$endpoint]['GET'];check($definition[1]===false,'my API requires authentication');fails(fn()=>$definition[0](['id'=>1],[],['id'=>9,'allowed'=>false]),403);}
   echo 'Payroll: '.$assertions.' assertions passed'.PHP_EOL;
 }finally{unlink($path);}

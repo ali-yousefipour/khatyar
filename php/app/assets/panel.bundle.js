@@ -508,6 +508,8 @@ const db = {
         _invalidateCache();
         return v;
     },
+    payrollPeriods: () => GET('/admin/payroll/periods', { ttl: 0 }),
+    payrollPeriodDelete: (year, month) => SEND('DELETE', `/admin/payroll/periods/${encodeURIComponent(year)}/${encodeURIComponent(month)}`, {}),
     roles: () => GET('/admin/roles'),
     smsCredit: () => GET('/admin/sms/credit'),
     smsTest: (mobile, message) => SEND('POST', '/admin/sms/test', { mobile, message }),
@@ -24928,11 +24930,69 @@ function CompanyPayrollList() {
                     user.id))),
             React.createElement("button", { className: "btn p", disabled: !userId, onClick: match }, "\u062A\u0623\u06CC\u06CC\u062F \u062A\u0637\u0628\u06CC\u0642 \u062F\u0633\u062A\u06CC")));
 }
+function CompanyPayrollImportHistory() {
+    const [months, setMonths] = useState([]);
+    const [busy, setBusy] = useState(false);
+    const [deleting, setDeleting] = useState('');
+    const [error, setError] = useState('');
+    const [refresh, setRefresh] = useState(0);
+    const action = useRef(false);
+    useEffect(() => { let current = true; setBusy(true); setError(''); db.payrollPeriods().then(result => { if (current)
+        setMonths(result.months || []); }).catch(failure => { if (current) {
+        setMonths([]);
+        setError(failure.message || 'دریافت سابقه ناموفق بود');
+    } }).finally(() => { if (current)
+        setBusy(false); }); return () => { current = false; }; }, [refresh]);
+    const remove = async (month) => { if (action.current)
+        return; const label = `${month.period_jy}/${String(month.period_jm).padStart(2, '0')}`; if (!confirm(`تمام نسخه‌های ایمپورت‌شده، ردیف‌های فیش و شمارنده‌های دریافت حقوق ماه ${label} برای همه کاربران به‌طور کامل حذف شوند؟ این کار قابل بازگشت نیست.`))
+        return; action.current = true; setDeleting(label); setError(''); try {
+        await db.payrollPeriodDelete(month.period_jy, month.period_jm);
+        setRefresh(value => value + 1);
+    }
+    catch (failure) {
+        setError(failure.message || 'حذف ماه ناموفق بود');
+    }
+    finally {
+        action.current = false;
+        setDeleting('');
+    } };
+    return React.createElement("div", { className: "card-p" },
+        React.createElement("h3", null, "\u062A\u0627\u0631\u06CC\u062E\u0686\u0647 \u0627\u06CC\u0645\u067E\u0648\u0631\u062A \u0645\u0627\u0647\u0627\u0646\u0647 \u062D\u0642\u0648\u0642"),
+        React.createElement("p", { className: "muted" }, "\u062A\u0627\u0631\u06CC\u062E \u0647\u0631 \u0628\u0627\u0631\u06AF\u0630\u0627\u0631\u06CC \u0648 \u062A\u0639\u062F\u0627\u062F \u0631\u062F\u06CC\u0641\u200C\u0647\u0627\u06CC \u0622\u0646 \u0646\u0645\u0627\u06CC\u0634 \u062F\u0627\u062F\u0647 \u0645\u06CC\u200C\u0634\u0648\u062F. \u062D\u0630\u0641 \u0645\u0627\u0647\u060C \u0647\u0645\u0647 \u0646\u0633\u062E\u0647\u200C\u0647\u0627\u06CC \u0622\u0646 \u0645\u0627\u0647 \u0648 \u0641\u06CC\u0634\u200C\u0647\u0627\u06CC \u0634\u0631\u06A9\u062A \u0628\u0631\u0627\u06CC \u062A\u0645\u0627\u0645 \u06A9\u0627\u0631\u0628\u0631\u0627\u0646 \u0631\u0627 \u067E\u0627\u06A9 \u0645\u06CC\u200C\u06A9\u0646\u062F."),
+        React.createElement("button", { className: "btn", disabled: busy || !!deleting, onClick: () => setRefresh(value => value + 1) }, "\u062A\u0627\u0632\u0647\u200C\u0633\u0627\u0632\u06CC"),
+        error && React.createElement("p", { role: "alert" }, error),
+        busy ? React.createElement("p", { role: "status" }, "\u062F\u0631 \u062D\u0627\u0644 \u062F\u0631\u06CC\u0627\u0641\u062A \u0633\u0627\u0628\u0642\u0647\u2026") : months.length === 0 ? React.createElement("p", null, "\u0647\u0646\u0648\u0632 \u0627\u06CC\u0645\u067E\u0648\u0631\u062A\u06CC \u062B\u0628\u062A \u0646\u0634\u062F\u0647 \u0627\u0633\u062A.") : months.map(month => React.createElement("section", { className: "card-p", key: `${month.period_jy}-${month.period_jm}`, style: { marginTop: 12 } },
+            React.createElement("div", { className: "row", style: { justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' } },
+                React.createElement("h4", null,
+                    "\u0645\u0627\u0647 ",
+                    month.period_jy,
+                    "/",
+                    String(month.period_jm).padStart(2, '0')),
+                React.createElement("button", { className: "btn", disabled: !!deleting, onClick: () => remove(month) }, deleting === `${month.period_jy}/${String(month.period_jm).padStart(2, '0')}` ? 'در حال حذف…' : 'حذف کامل این ماه')),
+            React.createElement("p", { className: "muted" },
+                "\u0646\u0633\u062E\u0647 \u0641\u0639\u0627\u0644: ",
+                month.active_revision || '—'),
+            React.createElement("div", { style: { overflow: 'auto' } },
+                React.createElement("table", { className: "tbl" },
+                    React.createElement("thead", null,
+                        React.createElement("tr", null,
+                            React.createElement("th", null, "\u0646\u0633\u062E\u0647"),
+                            React.createElement("th", null, "\u062A\u0627\u0631\u06CC\u062E \u0627\u06CC\u0645\u067E\u0648\u0631\u062A"),
+                            React.createElement("th", null, "\u0631\u062F\u06CC\u0641\u200C\u0647\u0627"),
+                            React.createElement("th", null, "\u0646\u06CC\u0627\u0632\u0645\u0646\u062F \u062A\u0637\u0628\u06CC\u0642"),
+                            React.createElement("th", null, "\u0648\u0636\u0639\u06CC\u062A"))),
+                    React.createElement("tbody", null, month.imports.map(batch => React.createElement("tr", { key: batch.revision },
+                        React.createElement("td", null, batch.revision),
+                        React.createElement("td", null, batch.created_at || '—'),
+                        React.createElement("td", null, batch.row_count),
+                        React.createElement("td", null, batch.pending_count),
+                        React.createElement("td", null, batch.active ? 'فعال' : 'نسخه پیشین')))))))));
+}
 function SalarySlipsAdmin() {
     const [tab, setTab] = useState('attachments');
     return React.createElement("div", { className: "panel admin-workspace-page payroll-admin" },
-        React.createElement("div", { role: "tablist", "aria-label": "\u0645\u062F\u06CC\u0631\u06CC\u062A \u0641\u06CC\u0634 \u062D\u0642\u0648\u0642\u06CC", className: "row", style: { gap: 8, flexWrap: 'wrap', marginBottom: 16 } }, [['attachments', 'فیش‌های پیوستی'], ['upload', 'بارگذاری فایل حقوق شرکت'], ['payroll', 'فیش‌های حقوقی پرسنل']].map(([key, title]) => React.createElement("button", { role: "tab", "aria-selected": tab === key, className: 'btn ' + (tab === key ? 'p' : ''), key: key, onClick: () => setTab(key) }, title))),
-        React.createElement("div", { role: "tabpanel", key: tab }, tab === 'upload' ? React.createElement(CompanyPayrollUpload, null) : tab === 'payroll' ? React.createElement(CompanyPayrollList, null) : React.createElement(SalarySlipAttachmentsAdmin, null)));
+        React.createElement("div", { role: "tablist", "aria-label": "\u0645\u062F\u06CC\u0631\u06CC\u062A \u0641\u06CC\u0634 \u062D\u0642\u0648\u0642\u06CC", className: "row", style: { gap: 8, flexWrap: 'wrap', marginBottom: 16 } }, [['attachments', 'فیش‌های پیوستی'], ['upload', 'بارگذاری فایل حقوق شرکت'], ['payroll', 'فیش‌های حقوقی پرسنل'], ['history', 'تاریخچه ایمپورت ماهانه']].map(([key, title]) => React.createElement("button", { role: "tab", "aria-selected": tab === key, className: 'btn ' + (tab === key ? 'p' : ''), key: key, onClick: () => setTab(key) }, title))),
+        React.createElement("div", { role: "tabpanel", key: tab }, tab === 'upload' ? React.createElement(CompanyPayrollUpload, null) : tab === 'payroll' ? React.createElement(CompanyPayrollList, null) : tab === 'history' ? React.createElement(CompanyPayrollImportHistory, null) : React.createElement(SalarySlipAttachmentsAdmin, null)));
 }
 function SalarySlipAttachmentsAdmin() {
     const months = ['فروردین', 'اردیبهشت', 'خرداد', 'تیر', 'مرداد', 'شهریور', 'مهر', 'آبان', 'آذر', 'دی', 'بهمن', 'اسفند'];
