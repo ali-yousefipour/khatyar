@@ -82,9 +82,9 @@ if ($path === '/health' || $path === '/api/health') {
     if (method_exists('Db', 'capacityResponse')) Db::capacityResponse($e);
     error_log('health db unavailable type='.get_class($e).' driver_code='.(int)($e instanceof PDOException ? ($e->errorInfo[1] ?? 0) : 0));
   } finally { Db::releaseIdle(); }
-  $siteV = '3.0.5'; $appV = '3.0.5';
+  $siteV = '3.0.6'; $appV = '3.0.6';
   $releaseNotes = [
-    'version' => '3.0.5',
+    'version' => '3.0.6',
     'title' => 'به‌روزرسانی نسخهٔ '.strtr($siteV,['0'=>'۰','1'=>'۱','2'=>'۲','3'=>'۳','4'=>'۴','5'=>'۵','6'=>'۶','7'=>'۷','8'=>'۸','9'=>'۹']).' خطیار',
     'items' => [
       'ثبت حضور با Wi‑Fi پس از شناسایی شبکهٔ مجاز و نمایش زودتر موقعیت نقشه',
@@ -103,7 +103,7 @@ if ($path === '/health' || $path === '/api/health') {
     'db' => $db_ok,
     'site_version' => $siteV,
     'app_version' => $appV,
-    'api_build' => '2027-01-02-v3.0.5-wireless-payroll',
+    'api_build' => '2027-01-02-v3.0.6-wireless-payroll',
     'release_notes' => $releaseNotes,
   ], $db_ok ? 200 : 503);
 }

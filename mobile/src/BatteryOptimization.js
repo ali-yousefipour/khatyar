@@ -1,52 +1,94 @@
-/**
- * درخواست از کاربر برای غیرفعال‌کردن بهینه‌سازی باتری اندروید برای این برنامه.
- * این کار احتمال Kill‌شدن برنامه توسط سیستم‌های مدیریت باتری (مثل DHA در گوشی‌های
- * سامسونگ) در پس‌زمینه را کم می‌کند و پایداری ثبت موقعیت/همگام‌سازی پس‌زمینه را
- * بهبود می‌دهد. فقط یک‌بار از کاربر پرسیده می‌شود (وضعیت در AsyncStorage ذخیره می‌شود).
- */
-import { useEffect } from 'react';
-import { Platform, Alert, Linking } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import { AppState, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import * as Battery from 'expo-battery';
 import * as IntentLauncher from 'expo-intent-launcher';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 
-const ASKED_KEY = '@battery_opt_asked_v1';
+const APP_PACKAGE = 'ir.mashhad.taxicontrol';
 
-export default function BatteryOptimizationGate() {
-  useEffect(() => {
+async function isOptimizationDisabled() {
+  if (Platform.OS !== 'android') return true;
+  return !(await Battery.isBatteryOptimizationEnabledAsync());
+}
+
+export default function BatteryOptimizationGate({ children }) {
+  const [allowed, setAllowed] = useState(Platform.OS !== 'android');
+  const [checking, setChecking] = useState(Platform.OS === 'android');
+  const [opening, setOpening] = useState(false);
+
+  const check = useCallback(async () => {
     if (Platform.OS !== 'android') return;
-    let cancelled = false;
-
-    AsyncStorage.getItem(ASKED_KEY).then(async (val) => {
-      if (cancelled || val === '1') return;
-      // فقط یک‌بار از کاربر بپرس، حتی اگر گزینهٔ «بعداً» را انتخاب کند
-      await AsyncStorage.setItem(ASKED_KEY, '1');
-
-      Alert.alert(
-        'بهینه‌سازی باتری',
-        'برای عملکرد صحیح خطیار در پس‌زمینه (ثبت حضور و تردد)، پیشنهاد می‌شود این برنامه از بهینه‌سازی باتری مستثنا شود.',
-        [
-          { text: 'بعداً', style: 'cancel' },
-          {
-            text: 'باز کردن تنظیمات',
-            onPress: async () => {
-              try {
-                await IntentLauncher.startActivityAsync('android.settings.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS');
-              } catch (e) {
-                try {
-                  await IntentLauncher.startActivityAsync('android.settings.BATTERY_SAVER_SETTINGS');
-                } catch (e2) {
-                  try { Linking.openSettings(); } catch (e3) {}
-                }
-              }
-            },
-          },
-        ],
-        { cancelable: true }
-      );
-    }).catch(() => {});
-
-    return () => { cancelled = true; };
+    setChecking(true);
+    try { setAllowed(await isOptimizationDisabled()); }
+    catch (_) { setAllowed(false); }
+    finally { setChecking(false); }
   }, []);
 
-  return null;
+  useEffect(() => {
+    check();
+    const subscription = AppState.addEventListener('change', state => {
+      if (state === 'active') check();
+    });
+    return () => subscription.remove();
+  }, [check]);
+
+  const openSettings = useCallback(async () => {
+    if (opening) return;
+    setOpening(true);
+    try {
+      await IntentLauncher.startActivityAsync(
+        'android.settings.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
+        { data: `package:${APP_PACKAGE}` }
+      );
+    } catch (_) {
+      try {
+        await IntentLauncher.startActivityAsync(
+          'android.settings.IGNORE_BATTERY_OPTIMIZATION_SETTINGS'
+        );
+      } catch (_) {
+        try {
+          await IntentLauncher.startActivityAsync(
+            'android.settings.APPLICATION_DETAILS_SETTINGS',
+            { data: `package:${APP_PACKAGE}` }
+          );
+        } catch (_) {}
+      }
+    } finally {
+      setOpening(false);
+      await check();
+    }
+  }, [check, opening]);
+
+  if (allowed) return children;
+  return (
+    <View style={styles.root}>
+      <Text style={styles.title}>برای استفاده از خطیار، بهینه‌سازی باتری را خاموش کنید</Text>
+      <Text style={styles.body}>
+        Android و بعضی گوشی‌ها هنگام خاموش بودن صفحه، اجرای پس‌زمینه و ارسال اطلاعات را محدود می‌کنند.
+        از تنظیمات بازشده، محدودیت باتری خطیار را بردارید؛ سپس خطیار وضعیت را دوباره بررسی می‌کند.
+      </Text>
+      <Pressable
+        accessibilityRole="button"
+        disabled={checking || opening}
+        onPress={openSettings}
+        style={({ pressed }) => [styles.button, pressed && styles.pressed, (checking || opening) && styles.disabled]}
+      >
+        <Text style={styles.buttonText}>{opening ? 'در حال باز کردن تنظیمات…' : 'باز کردن تنظیمات باتری'}</Text>
+      </Pressable>
+      <Pressable accessibilityRole="button" disabled={checking} onPress={check} style={styles.retry}>
+        <Text style={styles.retryText}>{checking ? 'در حال بررسی…' : 'بررسی دوباره'}</Text>
+      </Pressable>
+    </View>
+  );
 }
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: '#f5faf8', alignItems: 'center', justifyContent: 'center', padding: 28 },
+  title: { color: '#073d35', fontSize: 19, fontWeight: '700', textAlign: 'center', lineHeight: 30 },
+  body: { color: '#405550', fontSize: 14, textAlign: 'center', lineHeight: 25, marginTop: 18 },
+  button: { minHeight: 50, minWidth: 220, marginTop: 26, paddingHorizontal: 20, borderRadius: 12, backgroundColor: '#0d7a5f', alignItems: 'center', justifyContent: 'center' },
+  pressed: { opacity: 0.78 },
+  disabled: { opacity: 0.55 },
+  buttonText: { color: '#fff', fontSize: 15, fontWeight: '700' },
+  retry: { minHeight: 44, marginTop: 8, paddingHorizontal: 16, alignItems: 'center', justifyContent: 'center' },
+  retryText: { color: '#0d7a5f', fontSize: 14, fontWeight: '600' },
+});
