@@ -62,8 +62,9 @@ const groups = [
     ],
   ],
   [
-    /ReportListsScreens|MyAllowedLinesScreen|DashboardScreen|App\.js|CheckInScreen|panel_source|routes\.php|attendance_findings_test/i,
+    /ReportListsScreens|MyAllowedLinesScreen|DashboardScreen|App\.js|CheckInScreen|wifiCheckin|panel_source|routes\.php|attendance_findings_test/i,
     [
+      'mobile/scripts/test-wifi-checkin.cjs',
       'mobile/scripts/test-admin-report-screen-contracts.cjs',
       'mobile/scripts/test-checkin-map-stability.cjs',
       'mobile/scripts/test-startup-attendance-lifecycle.cjs',

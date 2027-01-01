@@ -32,16 +32,12 @@ import {syncSmartPresence,stopSmartPresence,supportsSmartPresence} from '../smar
 import {getProvisionalManual, provisionalOpen, reconcileProvisionalManual, markManualOrdinaryCheckout} from '../manualAttendance';
 import NetInfo from '@react-native-community/netinfo';
 import WifiManager from 'react-native-wifi-reborn';
+import { matchAuthorizedWifi, normalizeBssid } from '../wifiCheckin';
 import { loadLocalTilesAround, resolveVisibleOsmTile } from '../mapCache';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
 // فاصلهٔ هاورساین به متر
 const WIFI_BSSID_CACHE_KEY = 'wifi_authorized_bssids_v1';
-function normalizeBssid(value) {
-  const raw = String(value || '').trim();
-  const match = raw.match(/(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}|(?:[0-9a-f]{4}\.){2}[0-9a-f]{4}|\b[0-9a-f]{12}\b/i);
-  return match ? match[0].replace(/[^0-9a-f]/gi, '').toLowerCase() : '';
-}
 function haversine(lat1, lon1, lat2, lon2) {
   const R = 6371000, toR = (d) => (d * Math.PI) / 180;
   const dLat = toR(lat2 - lat1), dLon = toR(lon2 - lon1);
@@ -316,48 +312,20 @@ function CheckInCore({ viewportHeight }) {
         const freshNetworks = await WifiManager.reScanAndLoadWifiList();
         if (Array.isArray(freshNetworks)) networks = freshNetworks;
       } catch {}
-      // If a fresh scan was rejected or returned no rows, fall back to the most
-      // recent platform scan cache instead of interpreting the status string as
-      // an empty scan. Android can throttle repeated scans in a short window.
-      if (!Array.isArray(networks) || networks.length === 0) {
-        try {
-          const cachedNetworks = await WifiManager.loadWifiList();
-          if (Array.isArray(cachedNetworks) && cachedNetworks.length > 0) networks = cachedNetworks;
-        } catch {}
-      }
       if (!Array.isArray(networks)) networks = [];
       const authorized = await getAuthorizedWifi();
       if (!authorized.length) throw new Error('شناسه‌های Wi-Fi خطوط مجاز در حافظه موجود نیست. برنامه را یک‌بار با اینترنت باز کنید تا فهرست دریافت شود.');
-      const found = [];
-      for (const network of (Array.isArray(networks) ? networks : [])) {
-        const bssid = normalizeBssid(network?.BSSID || network?.bssid);
-        if (!bssid || bssid === '020000000000' || bssid === '000000000000') continue;
-        const allowed = authorized.find((item) => item.bssid === bssid);
-        if (allowed) found.push({ ...allowed, bssid, ssid: String(network?.SSID || ''), level: Number(network?.level || -100) });
-      }
-      // اگر اسکن فهرست اطراف به‌دلیل محدودیت Android خالی/قدیمی بود، BSSID شبکهٔ متصل را هم بررسی کن.
-      // این مسیر فقط یک منبع کمکی است؛ ثبت همچنان باید با شناسهٔ مجاز تطبیق داشته باشد.
-      if (!found.length) {
-        try {
-          const connectedBssid = normalizeBssid(await WifiManager.getBSSID());
-          if (connectedBssid && connectedBssid !== '020000000000' && connectedBssid !== '000000000000') {
-            const allowed = authorized.find((item) => item.bssid === connectedBssid);
-            if (allowed) {
-              let connectedSsid = '';
-              try { connectedSsid = String(await WifiManager.getSSID() || ''); } catch {}
-              found.push({ ...allowed, bssid: connectedBssid, ssid: connectedSsid, level: -1 });
-            }
-          }
-        } catch {}
-      }
-      found.sort((a, b) => b.level - a.level);
-      if (!found.length) {
+      // Platform scan cache has no freshness guarantee. Attendance must match
+      // an AP in this scan; the current association is only a safe fallback.
+      let connectedBssid = '';
+      try { connectedBssid = await WifiManager.getBSSID(); } catch {}
+      const match = matchAuthorizedWifi(networks, connectedBssid, authorized);
+      if (!match) {
         const scannedCount = Array.isArray(networks) ? networks.length : 0;
         throw new Error(scannedCount
-          ? `شبکه‌های اطراف اسکن شدند، اما BSSID آن‌ها با شناسه‌های مجاز خطوط شما تطبیق ندارد (شبکه‌های دیده‌شده: ${scannedCount}، شناسه‌های مجاز: ${authorized.length}). BSSID ثبت‌شده در تنظیمات خط را با BSSID واقعی روتر بررسی کنید.`
-          : `اندروید فهرست شبکه‌های Wi-Fi را برنگرداند (شناسه‌های مجاز: ${authorized.length}). موقعیت مکانی و مجوزهای Wi-Fi نزدیک را روشن کنید، چند ثانیه صبر کنید و دوباره اسکن کنید.`);
+          ? `شبکه‌های Wi-Fi تازه اسکن‌شده با شناسه‌های خطوط مجاز شما مطابقت ندارند (شبکه‌های دیده‌شده: ${scannedCount}، شناسه‌های مجاز: ${authorized.length}).`
+          : `اندروید اسکن تازه‌ای برنگرداند (شناسه‌های مجاز: ${authorized.length}). اگر به شبکهٔ مجاز متصل هستید، اتصال و مجوز دستگاه‌های Wi-Fi نزدیک را بررسی کنید و دوباره اسکن بزنید.`);
       }
-      const match = found[0];
       setWifiMatch(match);
       if (match.line?.id) setLineId(Number(match.line.id));
       setWifiScanStatus('شبکه مجاز شناسایی شد' + (match.ssid ? ': ' + match.ssid : ''));
