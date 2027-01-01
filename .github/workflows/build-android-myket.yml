@@ -250,6 +250,7 @@ jobs:
         run: |
           node --check plugins/withWifiRebornSdkCompat.js
           node --check app.config.js
+          node scripts/test-wifi-checkin.cjs
           node scripts/test-company-payroll.cjs
           node scripts/test-update-contract.cjs
           node scripts/test-selfie-delivery.cjs

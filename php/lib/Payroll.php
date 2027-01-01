@@ -151,6 +151,30 @@ class Payroll {
     }
     return ['rows'=>$rows,'summary'=>$summary,'page'=>$page,'page_size'=>$limit];
   }
+  static function periods() {
+    self::ensure();
+    $rows=Db::all("SELECT p.period_jy,p.period_jm,p.revision AS active_revision,b.id AS batch_id,b.revision,b.created_at,(b.id=p.batch_id) AS active,COUNT(r.id) AS row_count,COALESCE(SUM(r.id IS NOT NULL AND r.user_id IS NULL),0) AS pending_count FROM payroll_periods p LEFT JOIN payroll_batches b ON b.period_id=p.id LEFT JOIN payroll_rows r ON r.batch_id=b.id GROUP BY p.id,p.period_jy,p.period_jm,p.revision,p.batch_id,b.id,b.revision,b.created_at ORDER BY p.period_jy DESC,p.period_jm DESC,b.revision DESC");
+    $months=[];
+    foreach($rows as $row){
+      $key=(int)$row['period_jy'].'-'.(int)$row['period_jm'];
+      if(!isset($months[$key]))$months[$key]=['period_jy'=>(int)$row['period_jy'],'period_jm'=>(int)$row['period_jm'],'active_revision'=>(int)$row['active_revision'],'imports'=>[]];
+      if($row['batch_id']!==null)$months[$key]['imports'][]=['revision'=>(int)$row['revision'],'created_at'=>$row['created_at'],'row_count'=>(int)$row['row_count'],'pending_count'=>(int)$row['pending_count'],'active'=>(bool)$row['active']];
+    }
+    return ['months'=>array_values($months)];
+  }
+  static function deletePeriod($year,$month) {
+    [$year,$month]=self::period($year,$month);self::ensure();payroll_ensure_issue_counter();
+    $pdo=Db::pdo();$pdo->beginTransaction();
+    try{
+      $period=Db::one('SELECT * FROM payroll_periods WHERE period_jy=? AND period_jm=? FOR UPDATE',[$year,$month]);
+      if(!$period)throw new PayrollError('برای این ماه ایمپورت حقوقی ثبت نشده است',404);
+      Db::run('DELETE FROM payroll_rows WHERE batch_id IN (SELECT id FROM payroll_batches WHERE period_id=?)',[(int)$period['id']]);
+      Db::run('DELETE FROM payroll_batches WHERE period_id=?',[(int)$period['id']]);
+      Db::run('DELETE FROM payroll_issued_slips WHERE period_jy=? AND period_jm=?',[$year,$month]);
+      Db::run('DELETE FROM payroll_periods WHERE id=?',[(int)$period['id']]);
+      $pdo->commit();return ['ok'=>true,'period_jy'=>$year,'period_jm'=>$month];
+    }catch(Throwable $error){if($pdo->inTransaction())$pdo->rollBack();throw $error;}
+  }
   static function detail($id,$userId=null) {
     self::ensure();$params=[(int)$id];$scope='';if($userId!==null){$scope=' AND r.user_id=?';$params[]=$userId;}
     $row=Db::one('SELECT r.*,p.period_jy,p.period_jm,b.file_name,b.created_at,b.revision FROM payroll_rows r JOIN payroll_batches b ON b.id=r.batch_id JOIN payroll_periods p ON p.id=b.period_id WHERE r.id=? AND r.batch_id=p.batch_id AND (r.user_id IS NULL OR EXISTS (SELECT 1 FROM users report_user WHERE report_user.id=r.user_id AND report_user.is_active=1))'.$scope,$params);
@@ -177,6 +201,8 @@ class Payroll {
 function payroll_response(callable $callback){header('Cache-Control: private, no-store');try{return $callback();}catch(PayrollError $error){Http::error($error->getMessage(),$error->getCode()?:422);}}
 route('POST','/api/admin/payroll/import',fn($p,$b,$u)=>payroll_response(fn()=>Payroll::import($_FILES['file']??null,$_POST['period_jy']??0,$_POST['period_jm']??0,($_POST['mode']??'')==='commit',$_POST['token']??'',($_POST['replace']??'')==='1',$u['id'])),false,ADMIN);
 route('GET','/api/admin/payroll',fn()=>payroll_response(fn()=>Payroll::listing($_GET)),false,ADMIN);
+route('GET','/api/admin/payroll/periods',fn()=>payroll_response(fn()=>Payroll::periods()),false,ADMIN);
+route('DELETE','/api/admin/payroll/periods/{year}/{month}',fn($p)=>payroll_response(fn()=>Payroll::deletePeriod($p['year'],$p['month'])),false,ADMIN);
 route('GET','/api/admin/payroll/{id}',fn($p)=>payroll_response(fn()=>Payroll::detail($p['id'])),false,ADMIN);
 route('PUT','/api/admin/payroll/{id}/match',fn($p,$b,$u)=>payroll_response(fn()=>Payroll::map($p['id'],$b['user_id']??null,$u['id'])),false,ADMIN);
 route('GET','/api/my/payroll',function($p,$b,$u){if(!_user_app_item_allowed($u,'SalarySlips'))Http::error('دسترسی به فیش حقوقی فعال نیست',403);return payroll_response(fn()=>Payroll::listing($_GET,$u['id']));});

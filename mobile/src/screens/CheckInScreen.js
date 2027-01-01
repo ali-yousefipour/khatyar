@@ -32,16 +32,12 @@ import {syncSmartPresence,stopSmartPresence,supportsSmartPresence} from '../smar
 import {getProvisionalManual, provisionalOpen, reconcileProvisionalManual, markManualOrdinaryCheckout} from '../manualAttendance';
 import NetInfo from '@react-native-community/netinfo';
 import WifiManager from 'react-native-wifi-reborn';
+import { isWifiCheckinReady, matchAuthorizedWifi, normalizeBssid } from '../wifiCheckin';
 import { loadLocalTilesAround, resolveVisibleOsmTile } from '../mapCache';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
 // فاصلهٔ هاورساین به متر
 const WIFI_BSSID_CACHE_KEY = 'wifi_authorized_bssids_v1';
-function normalizeBssid(value) {
-  const raw = String(value || '').trim();
-  const match = raw.match(/(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}|(?:[0-9a-f]{4}\.){2}[0-9a-f]{4}|\b[0-9a-f]{12}\b/i);
-  return match ? match[0].replace(/[^0-9a-f]/gi, '').toLowerCase() : '';
-}
 function haversine(lat1, lon1, lat2, lon2) {
   const R = 6371000, toR = (d) => (d * Math.PI) / 180;
   const dLat = toR(lat2 - lat1), dLon = toR(lon2 - lon1);
@@ -140,6 +136,7 @@ function CheckInCore({ viewportHeight }) {
   const [proofVal, setProofVal] = useState('');
   const [wifiScanStatus, setWifiScanStatus] = useState('');
   const [wifiMatch, setWifiMatch] = useState(null);
+  const wifiScanPromiseRef = useRef(null);
   const [exitReminder, setExitReminder] = useState(false);
   const exitReminderIdRef = useRef(null);
   const exitReminderAlertRef = useRef(false);
@@ -292,9 +289,11 @@ function CheckInCore({ viewportHeight }) {
     return true;
   };
 
-  const scanNearbyWifi = async ({ quiet = false } = {}) => {
+  const scanNearbyWifi = ({ quiet = false } = {}) => {
+    if (wifiScanPromiseRef.current) return wifiScanPromiseRef.current;
+    setWifiMatch(null);
     setWifiScanStatus('در حال بررسی مجوزها و اسکن شبکه‌های اطراف…');
-    try {
+    const task = (async () => { try {
       if (Platform.OS !== 'android') throw new Error('اسکن شبکه‌های اطراف برای ثبت حضور در حال حاضر فقط در نسخه اندروید پشتیبانی می‌شود.');
       await ensureWifiScanPermissions();
       const servicesEnabled = await Location.hasServicesEnabledAsync();
@@ -316,48 +315,20 @@ function CheckInCore({ viewportHeight }) {
         const freshNetworks = await WifiManager.reScanAndLoadWifiList();
         if (Array.isArray(freshNetworks)) networks = freshNetworks;
       } catch {}
-      // If a fresh scan was rejected or returned no rows, fall back to the most
-      // recent platform scan cache instead of interpreting the status string as
-      // an empty scan. Android can throttle repeated scans in a short window.
-      if (!Array.isArray(networks) || networks.length === 0) {
-        try {
-          const cachedNetworks = await WifiManager.loadWifiList();
-          if (Array.isArray(cachedNetworks) && cachedNetworks.length > 0) networks = cachedNetworks;
-        } catch {}
-      }
       if (!Array.isArray(networks)) networks = [];
       const authorized = await getAuthorizedWifi();
       if (!authorized.length) throw new Error('شناسه‌های Wi-Fi خطوط مجاز در حافظه موجود نیست. برنامه را یک‌بار با اینترنت باز کنید تا فهرست دریافت شود.');
-      const found = [];
-      for (const network of (Array.isArray(networks) ? networks : [])) {
-        const bssid = normalizeBssid(network?.BSSID || network?.bssid);
-        if (!bssid || bssid === '020000000000' || bssid === '000000000000') continue;
-        const allowed = authorized.find((item) => item.bssid === bssid);
-        if (allowed) found.push({ ...allowed, bssid, ssid: String(network?.SSID || ''), level: Number(network?.level || -100) });
-      }
-      // اگر اسکن فهرست اطراف به‌دلیل محدودیت Android خالی/قدیمی بود، BSSID شبکهٔ متصل را هم بررسی کن.
-      // این مسیر فقط یک منبع کمکی است؛ ثبت همچنان باید با شناسهٔ مجاز تطبیق داشته باشد.
-      if (!found.length) {
-        try {
-          const connectedBssid = normalizeBssid(await WifiManager.getBSSID());
-          if (connectedBssid && connectedBssid !== '020000000000' && connectedBssid !== '000000000000') {
-            const allowed = authorized.find((item) => item.bssid === connectedBssid);
-            if (allowed) {
-              let connectedSsid = '';
-              try { connectedSsid = String(await WifiManager.getSSID() || ''); } catch {}
-              found.push({ ...allowed, bssid: connectedBssid, ssid: connectedSsid, level: -1 });
-            }
-          }
-        } catch {}
-      }
-      found.sort((a, b) => b.level - a.level);
-      if (!found.length) {
+      // Platform scan cache has no freshness guarantee. Attendance must match
+      // an AP in this scan; the current association is only a safe fallback.
+      let connectedBssid = '';
+      try { connectedBssid = await WifiManager.getBSSID(); } catch {}
+      const match = matchAuthorizedWifi(networks, connectedBssid, authorized);
+      if (!match) {
         const scannedCount = Array.isArray(networks) ? networks.length : 0;
         throw new Error(scannedCount
-          ? `شبکه‌های اطراف اسکن شدند، اما BSSID آن‌ها با شناسه‌های مجاز خطوط شما تطبیق ندارد (شبکه‌های دیده‌شده: ${scannedCount}، شناسه‌های مجاز: ${authorized.length}). BSSID ثبت‌شده در تنظیمات خط را با BSSID واقعی روتر بررسی کنید.`
-          : `اندروید فهرست شبکه‌های Wi-Fi را برنگرداند (شناسه‌های مجاز: ${authorized.length}). موقعیت مکانی و مجوزهای Wi-Fi نزدیک را روشن کنید، چند ثانیه صبر کنید و دوباره اسکن کنید.`);
+          ? `شبکه‌های Wi-Fi تازه اسکن‌شده با شناسه‌های خطوط مجاز شما مطابقت ندارند (شبکه‌های دیده‌شده: ${scannedCount}، شناسه‌های مجاز: ${authorized.length}).`
+          : `اندروید اسکن تازه‌ای برنگرداند (شناسه‌های مجاز: ${authorized.length}). اگر به شبکهٔ مجاز متصل هستید، اتصال و مجوز دستگاه‌های Wi-Fi نزدیک را بررسی کنید و دوباره اسکن بزنید.`);
       }
-      const match = found[0];
       setWifiMatch(match);
       if (match.line?.id) setLineId(Number(match.line.id));
       setWifiScanStatus('شبکه مجاز شناسایی شد' + (match.ssid ? ': ' + match.ssid : ''));
@@ -371,7 +342,9 @@ function CheckInCore({ viewportHeight }) {
         Alert.alert('اسکن Wi-Fi', e?.message || 'اسکن شبکه‌های Wi-Fi ناموفق بود.');
       }
       throw e;
-    }
+    } })();
+    wifiScanPromiseRef.current = task;
+    return task.finally(() => { if (wifiScanPromiseRef.current === task) wifiScanPromiseRef.current = null; });
   };
 
   const performLoad = async ({ refreshLocation = true, refreshCache = false } = {}) => {
@@ -379,6 +352,32 @@ function CheckInCore({ viewportHeight }) {
     const generation=loadGenerationRef.current;
     const fixEpoch=refreshLocation?++mapFixEpoch.current:mapFixEpoch.current;
     const current=()=>generation===loadGenerationRef.current&&loadEpoch===attendanceStateEpochRef.current;
+    // Start the first map fix independently of API/cache latency. The screen can
+    // render its map immediately while its attendance snapshot loads in parallel.
+    if(refreshLocation){
+      const fixCurrent=()=>current()&&fixEpoch===mapFixEpoch.current;
+      Promise.resolve().then(async()=>{
+        if(!fixCurrent())return;
+        const {status}=await Location.requestForegroundPermissionsAsync();
+        if(status!=='granted'||!fixCurrent())return;
+        let positioned=false;
+        try{
+          const cached=await Location.getLastKnownPositionAsync({maxAge:60000,requiredAccuracy:150});
+          if(cached?.coords&&Number.isFinite(cached.coords.latitude)&&Number.isFinite(cached.coords.longitude)&&fixCurrent()){
+            setPos({lat:cached.coords.latitude,lng:cached.coords.longitude,acc:cached.coords.accuracy,ts:cached.timestamp,viaGsm:true});positioned=true;
+          }
+        }catch{}
+        if(!positioned){
+          const gsm=await getGsmPosition({timeoutMs:3000}).catch(()=>null);
+          if(gsm?.coords&&fixCurrent()){
+            setPos({lat:gsm.coords.latitude,lng:gsm.coords.longitude,acc:gsm.coords.accuracy,ts:gsm.timestamp,viaGsm:true});positioned=true;
+          }
+        }
+        if(!fixCurrent())return;
+        const gps=await getAccuratePosition({samples:1,timeoutMs:7000,desiredAccuracy:20,maxAccuracy:120}).catch(()=>null);
+        if(gps?.coords&&fixCurrent())setPos({lat:gps.coords.latitude,lng:gps.coords.longitude,acc:gps.coords.accuracy,ts:gps.timestamp,viaGsm:false});
+      }).catch(()=>{});
+    }
     setLoadError(null);
     // اول کش محلی را بخوان؛ ثبت حضور باید حتی بدون اینترنت بتواند از آخرین
     // اطلاعات خطوط مجاز و جلسهٔ باز استفاده کند. سپس نسخهٔ تازه را در پس‌زمینه بگیر.
@@ -518,32 +517,6 @@ function CheckInCore({ viewportHeight }) {
 
     if(!current())return;
     setLoading(false); // صفحه را فوری نشان بده
-    // تعیین خودکار محدوده: ابتدا موقعیت تقریبی شبکه/GSM و سپس جایگزینی با GPS دقیق.
-    if (refreshLocation) try {
-      const fixCurrent=()=>current()&&fixEpoch===mapFixEpoch.current;
-      if(!fixCurrent())return;
-      const { status } = await Location.requestForegroundPermissionsAsync();
-      if (status === 'granted'&&fixCurrent()) {
-        let positioned=false;
-        try{
-          const cached=await Location.getLastKnownPositionAsync({maxAge:60000,requiredAccuracy:150});
-          if(cached?.coords&&Number.isFinite(cached.coords.latitude)&&Number.isFinite(cached.coords.longitude)&&fixCurrent()){
-            setPos({lat:cached.coords.latitude,lng:cached.coords.longitude,acc:cached.coords.accuracy,ts:cached.timestamp,viaGsm:true});positioned=true;
-          }
-        }catch{}
-        if(!positioned){
-          const gsm=await getGsmPosition({timeoutMs:3000});
-          if(gsm?.coords&&fixCurrent()){
-            setPos({lat:gsm.coords.latitude,lng:gsm.coords.longitude,acc:gsm.coords.accuracy,ts:gsm.timestamp,viaGsm:true});positioned=true;
-          }
-        }
-        // A single short precise request refines the visible map; check-in
-        // eligibility and geofence validation remain authoritative on the server.
-        if(!fixCurrent())return;
-        const gps=await getAccuratePosition({samples:1,timeoutMs:7000,desiredAccuracy:20,maxAccuracy:120});
-        if(gps?.coords&&fixCurrent())setPos({lat:gps.coords.latitude,lng:gps.coords.longitude,acc:gps.coords.accuracy,ts:gps.timestamp,viaGsm:false});
-      }
-    } catch {}
   };
   const load = (options) => {
     const epoch=attendanceStateEpochRef.current,generation=loadGenerationRef.current;
@@ -1345,6 +1318,10 @@ function CheckInCore({ viewportHeight }) {
   const actionMode=attendanceActionMode(attendanceQueue,open);
   const onSlideComplete = () => {
     if(busy||!queueStateRef.current)return;
+    if(!open&&method==='wifi'&&!isWifiCheckinReady(wifiMatch)){
+      if(!wifiScanPromiseRef.current)scanNearbyWifi().catch(()=>{});
+      return;
+    }
     if(queueStateRef.current.count){navigation.navigate('SendQueue');return;}
     if (open) { doCheckout(); return; }
     if (method === 'wifi') { doCheckin(); return; }
@@ -1465,7 +1442,10 @@ function CheckInCore({ viewportHeight }) {
           </View>
           <View style={s.mapSliderGlass}>
             <View style={s.mapSliderHeading}><MaterialCommunityIcons name={actionMode==='send'?'cloud-upload-outline':open?'logout':'login'} size={18} color={actionMode==='send'?'#a16207':open?C.danger:C.brand}/><Text style={s.mapSliderTitle}>{actionMode==='send'?'در انتظار ارسال':open?'ثبت خروج':'ثبت ورود'}</Text></View>
-            {actionMode==='send'?<><Text style={{fontFamily:FONT.regular,color:'#8a6100',textAlign:'center',marginBottom:8}}> {attendanceQueue?.exit?'خروج':'ورود'} در گوشی ذخیره شده است. تا دریافت رسید سرور، درخواست تکراری ثبت نکنید.</Text><TouchableOpacity accessibilityRole="button" accessibilityLabel="ارسال درخواست حضور ذخیره شده" disabled={busy} onPress={()=>navigation.navigate('SendQueue')} style={{minHeight:50,borderRadius:14,backgroundColor:'#a16207',alignItems:'center',justifyContent:'center'}}><Text style={{fontFamily:FONT.bold,color:'#fff',fontSize:16}}>ارسال</Text></TouchableOpacity>{attendanceQueue?.entry&&!attendanceQueue?.exit&&open?.client_uuid===attendanceQueue.entry.client_uuid?<TouchableOpacity disabled={busy} accessibilityRole="button" onPress={()=>Alert.alert('ثبت خروج آفلاین','درخواست خروج پس از ارسال ورود قبلی ثبت می‌شود.',[{text:'انصراف',style:'cancel'},{text:'ثبت خروج',onPress:()=>doCheckout({allowQueuedEntry:true})}])} style={{padding:12,alignItems:'center'}}><Text style={{color:C.danger,fontFamily:FONT.bold}}>ثبت خروج آفلاین</Text></TouchableOpacity>:null}</>:actionMode==='loading'?<TouchableOpacity accessibilityRole="button" onPress={refreshAttendanceQueue} style={{padding:16,alignItems:'center'}}><Text style={{fontFamily:FONT.bold,color:C.brand}}>بررسی وضعیت صف حضور</Text></TouchableOpacity>:<SlideButton mode={open?'out':'in'} disabled={busy} onComplete={onSlideComplete}/>}
+            {actionMode==='send'?<><Text style={{fontFamily:FONT.regular,color:'#8a6100',textAlign:'center',marginBottom:8}}> {attendanceQueue?.exit?'خروج':'ورود'} در گوشی ذخیره شده است. تا دریافت رسید سرور، درخواست تکراری ثبت نکنید.</Text><TouchableOpacity accessibilityRole="button" accessibilityLabel="ارسال درخواست حضور ذخیره شده" disabled={busy} onPress={()=>navigation.navigate('SendQueue')} style={{minHeight:50,borderRadius:14,backgroundColor:'#a16207',alignItems:'center',justifyContent:'center'}}><Text style={{fontFamily:FONT.bold,color:'#fff',fontSize:16}}>ارسال</Text></TouchableOpacity>{attendanceQueue?.entry&&!attendanceQueue?.exit&&open?.client_uuid===attendanceQueue.entry.client_uuid?<TouchableOpacity disabled={busy} accessibilityRole="button" onPress={()=>Alert.alert('ثبت خروج آفلاین','درخواست خروج پس از ارسال ورود قبلی ثبت می‌شود.',[{text:'انصراف',style:'cancel'},{text:'ثبت خروج',onPress:()=>doCheckout({allowQueuedEntry:true})}])} style={{padding:12,alignItems:'center'}}><Text style={{color:C.danger,fontFamily:FONT.bold}}>ثبت خروج آفلاین</Text></TouchableOpacity>:null}</>:actionMode==='loading'?<TouchableOpacity accessibilityRole="button" onPress={refreshAttendanceQueue} style={{padding:16,alignItems:'center'}}><Text style={{fontFamily:FONT.bold,color:C.brand}}>بررسی وضعیت صف حضور</Text></TouchableOpacity>:<>
+              {!open&&method==='wifi'&&!isWifiCheckinReady(wifiMatch)?<Text accessibilityLiveRegion="polite" style={{fontFamily:FONT.regular,color:C.muted,textAlign:'center',paddingVertical:8}}>{wifiScanPromiseRef.current?'در حال شناسایی وای‌فای مجاز…':(wifiScanStatus||'ابتدا شبکهٔ Wi-Fi مجاز را اسکن کنید')}</Text>:null}
+              <SlideButton mode={open?'out':'in'} disabled={busy||(!open&&method==='wifi'&&!isWifiCheckinReady(wifiMatch))} onComplete={onSlideComplete}/>
+            </>}
           </View>
           <View style={s.mapRefreshRow}>
           <TouchableOpacity accessibilityRole="button" accessibilityLabel="به‌روزرسانی بی‌صدای نقشه و اطلاعات برنامه" accessibilityHint="دریافت دوباره موقعیت، شیفت، خطوط و اطلاعات کش‌شده برنامه بدون نمایش پیام" accessibilityState={{disabled:refreshingPos}} style={s.mapRefreshButton} onPress={refreshMyLocation} disabled={refreshingPos}>
