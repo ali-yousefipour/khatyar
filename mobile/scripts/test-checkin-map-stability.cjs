@@ -27,6 +27,13 @@ const afterRetry=messages.length;context.window.khRefreshMap(null,false);assert.
 const zoomBefore=context.zoom;context.window.khRefreshMap({lat:36.33,lng:59.63,acc:8},true);assert.equal(context.cx,59.63);assert.equal(context.cy,36.33);assert.equal(context.zoom,zoomBefore,'manual recenter preserves zoom');
 const tileGrid=context.tileEls;context.window.khSetFences([{t:'c',lat:36.33,lng:59.63,r:100,c:'#000'}]);assert.equal(context.tileEls,tileGrid,'geometry refresh does not replace tile grid');
 assert.match(source,/const mapSource=useMemo[^\n]+\[user\?\.id,mapRuntime\.provider,appCfg\.neshan_api_key,mapBootstrapKey\]/,'no GPS, connectivity or repeated geometry document rebuild');
+const performStart=source.indexOf('  const performLoad = async'),performEnd=source.indexOf('  const load = (options)',performStart);
+assert(performStart>0&&performEnd>performStart,'attendance load implementation exists');
+const performLoad=source.slice(performStart,performEnd);
+assert(performLoad.indexOf('if(refreshLocation){')<performLoad.indexOf("const savedConfig=await AsyncStorage.getItem(LOCAL_CONFIG_KEY)"),
+  'initial map location starts before local and network attendance loading');
+assert.match(performLoad,/getLastKnownPositionAsync[\s\S]*getGsmPosition[\s\S]*getAccuratePosition/,
+  'the map gets a cached or network fix immediately and a precise GPS refinement later');
 assert.match(source,/if\(!mapBootstrapPointRef\.current&&fallbackMapPoint\)mapBootstrapPointRef\.current=fallbackMapPoint/,'first authorized fence is latched as the initial center after configuration loads');
 assert.doesNotMatch(source,/screenActive\?<WebView ref=\{mapWebRef\}/,'background transition retains map WebView');
 const start=source.indexOf('  const onMapTileMessage=async event=>'),end=source.indexOf('  const availableMethods',start);assert(start>0&&end>start);

@@ -9,6 +9,11 @@ export function isUsableBssid(value) {
   return !!normalized && normalized !== '020000000000' && normalized !== '000000000000';
 }
 
+export function isWifiCheckinReady(match) {
+  const lineId = Number(match?.line_id);
+  return Number.isSafeInteger(lineId) && lineId > 0 && isUsableBssid(match?.bssid);
+}
+
 export function matchAuthorizedWifi(scanResults, connectedBssid, authorized) {
   const allowed = new Map((Array.isArray(authorized) ? authorized : [])
     .map(item => [normalizeBssid(item?.bssid), item])
